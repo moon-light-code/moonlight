@@ -684,12 +684,38 @@ fn threads() -> usize {
     (cpus / 2).clamp(2, 8)
 }
 
+/// Whether the thin-list translator threads should run at `ABOVE_NORMAL`
+/// priority. On CPUs with 8 or fewer logical processors (e.g. 8C/8T), boosting
+/// the translator threads starves the title's own simulation and DirectStorage
+/// streaming threads during fast city driving (#1007), so default to `normal`
+/// there while keeping `above_normal` on higher-thread-count CPUs.
+/// `LARP_THIN_PRIORITY` overrides the default in either direction.
+fn should_boost_priority(env_value: Option<&str>, logical_cpus: usize) -> bool {
+    match env_value.map(str::trim) {
+        Some(v)
+            if v.eq_ignore_ascii_case("0")
+                || v.eq_ignore_ascii_case("normal")
+                || v.eq_ignore_ascii_case("off") =>
+        {
+            false
+        }
+        Some(v)
+            if v.eq_ignore_ascii_case("1")
+                || v.eq_ignore_ascii_case("high")
+                || v.eq_ignore_ascii_case("on")
+                || v.eq_ignore_ascii_case("above_normal") =>
+        {
+            true
+        }
+        _ => logical_cpus > 8,
+    }
+}
+
 fn start() {
     let n = threads();
-    let boost_prio = !matches!(
-        std::env::var("LARP_THIN_PRIORITY").ok().as_deref().map(str::trim),
-        Some("0" | "normal" | "off" | "NORMAL" | "OFF")
-    );
+    let cpus = std::thread::available_parallelism().map_or(8, |n| n.get());
+    let boost_prio =
+        should_boost_priority(std::env::var("LARP_THIN_PRIORITY").ok().as_deref(), cpus);
     let fast_cores = matches!(
         std::env::var("LARP_THIN_CORES").ok().as_deref().map(str::trim),
         Some("1" | "fast" | "pcores" | "FAST" | "PCORES")
@@ -1915,5 +1941,24 @@ mod upload_tests {
         // Leaving/dropping the recording must release the pinned ref and free `Dummy`.
         list.thin.leave();
         assert!(dropped.load(Ordering::SeqCst), "pinned COM object must be released when recording ends");
+    }
+
+    #[test]
+    fn thin_priority_defaults_to_normal_on_8_or_fewer_logical_cpus() {
+        use super::should_boost_priority;
+        assert!(!should_boost_priority(None, 4));
+        assert!(!should_boost_priority(None, 6));
+        assert!(!should_boost_priority(None, 8));
+        assert!(should_boost_priority(None, 12));
+        assert!(should_boost_priority(None, 16));
+        assert!(should_boost_priority(Some(""), 12));
+        assert!(!should_boost_priority(Some(""), 8));
+
+        for off in ["0", "normal", "NORMAL", "off", " off "] {
+            assert!(!should_boost_priority(Some(off), 16), "{off:?} should disable boost");
+        }
+        for on in ["1", "high", "on", "above_normal", " ABOVE_NORMAL "] {
+            assert!(should_boost_priority(Some(on), 8), "{on:?} should force boost");
+        }
     }
 }
