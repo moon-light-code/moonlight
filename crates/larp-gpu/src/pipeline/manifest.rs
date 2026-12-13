@@ -131,6 +131,7 @@ const RUNTIME_ONLY: &[&str] = &[
     // Store entitlements, the DirectStorage cap and queue/thread layout.
     "LARP_OWNED",
     "LARP_DSTORAGE_CACHE_GB",
+    "LARP_DSTORAGE_PRIORITY",
     "LARP_INFLATE_CACHE_MB",
     "LARP_INFLATE_STATS",
     "LARP_ARENA_KEEP",
