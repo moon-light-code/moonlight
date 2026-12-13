@@ -393,39 +393,61 @@ pub(crate) fn in_world() -> bool {
     base != 0 && in_play(base)
 }
 
+/// Lets [`seat`], [`playing`] and [`is_cinematic_camera_active`] read the
+/// image at `base` for a reader that is not one of this module's options
+/// (`crate::fov`).
+///
+/// # Safety
+/// `base` is the mapped build 1.0.2.1 image.
+pub unsafe fn know_image(base: usize) {
+    BASE.store(base, Ordering::Release);
+}
+
+/// The title is in play: no front end, pause or map.
+pub fn playing() -> bool {
+    let base = BASE.load(Ordering::Acquire);
+    base != 0 && in_play(base)
+}
+
+/// Read-only vehicle seat detection for build 1.0.2.1 at `base` (safe when
+/// driving/auto-center hooks are off).
+pub(crate) fn seat_info_at(base: usize) -> (Seat, Option<u32>, bool) {
+    if base == 0 || !in_play(base) {
+        return (Seat::None, None, false);
+    }
+    // SAFETY: build 1.0.2.1 local player & ECS state, pointer-checked at every step.
+    unsafe {
+        let player = ((base + LOCAL_PLAYER) as *const u64).read_unaligned();
+        if !ptr_ok(player) {
+            return (Seat::None, None, false);
+        }
+        let handle = ((player + 0x9c) as *const u32).read_unaligned();
+        match vehicle_ped_is_in(base, player, handle) {
+            None => (Seat::None, None, false),
+            Some(veh) if is_driver_of(base, veh, player) => {
+                let vt = vehicle_model_type(veh);
+                if is_wheelchair_veh(base, veh) {
+                    (Seat::Passenger, vt, true)
+                } else {
+                    (classify_driver_seat(vt), vt, false)
+                }
+            }
+            Some(veh) => (Seat::Passenger, vehicle_model_type(veh), false),
+        }
+    }
+}
+
+/// Read-only vehicle seat check for build 1.0.2.1 at `base`.
+pub(crate) fn seat_at(base: usize) -> Seat {
+    seat_info_at(base).0
+}
+
 /// Where the local player sits (`None` on foot, out of play, or unhooked).
 pub fn seat() -> Seat {
     static LAST: AtomicU8 = AtomicU8::new(0);
     static LAST_WHEELCHAIR: AtomicBool = AtomicBool::new(false);
     let base = BASE.load(Ordering::Acquire);
-    let (seat, veh_type, wheelchair) = if base == 0 || !in_play(base) {
-        (Seat::None, None, false)
-    } else {
-        // SAFETY: build 1.0.2.1 local player & ECS state, pointer-checked at every step.
-        unsafe {
-            let player = ((base + LOCAL_PLAYER) as *const u64).read_unaligned();
-            if !ptr_ok(player) {
-                (Seat::None, None, false)
-            } else {
-                let handle = ((player + 0x9c) as *const u32).read_unaligned();
-                match vehicle_ped_is_in(base, player, handle) {
-                    None => (Seat::None, None, false),
-                    Some(veh) if is_driver_of(base, veh, player) => {
-                        let vt = vehicle_model_type(veh);
-                        // Wheelchairs keep the player in seat 0 while using on-foot
-                        // LT/RT aim & shoot controls (matching `0x144efb330`); report
-                        // `Passenger` so driving remaps stay off and auto-center holds.
-                        if is_wheelchair_veh(base, veh) {
-                            (Seat::Passenger, vt, true)
-                        } else {
-                            (classify_driver_seat(vt), vt, false)
-                        }
-                    }
-                    Some(veh) => (Seat::Passenger, vehicle_model_type(veh), false),
-                }
-            }
-        }
-    };
+    let (seat, veh_type, wheelchair) = seat_info_at(base);
     let code = seat as u8;
     if LAST.swap(code, Ordering::Relaxed) != code {
         tracing::debug!(?seat, ?veh_type, wheelchair, "vehicle controls: seat changed");

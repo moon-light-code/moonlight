@@ -1227,6 +1227,11 @@ fn only_a_working_render_phase_barrier_allows_input_during_startup() {
     }
 }
 
+/// Lock-free `(finished, total)` pipeline compilation counts.
+pub fn preload_progress() -> (u64, u64) {
+    make::progress_counts()
+}
+
 /// Holds the calling title thread until every queued pipeline is made
 /// (`make::wait_until_all_made`).
 pub fn wait_until_all_made() {

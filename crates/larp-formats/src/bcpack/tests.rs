@@ -827,7 +827,7 @@ fn references_reach_history_then_the_dictionary() {
     let history: Vec<usize> = (1000..1000 + HISTORY).collect();
     let dictionary: Vec<usize> = (2000..2000 + DICTIONARY).collect();
     let zero = 0;
-    let at = |i, r| *pick(i, r, &history, &dictionary, &zero);
+    let at = |i, r| *pick(i, r, &history, &dictionary, &zero).unwrap();
     assert_eq!(at(0, 0), 0);
     assert_eq!(at(700, 0), 0);
     // Block 0 has only the dictionary; block 3 three blocks of history.
@@ -1026,4 +1026,39 @@ fn blocks_rebuild_from_the_dictionary_and_from_history() {
             assert_eq!(blocks[3], nothing, "BC{bc} round {round}");
         }
     }
+}
+
+#[test]
+fn pick_returns_same_reference_for_valid_refs() {
+    let dictionary: Vec<usize> = (0..DICTIONARY).collect();
+    let history: Vec<usize> = (0..HISTORY).collect();
+    let zero = usize::MAX;
+    for i in 0..HISTORY {
+        assert_eq!(pick(i, 0, &history, &dictionary, &zero), Some(&zero));
+        for r in 1..=i.min(HISTORY) {
+            assert_eq!(
+                pick(i, r, &history, &dictionary, &zero),
+                Some(&history[(i - r) % HISTORY])
+            );
+        }
+        for k in 0..DICTIONARY {
+            let r = i + 1 + k;
+            assert_eq!(
+                pick(i, r, &history, &dictionary, &zero),
+                Some(&dictionary[k])
+            );
+        }
+    }
+}
+
+#[test]
+fn pick_rejects_reference_past_dictionary() {
+    let dictionary: Vec<usize> = (0..DICTIONARY).collect();
+    let history: Vec<usize> = (0..HISTORY).collect();
+    let zero = usize::MAX;
+    assert_eq!(pick(0, 300, &history, &dictionary, &zero), None);
+    assert_eq!(
+        pick(0, DICTIONARY, &history, &dictionary, &zero),
+        Some(&dictionary[DICTIONARY - 1])
+    );
 }

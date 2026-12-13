@@ -1422,6 +1422,11 @@ fn peek_batch(
     batches.front().cloned()
 }
 
+fn wide_threads() -> usize {
+    static N: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *N.get_or_init(|| (crate::host::effective_frame_threads() / 4).clamp(2, 6))
+}
+
 fn workers() -> &'static Workers {
     static WORKERS: std::sync::OnceLock<Workers> = std::sync::OnceLock::new();
     static STARTED: std::sync::Once = std::sync::Once::new();
@@ -1430,7 +1435,7 @@ fn workers() -> &'static Workers {
         more: std::sync::Condvar::new(),
     });
     STARTED.call_once(|| {
-        let n = (crate::host::effective_frame_threads() / 4).clamp(2, 6);
+        let n = wide_threads();
         for i in 0..n {
             let _ = std::thread::Builder::new().name(format!("larp-wide-{i}")).spawn(move || {
                 crate::host::frame_thread();
@@ -1473,11 +1478,23 @@ pub(crate) fn wide_for_each<T: Send + 'static, F: Fn(T) + Send + Sync + 'static>
     #[cfg(feature = "diagnostics")]
     let started = std::time::Instant::now();
 
+    // This thread takes jobs too: as many others are woken as there are jobs
+    // beside its first, not all of them (`LARP_WIDE_WAKE_ALL=1`: all, as
+    // before). Each wake is a call into the kernel.
+    let wake = items.len() - 1;
     let workers = workers();
     let batch = Arc::new(WideBatch::new(items, work));
     let task: Arc<dyn WideTask> = batch.clone();
     workers.batches.lock().unwrap_or_else(|e| e.into_inner()).push_back(task.clone());
-    workers.more.notify_all();
+    static ALL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *ALL.get_or_init(|| std::env::var_os("LARP_WIDE_WAKE_ALL").is_some_and(|v| v == "1")) || wake >= wide_threads()
+    {
+        workers.more.notify_all();
+    } else {
+        for _ in 0..wake {
+            workers.more.notify_one();
+        }
+    }
 
     while batch.remaining.load(Ordering::Acquire) > 0 {
         let next = peek_batch(&mut workers.batches.lock().unwrap_or_else(|e| e.into_inner()));

@@ -246,13 +246,10 @@ fn env(s: &Setting) -> Option<(String, f64)> {
             "2" if s.target == Target::TextureDetail => Some(2.0),
             t => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(t)).map(|c| c.value),
         },
-        Target::RayReconstruction | Target::ScreenEffect(_) | Target::Hdr => {
-            match text.trim().to_ascii_lowercase().as_str() {
-                "0" | "off" | "false" | "no" => Some(0.0),
-                "1" | "on" | "true" | "yes" => Some(1.0),
-                _ => None,
-            }
-        }
+        Target::RayReconstruction | Target::ScreenEffect(_) | Target::Hdr => switch_value(&text),
+        // Nits, any number of the variable's range (`larp_gpu::hdr`).
+        Target::HdrPaperWhite => nits_value(&text, 80.0, 500.0),
+        Target::HdrPeakNits => nits_value(&text, 200.0, 10_000.0),
         Target::DisplayMode => match text.trim().to_ascii_lowercase().as_str() {
             "windowed" | "window" | "0" => Some(0.0),
             "borderless" | "borderless-fullscreen" | "borderless_fullscreen" | "fullscreen" | "exclusive" | "1" => {
@@ -264,6 +261,7 @@ fn env(s: &Setting) -> Option<(String, f64)> {
         Target::DrawScale => parse_scale_env(&text, 0.20, 1.50),
         Target::CrowdDensity | Target::TrafficDensity => parse_scale_env(&text, 0.0, 1.50),
         Target::PanelScale => parse_panel_scale_env(&text),
+        Target::FilmGrain | Target::LensFlares | Target::Fov(_) => None,
     };
     match value {
         Some(v) => Some((text.trim().to_owned(), v)),
@@ -272,6 +270,22 @@ fn env(s: &Setting) -> Option<(String, f64)> {
             None
         }
     }
+}
+
+/// A switch's value as a variable gives it: `0`, `off`, `false`, `no` or
+/// `1`, `on`, `true`, `yes`, any case, the spaces around it left out.
+fn switch_value(text: &str) -> Option<f64> {
+    match text.trim().to_ascii_lowercase().as_str() {
+        "0" | "off" | "false" | "no" => Some(0.0),
+        "1" | "on" | "true" | "yes" => Some(1.0),
+        _ => None,
+    }
+}
+
+/// A variable's number of nits, brought within `least` to `most` (as
+/// `larp_gpu::hdr` always took these variables); none if it is no number.
+fn nits_value(text: &str, least: f64, most: f64) -> Option<f64> {
+    text.trim().parse::<f64>().ok().filter(|v| v.is_finite()).map(|v| v.clamp(least, most))
 }
 
 /// Gives the layer the value of one of its own options that takes effect
@@ -313,10 +327,15 @@ fn ours(target: Target, value: Option<f64>) {
         }
         // Borderless fullscreen by default unless windowed is chosen.
         Target::DisplayMode => larp_gpu::ask_display_mode(value.is_none_or(|v| v >= 0.5)),
-        Target::Hdr => larp_gpu::hdr::ask_hdr(value.is_some_and(|v| v >= 0.5)),
+        Target::Hdr => larp_gpu::hdr::ask_hdr(value.map(|v| v >= 0.5)),
+        Target::HdrPaperWhite => larp_gpu::hdr::ask_paper_white(value.map(|v| v as f32)),
+        Target::HdrPeakNits => larp_gpu::hdr::ask_max_nits(value.map(|v| v as f32)),
+        Target::FilmGrain => crate::screenfx::set(crate::screenfx::Effect::FilmGrain, value == Some(0.0)),
+        Target::LensFlares => crate::screenfx::set(crate::screenfx::Effect::LensFlares, value == Some(0.0)),
         Target::CrowdDensity => crate::population::set_crowd(value.map(|v| v as f32)),
         Target::TrafficDensity => crate::population::set_traffic(value.map(|v| v as f32)),
         Target::PanelScale => larp_gpu::overlay::ask_panel_scale((value.unwrap_or(1.0) * 100.0).round() as u32),
+        Target::Fov(view) => crate::fov::set(view, value.map(|v| v as f32)),
         Target::Field { .. } | Target::OutputSize { .. } | Target::DrawScale => {}
     }
 }
@@ -340,8 +359,13 @@ fn ours_status(target: Target) -> String {
         Target::FirstPerson
         | Target::FirstPersonFov
         | Target::ScreenEffect(_)
+        | Target::FilmGrain
+        | Target::LensFlares
         | Target::DrawScale
         | Target::PanelScale
+        | Target::HdrPaperWhite
+        | Target::HdrPeakNits
+        | Target::Fov(_)
         | Target::Field { .. }
         | Target::OutputSize { .. } => String::new(),
     }
@@ -716,12 +740,17 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             | Target::FirstPerson
             | Target::FirstPersonFov
             | Target::ScreenEffect(_)
+            | Target::FilmGrain
+            | Target::LensFlares
             | Target::DisplayMode
             | Target::Hdr
+            | Target::HdrPaperWhite
+            | Target::HdrPeakNits
             | Target::DrawScale
             | Target::CrowdDensity
             | Target::TrafficDensity
-            | Target::PanelScale => None,
+            | Target::PanelScale
+            | Target::Fov(_) => None,
         }
     }
 }
@@ -754,12 +783,17 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             | Target::FirstPerson
             | Target::FirstPersonFov
             | Target::ScreenEffect(_)
+            | Target::FilmGrain
+            | Target::LensFlares
             | Target::DisplayMode
             | Target::Hdr
+            | Target::HdrPaperWhite
+            | Target::HdrPeakNits
             | Target::DrawScale
             | Target::CrowdDensity
             | Target::TrafficDensity
-            | Target::PanelScale => {}
+            | Target::PanelScale
+            | Target::Fov(_) => {}
         }
     }
 }
@@ -1479,5 +1513,64 @@ mod tests {
         *state() = None;
         larp_gpu::rr::ask(None);
         std::fs::remove_file(path).unwrap();
+    }
+
+    fn from_env(key: &str, var: &'static str, value: &str) -> Option<f64> {
+        let def = SETTINGS.iter().find(|s| s.key == key).unwrap();
+        assert!(def.env.is_some(), "{key} has no variable");
+        let s = Setting { env: Some(var), ..*def };
+        // SAFETY: only the one test that names this variable reads or writes it.
+        unsafe { std::env::set_var(var, value) };
+        let got = env(&s).map(|(_, v)| v);
+        // SAFETY: as above.
+        unsafe { std::env::remove_var(var) };
+        got
+    }
+
+    #[test]
+    fn film_grain_and_lens_flares_have_no_variable() {
+        for key in ["film_grain", "lens_flares"] {
+            let def = SETTINGS.iter().find(|s| s.key == key).unwrap();
+            assert_eq!(def.env, None, "{key}");
+            assert!(env(def).is_none(), "{key}");
+        }
+    }
+
+    #[test]
+    fn the_hdr_switch_takes_off_and_on_from_its_variable() {
+        const VAR: &str = "LARP_TEST_HDR_SWITCH";
+        for off in ["0", "off", " OFF ", "false", "no"] {
+            assert_eq!(from_env("hdr", VAR, off), Some(0.0), "hdr={off:?}");
+        }
+        for on in ["1", "on", "True", " yes\t"] {
+            assert_eq!(from_env("hdr", VAR, on), Some(1.0), "hdr={on:?}");
+        }
+        for junk in ["", "2", "maybe", "0.5"] {
+            assert_eq!(from_env("hdr", VAR, junk), None, "hdr={junk:?}");
+        }
+    }
+
+    #[test]
+    fn the_hdr_nits_variables_take_any_number_within_their_range() {
+        const VAR: &str = "LARP_TEST_CAMERA_NITS";
+        assert_eq!(from_env("hdr_paper_white", VAR, " 203 "), Some(203.0));
+        assert_eq!(from_env("hdr_paper_white", VAR, "175.5"), Some(175.5));
+        assert_eq!(from_env("hdr_paper_white", VAR, "20"), Some(80.0));
+        assert_eq!(from_env("hdr_paper_white", VAR, "5000"), Some(500.0));
+        assert_eq!(from_env("hdr_paper_white", VAR, "bright"), None);
+        assert_eq!(from_env("hdr_paper_white", VAR, "NaN"), None);
+        assert_eq!(from_env("hdr_peak_nits", VAR, "1450"), Some(1450.0));
+        assert_eq!(from_env("hdr_peak_nits", VAR, "50"), Some(200.0));
+        assert_eq!(from_env("hdr_peak_nits", VAR, "99999"), Some(10_000.0));
+    }
+
+    #[test]
+    fn the_effect_and_hdr_rows_are_at_default_in_a_new_settings_file() {
+        let file = file::File::parse(&file::default_text());
+        for key in ["film_grain", "lens_flares", "hdr", "hdr_paper_white", "hdr_peak_nits"] {
+            let def = SETTINGS.iter().find(|s| s.key == key).unwrap();
+            let entry = file.entries().find(|e| e.key == key).unwrap_or_else(|| panic!("{key} is not in the file"));
+            assert_eq!(parse(def, entry.value), Some(None), "{key} = {}", entry.value);
+        }
     }
 }

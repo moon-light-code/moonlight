@@ -6,7 +6,7 @@
 //! Ported from Darner / bandaid (`hdr.rs`, GPL-3.0-or-later).
 
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 
 use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020, DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709,
@@ -19,26 +19,94 @@ use windows::Win32::Graphics::Dxgi::{
 use windows::core::Interface;
 
 static HDR_ACTIVE: AtomicBool = AtomicBool::new(false);
-/// Setting override from `settings.ini` (`0` = unset, `1` = off, `2` = on).
-static HDR_ASKED: AtomicU8 = AtomicU8::new(0);
 
-/// Sets the HDR10 preference from `settings.ini` (before the first HDR query).
-pub fn ask_hdr(on: bool) {
-    HDR_ASKED.store(if on { 2 } else { 1 }, Ordering::Release);
+/// What the settings ask of HDR10 output: 0 nothing, 1 off, 2 on.
+static HDR_ASKED: AtomicU8 = AtomicU8::new(0);
+/// The paper white the settings ask for, as an `f32`'s bits; 0 nothing.
+static PAPER_WHITE_ASKED: AtomicU32 = AtomicU32::new(0);
+/// The peak luminance the settings ask for, as an `f32`'s bits; 0 nothing
+/// (the display's own).
+static MAX_NITS_ASKED: AtomicU32 = AtomicU32::new(0);
+
+/// The settings' `hdr` row: on, off, or `None` for the layer's default
+/// (the variable, else off). The swap chain's colour space is chosen once
+/// ([`display_info`]), so it is for the next start.
+pub fn ask_hdr(on: Option<bool>) {
+    HDR_ASKED.store(
+        match on {
+            None => 0,
+            Some(false) => 1,
+            Some(true) => 2,
+        },
+        Ordering::Release,
+    );
+}
+
+/// The settings' `hdr_paper_white` row, in nits; `None` for the default
+/// (the variable, else 150). Live: the composer reads it at every present.
+pub fn ask_paper_white(nits: Option<f32>) {
+    PAPER_WHITE_ASKED.store(asked_bits(nits, PAPER_WHITE_RANGE), Ordering::Release);
+}
+
+/// The settings' `hdr_peak_nits` row: the peak luminance the title is told
+/// the display has, which its own tone mapping aims at; `None` for the
+/// display's own (the variable, else what DXGI reports). Read once
+/// ([`display_info`]), so it is for the next start.
+pub fn ask_max_nits(nits: Option<f32>) {
+    MAX_NITS_ASKED.store(asked_bits(nits, MAX_NITS_RANGE), Ordering::Release);
+}
+
+const PAPER_WHITE_RANGE: (f32, f32) = (80.0, 500.0);
+const MAX_NITS_RANGE: (f32, f32) = (200.0, 10_000.0);
+
+/// A value asked for as kept in its atomic: within `range`, 0 for none or
+/// one that is not a number.
+fn asked_bits(nits: Option<f32>, range: (f32, f32)) -> u32 {
+    match nits {
+        Some(v) if v.is_finite() => v.clamp(range.0, range.1).to_bits(),
+        _ => 0,
+    }
+}
+
+/// What [`asked_bits`] kept.
+fn asked_nits(bits: u32) -> Option<f32> {
+    (bits != 0).then(|| f32::from_bits(bits))
+}
+
+/// A number of nits: what the settings ask (the variable's value where one
+/// is set, else the row's), else the variable as read here, as
+/// [`hdr_wanted`] decides on and off.
+fn nits_wanted(asked: Option<f32>, env: Option<f32>) -> Option<f32> {
+    asked.or(env)
+}
+
+/// The peak a `LARP_HDR_MAX_NITS` value gives: none for one that is not a
+/// number, else the number within 200..=10000.
+fn env_max_nits(value: Option<&str>) -> Option<f32> {
+    value
+        .and_then(|s| s.trim().parse::<f32>().ok())
+        .filter(|v| v.is_finite())
+        .map(|n| n.clamp(MAX_NITS_RANGE.0, MAX_NITS_RANGE.1))
+}
+
+/// Whether HDR10 output is on: what the settings ask (0 nothing, 1 off,
+/// 2 on), else the variable.
+fn hdr_wanted(asked: u8, env_on: bool) -> bool {
+    match asked {
+        1 => false,
+        2 => true,
+        _ => env_on,
+    }
 }
 
 /// Whether HDR10 output was opted in via `LARP_HDR=1` or `settings.ini` (`hdr = on`).
 pub fn hdr_enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| {
-        if let Ok(v) = std::env::var("LARP_HDR") {
-            return asked_on(&v);
-        }
-        if let Ok(v) = std::env::var("DARNER_HDR") {
-            return asked_on(&v);
-        }
-        HDR_ASKED.load(Ordering::Acquire) == 2
-    })
+    let env_on = *ON.get_or_init(|| {
+        std::env::var("LARP_HDR").is_ok_and(|v| asked_on(&v))
+            || std::env::var("DARNER_HDR").is_ok_and(|v| asked_on(&v))
+    });
+    hdr_wanted(HDR_ASKED.load(Ordering::Acquire), env_on)
 }
 
 fn asked_on(value: &str) -> bool {
@@ -61,18 +129,27 @@ pub fn status() -> String {
     }
 }
 
-/// SDR UI paper white brightness in nits on an HDR10 output (`LARP_HDR_PAPER_WHITE`, 80..=500, default 150).
+/// The paper white a `LARP_HDR_PAPER_WHITE` value gives: 150 for none or
+/// one that is not a number, else the number within 80..=500.
+fn env_paper_white(value: Option<&str>) -> f32 {
+    value
+        .and_then(|s| s.trim().parse::<f32>().ok())
+        .filter(|v| v.is_finite())
+        .unwrap_or(150.0)
+        .clamp(PAPER_WHITE_RANGE.0, PAPER_WHITE_RANGE.1)
+}
+
+/// SDR UI paper white brightness in nits on an HDR10 output: the settings'
+/// `hdr_paper_white` row, else `LARP_HDR_PAPER_WHITE` (80..=500), else 150.
 pub fn paper_white() -> f32 {
     static NITS: OnceLock<f32> = OnceLock::new();
-    *NITS.get_or_init(|| {
-        std::env::var("LARP_HDR_PAPER_WHITE")
-            .or_else(|_| std::env::var("DARNER_HDR_PAPER_WHITE"))
-            .ok()
-            .and_then(|s| s.trim().parse::<f32>().ok())
-            .filter(|v| v.is_finite())
-            .unwrap_or(150.0)
-            .clamp(80.0, 500.0)
-    })
+    let env = || {
+        *NITS.get_or_init(|| {
+            let value = std::env::var("LARP_HDR_PAPER_WHITE").or_else(|_| std::env::var("DARNER_HDR_PAPER_WHITE")).ok();
+            env_paper_white(value.as_deref())
+        })
+    };
+    asked_nits(PAPER_WHITE_ASKED.load(Ordering::Acquire)).unwrap_or_else(env)
 }
 
 /// SMPTE ST 2084 constants.
@@ -122,7 +199,17 @@ fn output_desc() -> Option<DXGI_OUTPUT_DESC1> {
             }
         }
     }
-    let picked = pick_output(&all, |d| d.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020)?;
+    // The screen asked for, where one is: its HDR state and luminance are
+    // what the title is told.
+    let asked = crate::monitor::chosen().and_then(|name| {
+        all.iter()
+            .position(|d| crate::monitor::named(&d.DeviceName, name))
+    });
+    let picked = asked.or_else(|| {
+        pick_output(&all, |d| {
+            d.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020
+        })
+    })?;
     Some(all[picked])
 }
 
@@ -158,6 +245,11 @@ pub fn display_info() -> Option<[f32; 3]> {
             return None;
         };
         tracing::info!(
+            asked_by = if HDR_ASKED.load(Ordering::Acquire) == 2 {
+                "the settings (the hdr row, or LARP_HDR through it)"
+            } else {
+                "the variable"
+            },
             color_space = d.ColorSpace.0,
             min_nits = d.MinLuminance,
             max_nits = d.MaxLuminance,
@@ -171,11 +263,11 @@ pub fn display_info() -> Option<[f32; 3]> {
             );
             return None;
         }
-        let override_max = std::env::var("LARP_HDR_MAX_NITS")
-            .or_else(|_| std::env::var("DARNER_HDR_MAX_NITS"))
-            .ok()
-            .and_then(|v| v.trim().parse::<f32>().ok())
-            .map(|n| n.clamp(200.0, 10_000.0));
+        let env_max = std::env::var("LARP_HDR_MAX_NITS").or_else(|_| std::env::var("DARNER_HDR_MAX_NITS")).ok();
+        let override_max = nits_wanted(
+            asked_nits(MAX_NITS_ASKED.load(Ordering::Acquire)),
+            env_max_nits(env_max.as_deref()),
+        );
         let min = if d.MinLuminance > 0.0 && d.MinLuminance.is_finite() {
             d.MinLuminance
         } else {
@@ -286,5 +378,71 @@ mod tests {
         for v in ["", "0", " 0 ", "off", "false"] {
             assert!(!asked_on(v), "{v:?} does not");
         }
+    }
+
+    #[test]
+    fn the_settings_row_has_the_last_word_on_hdr_and_nothing_asked_leaves_the_variable() {
+        assert!(!hdr_wanted(0, false), "off by default");
+        assert!(hdr_wanted(0, true));
+        assert!(!hdr_wanted(1, true));
+        assert!(hdr_wanted(2, false));
+    }
+
+    #[test]
+    fn on_off_paper_white_and_peak_are_decided_the_same_way() {
+        assert_eq!(nits_wanted(Some(203.0), Some(150.0)), Some(203.0));
+        assert_eq!(nits_wanted(None, Some(150.0)), Some(150.0));
+        assert_eq!(nits_wanted(None, None), None);
+        for (asked, env) in [(Some(true), false), (Some(false), true), (None, true), (None, false)] {
+            let code = match asked {
+                None => 0,
+                Some(false) => 1,
+                Some(true) => 2,
+            };
+            let nits = nits_wanted(asked.map(|on| if on { 1.0 } else { 0.0 }), Some(if env { 1.0 } else { 0.0 }));
+            assert_eq!(hdr_wanted(code, env), nits == Some(1.0), "asked {asked:?}, variable {env}");
+        }
+    }
+
+    #[test]
+    fn the_peak_variable_is_a_number_within_its_range_or_nothing() {
+        assert_eq!(env_max_nits(None), None);
+        assert_eq!(env_max_nits(Some("bright")), None);
+        assert_eq!(env_max_nits(Some("NaN")), None);
+        assert_eq!(env_max_nits(Some(" 1450 ")), Some(1450.0));
+        assert_eq!(env_max_nits(Some("50")), Some(200.0));
+        assert_eq!(env_max_nits(Some("99999")), Some(10_000.0));
+    }
+
+    #[test]
+    fn the_hdr_row_is_kept_as_asked_for_the_one_read_at_the_titles_question() {
+        ask_hdr(Some(true));
+        assert_eq!(HDR_ASKED.load(Ordering::Acquire), 2);
+        ask_hdr(Some(false));
+        assert_eq!(HDR_ASKED.load(Ordering::Acquire), 1);
+        ask_hdr(None);
+        assert_eq!(HDR_ASKED.load(Ordering::Acquire), 0);
+    }
+
+    #[test]
+    fn a_value_asked_for_is_kept_within_its_range_and_none_is_none() {
+        assert_eq!(asked_nits(asked_bits(None, PAPER_WHITE_RANGE)), None);
+        assert_eq!(asked_nits(asked_bits(Some(f32::NAN), PAPER_WHITE_RANGE)), None);
+        assert_eq!(asked_nits(asked_bits(Some(203.0), PAPER_WHITE_RANGE)), Some(203.0));
+        assert_eq!(asked_nits(asked_bits(Some(20.0), PAPER_WHITE_RANGE)), Some(80.0));
+        assert_eq!(asked_nits(asked_bits(Some(900.0), PAPER_WHITE_RANGE)), Some(500.0));
+        assert_eq!(asked_nits(asked_bits(Some(1500.0), MAX_NITS_RANGE)), Some(1500.0));
+        assert_eq!(asked_nits(asked_bits(Some(50.0), MAX_NITS_RANGE)), Some(200.0));
+        assert_eq!(asked_nits(asked_bits(Some(1e9), MAX_NITS_RANGE)), Some(10_000.0));
+    }
+
+    #[test]
+    fn the_paper_white_is_150_unless_the_variable_says_a_number() {
+        assert_eq!(env_paper_white(None), 150.0);
+        assert_eq!(env_paper_white(Some("abc")), 150.0);
+        assert_eq!(env_paper_white(Some("NaN")), 150.0);
+        assert_eq!(env_paper_white(Some(" 203 ")), 203.0);
+        assert_eq!(env_paper_white(Some("50")), 80.0);
+        assert_eq!(env_paper_white(Some("2000")), 500.0);
     }
 }

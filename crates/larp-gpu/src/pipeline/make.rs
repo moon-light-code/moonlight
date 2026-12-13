@@ -1507,6 +1507,13 @@ pub(super) fn startup_active() -> bool {
     HOLD.load(Ordering::Relaxed)
 }
 
+/// Lock-free `(finished, total)` pipeline compilation counts for status displays.
+pub fn progress_counts() -> (u64, u64) {
+    let made = FINISHED.load(Ordering::Relaxed);
+    let waiting = WAITING.load(Ordering::Relaxed);
+    (made, made.saturating_add(waiting))
+}
+
 fn end_startup() {
     set_worker_phase(&HOLD, false);
     prebind::finish();
