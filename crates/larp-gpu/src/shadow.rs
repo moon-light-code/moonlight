@@ -4157,7 +4157,9 @@ pub(crate) enum Registered {
 /// ask for its copy: a copy of another title buffer still registered over
 /// its bytes (the buffer that had the address before, kept past its
 /// release) is let go first, and windows outside buffers already over it
-/// are counted (`crate::regions::Refused::WindowBefore`). Inside the
+/// are counted and let go (`crate::regions::window_before_taken`: apart by
+/// whether bytes asked of them lie in it or only their grid cell does;
+/// issue #266). Inside the
 /// creation of a buffer object of `crate::bufobj` this registration is the
 /// object's, and other title buffers still registered over its bytes are
 /// let go the same way.
@@ -4247,26 +4249,29 @@ fn insert(resource: usize, start: u64, len: u64, class: Registered) {
         crate::host::retire(shadow);
     }
     if take.is_some() {
-        let windows = {
-            let loose = LOOSE.lock().unwrap_or_else(|e| e.into_inner());
-            loose.range((start.saturating_sub(WINDOW), 0)..(end, 0)).filter(|(k, _)| k.0 + k.1 > start).count()
-        };
-        for _ in 0..windows {
-            crate::regions::refused(crate::regions::Refused::WindowBefore, start as usize, len as usize);
-        }
-        // Loose title mirrors over the new taken buffer would keep serving
-        // (and refreshing) stale title bytes: retire the map's non-owned
-        // windows over it so later asks make clipped windows instead
-        // (issue #266). Held copies age out through `let_go_idle`.
-        let gone: Vec<Arc<Shadow>> = {
+        // Every window outside buffers over the new taken buffer, with what
+        // was asked of it (said with the lock let go,
+        // `crate::regions::window_before_taken`). Loose title mirrors among
+        // them would keep serving (and refreshing) stale title bytes:
+        // retire the map's non-owned ones so later asks make clipped
+        // windows instead (issue #266). Held copies age out through
+        // `let_go_idle`.
+        let (over, gone) = {
             let mut loose = LOOSE.lock().unwrap_or_else(|e| e.into_inner());
-            let over: Vec<(u64, u64)> = loose
-                .range((start.saturating_sub(WINDOW), 0)..(end, 0))
-                .filter(|(k, s)| k.0 + k.1 > start && s.window && !s.owned)
-                .map(|(k, _)| *k)
+            let longest = LONGEST_WINDOW.load(Ordering::Relaxed);
+            let over: Vec<((u64, u64), [u64; 2], bool, bool)> = windows_meeting(&loose, start, end, longest)
+                .map(|(k, s)| {
+                    let asked = [s.asked[0].load(Ordering::Relaxed), s.asked[1].load(Ordering::Relaxed)];
+                    (*k, asked, s.unsized_asks.load(Ordering::Relaxed) > 0, s.window && !s.owned)
+                })
                 .collect();
-            over.into_iter().filter_map(|key| loose.remove(&key)).collect()
+            let gone: Vec<Arc<Shadow>> =
+                over.iter().filter(|w| w.3).filter_map(|w| loose.remove(&w.0)).collect();
+            (over, gone)
         };
+        for (window, asked, unsized_asks, let_go) in over {
+            crate::regions::window_before_taken(window, asked, unsized_asks, let_go, (start, len));
+        }
         for shadow in gone {
             let (wstart, wlen) = shadow.span();
             crate::descriptor::stage::changed(wstart, wstart + wlen);
@@ -5578,6 +5583,25 @@ fn missed<M: std::ops::Deref<Target = Buffers>>(map: M, address: u64, end: u64, 
 /// a whole run.
 const WINDOW: u64 = 4 << 20;
 
+/// The longest window outside buffers made so far (never less than
+/// [`WINDOW`]): how far below a buffer just taken a window over it can
+/// begin (`insert`).
+static LONGEST_WINDOW: AtomicU64 = AtomicU64::new(WINDOW);
+
+/// The windows of `loose` (by start and bytes) sharing a byte with
+/// `[start, end)`. A window is the grid cells its ask lies in (one across a
+/// grid line makes one of 8 MiB, and so on), or less where clipped around
+/// a taken buffer: all that begin less than `longest` ([`LONGEST_WINDOW`])
+/// below `start` are looked at, not only those within one grid step of it.
+fn windows_meeting<T>(
+    loose: &BTreeMap<(u64, u64), T>,
+    start: u64,
+    end: u64,
+    longest: u64,
+) -> impl Iterator<Item = (&(u64, u64), &T)> {
+    loose.range((start.saturating_sub(longest), 0)..(end, 0)).filter(move |(k, _)| k.0 + k.1 > start)
+}
+
 /// The window (start, bytes) of title memory for an ask of `[address,
 /// end)` on a grid of `grid` bytes.
 fn window_of(address: u64, end: u64, grid: u64) -> (u64, u64) {
@@ -5654,17 +5678,20 @@ fn loose(address: u64, end: u64, unsized_ask: bool) -> Option<Arc<Shadow>> {
     }
     // Memory the GPU owns: never mirror its bytes (issue #266). Clip the
     // window to the taken-free gap around the ask; an ask touching a taken
-    // buffer gets no copy (callers leave the view null or the range unbound).
+    // buffer gets no copy (callers leave the view null or the range unbound;
+    // counted, and said with the asker and the buffers it reads into).
     let (start, len) = if crate::regions::touches_taken(start as usize, len as usize) {
         let gap = crate::regions::taken_gap(address as usize, (end - address) as usize);
         let gap = gap.and_then(|(lo, hi)| {
             clip_window_to_gap(start, len, address, end, lo as u64, hi as u64)
         });
         let Some((start, len)) = gap else {
-            crate::regions::refused(
-                crate::regions::Refused::WindowPart,
+            drop(map);
+            crate::regions::window_ask_refused(
                 address as usize,
                 (end - address) as usize,
+                unsized_ask,
+                std::panic::Location::caller(),
             );
             return None;
         };
@@ -5693,12 +5720,15 @@ fn loose(address: u64, end: u64, unsized_ask: bool) -> Option<Arc<Shadow>> {
         crate::regions::refused(crate::regions::Refused::Window, address as usize, (end - address) as usize);
         let shadow = Arc::new(Shadow::owned_copy(start, len, true)?);
         note(&shadow);
+        LONGEST_WINDOW.fetch_max(len, Ordering::Relaxed);
         map.insert((start, len), shadow.clone());
         crate::descriptor::stage::changed(start, start + len);
         return Some(shadow);
     }
-    // Partly over a taken buffer (`crate::wcheap`): mirrored as any window,
-    // its bytes there title memory's (counted, and said).
+    // Partly over a taken buffer (`crate::wcheap`) all the same: one taken
+    // since the look above, whose registration lets this window go once it
+    // has the lock (`insert`). Mirrored as any window till then, its bytes
+    // there title memory's (counted, and said).
     if crate::regions::touches_taken(start as usize, len as usize) {
         crate::regions::window_over_taken(
             address as usize,
@@ -5714,6 +5744,7 @@ fn loose(address: u64, end: u64, unsized_ask: bool) -> Option<Arc<Shadow>> {
         padded::window_made();
     }
     note(&shadow);
+    LONGEST_WINDOW.fetch_max(len, Ordering::Relaxed);
     map.insert((start, len), shadow.clone());
     crate::descriptor::stage::changed(start, start + len);
     drop(map);
@@ -6292,6 +6323,25 @@ mod taken_memory_tests {
             clip_window_to_gap(0x1000_0000, 4 << 20, 0x1000_1000, 0x1000_2000, 0x1040_0000, 0x1040_0000),
             None
         );
+    }
+
+    #[test]
+    fn windows_meeting_a_buffer_reach_back_by_the_longest_window() {
+        const MIB: u64 = 1 << 20;
+        let mut loose = BTreeMap::new();
+        // A buffer taken at 6 MiB into an 8 MiB window (an ask across a grid
+        // line); a window clipped to 1.5 MiB that runs into it, one ending
+        // where it begins, one beginning where it ends.
+        let (start, end) = (0x1060_0000, 0x1070_0000);
+        loose.insert((0x1000_0000, 8 * MIB), ());
+        loose.insert((0x1050_0000, 0x18_0000), ());
+        loose.insert((0x1040_0000, 2 * MIB), ());
+        loose.insert((0x1070_0000, 4 * MIB), ());
+        let met = |longest| windows_meeting(&loose, start, end, longest).map(|(k, _)| *k).collect::<Vec<_>>();
+        // Within one grid step only: the 8 MiB window, 6 MiB below, is missed.
+        assert_eq!(met(WINDOW), vec![(0x1050_0000, 0x18_0000)]);
+        // By the longest window made: it is met too.
+        assert_eq!(met(8 * MIB), vec![(0x1000_0000, 8 * MIB), (0x1050_0000, 0x18_0000)]);
     }
 
     #[test]

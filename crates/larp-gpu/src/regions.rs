@@ -567,8 +567,9 @@ fn taken_met(at: usize, len: usize) -> String {
 }
 
 /// How many of a kind of read of bytes the GPU does not keep in title
-/// memory are said one by one ([`stale_read`], [`window_over_taken`]);
-/// after them, each one that doubles the count.
+/// memory are said one by one ([`stale_read`], [`window_ask_refused`],
+/// [`window_over_taken`], [`window_before_taken`]); after them, each one
+/// that doubles the count.
 const SAID_EACH: u64 = 16;
 
 fn owned_map() -> std::sync::RwLockReadGuard<'static, OwnedTable> {
@@ -1599,23 +1600,30 @@ pub(crate) fn into(to: usize, len: usize) {
 
 /// What still went through title memory where the GPU
 /// owns it, by kind ([`REFUSED_WORDS`]): left undone, or done as before
-/// where nothing else can be. Counted in every build, said once each.
-pub(crate) static REFUSED: [AtomicU64; 9] = [const { AtomicU64::new(0) }; 9];
+/// where nothing else can be. Counted in every build, said once each (the
+/// kinds of windows outside buffers over taken buffers, the first
+/// [`SAID_EACH`] one by one).
+pub(crate) static REFUSED: [AtomicU64; 10] = [const { AtomicU64::new(0) }; 10];
 
-const REFUSED_WORDS: [&str; 9] = [
+const REFUSED_WORDS: [&str; 10] = [
     "rectangle lists whose vertices lie in it not drawn",
     "read backs into it not made (a pitch or offset the host cannot copy to)",
     "bottom-of-pipe writes into it made in title memory only",
     "constants in it read from title memory (no room on the card for the list)",
     "title copies over it not made (no host copy)",
     "windows of title memory outside buffers made in it",
-    "windows of title memory made partly over a taken buffer (mirrored: their bytes there are title memory's)",
-    "windows of title memory already over a buffer when it was taken (mirrored as before)",
+    "asks for windows of title memory outside buffers that read into a taken buffer, no window made (the view \
+     left null or the range unbound), and windows made partly over a buffer taken meanwhile (mirrored: their \
+     bytes there are title memory's)",
+    "windows of title memory outside buffers over a buffer when it was taken, with bytes asked of them in it \
+     (let go; a copy still held keeps title memory's bytes there)",
     "title copies partly over it made in title memory (a side neither wholly the GPU's nor wholly not)",
+    "windows of title memory outside buffers over a buffer when it was taken only through the rest of their \
+     grid cell (no byte asked of them in it; let go)",
 ];
 
 /// Kinds of [`REFUSED`].
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Refused {
     Rects,
     ReadBack,
@@ -1623,12 +1631,20 @@ pub(crate) enum Refused {
     Constants,
     Copy,
     Window,
-    /// A window outside buffers made partly over a taken buffer.
+    /// An ask for a window outside buffers that reads into a taken buffer:
+    /// none is made ([`window_ask_refused`], issue #266). Also a window
+    /// made partly over a buffer taken while it was made
+    /// ([`window_over_taken`]).
     WindowPart,
-    /// A window outside buffers that lay over a buffer when it was taken.
+    /// A window outside buffers that lay over a buffer when it was taken,
+    /// with bytes asked of it in the buffer (the span from the lowest byte
+    /// asked of it to the highest; [`window_before_taken`]).
     WindowBefore,
     /// A title copy with a side partly in memory the GPU owns.
     CopyPart,
+    /// As [`Refused::WindowBefore`], but only the rest of the window's grid
+    /// cell met the buffer: no byte asked of it lay in the buffer.
+    WindowBeforeCell,
 }
 
 /// Something of kind `kind` at `[at, at + len)` went through title memory
@@ -1644,11 +1660,44 @@ pub(crate) fn refused(kind: Refused, at: usize, len: usize) {
     }
 }
 
+/// An ask of `[at, at + len)` made at `asker` (`unsized_ask`: one without
+/// a length, a view that reads from `at` on) for a window of title memory
+/// outside buffers reads into a taken buffer: every window over it would
+/// show title memory's bytes there, so none is made (issue #266,
+/// `crate::shadow`'s `loose`) and the asker leaves its view null or its
+/// range unbound. Counted with [`REFUSED`] as [`Refused::WindowPart`] and
+/// said, the first [`SAID_EACH`] one by one with the buffers the ask reads
+/// into and the frame, then each that doubles the count (#212: which asks
+/// read into buffers the GPU owns, and from where).
+#[cold]
+pub(crate) fn window_ask_refused(at: usize, len: usize, unsized_ask: bool, asker: &'static std::panic::Location<'static>) {
+    let nth = REFUSED[Refused::WindowPart as usize].fetch_add(1, Relaxed) + 1;
+    if nth > SAID_EACH && !nth.is_power_of_two() {
+        return;
+    }
+    tracing::warn!(
+        at = format_args!("{at:#x}"),
+        len,
+        unsized_ask,
+        asker = %asker,
+        nth,
+        frame = crate::frame::current(),
+        buffers = %taken_met(at, len),
+        "memory the GPU owns: an ask for a window of title memory outside buffers reads into a buffer the GPU \
+         owns: no window is made, the view is left null or the range unbound (the first 16 said, then each \
+         that doubles the count; `buffers` are those the ask reads into)"
+    );
+}
+
 /// A window of title memory outside buffers, `[start, start + bytes)` for
 /// an ask of `[at, at + len)` made at `asker`, lies partly over a taken
 /// buffer: it is mirrored as any window, so on the card it shows title
 /// memory's bytes there and not what the GPU wrote into the buffer.
-/// Counted with [`REFUSED`] and said as an error, the first [`SAID_EACH`]
+/// Windows are clipped around taken buffers before they are made (issue
+/// #266, `crate::shadow`'s `loose`): only a buffer taken between that look
+/// and the making leads here, and its registration lets the window go
+/// right after ([`window_before_taken`]). Counted with [`REFUSED`] as
+/// [`Refused::WindowPart`] and said as an error, the first [`SAID_EACH`]
 /// one by one with the buffers met and the frame.
 #[cold]
 pub(crate) fn window_over_taken(at: usize, len: usize, start: usize, bytes: usize, asker: &'static std::panic::Location<'static>) {
@@ -1667,6 +1716,63 @@ pub(crate) fn window_over_taken(at: usize, len: usize, start: usize, bytes: usiz
              each that doubles the count)"
         );
     }
+}
+
+/// A window of title memory outside buffers, `window` (start, bytes), lay
+/// over the buffer `taken` (start, bytes) when it was taken
+/// (`crate::shadow`'s registration), which lets it go (`let_go`; all but a
+/// window of memory the GPU owns, issue #266): later asks make windows
+/// clipped around the buffer, or are refused. `asked` is the span from the
+/// lowest byte asked of the window to the highest, `unsized_asks` whether
+/// any ask had no length (reading to the window's end). Counted with
+/// [`REFUSED`] by shape ([`window_before_shape`]); each shape's first
+/// [`SAID_EACH`] said one by one, then each that doubles its count.
+#[cold]
+pub(crate) fn window_before_taken(
+    window: (u64, u64),
+    asked: [u64; 2],
+    unsized_asks: bool,
+    let_go: bool,
+    taken: (u64, u64),
+) {
+    let kind = window_before_shape(window, asked, unsized_asks, taken);
+    let nth = REFUSED[kind as usize].fetch_add(1, Relaxed) + 1;
+    if nth > SAID_EACH && !nth.is_power_of_two() {
+        return;
+    }
+    let what = if kind == Refused::WindowBefore {
+        "bytes asked of it lie in the buffer: a copy of it still held keeps title memory's bytes there"
+    } else {
+        "only through the rest of its grid cell: no byte asked of it so far lies in the buffer"
+    };
+    tracing::warn!(
+        taken = format_args!("{:#x}+{:#x}", taken.0, taken.1),
+        window = format_args!("{:#x}+{:#x}", window.0, window.1),
+        asked = format_args!("{:#x}..{:#x}", asked[0], asked[1]),
+        unsized_asks,
+        let_go,
+        nth,
+        frame = crate::frame::current(),
+        "memory the GPU owns: a buffer is taken under a window of title memory outside buffers: {what} (the \
+         first 16 of each shape said, then each that doubles its count)"
+    );
+}
+
+/// How a window of title memory outside buffers, `[start, start + bytes)`,
+/// lay over the buffer `[taken, taken + len)` just taken, by what was asked
+/// of it: the span from the lowest byte asked to the highest (`asked`; to
+/// the window's end if any ask had no length, `unsized_asks`).
+/// [`Refused::WindowBefore`] if that span meets the buffer, else
+/// [`Refused::WindowBeforeCell`] (only the window's grid cell does).
+fn window_before_shape(
+    (start, bytes): (u64, u64),
+    asked: [u64; 2],
+    unsized_asks: bool,
+    (taken, len): (u64, u64),
+) -> Refused {
+    let high = if unsized_asks { start.saturating_add(bytes) } else { asked[1] };
+    let taken_end = taken.saturating_add(len.max(1));
+    if asked[0] < taken_end && high > taken { Refused::WindowBefore } else { Refused::WindowBeforeCell }
 }
 
 /// Reads of title memory inside taken buffers by the layer
@@ -2032,6 +2138,37 @@ mod tests {
             assert_eq!(t.taken_max, 0);
         }
         check_all(&idx, &reference);
+    }
+
+    #[test]
+    fn windows_under_a_buffer_just_taken_are_told_apart_by_what_was_asked() {
+        const MIB: u64 = 1 << 20;
+        let window = (4 * MIB, 8 * MIB);
+        let taken = (10 * MIB, 0x10000);
+        // Asks only below the buffer: the window meets it through its cell.
+        assert_eq!(
+            window_before_shape(window, [4 * MIB, 5 * MIB], false, taken),
+            Refused::WindowBeforeCell
+        );
+        // The span asked ends where the buffer begins: still only the cell.
+        assert_eq!(
+            window_before_shape(window, [4 * MIB, 10 * MIB], false, taken),
+            Refused::WindowBeforeCell
+        );
+        // The span asked reaches into it.
+        assert_eq!(
+            window_before_shape(window, [4 * MIB, 10 * MIB + 1], false, taken),
+            Refused::WindowBefore
+        );
+        // An ask without a length reads to the window's end.
+        assert_eq!(window_before_shape(window, [5 * MIB, 5 * MIB + 1], true, taken), Refused::WindowBefore);
+        // Asks only above the buffer.
+        assert_eq!(
+            window_before_shape(window, [11 * MIB, 12 * MIB], false, taken),
+            Refused::WindowBeforeCell
+        );
+        // A window never asked of (lowest above highest).
+        assert_eq!(window_before_shape(window, [u64::MAX, 0], false, taken), Refused::WindowBeforeCell);
     }
 
     #[test]
