@@ -1272,5 +1272,10 @@ export default {
   "{0}/{1} Verified": "{0}/{1} 검증됨",
   "{0}/{1} runtimes verified": "런타임 {0}/{1} 검증됨",
   "−1 Level": "−1단계",
-  "−2 Levels": "−2단계"
+  "−2 Levels": "−2단계",
+  "Play Shortcut": "플레이 바로 가기",
+  "Creates “VODKA Play” beside vodka.exe for Playnite or other launchers. It always uses your current settings.": "Playnite 또는 다른 런처용으로 vodka.exe 옆에 “VODKA Play”를 만듭니다. 항상 현재 설정을 사용합니다.",
+  "Create Shortcut": "바로 가기 만들기",
+  "Recreate Shortcut": "바로 가기 다시 만들기",
+  "Shortcut created: {0}": "바로 가기를 만들었습니다: {0}"
 } satisfies Record<string, string>

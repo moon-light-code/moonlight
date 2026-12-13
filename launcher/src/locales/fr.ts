@@ -1304,5 +1304,10 @@ export default {
   "{0}/{1} runtimes verified": "{0}/{1} composants vérifiés",
   "{0}: {1} PC Setup {2} not applied yet ({3}). Apply them below and try again.": "{0} : {1} correctif(s) de Configuration PC {2} pas encore appliqué(s) ({3}). Appliquez-les ci-dessous puis réessayez.",
   "−1 Level": "−1 niveau",
-  "−2 Levels": "−2 niveaux"
+  "−2 Levels": "−2 niveaux",
+  "Play Shortcut": "Raccourci de jeu",
+  "Creates “VODKA Play” beside vodka.exe for Playnite or other launchers. It always uses your current settings.": "Crée « VODKA Play » à côté de vodka.exe pour Playnite ou d’autres lanceurs. Il utilise toujours vos réglages actuels.",
+  "Create Shortcut": "Créer le raccourci",
+  "Recreate Shortcut": "Recréer le raccourci",
+  "Shortcut created: {0}": "Raccourci créé : {0}"
 } satisfies Record<string, string>

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Added **Create Shortcut** to Settings → Game & Paths. It creates `VODKA Play.lnk` beside `vodka.exe` for Playnite and other front-ends. The shortcut starts the game with your current launcher settings without opening the launcher window, and it is updated if `vodka.exe` or the launcher moves.
+
 ## 0.7.0 - Camera controls, background saves and experimental Radeon support
 
 ### Camera and launcher

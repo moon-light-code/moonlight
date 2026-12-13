@@ -1056,5 +1056,10 @@ export default {
   "{0}/{1} Verified": "{0}/{1} geprüft",
   "{0}/{1} runtimes verified": "{0}/{1} Runtimes geprüft",
   "−1 Level": "−1 Stufe",
-  "−2 Levels": "−2 Stufen"
+  "−2 Levels": "−2 Stufen",
+  "Play Shortcut": "Spielverknüpfung",
+  "Creates “VODKA Play” beside vodka.exe for Playnite or other launchers. It always uses your current settings.": "Erstellt „VODKA Play“ neben vodka.exe für Playnite oder andere Launcher. Verwendet immer deine aktuellen Einstellungen.",
+  "Create Shortcut": "Verknüpfung erstellen",
+  "Recreate Shortcut": "Verknüpfung neu erstellen",
+  "Shortcut created: {0}": "Verknüpfung erstellt: {0}"
 } satisfies Record<string, string>

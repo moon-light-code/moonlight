@@ -1056,5 +1056,10 @@ export default {
   "{0}/{1} Verified": "تم التحقق من {0}/{1}",
   "{0}/{1} runtimes verified": "مكونات التشغيل التي تم التحقق منها: {0}/{1}",
   "−1 Level": "خفض مستوى واحد",
-  "−2 Levels": "خفض مستويين"
+  "−2 Levels": "خفض مستويين",
+  "Play Shortcut": "اختصار التشغيل",
+  "Creates “VODKA Play” beside vodka.exe for Playnite or other launchers. It always uses your current settings.": "ينشئ «VODKA Play» بجانب vodka.exe لاستخدامه في Playnite أو مشغلات أخرى. يستخدم دائمًا إعداداتك الحالية.",
+  "Create Shortcut": "إنشاء اختصار",
+  "Recreate Shortcut": "إعادة إنشاء الاختصار",
+  "Shortcut created: {0}": "تم إنشاء الاختصار: {0}"
 } satisfies Record<string, string>

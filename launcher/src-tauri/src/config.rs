@@ -113,6 +113,8 @@ pub struct LaunchOptions {
     pub dstorage_cache_gb: Option<u64>,
     pub use_mfg_unlocker: bool,
     pub mfg_unlocker: PathBuf,
+    /// A `VODKA Play.lnk` was created beside vodka.exe; keep it current on save.
+    pub play_shortcut: bool,
 }
 
 impl Default for LaunchOptions {
@@ -152,6 +154,7 @@ impl Default for LaunchOptions {
             dstorage_cache_gb: None,
             use_mfg_unlocker: true,
             mfg_unlocker: PathBuf::new(),
+            play_shortcut: false,
         }
     }
 }

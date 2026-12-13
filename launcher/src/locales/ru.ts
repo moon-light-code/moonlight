@@ -1316,5 +1316,10 @@ export default {
   "{0}/{1} Verified": "Проверено {0}/{1}",
   "{0}/{1} runtimes verified": "Проверено компонентов: {0}/{1}",
   "−1 Level": "−1 уровень",
-  "−2 Levels": "−2 уровня"
+  "−2 Levels": "−2 уровня",
+  "Play Shortcut": "Ярлык запуска",
+  "Creates “VODKA Play” beside vodka.exe for Playnite or other launchers. It always uses your current settings.": "Создаёт «VODKA Play» рядом с vodka.exe для Playnite или других лаунчеров. Всегда использует текущие настройки.",
+  "Create Shortcut": "Создать ярлык",
+  "Recreate Shortcut": "Пересоздать ярлык",
+  "Shortcut created: {0}": "Ярлык создан: {0}"
 } satisfies Record<string, string>

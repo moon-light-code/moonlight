@@ -1257,5 +1257,10 @@ export default {
   "{0}/{1} runtimes verified": "已校验 {0}/{1} 项运行库",
   "{0}: {1} PC Setup {2} not applied yet ({3}). Apply them below and try again.": "{0}：「电脑检查」中还有 {1} 项修复{2}尚未应用（{3}）。请在下方应用后重试。",
   "−1 Level": "降低 1 级",
-  "−2 Levels": "降低 2 级"
+  "−2 Levels": "降低 2 级",
+  "Play Shortcut": "游戏快捷方式",
+  "Creates “VODKA Play” beside vodka.exe for Playnite or other launchers. It always uses your current settings.": "在 vodka.exe 旁创建“VODKA Play”，供 Playnite 或其他启动器使用。始终使用你当前的设置。",
+  "Create Shortcut": "创建快捷方式",
+  "Recreate Shortcut": "重新创建快捷方式",
+  "Shortcut created: {0}": "已创建快捷方式：{0}"
 } satisfies Record<string, string>

@@ -1056,5 +1056,10 @@ export default {
   "{0}/{1} Verified": "{0}/{1} doğrulandı",
   "{0}/{1} runtimes verified": "{0}/{1} bileşen doğrulandı",
   "−1 Level": "−1 seviye",
-  "−2 Levels": "−2 seviye"
+  "−2 Levels": "−2 seviye",
+  "Play Shortcut": "Oynat kısayolu",
+  "Creates “VODKA Play” beside vodka.exe for Playnite or other launchers. It always uses your current settings.": "Playnite veya diğer başlatıcılar için vodka.exe yanında “VODKA Play” oluşturur. Her zaman geçerli ayarlarınızı kullanır.",
+  "Create Shortcut": "Kısayol oluştur",
+  "Recreate Shortcut": "Kısayolu yeniden oluştur",
+  "Shortcut created: {0}": "Kısayol oluşturuldu: {0}"
 } satisfies Record<string, string>

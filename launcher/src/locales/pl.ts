@@ -1056,5 +1056,10 @@ export default {
   "{0}/{1} Verified": "Zweryfikowano {0}/{1}",
   "{0}/{1} runtimes verified": "Zweryfikowane komponenty: {0}/{1}",
   "−1 Level": "−1 poziom",
-  "−2 Levels": "−2 poziomy"
+  "−2 Levels": "−2 poziomy",
+  "Play Shortcut": "Skrót do gry",
+  "Creates “VODKA Play” beside vodka.exe for Playnite or other launchers. It always uses your current settings.": "Tworzy „VODKA Play” obok vodka.exe dla Playnite lub innych launcherów. Zawsze używa bieżących ustawień.",
+  "Create Shortcut": "Utwórz skrót",
+  "Recreate Shortcut": "Utwórz skrót ponownie",
+  "Shortcut created: {0}": "Utworzono skrót: {0}"
 } satisfies Record<string, string>
