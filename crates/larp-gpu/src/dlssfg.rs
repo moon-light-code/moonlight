@@ -284,12 +284,18 @@ pub(crate) fn asked_xess_multiplier() -> u32 {
 /// For the settings menu: how frame generation stands against what was
 /// asked for, and which generator generates; empty while none is asked for.
 pub fn status() -> String {
+    use crate::overlay::text as tr;
     if crate::xefg::presents() {
         let cap_note = match crate::xefg::capped() {
+            Some((req, cap)) if crate::overlay::russian() => format!(" (запрос {req}×, предел {cap}×)"),
             Some((req, cap)) => format!(" ({req}x requested; Intel caps XeSS FG at {cap}x on non-Intel GPUs — 3x/4x require Intel Arc)"),
             None => String::new(),
         };
         return match crate::xefg::status() {
+            Some((version, shown)) if crate::overlay::russian() => {
+                format!("Intel XeSS-FG {version}: {shown}×{cap_note}.")
+            }
+            None if crate::overlay::russian() => format!("Intel XeSS-FG: ожидание кадров{cap_note}."),
             Some((version, shown)) => {
                 format!("Intel XeSS {version} {shown}x generates (chosen at startup){cap_note}; these entries count in a run without it.")
             }
@@ -301,29 +307,42 @@ pub fn status() -> String {
         return String::new();
     }
     if ASKED_GENERATOR.load(Relaxed) == 3 {
-        return "XeSS frame generation is unavailable. Enable it at startup with libxess_fg.dll and libxell.dll installed.".to_owned();
+        return tr(
+            "XeSS frame generation is unavailable. Enable it at startup with libxess_fg.dll and libxell.dll installed.",
+            "Генерация кадров XeSS недоступна. Установите libxess_fg.dll и libxell.dll и включите XeSS FG при запуске.",
+        ).to_owned();
     }
     let (generator, most) = match offered() {
         Ok(found) => found,
-        Err(why) => return format!("Not there: {why}."),
+        Err(why) => return format!("{}: {why}.", tr("Not there", "Недоступно")),
     };
     // The layer's upscaler, whose dispatch gives the inputs: as the title
     // was last told, without fixing what it is told first.
     if !crate::dlss::on() {
-        return "Needs the layer's upscaler (DLSS or FSR) on.".to_owned();
+        return tr("Needs the layer's upscaler (DLSS or FSR) on.", "Включите апскейлер DLSS или FSR.").to_owned();
     }
     let count = asked.min(most);
     let active = (running(), generated_each()) == (Some(generator), count);
     if generator == Generator::Dlss {
         return dlss_status(asked, most, active.then(|| SL_PRESENTS.load(Relaxed)));
     }
-    let mut said = if active {
+    let mut said = if active && crate::overlay::russian() {
+        format!("FSR: {}× ({}).", count + 1, fsr_version())
+    } else if active {
         format!("FSR generates {count} to each frame ({}x), by {}.", count + 1, fsr_version())
     } else {
-        format!("{}: taken at the title's next present.", generator.name())
+        format!(
+            "{}: {}",
+            generator.name(),
+            tr("taken at the title's next present.", "со следующего вывода кадра.")
+        )
     };
     if asked > most {
-        said.push_str(&format!(" Its most is {}x.", most + 1));
+        if crate::overlay::russian() {
+            said.push_str(&format!(" Предел: {}×.", most + 1));
+        } else {
+            said.push_str(&format!(" Its most is {}x.", most + 1));
+        }
     }
     said
 }
@@ -1638,8 +1657,11 @@ fn recent_presents(previous: u64, continuous: bool, state: Option<(u32, u32, u32
 /// Counts are generated frames. Streamline's observations include the real
 /// frame too. None means the requested mode hasn't taken effect yet.
 fn dlss_status(asked: u32, most: u32, recent: Option<u64>) -> String {
+    let ru = crate::overlay::russian();
     let configured = asked.min(most) + 1;
     let mut said = match recent {
+        None if ru => "DLSS: со следующего вывода кадра.".to_owned(),
+        Some(0) if ru => format!("DLSS {configured}×: ожидание данных."),
         None => "DLSS: taken at the title's next present.".to_owned(),
         Some(0) => format!("DLSS {configured}x configured, waiting for samples."),
         Some(history) => {
@@ -1647,10 +1669,16 @@ fn dlss_status(asked: u32, most: u32, recent: Option<u64>) -> String {
             let samples = counts.iter().filter(|&&n| n != 0).count();
             let shown: u32 = counts.into_iter().map(u32::from).sum();
             let average = f64::from(shown) / samples as f64;
-            format!("DLSS {configured}x configured, recent average {average:.1}x.")
+            if ru {
+                format!("DLSS: задано {configured}×, в среднем {average:.1}×.")
+            } else {
+                format!("DLSS {configured}x configured, recent average {average:.1}x.")
+            }
         }
     };
-    if asked > most {
+    if asked > most && ru {
+        said.push_str(&format!(" Запрошено {}×, предел {}×.", asked + 1, most + 1));
+    } else if asked > most {
         said.push_str(&format!(" {}x requested, cap {}x.", asked + 1, most + 1));
     }
     said

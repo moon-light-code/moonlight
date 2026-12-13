@@ -14,7 +14,9 @@ use crate::settings::{Opt, RUN_OUTPUT, ours};
 
 const START: u16 = VALUE_AT;
 const END: u16 = WHEN_AT - 3;
-const RESET: &str = "[Reset]";
+fn reset_label() -> &'static str {
+    super::tr("[Reset]", "[Сброс]")
+}
 
 pub(super) fn row(opt: &Opt, selected: bool, edit: Option<usize>) -> Row {
     let value = edit.map_or(opt.wanted, pick);
@@ -30,20 +32,20 @@ pub(super) fn row(opt: &Opt, selected: bool, edit: Option<usize>) -> Row {
         spans: vec![
             span(
                 LABEL_AT,
-                opt.def.label,
+                super::setting_view(opt.def).0,
                 if selected { Tone::Heading } else { Tone::Text },
             ),
-            span(21, opt.text(value), Tone::Value),
+            span(21, super::display_value(&opt.text(value)), Tone::Value),
             span(
                 WHEN_AT,
-                RESET,
+                reset_label(),
                 if value.is_some() {
                     Tone::Text
                 } else {
                     Tone::Dim
                 },
             ),
-            span(WHEN_AT + 10, "now", Tone::Now),
+            span(WHEN_AT + 10, super::tr("now", "сразу"), Tone::Now),
         ],
     }
 }
@@ -161,7 +163,7 @@ fn drag(s: &mut State, column: f32, down: bool) -> bool {
     };
     let o = slider.option;
     let (start, end) = (f32::from(START), f32::from(END));
-    let reset = (f32::from(WHEN_AT)..f32::from(WHEN_AT) + RESET.len() as f32).contains(&column);
+    let reset = (f32::from(WHEN_AT)..f32::from(WHEN_AT) + reset_label().chars().count() as f32).contains(&column);
     if !slider.dragging && !reset && !(start..=end).contains(&column) {
         return false;
     }
