@@ -208,7 +208,11 @@ Keep the shader cache when updating. The first launch can take longer while VODK
 
 If the game is on a mechanical hard drive and your cache is on an SSD, try
 `LARP_DSTORAGE_ARCHIVES=1`. This adds plain file reads and decoded zlib
-blocks up to 4 MiB each to the existing DirectStorage cache. The first
+blocks up to 4 MiB each to the existing DirectStorage cache, for files on
+drives that report a seek penalty (hard disks; links are followed to the
+drive that holds the file). Files already on an SSD are read directly, so
+they do not use cache space. `LARP_DSTORAGE_ARCHIVES=all` caches every
+file. The log names the decision for each drive. The first
 visit still reads the archives. Replay the same scene and look for
 `dstorage store: archive cache` in the release log. The counters include
 BCPack, which remains the only default. These options leave the shader

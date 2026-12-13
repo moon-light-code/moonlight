@@ -360,7 +360,7 @@ fn load(store: &Store, dir: &Path) -> std::io::Result<Files> {
     DATA_END.store(data_end, Relaxed);
     tracing::info!(
         dir = %dir.display(),
-        archives = archives(),
+        archives = ?archive_mode(),
         entries = map.len(),
         mb = data_end >> 20,
         cap_gb = store.cap >> 30,
@@ -499,12 +499,14 @@ fn write(store: &Store, mut files: Files) {
 }
 
 /// A file the title opened, as the store tells it apart: its path as the
-/// title gave it (lower case), its size and its modification time.
+/// title gave it (lower case), its size and its modification time. `slow`:
+/// it lives on a drive where archive caching pays ([`seek_penalty`]).
 pub(crate) struct FileId {
     path: Box<str>,
     path_hash: u64,
     size: u64,
     time: u64,
+    slow: bool,
 }
 
 impl FileId {
@@ -520,6 +522,7 @@ impl FileId {
             path,
             size: meta.file_size(),
             time: meta.last_write_time(),
+            slow: archive_mode() != Archives::SlowDrives || seek_penalty(file),
         })
     }
 }
@@ -564,11 +567,122 @@ pub(crate) struct Wanted<'a> {
     file: &'a FileId,
 }
 
+/// Which files LARP_DSTORAGE_ARCHIVES caches beyond BCPack.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Archives {
+    Off,
+    /// `1`: files on drives that report a seek penalty (or cannot say).
+    SlowDrives,
+    /// `all`: every file, wherever it lives.
+    All,
+}
+
+fn parse_archives(value: Option<&str>) -> Archives {
+    match value.map(str::trim) {
+        Some("1") => Archives::SlowDrives,
+        Some(v) if v.eq_ignore_ascii_case("all") => Archives::All,
+        _ => Archives::Off,
+    }
+}
+
+pub(super) fn archive_mode() -> Archives {
+    static MODE: OnceLock<Archives> = OnceLock::new();
+    *MODE.get_or_init(|| parse_archives(std::env::var("LARP_DSTORAGE_ARCHIVES").ok().as_deref()))
+}
+
 /// Opt in when random seeks on the source drive cost more than reading
 /// the (potentially larger) decoded result from a faster cache drive.
 pub(super) fn archives() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("LARP_DSTORAGE_ARCHIVES").is_some_and(|v| v == "1"))
+    archive_mode() != Archives::Off
+}
+
+/// Whether the volume that holds `file` (after links and junctions) reports
+/// a seek penalty, as a hard disk does. Unknown (a network share, a volume
+/// over several disks, a failed query) counts as slow. Asked once per drive.
+fn seek_penalty(file: &std::fs::File) -> bool {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{GetFinalPathNameByHandleW, VOLUME_NAME_DOS};
+    let mut buf = [0u16; 1024];
+    // SAFETY: an open handle and a buffer of the length we pass.
+    let n = unsafe {
+        GetFinalPathNameByHandleW(file.as_raw_handle(), buf.as_mut_ptr(), buf.len() as u32, VOLUME_NAME_DOS)
+    } as usize;
+    if n == 0 || n >= buf.len() {
+        return true;
+    }
+    let Some(letter) = drive_letter(&String::from_utf16_lossy(&buf[..n])) else {
+        return true;
+    };
+    static DRIVES: Mutex<[Option<bool>; 26]> = Mutex::new([None; 26]);
+    let mut drives = DRIVES.lock().unwrap_or_else(|e| e.into_inner());
+    *drives[usize::from(letter as u8 - b'A')].get_or_insert_with(|| {
+        let known = query_seek_penalty(letter);
+        let slow = known.unwrap_or(true);
+        tracing::info!(
+            drive = %format_args!("{letter}:"),
+            seek_penalty = ?known,
+            caching = slow,
+            "dstorage store: archive caching for this drive"
+        );
+        slow
+    })
+}
+
+/// `C` for `\\?\C:\...` or `C:\...`; none for UNC and volume GUID paths.
+fn drive_letter(final_path: &str) -> Option<char> {
+    let rest = final_path.strip_prefix(r"\\?\").unwrap_or(final_path);
+    let mut chars = rest.chars();
+    let letter = chars.next()?.to_ascii_uppercase();
+    (letter.is_ascii_uppercase() && chars.next() == Some(':')).then_some(letter)
+}
+
+fn query_seek_penalty(letter: char) -> Option<bool> {
+    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::Storage::FileSystem::{CreateFileW, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING};
+    use windows_sys::Win32::System::IO::DeviceIoControl;
+    use windows_sys::Win32::System::Ioctl::{
+        DEVICE_SEEK_PENALTY_DESCRIPTOR, IOCTL_STORAGE_QUERY_PROPERTY, PropertyStandardQuery, STORAGE_PROPERTY_QUERY,
+        StorageDeviceSeekPenaltyProperty,
+    };
+    let name: Vec<u16> = format!(r"\\.\{letter}:").encode_utf16().chain([0]).collect();
+    // SAFETY: a NUL-terminated name; no access rights are needed for the query.
+    let device = unsafe {
+        CreateFileW(
+            name.as_ptr(),
+            0,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            std::ptr::null(),
+            OPEN_EXISTING,
+            0,
+            std::ptr::null_mut(),
+        )
+    };
+    if device == INVALID_HANDLE_VALUE {
+        return None;
+    }
+    let query = STORAGE_PROPERTY_QUERY {
+        PropertyId: StorageDeviceSeekPenaltyProperty,
+        QueryType: PropertyStandardQuery,
+        AdditionalParameters: [0],
+    };
+    let mut answer = DEVICE_SEEK_PENALTY_DESCRIPTOR { Version: 0, Size: 0, IncursSeekPenalty: false };
+    let mut got = 0u32;
+    // SAFETY: input and output buffers of the sizes we pass; the handle is ours.
+    let ok = unsafe {
+        let ok = DeviceIoControl(
+            device,
+            IOCTL_STORAGE_QUERY_PROPERTY,
+            (&raw const query).cast(),
+            size_of::<STORAGE_PROPERTY_QUERY>() as u32,
+            (&raw mut answer).cast(),
+            size_of::<DEVICE_SEEK_PENALTY_DESCRIPTOR>() as u32,
+            &mut got,
+            std::ptr::null_mut(),
+        );
+        CloseHandle(device);
+        ok
+    };
+    (ok != 0 && got as usize >= size_of::<DEVICE_SEEK_PENALTY_DESCRIPTOR>()).then_some(answer.IncursSeekPenalty)
 }
 
 /// Optional aligned source windows for nearby zlib requests on a seek-bound
@@ -649,7 +763,8 @@ fn archive_candidate(request: &Request) -> bool {
 
 /// A file request the store can tell apart, while the store is open.
 pub(crate) fn wanted<'a>(request: &Request, file: Option<&'a FileId>) -> Option<Wanted<'a>> {
-    if request.options & BCPACK == 0 && !(archives() && archive_candidate(request)) {
+    let archive = archives() && archive_candidate(request) && file.is_some_and(|f| f.slow);
+    if request.options & BCPACK == 0 && !archive {
         return None;
     }
     match STORE.get()?.state.load(Acquire) {
@@ -978,6 +1093,7 @@ mod tests {
             path: lower,
             size: 123_456,
             time: 789_012,
+            slow: true,
         }
     }
 
@@ -1105,13 +1221,21 @@ mod tests {
             windows[16..16 + compressed.len()].copy_from_slice(compressed);
             windows.extend_from_slice(compressed);
             std::fs::write(dir.0.join("windows.bin"), windows).unwrap();
-            for pass in ["write", "read", "disabled", "full", "span", "reuse"] {
+            for pass in ["write", "read", "disabled", "full", "span", "reuse", "drive"] {
                 let windows = matches!(pass, "full" | "span" | "reuse");
                 let status = std::process::Command::new(std::env::current_exe().unwrap())
                     .current_dir(&dir.0)
                     .arg("archive_dispatch_survives_restart")
                     .env(CHILD, pass)
-                    .env("LARP_DSTORAGE_ARCHIVES", if pass == "disabled" { "0" } else { "1" })
+                    .env(
+                        "LARP_DSTORAGE_ARCHIVES",
+                        match pass {
+                            "disabled" => "0",
+                            // Follows the temp folder's drive; checked below.
+                            "drive" => "1",
+                            _ => "all",
+                        },
+                    )
                     .env("LARP_DSTORAGE_READAHEAD_KB", if windows { "64" } else { "0" })
                     .env_remove("LARP_DSTORAGE_CACHE_CHECK")
                     .env("LARP_DSTORAGE_CACHE_GB", "1")
@@ -1129,7 +1253,10 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(5));
             }
         };
-        open(std::env::current_dir().unwrap());
+        let store_dir = std::env::current_dir().unwrap();
+        let store_dir = if pass == "drive" { store_dir.join("drive-store") } else { store_dir };
+        std::fs::create_dir_all(&store_dir).unwrap();
+        open(store_dir);
         wait(|| STORE.get().is_some_and(|s| s.state.load(Acquire) == READY));
         let windows = pass == "full" || pass == "span" || pass == "reuse";
         if pass == "full" || pass == "reuse" {
@@ -1191,11 +1318,40 @@ mod tests {
             assert_eq!(WINDOW_HITS.load(Relaxed), 3);
             return;
         }
+        if pass == "drive" {
+            // `1` keeps entries only for a drive with a seek penalty.
+            let expected = if file.state.id.as_ref().unwrap().slow { 2 } else { 0 };
+            assert_eq!(
+                file.state.id.as_ref().unwrap().slow,
+                seek_penalty(&std::fs::File::open(path).unwrap())
+            );
+            if expected > 0 {
+                wait(|| ENTRIES.load(Relaxed) == 2);
+            } else {
+                std::thread::sleep(Duration::from_millis(200));
+                assert_eq!(ENTRIES.load(Relaxed), 0);
+            }
+            return;
+        }
         if pass == "write" {
             wait(|| ENTRIES.load(Relaxed) == 2);
         }
         // One plain hit and one zlib hit. The second inflate is a RAM hit.
         assert_eq!(HITS.load(Relaxed), if pass == "read" { 2 } else { 0 });
+    }
+
+    #[test]
+    fn archive_modes_and_drive_letters_parse() {
+        assert_eq!(parse_archives(None), Archives::Off);
+        assert_eq!(parse_archives(Some("0")), Archives::Off);
+        assert_eq!(parse_archives(Some("1")), Archives::SlowDrives);
+        assert_eq!(parse_archives(Some(" ALL ")), Archives::All);
+        assert_eq!(parse_archives(Some("yes")), Archives::Off);
+        assert_eq!(drive_letter(r"\\?\E:\Games\levels.rpf"), Some('E'));
+        assert_eq!(drive_letter(r"c:\x"), Some('C'));
+        assert_eq!(drive_letter(r"\\?\UNC\server\share\x"), None);
+        assert_eq!(drive_letter(r"\\?\Volume{0000}\x"), None);
+        assert_eq!(drive_letter(""), None);
     }
 
     #[test]
