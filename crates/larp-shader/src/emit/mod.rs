@@ -797,19 +797,21 @@ pub fn emit(
 ) -> Result<HostShader, ShaderError> {
     let _zone = larp_tracy::zone!("shader: emit");
     // `LARP_INTERP_HIGH_HALF` (report or 1): the program's f16 interpolations counted once.
+    let h = by_hash::hash(c);
+    // `LARP_INTERP_HIGH_HALF` (report or 1): the program's f16 interpolations counted once.
     if interphigh::interp_high_half() != interphigh::InterpHigh::Off {
-        interphigh::scan(by_hash::hash(c), native.stage, p);
+        interphigh::scan(h, native.stage, p);
     }
     // `LARP_F16_NATIVE` (report or 1): the narrowings of the form that stands, counted once.
     f16native::begin();
-    let gone = by_hash::stripped_gone(c);
-    let loops_open = by_hash::loops_open(c);
+    let gone = by_hash::stripped_gone_of(h);
+    let loops_open = by_hash::loops_open_of(h);
     let r = ir::with_gone(gone, || {
-        ir::with_loops_open(loops_open, || match emit_forms(c, native, p, st, io, res) {
+        ir::with_loops_open(loops_open, || match emit_forms(c, h, native, p, st, io, res) {
             // A descriptor only measured: once more with eight-dword loads taken for 2D
             // images ([`lower::with_measured_descriptors`]).
             Err(ShaderError::Unsupported { what, .. }) if what == lower::ONLY_DATA => {
-                lower::with_measured_descriptors(|| emit_forms(c, native, p, st, io, res))
+                lower::with_measured_descriptors(|| emit_forms(c, h, native, p, st, io, res))
             }
             r => r,
         })
@@ -817,7 +819,7 @@ pub fn emit(
     if f16native::f16_native() != f16native::F16Native::Off
         && let Ok(shader) = &r
     {
-        f16native::settle(by_hash::hash(c), native.stage, &shader.dxil);
+        f16native::settle(h, native.stage, &shader.dxil);
     }
     r
 }
@@ -825,6 +827,7 @@ pub fn emit(
 /// [`emit`]: the forms tried.
 fn emit_forms(
     c: &Container,
+    h: u64,
     native: &NativeProgram,
     p: &ir::Program,
     st: &structure::Structured,
@@ -836,13 +839,14 @@ fn emit_forms(
     lower::take_live_quads();
     // the rules of this one program, for every form of it tried below
     let _rules = by_hash::enter(by_hash::rules(c));
-    let _hash = by_hash::enter_hash(by_hash::hash(c));
+    let _hash = by_hash::enter_hash(h);
     // and its lowering details by its own hash ([`by_hash::Lowering`])
-    let _lowering = by_hash::enter_lowering(by_hash::lowering(c));
+    let _lowering = by_hash::enter_lowering(by_hash::lowering_of(h));
+    let whole_rule = by_hash::rule_of(h);
     // A program named in [`by_hash`]: each host wave as a wave of its own, where its wave-wide
     // values are the allocation idiom's ([`lower::wave_local`]), before the form that has the
     // two host waves exchange them.
-    if by_hash::rule(c) == Some(by_hash::Rule::LocalWaves)
+    if whole_rule == Some(by_hash::Rule::LocalWaves)
         && native.stage == HwStage::Cs
         && native.wave64
         && host_uses_wave32()
@@ -872,7 +876,7 @@ fn emit_forms(
         let done = |r: &Result<(HostShader, Option<u32>), ShaderError>| matches!(r, Ok((_, wave)) if *wave != Some(64));
         // A program named in [`by_hash`]: as the console runs it, two console lanes to a
         // host thread ([`lane_pairs`]).
-        if by_hash::rule(c) == Some(by_hash::Rule::LanePairs) {
+        if whole_rule == Some(by_hash::Rule::LanePairs) {
             let paired = lane_pairs(c, native, p);
             if done(&paired) {
                 return paired.map(|(shader, _)| shader);
@@ -902,8 +906,21 @@ fn emit_forms(
         // lane the console keeps out of a region stays out of it), the per-lane branches
         // around its cross-lane code are the whole wave's ([`widen`]), and the two host
         // waves exchange there.
-        if by_hash::rule(c) == Some(by_hash::Rule::WaveWide) {
-            let again = widen(c, native, p, false);
+        if whole_rule == Some(by_hash::Rule::WaveWide) {
+            let again = if !original_needs.is_empty() {
+                widen_seeded(
+                    c,
+                    native,
+                    p,
+                    st,
+                    io,
+                    res,
+                    Err(ShaderError::Unsupported { offset: 0, what: "" }),
+                    &original_needs,
+                )
+            } else {
+                widen(c, native, p, false)
+            };
             if done(&again) {
                 return again.map(|(shader, _)| shader);
             }
@@ -913,7 +930,7 @@ fn emit_forms(
         // around its cross-lane code are the whole wave's ([`widen`]), the two host waves
         // exchange there, and first-lane reads of values made of scalars need no exchange
         // ([`lower::with_made`]).
-        if by_hash::rule(c) == Some(by_hash::Rule::WaveWideMade) {
+        if whole_rule == Some(by_hash::Rule::WaveWideMade) {
             let again = lower::with_made(|| widen(c, native, p, false));
             if done(&again) {
                 return again.map(|(shader, _)| shader);
@@ -928,6 +945,7 @@ fn emit_forms(
                 }
             }
         }
+        let mut deep_cached = None;
         // exact first: each host wave on its own where that is exact (the idiom, every
         // form; no barriers), then the other exact forms; then approximate
         for exact in [true, false] {
@@ -936,8 +954,8 @@ fn emit_forms(
                 // Every skip left out that the code after it cannot see
                 // ([`ir::without_skips`], `deep`): most of the body is then code every
                 // lane runs, where the two host waves can exchange.
-                let deep = form(ir::without_skips(p, true));
-                if let Some((p, st, io, res)) = &deep {
+                let deep = deep_cached.get_or_insert_with(|| form(ir::without_skips(p, true)));
+                if let Some((p, st, io, res)) = deep.as_ref() {
                     let again = emit_program(c, native, p, st, io, res);
                     if done(&again) {
                         return again.map(|(shader, _)| shader);
@@ -948,7 +966,7 @@ fn emit_forms(
                 // program as it is: no skip is left out, so a wave with no lane left for a
                 // region stays out of it as on the console), and the two host waves exchange
                 // those values there.
-                if by_hash::rule(c) == Some(by_hash::Rule::ConsoleBranches) {
+                if whole_rule == Some(by_hash::Rule::ConsoleBranches) {
                     let again = lower::with_console_branches(|| widen(c, native, p, true));
                     if done(&again) {
                         return again.map(|(shader, _)| shader);
@@ -1007,17 +1025,24 @@ fn emit_forms(
         // waves (its pipeline fails, E_INVALIDARG on an RTX 5070), so it never runs either
         // way. On an RTX 5070 this brings `CS_Tiling_Generate_Opaque` and `CS_Visibility` to
         // 32 lanes.
-        let deep = form(ir::without_skips(p, true));
+        let deep = deep_cached.unwrap_or_else(|| form(ir::without_skips(p, true)));
         let bases = [
             deep.as_ref().map(|f| &f.0),
             forms[1].as_ref().map(|f| &f.0),
             forms[0].as_ref().map(|f| &f.0),
             Some(p),
         ];
-        if let Some(base) = bases.into_iter().flatten().next() {
+        for base in bases.into_iter().flatten() {
             let again = widen(c, native, base, false);
             if done(&again) {
                 return again.map(|(shader, _)| shader);
+            }
+        }
+        // Final Wave32 rescue for Wave64 CS without LDS before giving up on a 32-lane host.
+        if whole_rule != Some(by_hash::Rule::LanePairs) {
+            let paired = lane_pairs(c, native, p);
+            if done(&paired) {
+                return paired.map(|(shader, _)| shader);
             }
         }
         if matches!(&original, Ok((_, Some(64)))) {
@@ -1025,7 +1050,7 @@ fn emit_forms(
                 ir::note_still_wide();
             } else {
                 let (again, wide) =
-                    ir::without_stall_guard(|| emit_forms(c, native, p, st, io, res));
+                    ir::without_stall_guard(|| emit_forms(c, h, native, p, st, io, res));
                 if again.is_ok() && !wide {
                     return again;
                 }
@@ -1341,7 +1366,7 @@ fn widen_loop(
 /// names a vertex past the declared count and is culled.
 fn corner_index_mask() -> u32 {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    if *ON.get_or_init(|| std::env::var_os("LARP_MESH_EDGE_FLAGS").is_some_and(|v| v == "1")) {
+    if *ON.get_or_init(|| !matches!(std::env::var("LARP_MESH_EDGE_FLAGS").as_deref(), Ok("0"))) {
         0x1FF
     } else {
         0x3FF
@@ -1413,7 +1438,7 @@ fn emit_program(
             (3, _) => 4,
             // Constant, as DXC declares it (the AMD compiler crashed on a
             // front face without a mode).
-            (13, _) => 1,
+            (13 | 29, _) => 1,
             // Until a read says which mode (`lower`).
             (28, _) => 2,
             (0 | 6 | 7, 9) => 2,
@@ -1466,7 +1491,8 @@ fn emit_program(
         prims,
         mesh_stride,
     };
-    let mut l = lower::with_idle_lds_reads(by_hash::idle_lds_reads(c), || lower::lower(&parts))?;
+    let idle_lds = by_hash::idle_lds_reads_of(by_hash::current_hash());
+    let mut l = lower::with_idle_lds_reads(idle_lds, || lower::lower(&parts))?;
     f16native::attempt(&l.dxil, std::mem::take(&mut l.f16_sites));
     let wave_size = l.wave_size;
     let shader = HostShader {
@@ -1598,6 +1624,7 @@ fn signature(part: &[u8]) -> Result<Vec<container::SigElement>, ShaderError> {
             69 => 20,
             70 => 15,
             23 => 28, // barycentrics
+            24 => 29, // shading rate (VRS)
             25 => 30, // cull primitive
             _ => {
                 return Err(ShaderError::Unsupported {

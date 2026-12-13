@@ -250,15 +250,16 @@ fn record_sub_entry(
     before: u64,
     mask: u16,
 ) {
-    if before == now {
-        if let Some(entry) = sub.get_mut(&page)
-            && entry.0 == now
-        {
-            entry.2 |= mask;
+    if let Some(entry) = sub.get_mut(&page) {
+        if entry.0 > now {
+            return;
         }
-    } else {
-        sub.insert(page, (now, before, mask));
+        if entry.0 == now {
+            entry.2 |= mask;
+            return;
+        }
     }
+    sub.insert(page, (now, before, mask));
 }
 
 /// Promotes or resets sub-page tracking on non-kernel whole-page writes so a
@@ -270,6 +271,9 @@ fn promote_sub_whole(
     before: u64,
 ) {
     if let Some(entry) = sub.get_mut(&page) {
+        if entry.0 > now {
+            return;
+        }
         let prev = if entry.0 == now { entry.1 } else { before };
         *entry = (now, prev, u16::MAX);
     }
@@ -614,11 +618,21 @@ fn ask_ahead_ranges(ranges: &[(usize, usize)], allow_singletons: bool) -> Vec<(u
     if allow_singletons {
         // A failed batch can leave uncovered ranges when it splits down
         // to individual pieces. Ask about those once for the submission.
+        let mut added = Vec::new();
+        let mut last_added: Option<(usize, usize)> = None;
         for (first, last) in pieces {
-            if !ahead_contains(&covered, first, last) && ask_kernel(first, last) {
-                covered.push((first, last));
-                merge_page_intervals(&mut covered);
+            let covered_new = last_added.is_some_and(|(a, b)| a <= first && last <= b);
+            if !covered_new && !ahead_contains(&covered, first, last) && ask_kernel(first, last) {
+                added.push((first, last));
+                last_added = Some(match last_added {
+                    Some((a, b)) if first <= b => (a, b.max(last)),
+                    _ => (first, last),
+                });
             }
+        }
+        if !added.is_empty() {
+            covered.extend(added);
+            merge_page_intervals(&mut covered);
         }
     }
     covered
@@ -2514,7 +2528,6 @@ pub(crate) fn our_write<R>(at: usize, len: usize, write: impl FnOnce() -> R) -> 
     // Textures of the title's events (`crate::texevents`) there: what the
     // card wrote through a view of the memory is in title memory only now,
     // so they are counted and uploaded again, as for [`writing`].
-    crate::texevents::ours(at, len);
     let end = at.saturating_add(len);
     let _stripes = lock_block_stripes(at, end);
     let mut g = guards_mut();
@@ -2524,6 +2537,8 @@ pub(crate) fn our_write<R>(at: usize, len: usize, write: impl FnOnce() -> R) -> 
     let r = write();
     drop(g);
     drop(_stripes);
+    // Notify texture consumers only after the bytes are in title memory.
+    crate::texevents::ours(at, len);
     // In the heap fed in the card's memory: the bytes go up to it too.
     crate::heapfeed::layer_wrote(at, len);
     r
@@ -2743,6 +2758,10 @@ fn install_gap() {
         const READ: usize = 0;
         const WRITE: usize = 1;
         if (what != READ && what != WRITE) || at < CHANGED[0].load(Relaxed) || at >= CHANGED[1].load(Relaxed) {
+            return EXCEPTION_CONTINUE_SEARCH;
+        }
+        // Clean published guarded blocks belong to `on_write`, not remap gaps.
+        if what == WRITE && PUBLISHED.all(at / BLOCK, at / BLOCK + 1) {
             return EXCEPTION_CONTINUE_SEARCH;
         }
         let held = |s: &Spans| s.changes.iter().any(|c| c.1 <= at && at < c.2);
@@ -3387,7 +3406,8 @@ mod watch_tests {
 
     #[test]
     fn subpages_accumulate_and_conservatively_promote_on_whole_page_write() {
-        let first = 0x30_0000usize;
+        let _guard = WATCH_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let first = 0x30_1000usize;
         let last = first + 2;
         journal_clear_range(first, last);
         assert!(dirty4k());

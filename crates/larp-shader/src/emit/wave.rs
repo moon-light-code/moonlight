@@ -178,7 +178,8 @@ pub(crate) fn sections(p: &Program, block: usize) -> HashMap<usize, Section> {
                 && insts[j].read(Reg::S(saved_code(inst))) == Some(saved)
         });
         let Some(end) = end else {
-            break;
+            i += 1;
+            continue;
         };
         let shapes = simulate(&insts[i + 1..end], wave, saved);
         out.insert(i, Section { end, shapes });
@@ -310,7 +311,7 @@ fn simulate(insts: &[Inst], wave: u32, saved: Value) -> HashMap<Value, Shape> {
             continue;
         }
         if let Fields::Sop { dst, src, .. } = &inst.fields {
-            if name.starts_with("s_and_b")
+            if (name.starts_with("s_and_b") || name == "s_mov_b64" || name == "s_mov_b32")
                 && src.iter().any(|o| matches!(*o, Operand::Scalar { code, .. } if inst.read(Reg::S(code)).is_some_and(|v| masked.contains(&v))))
                 && let Some(&(_, w)) = inst.writes.iter().find(|w| matches!(w.0, Reg::S(_)))
             {
@@ -474,32 +475,41 @@ fn simulate(insts: &[Inst], wave: u32, saved: Value) -> HashMap<Value, Shape> {
             };
             let mut out_lo = vec![Sym::Unknown; wave as usize];
             let mut out_hi = vec![Sym::Unknown; wave as usize];
+            let is_f64_zero = |lo_s: Sym, hi_s: Sym| {
+                matches!((lo_s, hi_s), (Sym::K(0), Sym::K(0 | 0x8000_0000)))
+            };
             if let (Some((alo, ahi)), Some((blo, bhi))) =
                 (pair_lanes(v.src.first()), pair_lanes(v.src.get(1)))
             {
                 for l in 0..wave as usize {
-                    let (rl, rh) = match (f64_term(alo[l], ahi[l]), f64_term(blo[l], bhi[l])) {
-                        (Some((lo1, hi1, m1, la)), Some((lo2, hi2, m2, lb)))
-                            if (lo1, hi1, m1) == (lo2, hi2, m2) && la & lb == 0 =>
-                        {
-                            (
-                                Sym::Red64F {
-                                    lo: lo1,
-                                    hi: hi1,
-                                    mask: m1,
-                                    lanes: la | lb,
-                                    high: false,
-                                },
-                                Sym::Red64F {
-                                    lo: lo1,
-                                    hi: hi1,
-                                    mask: m1,
-                                    lanes: la | lb,
-                                    high: true,
-                                },
-                            )
+                    let (rl, rh) = if is_f64_zero(alo[l], ahi[l]) {
+                        (blo[l], bhi[l])
+                    } else if is_f64_zero(blo[l], bhi[l]) {
+                        (alo[l], ahi[l])
+                    } else {
+                        match (f64_term(alo[l], ahi[l]), f64_term(blo[l], bhi[l])) {
+                            (Some((lo1, hi1, m1, la)), Some((lo2, hi2, m2, lb)))
+                                if (lo1, hi1, m1) == (lo2, hi2, m2) && la & lb == 0 =>
+                            {
+                                (
+                                    Sym::Red64F {
+                                        lo: lo1,
+                                        hi: hi1,
+                                        mask: m1,
+                                        lanes: la | lb,
+                                        high: false,
+                                    },
+                                    Sym::Red64F {
+                                        lo: lo1,
+                                        hi: hi1,
+                                        mask: m1,
+                                        lanes: la | lb,
+                                        high: true,
+                                    },
+                                )
+                            }
+                            _ => (Sym::Unknown, Sym::Unknown),
                         }
-                        _ => (Sym::Unknown, Sym::Unknown),
                     };
                     out_lo[l] = if exec >> l & 1 != 0 { rl } else { old_lo[l] };
                     out_hi[l] = if exec >> l & 1 != 0 { rh } else { old_hi[l] };
@@ -585,9 +595,10 @@ fn simulate(insts: &[Inst], wave: u32, saved: Value) -> HashMap<Value, Shape> {
                     })
                     .collect()
             }
-            ("v_permlanex16_b32", Some(a)) => {
-                // Lanes of each row read the other row of their half; lane
-                // i's pick is nibble i of {src2, src1}.
+            ("v_permlane16_b32" | "v_permlanex16_b32", Some(a)) => {
+                // Lanes of each row read their own row (`permlane16`) or the other row
+                // of their half (`permlanex16`); lane i's pick is nibble i of {src2, src1}.
+                let cross = name == "v_permlanex16_b32";
                 let sel = |k: usize| match v.src.get(k) {
                     Some(&Operand::Const(c)) => crate::resource::inline(c),
                     Some(&Operand::Literal(x)) => Some(x),
@@ -598,9 +609,9 @@ fn simulate(insts: &[Inst], wave: u32, saved: Value) -> HashMap<Value, Shape> {
                         let s = u64::from(s1) | u64::from(s2) << 32;
                         (0..wave)
                             .map(|l| {
-                                let other = (l & !31) | ((l & 16) ^ 16);
+                                let row = if cross { (l & !31) | ((l & 16) ^ 16) } else { l & !15 };
                                 let pick = (s >> (4 * (l & 15)) & 15) as u32;
-                                a[(other | pick) as usize]
+                                a[(row | pick) as usize]
                             })
                             .collect()
                     }

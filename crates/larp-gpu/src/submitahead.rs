@@ -42,7 +42,10 @@
 
 use std::cell::Cell;
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicU64, Ordering::Relaxed, Ordering::SeqCst};
+use std::sync::atomic::{
+    AtomicU64,
+    Ordering::{Acquire, Relaxed, Release},
+};
 use std::sync::{Condvar, Mutex, OnceLock};
 use std::time::Instant;
 
@@ -87,9 +90,17 @@ struct Line {
     queue: VecDeque<(Work, Instant)>,
     pushed: u64,
     done: u64,
+    waiters: usize,
+    worker_sleeping: bool,
 }
 
-static LINE: Mutex<Line> = Mutex::new(Line { queue: VecDeque::new(), pushed: 0, done: 0 });
+static LINE: Mutex<Line> = Mutex::new(Line {
+    queue: VecDeque::new(),
+    pushed: 0,
+    done: 0,
+    waiters: 0,
+    worker_sleeping: false,
+});
 /// Signalled when work is pushed to [`LINE`].
 static GIVEN: Condvar = Condvar::new();
 /// Signalled when the worker completes work (wakes drains and full-queue waiters).
@@ -109,7 +120,7 @@ fn lock() -> std::sync::MutexGuard<'static, Line> {
 
 /// Whether any queued calls have not yet finished running. False when off.
 pub(crate) fn busy() -> bool {
-    on() && PUSHED.load(SeqCst) != DONE.load(SeqCst)
+    on() && PUSHED.load(Acquire) != DONE.load(Acquire)
 }
 
 /// Reason the title thread drained the worker ([`drain`]).
@@ -169,18 +180,23 @@ fn push(work: Work) {
     let mut line = lock();
     if line.queue.len() >= MOST_QUEUED {
         let began = Instant::now();
+        line.waiters += 1;
         while line.queue.len() >= MOST_QUEUED {
             line = RAN.wait(line).unwrap_or_else(|e| e.into_inner());
         }
+        line.waiters -= 1;
         add(FULL, 1);
         add(FULL_US, began.elapsed().as_micros() as u64);
     }
     line.queue.push_back((work, Instant::now()));
     line.pushed += 1;
-    PUSHED.store(line.pushed, SeqCst);
+    PUSHED.store(line.pushed, Release);
     STATS[QUEUED_MOST].fetch_max(line.queue.len() as u64, Relaxed);
+    let wake = line.worker_sleeping;
     drop(line);
-    GIVEN.notify_one();
+    if wake {
+        GIVEN.notify_one();
+    }
 }
 
 /// Enqueues a detached title submission (taken starting at `began`).
@@ -213,9 +229,11 @@ fn wait_all(why: Drain) {
     if line.done >= target {
         return;
     }
+    line.waiters += 1;
     while line.done < target {
         line = RAN.wait(line).unwrap_or_else(|e| e.into_inner());
     }
+    line.waiters -= 1;
     drop(line);
     add(DRAINS + 2 * why as usize, 1);
     add(DRAINS + 2 * why as usize + 1, began.elapsed().as_micros() as u64);
@@ -238,11 +256,24 @@ fn worker() {
         use windows::Win32::System::Threading::*;
         let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
     }
+    let mut first = true;
     loop {
         let (work, at) = {
             let mut line = lock();
-            while line.queue.is_empty() {
-                line = GIVEN.wait(line).unwrap_or_else(|e| e.into_inner());
+            if !first {
+                line.done += 1;
+                DONE.store(line.done, Release);
+                if line.waiters > 0 {
+                    RAN.notify_all();
+                }
+            }
+            first = false;
+            if line.queue.is_empty() {
+                line.worker_sleeping = true;
+                while line.queue.is_empty() {
+                    line = GIVEN.wait(line).unwrap_or_else(|e| e.into_inner());
+                }
+                line.worker_sleeping = false;
             }
             let Some((work, at)) = line.queue.pop_front() else { continue };
             (work, at)
@@ -261,12 +292,6 @@ fn worker() {
             std::process::abort();
         }
         add(RUN_US, began.elapsed().as_micros() as u64);
-        {
-            let mut line = lock();
-            line.done += 1;
-            DONE.store(line.done, SeqCst);
-        }
-        RAN.notify_all();
     }
 }
 

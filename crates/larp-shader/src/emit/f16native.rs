@@ -153,6 +153,10 @@ thread_local! {
 }
 
 fn dxil_key(dxil: &[u8]) -> u64 {
+    if let Some(digest) = dxil.get(4..20) {
+        return u64::from_le_bytes(digest[..8].try_into().unwrap())
+            ^ u64::from_le_bytes(digest[8..16].try_into().unwrap());
+    }
     let mut h = std::collections::hash_map::DefaultHasher::new();
     dxil.hash(&mut h);
     h.finish()

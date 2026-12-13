@@ -421,9 +421,16 @@ fn longest_free(used: u16) -> (u32, u32) {
 }
 
 /// The first run of `n` free slots in a small page's bitmap.
+#[inline]
 fn first_fit(used: u16, n: u32) -> Option<u32> {
-    let mask = ((1u32 << n) - 1) as u16;
-    (0..=16 - n).find(|&slot| used & (mask << slot) == 0)
+    if n == 0 || n > 16 {
+        return None;
+    }
+    let mut run = !used;
+    for _ in 1..n {
+        run &= run >> 1;
+    }
+    (run != 0).then(|| run.trailing_zeros())
 }
 
 /// The buddy allocator over the arena's pages: free blocks by order, each
@@ -575,7 +582,50 @@ impl State {
         pages: u32,
     ) {
         let limit = keep_pages();
-        if limit > 0 && *kept + pages <= limit {
+        if limit == 0 || pages > limit {
+            Self::decommit_at(base, page, pages);
+            return;
+        }
+        if *kept + pages > limit {
+            let need = *kept + pages - limit;
+            let mut freed = 0u32;
+            let min_page = page + pages;
+            let mut w = kept_bits.len();
+            while w > 0 && freed < need {
+                w -= 1;
+                let word_base = (w as u32) * 64;
+                if word_base + 64 <= min_page {
+                    break;
+                }
+                let mut word = kept_bits[w];
+                if word == 0 {
+                    continue;
+                }
+                while word != 0 && freed < need {
+                    let hi = 63 - word.leading_zeros();
+                    let hi_page = word_base + hi;
+                    if hi_page < min_page {
+                        break;
+                    }
+                    let mut lo = hi;
+                    while lo > 0
+                        && (word & (1u64 << (lo - 1))) != 0
+                        && word_base + (lo - 1) >= min_page
+                        && freed + (hi - lo + 1) < need
+                    {
+                        lo -= 1;
+                    }
+                    let run_len = hi - lo + 1;
+                    let mask = if run_len == 64 { u64::MAX } else { ((1u64 << run_len) - 1) << lo };
+                    kept_bits[w] &= !mask;
+                    word &= !mask;
+                    *kept -= run_len;
+                    freed += run_len;
+                    Self::decommit_at(base, word_base + lo, run_len);
+                }
+            }
+        }
+        if *kept + pages <= limit {
             for p in page..page + pages {
                 let (w, b) = ((p / 64) as usize, p % 64);
                 if let Some(word) = kept_bits.get_mut(w)
@@ -731,11 +781,19 @@ impl State {
     /// (a multiple of 64 KiB).
     fn block(&mut self, bytes: u64, kind: Kind) -> Option<usize> {
         let order = order_for(bytes);
-        self.settle();
-        let Some(page) = self.buddy.take(order) else {
-            add(REFUSED_ROOM, 1);
-            refused_any();
-            return None;
+        let page = match self.buddy.take(order) {
+            Some(page) => page,
+            None => {
+                if !self.resting.is_empty() {
+                    self.settle();
+                }
+                let Some(page) = self.buddy.take(order) else {
+                    add(REFUSED_ROOM, 1);
+                    refused_any();
+                    return None;
+                };
+                page
+            }
         };
         let committed = (round64k(bytes) / PAGE as u64) as u32;
         if !self.commit(page, committed) {
@@ -815,11 +873,19 @@ impl State {
         if !t.allows(PAGE as u64) {
             return None;
         }
-        self.settle();
-        let Some(page) = self.buddy.take(0) else {
-            add(REFUSED_ROOM, 1);
-            refused_any();
-            return None;
+        let page = match self.buddy.take(0) {
+            Some(page) => page,
+            None => {
+                if !self.resting.is_empty() {
+                    self.settle();
+                }
+                let Some(page) = self.buddy.take(0) else {
+                    add(REFUSED_ROOM, 1);
+                    refused_any();
+                    return None;
+                };
+                page
+            }
         };
         if !self.commit(page, 1) {
             self.buddy.give(page, 0);
@@ -1218,6 +1284,9 @@ unsafe fn alloc_map_locked_inner(t: &Locked, st: &mut State, map: *mut u8) -> Re
         return Err(RefusalKind::Budget);
     }
     t.set_used(t.used() + blocks);
+    if !st.resting.is_empty() {
+        st.settle();
+    }
     let mut done = 0;
     for i in 0..count {
         let s = size(i);

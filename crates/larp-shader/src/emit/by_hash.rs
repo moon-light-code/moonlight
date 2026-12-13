@@ -273,11 +273,8 @@ const WHOLE: &[(u64, Rule)] = include!("by_hash/whole.rs");
 const IDLE_LDS_READS: &[u64] = include!("by_hash/idle_lds_reads.rs");
 
 /// Whether the program in `c` is one of [`IDLE_LDS_READS`].
-pub(super) fn idle_lds_reads(c: &Container) -> bool {
-    idle_lds_reads_of(hash(c))
-}
 
-fn idle_lds_reads_of(h: u64) -> bool {
+pub(super) fn idle_lds_reads_of(h: u64) -> bool {
     IDLE_LDS_READS.contains(&h)
 }
 
@@ -378,11 +375,9 @@ pub(super) struct Lowering {
 }
 
 /// The lowering details of the program in `c`.
-pub(super) fn lowering(c: &Container) -> Lowering {
-    lowering_of(hash(c))
-}
 
-fn lowering_of(h: u64) -> Lowering {
+
+pub(super) fn lowering_of(h: u64) -> Lowering {
     Lowering {
         alike: ALIKE.contains(&h),
         halves: HALF_WAVE_LDS.contains(&h),
@@ -476,16 +471,14 @@ pub(super) const LOOPS_OPEN: &[u64] = &[
 ];
 
 /// Whether the program in `c` is one of [`LOOPS_OPEN`].
-pub(super) fn loops_open(c: &Container) -> bool {
-    LOOPS_OPEN.contains(&hash(c))
+
+pub(super) fn loops_open_of(h: u64) -> bool {
+    LOOPS_OPEN.contains(&h)
 }
 
 /// Whether the program in `c` is one of [`STRIPPED_GONE`].
-pub(super) fn stripped_gone(c: &Container) -> bool {
-    stripped_gone_of(hash(c))
-}
 
-fn stripped_gone_of(h: u64) -> bool {
+pub(super) fn stripped_gone_of(h: u64) -> bool {
     STRIPPED_GONE.contains(&h)
 }
 
@@ -496,11 +489,8 @@ pub(super) fn hash(c: &Container) -> u64 {
 }
 
 /// The rule for the program in `c`, if it has one.
-pub(super) fn rule(c: &Container) -> Option<Rule> {
-    rule_of(hash(c))
-}
 
-fn rule_of(h: u64) -> Option<Rule> {
+pub(super) fn rule_of(h: u64) -> Option<Rule> {
     WHOLE.iter().find(|e| e.0 == h).map(|e| e.1)
 }
 
@@ -589,6 +579,10 @@ pub fn rules_for(container: &[u8]) -> [u8; 32] {
     }
     if stripped_gone_of(h) {
         f.u64(6);
+        any = true;
+    }
+    if loops_open_of(h) {
+        f.u64(11);
         any = true;
     }
     // (tag 7)
