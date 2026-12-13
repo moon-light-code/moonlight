@@ -2176,6 +2176,11 @@ function renderKeybindsTab(): string {
     })
     .join('')
 
+  const isStandardPreset =
+    (b.keys['LS'] ?? []).includes('Shift') && (b.keys['A'] ?? []).includes('Space')
+  const isClassicPreset =
+    (b.keys['A'] ?? []).includes('Shift') && (b.keys['X'] ?? []).includes('Space')
+
   return `
     <div class="kb-toolbar">
       <div class="kb-toolbar-meta">
@@ -2185,6 +2190,17 @@ function renderKeybindsTab(): string {
       <button type="button" class="btn sm ghost" data-action="reload-bindings" title="${tx('Reload bindings.ini from disk')}">
         ${icons.refresh}<span>${tx('Reload')}</span>
       </button>
+    </div>
+
+    <div class="callout">
+      <div class="callout-body">
+        <span class="callout-icon">${icons.info}</span>
+        <span class="callout-text"><strong>${tx('Control Preset:')}</strong> ${tx("Pick the preset that matches GTA VI's in-game controller scheme (Pause -> Settings -> Controls). Default works out of the box with GTA VI's default scheme (Shift sprints, Space jumps, Ctrl crouches, R reloads, V/M camera & map).")}</span>
+      </div>
+      <div class="callout-actions" style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap">
+        <button type="button" class="btn sm ${isStandardPreset ? 'primary' : ''}" data-kb-preset="standard">${tx('Default (GTA VI Standard)')}</button>
+        <button type="button" class="btn sm ${isClassicPreset ? 'primary' : ''}" data-kb-preset="classic">${tx('Classic (GTA V Style)')}</button>
+      </div>
     </div>
 
     <div class="adv-section">
@@ -4330,6 +4346,30 @@ function wireEvents(): void {
           drawSettingsTabContent()
           el(`bind-${action}-add`)?.focus({ preventScroll: true })
           void persistBindings(t('Keybind removed'))
+        }
+        return
+      } else if (button.dataset.kbPreset && bindingsState) {
+        const preset = button.dataset.kbPreset
+        if (preset === 'standard') {
+          bindingsState.keys['A'] = ['Space', 'Enter']
+          bindingsState.keys['B'] = ['Ctrl', 'Backspace']
+          bindingsState.keys['X'] = ['R', 'X']
+          bindingsState.keys['LS'] = ['Shift']
+          bindingsState.keys['View'] = ['V', 'M']
+          bindingsState.keys['Sprint'] = []
+          bindingsState.sprintMode = 'hold'
+          drawSettingsTabContent()
+          void persistBindings('Applied Default (GTA VI Standard) preset')
+        } else if (preset === 'classic') {
+          bindingsState.keys['A'] = ['Shift', 'Enter']
+          bindingsState.keys['B'] = ['R', 'Backspace']
+          bindingsState.keys['X'] = ['Space', 'X']
+          bindingsState.keys['LS'] = ['Ctrl']
+          bindingsState.keys['View'] = ['V', 'M']
+          bindingsState.keys['Sprint'] = []
+          bindingsState.sprintMode = 'tap'
+          drawSettingsTabContent()
+          void persistBindings('Applied Classic preset')
         }
         return
       } else if (button.dataset.kbSprint && bindingsState) {

@@ -69,6 +69,8 @@ enum ControlRow {
     WheelWeaponSwitch,
     PromptStyle,
     Bind(usize),
+    ApplyStandardPreset,
+    ApplyClassicPreset,
     ResetDefaults,
 }
 
@@ -87,6 +89,8 @@ fn control_rows() -> Vec<ControlRow> {
     for i in 0..mnk::CONTROLS.len() {
         rows.push(ControlRow::Bind(i));
     }
+    rows.push(ControlRow::ApplyStandardPreset);
+    rows.push(ControlRow::ApplyClassicPreset);
     rows.push(ControlRow::ResetDefaults);
     rows
 }
@@ -326,7 +330,7 @@ fn control_choice_count(row: ControlRow) -> usize {
         ControlRow::SprintMode => mnk::SprintMode::ALL.len(),
         ControlRow::VehicleAutoCenter => 3,
         ControlRow::PromptStyle => mnk::PromptMode::ALL.len(),
-        ControlRow::Bind(_) | ControlRow::ResetDefaults => 0,
+        ControlRow::Bind(_) | ControlRow::ApplyStandardPreset | ControlRow::ApplyClassicPreset | ControlRow::ResetDefaults => 0,
     }
 }
 
@@ -351,7 +355,7 @@ fn control_current_idx(row: ControlRow) -> usize {
             .iter()
             .position(|&m| m == mnk::prompt_mode())
             .unwrap_or(0),
-        ControlRow::Bind(_) | ControlRow::ResetDefaults => 0,
+        ControlRow::Bind(_) | ControlRow::ApplyStandardPreset | ControlRow::ApplyClassicPreset | ControlRow::ResetDefaults => 0,
     }
 }
 
@@ -387,7 +391,7 @@ fn control_choice_text(row: ControlRow, idx: usize) -> String {
             .unwrap_or_default()
             .as_str()
             .to_owned(),
-        ControlRow::Bind(_) | ControlRow::ResetDefaults => String::new(),
+        ControlRow::Bind(_) | ControlRow::ApplyStandardPreset | ControlRow::ApplyClassicPreset | ControlRow::ResetDefaults => String::new(),
     }
 }
 
@@ -455,7 +459,7 @@ fn apply_control_choice(s: &mut State, row: ControlRow, idx: usize) {
                 format!("Prompts -> {} (next start, {})", mode.as_str(), file_label(&p))
             })
         }
-        ControlRow::Bind(_) | ControlRow::ResetDefaults => return,
+        ControlRow::Bind(_) | ControlRow::ApplyStandardPreset | ControlRow::ApplyClassicPreset | ControlRow::ResetDefaults => return,
     };
     s.menu.note = Some(match res {
         Ok(msg) => msg,
@@ -502,10 +506,28 @@ fn act_on_controls(s: &mut State, act: u32) {
                 s.menu.rebind = Some(Rebind { control_idx: i, wait_release: true });
                 return;
             }
+            ControlRow::ApplyStandardPreset => {
+                s.menu.note = Some(match mnk::apply_layout_preset(false) {
+                    Ok(p) => format!(
+                        "Applied Default (Standard) layout preset ({}).",
+                        p.file_name().and_then(|n| n.to_str()).unwrap_or("bindings.ini")
+                    ),
+                    Err(e) => format!("Could not update bindings.ini ({e})."),
+                });
+            }
+            ControlRow::ApplyClassicPreset => {
+                s.menu.note = Some(match mnk::apply_layout_preset(true) {
+                    Ok(p) => format!(
+                        "Applied Classic layout preset ({}).",
+                        p.file_name().and_then(|n| n.to_str()).unwrap_or("bindings.ini")
+                    ),
+                    Err(e) => format!("Could not update bindings.ini ({e})."),
+                });
+            }
             ControlRow::ResetDefaults => {
                 s.menu.note = Some(match mnk::reset_defaults() {
                     Ok(p) => format!(
-                        "Reset controls to defaults ({}).",
+                        "Reset all controls to defaults ({}).",
                         p.file_name().and_then(|n| n.to_str()).unwrap_or("bindings.ini")
                     ),
                     Err(e) => format!("Could not reset bindings.ini ({e})."),
@@ -761,11 +783,23 @@ fn control_row_view(r: ControlRow) -> (&'static str, String, &'static str, &'sta
             let m = mnk::CONTROLS[i];
             (m.label, mnk::format_binding(m.key), "rebind", m.about)
         }
-        ControlRow::ResetDefaults => (
-            "Reset controls to defaults",
+        ControlRow::ApplyStandardPreset => (
+            "Preset: Default (GTA VI Standard)",
             "press Enter".to_owned(),
             "now",
-            "Restore all default Mouse & Keyboard settings and bindings in bindings.ini.",
+            "Updates A/B/X/LS/View/Sprint for GTA VI Default (preserves sensitivity & other settings).",
+        ),
+        ControlRow::ApplyClassicPreset => (
+            "Preset: Classic (GTA V Style)",
+            "press Enter".to_owned(),
+            "now",
+            "Updates A/B/X/LS/View/Sprint for GTA VI Classic (preserves sensitivity & other settings).",
+        ),
+        ControlRow::ResetDefaults => (
+            "Reset all controls to defaults",
+            "press Enter".to_owned(),
+            "now",
+            "Restore all sensitivity, toggle, and key binding values in bindings.ini to defaults.",
         ),
     }
 }
@@ -779,7 +813,7 @@ fn show_controls(s: &State) {
     rows.push(row(
         Band::Plain,
         vec![
-            span(1, "Live Mouse & Keyboard (set in-game Controls preset to Classic).", Tone::Dim),
+            span(1, "Live Mouse & Keyboard (matches GTA VI Default; Classic preset below).", Tone::Dim),
             span(WHEN_AT + 6, format!("{}/{}", at + 1, list.len()), Tone::Dim),
         ],
     ));

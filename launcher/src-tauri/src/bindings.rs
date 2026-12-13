@@ -120,21 +120,21 @@ impl Default for Bindings {
             ("MoveDown", &["S"][..]),
             ("MoveLeft", &["A"][..]),
             ("MoveRight", &["D"][..]),
-            // Default is empty because A = Shift, Enter maps Shift directly to
-            // Run/Sprint on GTA VI's Classic scheme without crouching.
+            // Default is empty because LS = Shift maps Shift directly to
+            // Sprint on GTA VI's Default (Standard) controller scheme.
             ("Sprint", &[][..]),
             ("RT", &["Mouse1"][..]),
             ("LT", &["Mouse2"][..]),
-            ("A", &["Shift", "Enter"][..]),
-            ("B", &["R", "Backspace"][..]),
-            ("X", &["Space", "X"][..]),
+            ("A", &["Space", "Enter"][..]),
+            ("B", &["Ctrl", "Backspace"][..]),
+            ("X", &["R", "X"][..]),
             ("Y", &["F"][..]),
             ("LB", &["Tab"][..]),
             ("RB", &["Q", "Mouse5"][..]),
-            ("LS", &["Ctrl"][..]),
+            ("LS", &["Shift"][..]),
             ("RS", &["C", "Mouse3"][..]),
             ("Menu", &["Esc"][..]),
-            ("View", &["V"][..]),
+            ("View", &["V", "M"][..]),
             ("DpadUp", &["Up"][..]),
             ("DpadDown", &["Down"][..]),
             ("DpadLeft", &["Left"][..]),
@@ -175,7 +175,7 @@ impl Default for Bindings {
             vehicle_auto_center: "auto".to_owned(),
             native_actions: true,
             wheel_weapon_switch: true,
-            sprint_mode: "tap".to_owned(),
+            sprint_mode: "hold".to_owned(),
             keys,
         }
     }
@@ -746,8 +746,13 @@ mod tests {
         assert!(text.contains("NativeActions = 1"));
         assert!(text.contains("WheelWeaponSwitch = 1"));
         assert!(text.contains("Sprint = none"));
-        assert!(text.contains("A = Shift, Enter"));
         assert!(text.contains("Enabled = 1"));
+        assert!(text.contains("SprintMode = hold"));
+        assert!(text.contains("A = Space, Enter"));
+        assert!(text.contains("B = Ctrl, Backspace"));
+        assert!(text.contains("X = R, X"));
+        assert!(text.contains("LS = Shift"));
+        assert!(text.contains("View = V, M"));
         let parsed = parse(&text).expect("default ini should parse cleanly");
         assert_eq!(parsed, def);
     }
