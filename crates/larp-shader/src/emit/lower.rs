@@ -2814,8 +2814,17 @@ pub fn set_host_amd(on: bool) {
     HOST_IS_AMD.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static TEST_HOST_AMD: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
 /// Whether [`set_host_amd`] said the host GPU is AMD's.
 pub fn host_is_amd() -> bool {
+    #[cfg(test)]
+    if let Some(v) = TEST_HOST_AMD.get() {
+        return v;
+    }
     HOST_IS_AMD.load(std::sync::atomic::Ordering::Relaxed)
 }
 
