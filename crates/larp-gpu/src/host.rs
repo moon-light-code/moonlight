@@ -15605,7 +15605,7 @@ impl Host {
                 copy.hold(Box::new(w.clone()));
             }
             if xefg {
-                if let Some(inputs) = crate::xefg::tag(list, texture, D3D12_RESOURCE_STATE_COPY_SOURCE, [width, height]) {
+                if let Some(inputs) = crate::xefg::tag(self, list, texture, D3D12_RESOURCE_STATE_COPY_SOURCE, [width, height], format) {
                     copy.hold(Box::new(inputs));
                 }
             }

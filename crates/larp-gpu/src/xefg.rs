@@ -19,7 +19,8 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::{Acquire, Re
 use std::sync::{Mutex, OnceLock};
 
 use windows::Win32::Foundation::HWND;
-use windows::Win32::Graphics::Direct3D12::{D3D12_RESOURCE_STATES, ID3D12CommandQueue, ID3D12Device, ID3D12GraphicsCommandList, ID3D12Resource};
+use windows::Win32::Graphics::Direct3D12::{D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATES, ID3D12CommandQueue, ID3D12Device, ID3D12GraphicsCommandList, ID3D12Resource};
+use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT;
 use windows::Win32::Graphics::Dxgi::{DXGI_SWAP_CHAIN_DESC1, IDXGIFactory2, IDXGISwapChain3, IDXGISwapChain4};
 use windows::core::{GUID, Interface};
 
@@ -493,10 +494,12 @@ const IDENTITY: [f32; 16] = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1
 /// on the card. Without this hold the card could read freed memory.
 #[must_use]
 pub(crate) fn tag(
+    host: &crate::host::Host,
     list: &ID3D12GraphicsCommandList,
     hudless: &ID3D12Resource,
     hudless_state: D3D12_RESOURCE_STATES,
     size: [u32; 2],
+    color_fmt: DXGI_FORMAT,
 ) -> Option<[ID3D12Resource; 2]> {
     let mut running = held();
     let r = running.as_mut()?;
@@ -526,6 +529,18 @@ pub(crate) fn tag(
         set_enabled(api, r, false);
         return None;
     }
+    // Reflex 2 Frame Warp: warp the HUDless picture before XeSS frame generation takes it.
+    let warped = if crate::framewarp::with_fg_active() {
+        input.warp.as_ref().and_then(|w| {
+            crate::framewarp::record_warp(host, list, hudless, hudless_state, size, color_fmt, w, true)
+        })
+    } else {
+        None
+    };
+    let (hudless_tex, hudless_tex_state) = match &warped {
+        Some(res) => (res, D3D12_RESOURCE_STATE_COPY_SOURCE),
+        None => (hudless, hudless_state),
+    };
     let tag = |kind: u32, res: &ID3D12Resource, size: [u32; 2], state: D3D12_RESOURCE_STATES| ResourceData {
         kind,
         validity: RV_ONLY_NOW,
@@ -553,7 +568,7 @@ pub(crate) fn tag(
             code = (api.tag_resource)(r.fg, raw, id, &tag(RES_MOTION_VECTOR, &input.vectors, input.vectors_size, rest));
         }
         if code == SUCCESS {
-            code = (api.tag_resource)(r.fg, raw, id, &tag(RES_HUDLESS_COLOR, hudless, size, hudless_state));
+            code = (api.tag_resource)(r.fg, raw, id, &tag(RES_HUDLESS_COLOR, hudless_tex, size, hudless_tex_state));
         }
         if code == SUCCESS {
             code = (api.tag_constants)(r.fg, id, &constants);
