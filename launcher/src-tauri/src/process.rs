@@ -985,6 +985,7 @@ impl Runner {
         };
         drop(active);
         let runner = self.clone();
+        let recompile_marker = base.join(UPDATE_RECOMPILE_MARKER);
         output.message(format!("Starting {}", kind.label()));
         thread::spawn(move || {
             output.note(format!(
@@ -992,7 +993,15 @@ impl Runner {
                 kind.label(),
                 config.paths.larp_exe.display()
             ));
-            let result = runner.run(first, &config, &root, nvidia, &mut output);
+            let result = runner.run(first, &config, &root, nvidia, &recompile_marker, &mut output);
+            if !runner.active.lock().unwrap().cancelled
+                && kind == Kind::Shaders
+                && let Ok(report) = &result
+                && report.exit.success()
+                && recompile_marker.is_file()
+            {
+                let _ = fs::remove_file(&recompile_marker);
+            }
             if kind == Kind::Play && config.launch.auto_minimize {
                 if let Some(window) = output.app.get_webview_window("main") {
                     let _ = window.unminimize();
@@ -1053,6 +1062,7 @@ impl Runner {
         config: &Config,
         root: &Path,
         nvidia: bool,
+        recompile_marker: &Path,
         output: &mut Output,
     ) -> Result<RunReport> {
         let kind = output.status.kind;
@@ -1078,6 +1088,9 @@ impl Runner {
                 warn_foreign_shaders(config, root, output);
                 if nvidia {
                     ensure_nvprofile(&config.paths.larp_exe, root, output);
+                }
+                if recompile_marker.is_file() {
+                    self.prepare_after_update(config, root, recompile_marker, output)?;
                 }
             }
             Kind::Shaders => {
@@ -1126,6 +1139,45 @@ impl Runner {
             return Ok(report);
         }
         Ok(report)
+    }
+
+    fn prepare_after_update(
+        &self,
+        config: &Config,
+        root: &Path,
+        recompile_marker: &Path,
+        output: &mut Output,
+    ) -> Result<()> {
+        output.note("Update installed: recompiling shaders and pipelines before play");
+        output.status.kind = Kind::Shaders;
+        output.message("Update installed: recompiling shaders and pipelines");
+        let mut prepare = prepare_command(config, root, Kind::Shaders)?;
+        prepare
+            .arg("prepare-shaders")
+            .arg(&config.paths.game_dir)
+            .args(prepare_args(&config.launch.prepare_mode));
+        let report = self.execute(prepare, output, false);
+        output.status.kind = Kind::Play;
+        output.status.done = None;
+        output.status.total = None;
+        ensure!(!self.active.lock().unwrap().cancelled, "Operation canceled");
+        match report {
+            Ok(report) if report.exit.success() => {
+                let _ = fs::remove_file(recompile_marker);
+                output.note("Update installed: shaders and pipelines recompiled");
+            }
+            Ok(report) => {
+                let (reason, _) = diagnose_exit(Kind::Shaders, &report, root, &config.paths.data_dir);
+                anyhow::bail!("Shader and pipeline recompilation after update failed: {reason}");
+            }
+            Err(error) => {
+                anyhow::bail!(
+                    "Shader and pipeline recompilation after update failed ({error:#}). Click Play or Prepare Shaders again to retry."
+                );
+            }
+        }
+        output.message("Starting Play");
+        Ok(())
     }
 
     fn execute(&self, mut command: Command, output: &mut Output, minimize_window: bool) -> Result<RunReport> {
@@ -2352,5 +2404,134 @@ mod tests {
         // U+201A and U+201B, and reads a doubled one as that character.
         assert_eq!(ps_single_quote("C:\\O\u{2019}Brien"), "'C:\\O\u{2019}\u{2019}Brien'");
         assert_eq!(ps_single_quote("\u{2018}a\u{201A}b\u{201B}"), "'\u{2018}\u{2018}a\u{201A}\u{201A}b\u{201B}\u{201B}'");
+    }
+
+    #[test]
+    fn update_recompile_clears_only_shader_and_pipeline_caches() {
+        let temp = tempfile::tempdir().unwrap();
+        let base = temp.path().join("base");
+        let cache = temp.path().join("cache");
+        for sub in ["shaders", "pipelines", "dstorage", "images"] {
+            let dir = cache.join(sub);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join("file.bin"), b"data").unwrap();
+        }
+
+        mark_recompile_after_update(&base, &cache, "0.7.1");
+
+        assert!(!cache.join("shaders").exists(), "shaders cache must be cleared");
+        assert!(!cache.join("pipelines").exists(), "pipelines cache must be cleared");
+        assert!(cache.join("dstorage").join("file.bin").is_file(), "dstorage cache must be kept");
+        assert!(cache.join("images").join("file.bin").is_file(), "images cache must be kept");
+        assert!(base.join(UPDATE_RECOMPILE_MARKER).is_file());
+        assert_eq!(
+            fs::read_to_string(base.join(LAST_VERSION_MARKER)).unwrap().trim(),
+            "0.7.1"
+        );
+    }
+
+    #[test]
+    fn version_change_triggers_recompile_once_and_preserves_partial_progress() {
+        let temp = tempfile::tempdir().unwrap();
+        let base = temp.path().join("base");
+        let cache = temp.path().join("cache");
+
+        // Fresh install without existing cache: records version without forcing update recompile.
+        assert!(!check_version_change(&base, &cache, "0.7.1"));
+        assert!(!base.join(UPDATE_RECOMPILE_MARKER).exists());
+
+        // Simulate compiled shaders & pipelines on 0.7.1.
+        fs::create_dir_all(cache.join("shaders")).unwrap();
+        fs::create_dir_all(cache.join("pipelines")).unwrap();
+        fs::write(cache.join("shaders").join("a.bin"), b"old").unwrap();
+
+        // Same version restart: does not clear or force recompile.
+        assert!(!check_version_change(&base, &cache, "0.7.1"));
+        assert!(cache.join("shaders").join("a.bin").is_file());
+
+        // New version 0.7.2: clears cache and sets marker.
+        assert!(check_version_change(&base, &cache, "0.7.2"));
+        assert!(!cache.join("shaders").exists());
+        assert!(!cache.join("pipelines").exists());
+        assert!(base.join(UPDATE_RECOMPILE_MARKER).is_file());
+
+        // Partial progress on 0.7.2 before recompile finishes: restarting 0.7.2 keeps it.
+        fs::create_dir_all(cache.join("shaders")).unwrap();
+        fs::write(cache.join("shaders").join("partial.bin"), b"new").unwrap();
+        assert!(!check_version_change(&base, &cache, "0.7.2"));
+        assert!(cache.join("shaders").join("partial.bin").is_file());
+        assert!(base.join(UPDATE_RECOMPILE_MARKER).is_file());
+
+        // Upgrade from older pre-marker launcher (no LAST_VERSION_MARKER, but cache exists).
+        let _ = fs::remove_file(base.join(LAST_VERSION_MARKER));
+        let _ = fs::remove_file(base.join(UPDATE_RECOMPILE_MARKER));
+        assert!(check_version_change(&base, &cache, "0.7.2"));
+        assert!(!cache.join("shaders").exists());
+        assert!(base.join(UPDATE_RECOMPILE_MARKER).is_file());
+    }
+}
+
+/// Written after the launcher pulls an update (or detects a version change on
+/// startup), so the next Play forces `prepare-shaders` to finish before
+/// starting the game. Removed once shader preparation succeeds.
+pub const UPDATE_RECOMPILE_MARKER: &str = "logs/recompile-after-update";
+
+/// Tracks the last launcher version whose shader/pipeline cache was initialized,
+/// so upgrades from older launchers (or manual zip updates) also clear stale
+/// caches and force recompilation once.
+const LAST_VERSION_MARKER: &str = "logs/last-launcher-version";
+
+/// Deletes only the translated shader and compiled pipeline caches under
+/// `cache_dir`, preserving DirectStorage (`dstorage/`) and relocated game
+/// image (`images/`) caches.
+pub fn clear_shader_and_pipeline_cache(cache_dir: &Path) {
+    if cache_dir.as_os_str().is_empty() {
+        return;
+    }
+    for sub in ["shaders", "pipelines"] {
+        let dir = cache_dir.join(sub);
+        if dir.exists() {
+            let _ = fs::remove_dir_all(&dir);
+        }
+    }
+}
+
+/// Clears cached shaders and compiled pipelines and marks that the next Play
+/// must recompile them before launching the game.
+pub fn mark_recompile_after_update(base: &Path, cache_dir: &Path, version: &str) {
+    clear_shader_and_pipeline_cache(cache_dir);
+    let _ = fs::create_dir_all(base.join("logs"));
+    let _ = fs::write(base.join(UPDATE_RECOMPILE_MARKER), format!("{version}\n"));
+    let _ = fs::write(base.join(LAST_VERSION_MARKER), format!("{version}\n"));
+}
+
+/// Checks whether the launcher version changed since the last run. If so (or if
+/// upgrading from an older launcher with an existing shader/pipeline cache),
+/// clears stale shader/pipeline caches once and marks the next Play to force
+/// recompilation. Returns `true` if a recompile was triggered.
+pub fn check_version_change(base: &Path, cache_dir: &Path, current_version: &str) -> bool {
+    let version_path = base.join(LAST_VERSION_MARKER);
+    let recorded = fs::read_to_string(&version_path)
+        .ok()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty());
+    match recorded.as_deref() {
+        Some(prev) if prev == current_version => false,
+        Some(_) => {
+            mark_recompile_after_update(base, cache_dir, current_version);
+            true
+        }
+        None => {
+            let has_existing_cache = !cache_dir.as_os_str().is_empty()
+                && (cache_dir.join("shaders").exists() || cache_dir.join("pipelines").exists());
+            if has_existing_cache {
+                mark_recompile_after_update(base, cache_dir, current_version);
+                true
+            } else {
+                let _ = fs::create_dir_all(base.join("logs"));
+                let _ = fs::write(&version_path, format!("{current_version}\n"));
+                false
+            }
+        }
     }
 }

@@ -586,6 +586,19 @@ pub fn install_and_restart(app: &AppHandle, base: &Path, core_exe: &Path, versio
         install::rollback_root(base, &current_exe, core_exe)?;
     }
     let (_, installed_vodka_exe) = install::apply(package, &install_dir, Some(&current_exe), |target| {
+        let cache_dir = Config::load(base)
+            .ok()
+            .map(|cfg| cfg.paths.cache_dir)
+            .filter(|dir| !dir.as_os_str().is_empty())
+            .unwrap_or_else(|| base.join("cache"));
+        emit_progress(
+            app,
+            "installing",
+            "Clearing shader and pipeline cache for recompilation…",
+            0,
+            None,
+        );
+        process::mark_recompile_after_update(base, &cache_dir, &info.latest_version);
         emit_progress(
             app,
             "restarting",
