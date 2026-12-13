@@ -206,6 +206,21 @@ For a repeatable GPU crash, enable **Settings → Advanced → GPU crash details
 
 Keep the shader cache when updating. The first launch can take longer while VODKA refreshes the pipeline manifest. It loads previously used pipelines and shadow casters while there is enough free RAM and Windows commit space.
 
+If the game is on a mechanical hard drive and your cache is on an SSD, try
+`LARP_DSTORAGE_ARCHIVES=1`. This adds plain file reads and decoded zlib
+blocks up to 4 MiB each to the existing DirectStorage cache. The first
+visit still reads the archives. Replay the same scene and check
+`dstorage store: archive cache` in the log for cumulative hits in release builds.
+The default remains BCPack only. The existing shader and pipeline caches
+are unaffected.
+
+Set `LARP_DSTORAGE_CACHE_GB` to a size that fits your SSD (for example,
+`20` for a 20 GiB data file). These entries share the BCPack limit and
+can fill it faster. Once full, existing hits still work. Removing
+`LARP_DSTORAGE_ARCHIVES` stops using the extra entries and leaves them
+on disk. With VODKA closed, clearing only the `dstorage` cache folder
+reclaims that space and resets the BCPack cache too.
+
 The log reports frame intervals of 65 ms or more after startup. Search for `hitch: frame interval` and `DLSS frame generation: paused`. Times are in milliseconds. The preparation, wait and presentation counters can overlap, so adding them can overstate the delay.
 
 Each hitch report shows the time and volume of data copied from the game's memory during preparation (`copies_ms`, `copies_mb`). `copyback_ms` measures time spent comparing and copying results back, and `copyback_mb` counts the data that changed. Both pairs measure activity between consecutive presents. Worker activity can cross frame boundaries, so compare several reports from the same view before attributing a slowdown to copying or streaming.

@@ -1248,7 +1248,23 @@ fn execute(request: &Request, into: Option<&Destination>) -> Result<Served, HRES
         // world's first frame). It is read beside and copied in: our copy
         // faults into the guard like the title's own writes.
         let bytes = if options & MEMORY_SOURCE == 0 {
-            Some(read_file_bytes(request)?)
+            let wanted = store::wanted(request, file_id(request));
+            let stored = wanted.as_ref().and_then(|w| w.get()).filter(|s| s.bytes().len() == size);
+            if let Some(stored) = stored {
+                return stats::timed(Phase::Write, || {
+                    into_destination(request, into, size, |out| {
+                        out.copy_from_slice(stored.bytes());
+                        Ok(size)
+                    })
+                })
+                .map(|()| Served::Stored)
+                .map_err(|hr| fail(hr, "copying"));
+            }
+            let bytes = read_file_bytes(request)?;
+            if let Some(wanted) = wanted && let Some(kept) = wanted.keep(&bytes) {
+                wanted.put(kept);
+            }
+            Some(bytes)
         } else {
             None
         };
@@ -1272,8 +1288,8 @@ fn execute(request: &Request, into: Option<&Destination>) -> Result<Served, HRES
         return Ok(Served::Decoded);
     }
     let tables = if bc != 0 { Some(bcpack_tables()?) } else { None };
-    // The store: a BCPack request from a file it holds is written from
-    // there, through the same destination path as a decode.
+    // File-backed BCPack and optional zlib requests outside the RAM cache
+    // use the same destination path as a decode.
     let wanted = store::wanted(request, file_id(request));
     let stored = wanted.as_ref().and_then(|w| stats::timed(Phase::Store, || w.get()));
     if let (Some(wanted), Some(stored)) = (&wanted, stored) {

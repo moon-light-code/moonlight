@@ -1,6 +1,9 @@
 //! The decoded-result store: the bytes a BCPack request with a file source
 //! decoded to, kept across runs so that the same request again is a read
 //! of the store and a copy, with no inflate and no BCPack decode.
+//! With LARP_DSTORAGE_ARCHIVES=1 the same store also keeps plain file
+//! reads and successfully decoded zlib blocks. The decoding bits in the
+//! existing key separate these from BCPack and from each other.
 //!
 //! An entry is keyed by what decides its bytes: the file as the title
 //! opened it (its path, size and modification time), the source offset and
@@ -357,6 +360,7 @@ fn load(store: &Store, dir: &Path) -> std::io::Result<Files> {
     DATA_END.store(data_end, Relaxed);
     tracing::info!(
         dir = %dir.display(),
+        archives = archives(),
         entries = map.len(),
         mb = data_end >> 20,
         cap_gb = store.cap >> 30,
@@ -560,12 +564,27 @@ pub(crate) struct Wanted<'a> {
     file: &'a FileId,
 }
 
-/// The store's interest in a request: a BCPack request (with or without
-/// zlib) from a file the store can tell apart, while the store is open.
-/// zlib alone is not stored: its inflate is a small part of the requests'
-/// time, and a hit would read more bytes than the source it saves.
+/// Opt in when random seeks on the source drive cost more than reading
+/// the (potentially larger) decoded result from a faster cache drive.
+pub(super) fn archives() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("LARP_DSTORAGE_ARCHIVES").is_some_and(|v| v == "1"))
+}
+
+/// The new requests share the existing byte cap, CRC and bounded writer.
+/// Skip large sequential reads and empty requests.
+fn archive_candidate(request: &Request) -> bool {
+    let len = match request.options {
+        0 => request.source_size,
+        ZLIB => request.destination_size,
+        _ => return false,
+    };
+    request.source_size != 0 && (1..=(4 << 20)).contains(&len)
+}
+
+/// A file request the store can tell apart, while the store is open.
 pub(crate) fn wanted<'a>(request: &Request, file: Option<&'a FileId>) -> Option<Wanted<'a>> {
-    if request.options & BCPACK == 0 {
+    if request.options & BCPACK == 0 && !(archives() && archive_candidate(request)) {
         return None;
     }
     match STORE.get()?.state.load(Acquire) {
@@ -690,7 +709,21 @@ impl Wanted<'_> {
             UNREADY.fetch_add(1, Relaxed);
             return None;
         }
-        self.get_from(store)
+        let stored = self.get_from(store);
+        if archives() && !cfg!(feature = "diagnostics") {
+            static LOOKUPS: AtomicU64 = AtomicU64::new(0);
+            let lookups = LOOKUPS.fetch_add(1, Relaxed) + 1;
+            if lookups.is_multiple_of(4096) {
+                tracing::info!(
+                    lookups,
+                    hits = HITS.load(Relaxed),
+                    bad = BAD.load(Relaxed),
+                    mb = DATA_END.load(Relaxed) >> 20,
+                    "dstorage store: archive cache"
+                );
+            }
+        }
+        stored
     }
 
     fn get_from(&self, store: &Store) -> Option<Stored> {
@@ -807,7 +840,7 @@ pub(crate) fn report() {
     });
     let mb = |b: u64| b as f64 / 1e6;
     tracing::debug!(
-        "dstorage store ({state}): BCPack requests served {} ({:.1} MB), not found {}, bad entries {}, \
+        "dstorage store ({state}): requests served {} ({:.1} MB), not found {}, bad entries {}, \
          not looked up: memory source {}, store not read yet {}, file not known {}; stored {} ({:.1} MB), \
          already stored {}, not stored: writer's queue full {}, over the cap {}; in the store {} entries, \
          {:.2} GB; checked {}, different {}",
@@ -946,6 +979,112 @@ mod tests {
         assert!(store.keep(&[0]).is_none());
         assert_eq!(store.over_cap.load(Relaxed), 1);
         assert_eq!(store.pending.load(Relaxed), 0);
+    }
+
+    #[test]
+    fn archive_selection_only_accepts_bounded_plain_and_zlib_files() {
+        let request = Request {
+            options: 0,
+            destination: std::ptr::null_mut(),
+            _page_offset: 0,
+            destination_size: 8192,
+            source: std::ptr::null(),
+            offset: 123,
+            source_size: 4096,
+            intermediate_size: 0,
+            tag: 0,
+            name: std::ptr::null(),
+        };
+        for options in [0, ZLIB] {
+            let file = Request { options, ..request };
+            assert!(archive_candidate(&file));
+            assert!(!archive_candidate(&Request { source_size: 0, ..file }));
+            assert!(!archive_candidate(&Request { options: options | MEMORY_SOURCE, ..file }));
+            assert!(!archive_candidate(&Request { options: options | BCPACK, ..file }));
+            assert!(!archive_candidate(&Request {
+                source_size: (4 << 20) + 1,
+                destination_size: (4 << 20) + 1,
+                ..file
+            }));
+        }
+        let file = fake_file("G:\\archive.rpf");
+        let plain = Key::of(&file, &request);
+        let zlib = Key::of(&file, &Request { options: ZLIB, ..request });
+        let bc = Key::of(&file, &Request { options: BCPACK, ..request });
+        assert!(plain != zlib && zlib != bc && plain != bc);
+        assert!(plain != Key::of(&FileId { time: file.time + 1, ..file }, &request));
+    }
+
+    // Run in a separate process for each pass: the global store has one
+    // writer for its lifetime and the second pass must start with cold RAM.
+    #[test]
+    fn archive_dispatch_survives_restart() {
+        use super::super::{Destination, FILE_VTABLE, File, Instance, Object, execute};
+        use std::time::{Duration, Instant};
+
+        const CHILD: &str = "LARP_TEST_ARCHIVE_PASS";
+        let Some(pass) = std::env::var_os(CHILD) else {
+            let dir = TempDir::new("archive");
+            let mut buf = vec![0; zlib_rs::compress_bound(8192)];
+            let (compressed, code) = zlib_rs::compress_slice(&mut buf, &[0x53; 8192], Default::default());
+            assert_eq!(code, zlib_rs::ReturnCode::Ok);
+            std::fs::write(dir.0.join("source.bin"), compressed).unwrap();
+            for pass in ["write", "read", "disabled"] {
+                let status = std::process::Command::new(std::env::current_exe().unwrap())
+                    .current_dir(&dir.0)
+                    .arg("archive_dispatch_survives_restart")
+                    .env(CHILD, pass)
+                    .env("LARP_DSTORAGE_ARCHIVES", if pass == "disabled" { "0" } else { "1" })
+                    .env("LARP_DSTORAGE_CACHE_GB", "1")
+                    .env("LARP_INFLATE_CACHE_MB", "64")
+                    .status()
+                    .unwrap();
+                assert!(status.success(), "archive pass {pass}");
+            }
+            return;
+        };
+        let wait = |predicate: fn() -> bool| {
+            let start = Instant::now();
+            while !predicate() {
+                assert!(start.elapsed() < Duration::from_secs(10), "store timed out");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        open(std::env::current_dir().unwrap());
+        wait(|| STORE.get().is_some_and(|s| s.state.load(Acquire) == READY));
+        let path = "source.bin";
+        let input = std::fs::read(path).unwrap();
+        let handle = std::fs::File::open(path).unwrap();
+        let id = FileId::of(path, &handle);
+        let file = Instance {
+            base: Object::new("dstorage file", &FILE_VTABLE),
+            refs: std::sync::atomic::AtomicU32::new(1),
+            state: File::new(handle, id),
+        };
+        for options in [0, ZLIB, ZLIB] {
+            let mut out = [0xa5; 8193];
+            let req = Request {
+                options,
+                destination: out.as_mut_ptr().cast(),
+                _page_offset: 0,
+                destination_size: out.len() as u32,
+                source: std::ptr::from_ref(&file).cast(),
+                offset: 0,
+                source_size: input.len() as u32,
+                intermediate_size: 0,
+                tag: 0,
+                name: std::ptr::null(),
+            };
+            execute(&req, Some(&Destination::Title)).unwrap();
+            let expected: &[u8] = if options == 0 { &input } else { &[0x53; 8192] };
+            assert_eq!(&out[..expected.len()], expected);
+            assert!(out[expected.len()..].iter().all(|&v| v == 0xa5));
+        }
+        if pass == "write" {
+            wait(|| ENTRIES.load(Relaxed) == 2);
+        }
+        // One plain hit and one zlib hit. The second inflate is a RAM hit.
+        assert_eq!(HITS.load(Relaxed), if pass == "read" { 2 } else { 0 });
     }
 
     #[test]
