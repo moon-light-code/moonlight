@@ -60,6 +60,7 @@ pub mod framewarp;
 pub mod rr;
 pub(crate) mod mip_bias;
 pub mod ffx;
+mod fgwires;
 pub mod fsr;
 pub mod xess;
 pub mod xefg;
