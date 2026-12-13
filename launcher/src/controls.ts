@@ -154,6 +154,12 @@ export const launchFields: LaunchFieldMeta[] = [
     ],
   },
   {
+    key: 'dsGentleRumble',
+    label: 'Gentle Rumble',
+    description: 'Reduces very light vibrations such as map selections. Stronger effects and USB haptics are unchanged.',
+    control: 'toggle',
+  },
+  {
     key: 'dsHaptics',
     label: 'DualSense Haptics (USB)',
     description: 'Connect by USB for detailed vibration effects.',

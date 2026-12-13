@@ -10,6 +10,8 @@
 //! - PS5: below 0.1 only the small motor runs, at `5.8333 v + 0.41667`; from
 //!   0.1 the large motor runs at `0.925 v + 0.075`, and from 0.9 the small
 //!   motor also runs at full;
+//! - With `LARP_DS_GENTLE_RUMBLE=1`, the small motor follows the input
+//!   directly below 0.1. Higher levels keep the PS5 response.
 //! - Xbox: the small motor runs at `0.996 v + 0.004` (full from 0.9); from
 //!   0.5 the large motor also runs, at `0.8 v + 0.2`.
 //!
@@ -43,6 +45,12 @@ pub fn set_active(on: bool) {
 /// The PS5's split of strength `x`: (large motor, target 0; small motor,
 /// target 1). Levels above 1 are full.
 pub(crate) fn split(x: f32) -> (f32, f32) {
+    static GENTLE: std::sync::LazyLock<bool> =
+        std::sync::LazyLock::new(|| larp_core::switch::on("LARP_DS_GENTLE_RUMBLE"));
+    split_level(x, *GENTLE)
+}
+
+fn split_level(x: f32, gentle: bool) -> (f32, f32) {
     let v = if x.is_nan() || x < 0.0 {
         0.0
     } else {
@@ -51,7 +59,7 @@ pub(crate) fn split(x: f32) -> (f32, f32) {
     if v == 0.0 {
         (0.0, 0.0)
     } else if v < 0.1 {
-        (0.0, v * 5.833_333_5 + 0.416_666_7)
+        (0.0, if gentle { v } else { v * 5.833_333_5 + 0.416_666_7 })
     } else if v < 0.9 {
         (v * 0.925 + 0.075, 0.0)
     } else {
@@ -126,10 +134,22 @@ pub unsafe fn install(base: usize, size: usize, active: bool) {
 
 #[cfg(test)]
 mod tests {
-    use super::split;
+    use super::split_level;
+
+    #[test]
+    fn gentle_rumble_only_changes_the_low_small_motor_range() {
+        for x in [f32::EPSILON, 0.001, 0.05, 0.0999] {
+            assert_eq!(split_level(x, true), (0.0, x));
+            assert!(split_level(x, false).1 > 0.41);
+        }
+        for x in [f32::NAN, -1.0, 0.0, 0.1, 0.5, 0.9, 1.0, 2.0] {
+            assert_eq!(split_level(x, true), split_level(x, false));
+        }
+    }
 
     #[test]
     fn ps5_split() {
+        let split = |x| split_level(x, false);
         assert_eq!(split(0.0), (0.0, 0.0));
         assert_eq!(split(-1.0), (0.0, 0.0));
         let (l, s) = split(0.05);

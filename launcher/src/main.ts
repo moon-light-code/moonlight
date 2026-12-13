@@ -435,6 +435,11 @@ function getFieldDimState(key: string): { disabled: boolean; offHint?: string } 
       return { disabled: true, offHint: t('Only when Upscaler Sharpening is on.') }
     }
   }
+  if (key === 'dsGentleRumble') {
+    // The small-motor curve belongs to the same input path as the triggers.
+    if (config.launch.dsTriggers) return getFieldDimState('dsTriggers')
+    return { disabled: true, offHint: t('Enable DualSense Adaptive Triggers to use the PS5 rumble curve.') }
+  }
   if (key === 'frame_generator') {
     if (fgOff) return { disabled: true, offHint: t('Turn on Frame Generation above to choose DLSS, FSR, or XeSS.') }
   }
@@ -2189,7 +2194,7 @@ function renderKeybindsTab(): string {
 
     <div class="adv-section">
       <h3 class="adv-section-title">${tx('DualSense Controller')}</h3>
-      <div class="flat-rows">${dualsenseFields.map(renderFieldByKey).join('')}</div>
+      <div class="flat-rows">${[...dualsenseFields, 'dsGentleRumble'].map(renderFieldByKey).join('')}</div>
     </div>
 
     <div class="adv-section">
