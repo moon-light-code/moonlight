@@ -523,6 +523,49 @@ test('catalogs cover launcher controls, messages and runtime descriptions', asyn
   }
 })
 
+// main.rs reply() sends errors as format!("{error:#}"): every .context(...) becomes an "outer: inner" prefix.
+const sendsContextChain = () => assert.match(read('../src-tauri/src/main.rs'), /result\.map_err\(\|error\| format!\("\{error:#\}"\)\)/)
+
+test('Play: the missing shader-replace launch error is localized', async () => {
+  const literal = /"(Missing 'shader-replace' folder next to vodka\.exe \(\{\}\)\.[^"]*)"/.exec(read('../src-tauri/src/process.rs'))?.[1]
+  assert.ok(literal, 'process.rs no longer sends this message')
+  const message = literal.replace('{}', 'C:\\Games\\VODKA\\shader-replace')
+  const key = 'Missing shader-replace folder next to vodka.exe. Extract the full vodka-win64.zip archive (including shader-replace) into one folder.'
+  for (const code of languages) {
+    await setLanguage(code, null)
+    assert.notEqual(backendText(message), message, code + ' shows the English backend text')
+    assert.equal(backendText(message), t(key), code)
+  }
+})
+
+test('Play: the first shader scan line is not shown as raw tool output', async () => {
+  const sent = /println!\("(containers\s+scanning for shaders)"\)/.exec(read('../../apps/larp/src/translate/prepare.rs'))?.[1]
+  assert.ok(sent, 'prepare.rs no longer prints this line')
+  // process.rs forwards every "containers " line of a shader run as the status message.
+  assert.match(read('../src-tauri/src/process.rs'), /lower\.starts_with\("containers "\)/)
+  for (const code of languages) {
+    await setLanguage(code, null)
+    assert.notEqual(backendText(sent), sent, code + ' shows the raw tool output')
+    assert.equal(backendText(sent), t('Scanning game shader archives (~1–2 min on first pass)…'), code)
+  }
+})
+
+test('Updater: a failed download is not shown as a download in progress', async () => {
+  sendsContextChain()
+  const contexts = [...read('../src-tauri/src/updater.rs').matchAll(/\.context\("(Downloading [^"]+)"\)/g)].map(match => match[1])
+  assert.deepEqual(contexts, ['Downloading SHA256SUMS.txt', 'Downloading vodka-win64.zip'])
+  const cause = 'error sending request for url (https://example.invalid/file)'
+  for (const code of languages) {
+    await setLanguage(code, null)
+    for (const context of contexts) {
+      const message = context + ': ' + cause
+      const shown = backendText(message)
+      assert.notEqual(shown, t('Downloading {0}', message.slice('Downloading '.length)), code + ' puts the error cause into the progress template: ' + shown)
+      assert.ok(shown.endsWith(cause), code + ': ' + shown)
+    }
+  }
+})
+
 test('key capture distinguishes numpad digits and respects layout letters', () => {
   const file = ts.createSourceFile('main.ts', read('../src/main.ts'), ts.ScriptTarget.Latest, true)
   const capture = file.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'domKeyToToken')
