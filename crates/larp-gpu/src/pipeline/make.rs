@@ -1411,6 +1411,59 @@ pub(crate) fn created(p: Pending) -> Arc<Pending> {
     p
 }
 
+/// Use the actual pending pipelines to discover quad targets. This avoids
+/// decoding and hashing the whole list an extra time. Only runs with quad
+/// history need to hold references until the complete set of targets is known.
+pub(super) fn replay(
+    list: &[super::created::Listed],
+    containers: &mut HashMap<String, super::created::StoredShader>,
+    quads: &HashSet<String>,
+    mut submit: impl FnMut(Arc<Pending>, bool),
+) -> (usize, usize) {
+    let mut missing = 0;
+    let mut targets = HashSet::new();
+    let mut bases = Vec::with_capacity(if quads.is_empty() { 0 } else { list.len() });
+    for item in list {
+        let shaders: Option<Vec<Arc<Shader>>> = item
+            .shaders
+            .iter()
+            .map(|(stage, hash)| containers.get_mut(hash).map(|stored| stored.resolve(stage)))
+            .collect();
+        let Some(shaders) = shaders else {
+            // Even a record without a saved shader can predict a variant
+            // for another pipeline with the same targets.
+            if !quads.is_empty() && quads.contains(&item.key()) && let Some(g) = item.graphics() {
+                targets.insert(g.target_set());
+            }
+            missing += 1;
+            continue;
+        };
+        let p = shared(Pending::new(shaders, item.graphics()));
+        if quads.is_empty() {
+            submit(p, false);
+            continue;
+        }
+        if let Some(g) = &p.graphics {
+            // A container is shared by hash. Keep the recorded stage for
+            // history lookup if it differs from the shared shader's stage.
+            let same = p.shaders.iter().zip(&item.shaders).all(|(s, (stage, _))| s.stage == *stage);
+            let seen = if same { quads.contains(p.key()) } else { quads.contains(&item.key()) };
+            if seen {
+                targets.insert(g.target_set());
+            }
+        }
+        bases.push(p);
+    }
+    // A matching base may precede the record that supplied its target set.
+    // Submit in file order, with each variant directly after its base.
+    for p in bases {
+        let variant = !targets.is_empty()
+            && p.graphics.as_ref().is_some_and(|g| targets.contains(&g.target_set()));
+        submit(p, variant);
+    }
+    (targets.len(), missing)
+}
+
 /// Queues every pipeline the list of earlier runs names
 /// (`super::created`), on a thread of its own, and starts the progress
 /// ([`progress`]). The title creates its first pipelines in its first
@@ -1438,29 +1491,8 @@ fn listed() {
         let mut containers = super::created::containers();
         let with_variant = super::created::quads();
         let drawn_keys = prior_draws();
-        let target_sets: HashSet<String> = if with_variant.is_empty() {
-            HashSet::new()
-        } else {
-            list.iter()
-                .filter(|listed| with_variant.contains(&listed.key()))
-                .filter_map(|listed| Some(listed.graphics()?.target_set()))
-                .collect()
-        };
-        let [mut queued, mut variants, mut without_shader, mut drawn_marked] = [0u64; 4];
-        for listed in &list {
-            let shaders: Option<Vec<Arc<Shader>>> = listed
-                .shaders
-                .iter()
-                .map(|(stage, hash)| containers.get_mut(hash).map(|stored| stored.resolve(stage)))
-                .collect();
-            let Some(shaders) = shaders else {
-                without_shader += 1;
-                continue;
-            };
-            let graphics = listed.graphics();
-            let variant = !target_sets.is_empty()
-                && graphics.as_ref().is_some_and(|g| target_sets.contains(&g.target_set()));
-            let p = shared(Pending::new(shaders, graphics));
+        let [mut queued, mut variants, mut drawn_marked] = [0u64; 3];
+        let (target_sets, without_shader) = replay(&list, &mut containers, &with_variant, |p, variant| {
             if drawn_keys.contains(p.key()) {
                 p.mark_preload_drawn();
                 drawn_marked += 1;
@@ -1476,13 +1508,13 @@ fn listed() {
                 queue(&q);
                 variants += 1;
             }
-        }
+        });
         tracing::info!(
             listed = list.len(),
             queued,
             quad_mask_variants = variants,
             drawn_preloads = drawn_marked,
-            their_target_sets = target_sets.len(),
+            their_target_sets = target_sets,
             without_a_stored_shader = without_shader,
             ms = began.elapsed().as_millis() as u64,
             "pipelines: those of the title's creations in earlier runs are queued"

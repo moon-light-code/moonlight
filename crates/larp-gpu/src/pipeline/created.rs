@@ -931,6 +931,59 @@ mod stream_tests {
     }
 
     #[test]
+    fn replay_uses_late_and_missing_records_to_select_earlier_variants() {
+        let mut file = TAG.to_vec();
+        let mut containers = HashMap::new();
+        for (i, state) in [Some(&[][..]), None, Some(&[][..])].into_iter().enumerate() {
+            let bytes = format!("replay shader {i}").into_bytes();
+            let hash = blake3::hash(&bytes);
+            let key = hash.to_hex()[..16].to_owned();
+            push(&mut file, u64::from_str_radix(&key, 16).unwrap(), state);
+            containers.insert(key, StoredShader::Bytes(hash, bytes));
+        }
+        let (list, _) = parse(&file);
+        let keys: Vec<_> = list.iter().map(Listed::key).collect();
+        let run = |containers: &mut HashMap<String, StoredShader>, quads: &HashSet<String>| {
+            let mut seen = Vec::new();
+            let stats = super::super::make::replay(&list, containers, quads, |p, variant| {
+                seen.push((p.key().to_owned(), variant));
+            });
+            (stats, seen)
+        };
+        let mut expected: Vec<_> = keys.iter().map(|key| (key.clone(), false)).collect();
+        assert_eq!(run(&mut containers, &HashSet::new()), ((0, 0), expected.clone()));
+        let absent = HashSet::from([keys[1].clone()]);
+        assert_eq!(run(&mut containers, &absent), ((0, 0), expected.clone()));
+        let quads = HashSet::from([keys[2].clone()]);
+        expected[0].1 = true;
+        expected[2].1 = true;
+        assert_eq!(run(&mut containers, &quads), ((1, 0), expected.clone()));
+        containers.remove(&list[2].shaders[0].1);
+        expected.pop();
+        assert_eq!(run(&mut containers, &quads), ((1, 1), expected));
+    }
+
+    #[test]
+    fn quad_history_uses_the_recorded_stage_when_the_container_is_shared() {
+        let bytes = b"shared replay stage".to_vec();
+        let hash = blake3::hash(&bytes);
+        let key = hash.to_hex()[..16].to_owned();
+        let mut file = TAG.to_vec();
+        push(&mut file, u64::from_str_radix(&key, 16).unwrap(), Some(&[]));
+        let (list, _) = parse(&file);
+        let quads = HashSet::from([list[0].key()]);
+        let mut stored = StoredShader::Bytes(hash, bytes);
+        let _ = stored.resolve("pixel");
+        let mut containers = HashMap::from([(key, stored)]);
+        let mut selected = Vec::new();
+        let stats = super::super::make::replay(&list, &mut containers, &quads, |_, variant| {
+            selected.push(variant);
+        });
+        assert_eq!(stats, (1, 0));
+        assert_eq!(selected, [true]);
+    }
+
+    #[test]
     fn only_identical_streams_share_live_graphics_across_shaders() {
         let mut file = TAG.to_vec();
         let mut layout = 1u32.to_le_bytes().to_vec();
