@@ -1938,6 +1938,11 @@ struct Store {
     looked: Option<u64>,
     /// The kept-side ceiling at that look (zero without a budget).
     limit: u64,
+    /// Kept textures that left the store since the start. Compaction's
+    /// refusal memory asks this: a texture that went from any heap, by
+    /// [`Store::trim`] as well as by [`Store::drop_where`], may have made the
+    /// room a refused move needs (crate #1468 review).
+    removals: u64,
 }
 
 impl Store {
@@ -1985,6 +1990,7 @@ impl Store {
             }
             self.kept.remove(&s.since);
             self.kept_bytes = self.kept_bytes.saturating_sub(s.bytes);
+            self.removals += 1;
             add(SUPERSEDED, 1);
         }
         self.by_name.insert(name, Stored { hosted: hosted.clone(), key, users: 1, since: 0, bytes: 0, hashes });
@@ -2092,12 +2098,19 @@ impl Store {
     fn drop_named(&mut self, frame: u64, name: Name) -> Option<u64> {
         let s = self.by_name.remove(&name)?;
         self.kept_bytes = self.kept_bytes.saturating_sub(s.bytes);
+        self.removals += 1;
         self.going.push_back((crate::host::started(), frame, s.bytes));
         add(DROPPED, 1);
         add(DROPPED_BYTES, s.bytes);
         crate::cardmem::add(crate::cardmem::KEPT_DROPPED, 1);
         crate::cardmem::add(crate::cardmem::KEPT_DROPPED_BYTES, s.bytes);
         Some(s.bytes)
+    }
+
+    /// The kept textures that have left the store since the start
+    /// ([`Store::removals`]).
+    fn removals(&self) -> u64 {
+        self.removals
     }
 }
 
@@ -2187,8 +2200,172 @@ const SPARSE_MILLI: u64 = 500;
 const COMPACT_MOST_REFUSED: u32 = 4;
 
 /// Since the start: textures moved and their bytes, kept ones dropped from
-/// sparse heaps, moves refused.
-static COMPACTED: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+/// sparse heaps, moves refused, and candidates passed over because a recent
+/// look had refused them ([`Refusals`]).
+static COMPACTED: [AtomicU64; 5] = [const { AtomicU64::new(0) }; 5];
+
+/// The most frames a texture a look refused for room is passed over before it
+/// is asked again: the age is counted from the last forget, not from the
+/// refusal, so a texture refused late in an epoch is re-probed sooner. A
+/// texture freed and another placed at its address would otherwise keep the
+/// new one's place refused ([`Refusals`]), and so would a heap that changed
+/// under a refusal. The bound is a judgement: a skipped move for at most five
+/// seconds at 60 fps, against four refused relocations every look in a heap
+/// that cannot take them (issue #1468).
+const COMPACT_REPROBE_FRAMES: u64 = 300;
+
+/// The textures a look refused for room recently, and the frame of the last
+/// forget. A look may only refuse [`COMPACT_MOST_REFUSED`] of them, so the
+/// walk reaches the candidates behind those: without this the four emptiest
+/// heaps' textures were refused on every look and nothing behind them was
+/// attempted (issue #1468: four refusals a look, 36,000 over 9,000 looks, and
+/// no texture moved). A refusal stands until a move or a drop lands, or until
+/// [`COMPACT_REPROBE_FRAMES`] have passed.
+#[derive(Default)]
+struct Refusals {
+    seen: HashSet<usize>,
+    /// The frame of the last forget, which the age bound counts from.
+    frame: u64,
+    /// The store's removals at that forget: a kept texture that has left
+    /// since may have made the room a refused move needs, whichever path
+    /// dropped it.
+    removals: u64,
+}
+
+impl Refusals {
+    /// Starts a look at `frame`, when the store had dropped `removals` kept
+    /// textures: entries older than [`COMPACT_REPROBE_FRAMES`] frames since
+    /// the last forget, or made before a kept texture left the store, are
+    /// forgotten.
+    fn enter(&mut self, frame: u64, removals: u64) {
+        if frame.wrapping_sub(self.frame) >= COMPACT_REPROBE_FRAMES || removals != self.removals {
+            self.forget(frame, removals);
+        }
+    }
+
+    /// Whether a recent look has not refused `texture`.
+    fn admits(&self, texture: usize) -> bool {
+        !self.seen.contains(&texture)
+    }
+
+    /// `texture` was tried and had no room.
+    fn refused(&mut self, texture: usize) {
+        self.seen.insert(texture);
+    }
+
+    /// Everything refused before is asked again from `frame` and `removals`
+    /// on: a move, a drop, or the age bound.
+    fn forget(&mut self, frame: u64, removals: u64) {
+        self.seen.clear();
+        self.frame = frame;
+        self.removals = removals;
+    }
+}
+
+/// What a look may still attempt and what it has done. [`walk`] drives it for
+/// `compact` and for its tests.
+struct Look<'a> {
+    refusals: &'a mut Refusals,
+    /// The frame of the look, the epoch a move restarts.
+    frame: u64,
+    /// The store's removals when the look began, and as walking refreshes it.
+    removals: u64,
+    count: usize,
+    bytes: u64,
+    refused: u32,
+    skipped: u32,
+}
+
+impl<'a> Look<'a> {
+    fn new(refusals: &'a mut Refusals, frame: u64, removals: u64) -> Self {
+        refusals.enter(frame, removals);
+        Look { refusals, frame, removals, count: 0, bytes: 0, refused: 0, skipped: 0 }
+    }
+
+    /// Whether the look is done: its moves and its refusals are spent.
+    fn full(&self) -> bool {
+        self.count >= COMPACT_MOST_TEXTURES || self.bytes >= COMPACT_MOST_BYTES || self.refused >= COMPACT_MOST_REFUSED
+    }
+
+    /// Whether a recent look has not refused `texture`.
+    fn admits(&self, texture: usize) -> bool {
+        self.refusals.admits(texture)
+    }
+
+    /// `texture` was tried and had no room.
+    fn refused(&mut self, texture: usize) {
+        self.refusals.refused(texture);
+        self.refused += 1;
+    }
+
+    /// `texture` was passed over: a recent look refused it.
+    fn skipped(&mut self) {
+        self.skipped += 1;
+    }
+
+    /// A texture moved: the heaps are not the ones that refused.
+    fn moved(&mut self, bytes: u64) {
+        self.refusals.forget(self.frame, self.removals);
+        self.count += 1;
+        self.bytes += bytes;
+    }
+
+    /// The store's removals now: kept textures that left since the look began
+    /// (its own drop of sparse-heap keeps) may have made room.
+    fn removals(&mut self, removals: u64) {
+        if removals != self.removals {
+            self.refusals.forget(self.frame, removals);
+            self.removals = removals;
+        }
+    }
+
+    fn totals(&self) -> Walked {
+        Walked { moved: self.count, bytes: self.bytes, refused: self.refused, skipped: self.skipped }
+    }
+}
+
+/// What a look did.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+struct Walked {
+    moved: usize,
+    bytes: u64,
+    refused: u32,
+    skipped: u32,
+}
+
+/// What one candidate's attempt did.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Step {
+    /// Nothing asked the allocator: this candidate has nothing to move now.
+    Skip,
+    /// The allocator was asked and had no room.
+    Refused,
+    /// The texture moved, by these bytes.
+    Moved(u64),
+}
+
+/// One look's walk over its candidates: the refusal budget, what a recent look
+/// refused, and the move limits. `compact` and its tests call this, so a
+/// change to these rules is exercised by the tests and not only by the game.
+/// `step` is asked about each candidate the walk admits, by its place in
+/// `keys`.
+fn walk(look: &mut Look, keys: &[usize], mut step: impl FnMut(usize) -> Step) -> Walked {
+    for (index, &key) in keys.iter().enumerate() {
+        if look.full() {
+            break;
+        }
+        if !look.admits(key) {
+            look.skipped();
+            continue;
+        }
+        match step(index) {
+            Step::Skip => {}
+            Step::Refused => look.refused(key),
+            Step::Moved(bytes) => look.moved(bytes),
+        }
+    }
+    look.totals()
+}
 
 /// Whether the compaction runs ([`compact`]): on, unless
 /// `LARP_COMPACT_TEXTURES=0`.
@@ -2248,8 +2425,21 @@ fn check_compaction() {
     if let Ok(mut guard) = MIPS.try_lock()
         && let Some(m) = guard.as_mut()
     {
-        compact(m, &sparse);
+        compact(m, &sparse, &mut refusal_memory());
     }
+}
+
+/// What a recent look refused ([`Refusals`]).
+///
+/// Takes no other lock, and is always taken after `MIPS` (`check_compaction`):
+/// a second site that took it before `MIPS` would deadlock against this one,
+/// whose `MIPS.try_lock` succeeds and then waits here.
+fn refusal_memory() -> std::sync::MutexGuard<'static, Refusals> {
+    static REFUSALS: OnceLock<std::sync::Mutex<Refusals>> = OnceLock::new();
+    REFUSALS
+        .get_or_init(std::sync::Mutex::default)
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 fn compaction_pressure(figures: Option<(u64, u64)>, always: bool) -> Option<bool> {
@@ -2260,12 +2450,16 @@ fn compaction_pressure(figures: Option<(u64, u64)>, always: bool) -> Option<bool
     }
 }
 
-fn compact(m: &mut Mips, sparse: &[u64]) {
+fn compact(m: &mut Mips, sparse: &[u64], refusals: &mut Refusals) {
     let Some(host) = crate::host::host() else { return };
     let rank = |heap: u64| sparse.iter().position(|&h| h == heap);
     // Kept textures there go first: nothing shows them.
     let frame = crate::frame::current();
+    let mut look = Look::new(refusals, frame, m.store.removals());
     let dropped = m.store.drop_where(frame, |s| rank(s.hosted.heap()).is_some());
+    // Its own drop counts with every other one: a kept texture that left any
+    // heap may be the room this look needed.
+    look.removals(m.store.removals());
     COMPACTED[2].fetch_add(dropped, Relaxed);
     // The shown textures there, by texture: the handles showing each.
     struct Group {
@@ -2312,18 +2506,16 @@ fn compact(m: &mut Mips, sparse: &[u64]) {
         .map(|(_, g)| g)
         .collect();
     order.sort_by_key(|g| g.rank);
-    let (mut moved, mut bytes, mut refused) = (0usize, 0u64, 0u32);
-    for g in order {
-        if moved >= COMPACT_MOST_TEXTURES || bytes >= COMPACT_MOST_BYTES || refused >= COMPACT_MOST_REFUSED {
-            break;
-        }
-        let Some(old) = g.hosted.made() else { continue };
-        let Some(count) = single_plane_subresources(g.hosted.desc()) else { continue };
-        let Some((texture, size)) = crate::texheap::relocate(host, old) else {
-            refused += 1;
-            COMPACTED[3].fetch_add(1, Relaxed);
-            continue;
-        };
+    let keys: Vec<usize> = order.iter().map(|g| Arc::as_ptr(&g.hosted) as usize).collect();
+    // `walk` asks `step` by a candidate's place in `keys`, and `step` reads
+    // `order`: both come from the one `order`, so a filtered or re-sorted
+    // `keys` would be a bug this pins.
+    debug_assert_eq!(keys.len(), order.len());
+    let walked = walk(&mut look, &keys, |index| {
+        let g = &order[index];
+        let Some(old) = g.hosted.made() else { return Step::Skip };
+        let Some(count) = single_plane_subresources(g.hosted.desc()) else { return Step::Skip };
+        let Some((texture, size)) = crate::texheap::relocate(host, old) else { return Step::Refused };
         let new = g.hosted.moved(texture, size);
         let mut ops = vec![Op::Copy { from: g.hosted.clone(), into: new.clone(), subresources: (0..count).map(|i| (i, i)).collect() }];
         for &handle in &g.handles {
@@ -2337,17 +2529,18 @@ fn compact(m: &mut Mips, sparse: &[u64]) {
         {
             s.hosted = new;
         }
-        moved += 1;
-        bytes += size;
-    }
-    COMPACTED[0].fetch_add(moved as u64, Relaxed);
-    COMPACTED[1].fetch_add(bytes, Relaxed);
+        Step::Moved(size)
+    });
+    COMPACTED[0].fetch_add(walked.moved as u64, Relaxed);
+    COMPACTED[1].fetch_add(walked.bytes, Relaxed);
+    COMPACTED[3].fetch_add(walked.refused as u64, Relaxed);
+    COMPACTED[4].fetch_add(walked.skipped as u64, Relaxed);
 }
 
 /// The compaction since the start (the budget's line, `crate::cardmem`):
-/// textures moved, their bytes, kept textures dropped from sparse heaps,
-/// moves refused for room.
-pub(crate) fn compacted() -> [u64; 4] {
+/// textures moved, their bytes, kept textures dropped from sparse heaps, moves
+/// refused, and candidates passed over because a recent look refused them.
+pub(crate) fn compacted() -> [u64; 5] {
     std::array::from_fn(|i| COMPACTED[i].load(Relaxed))
 }
 
@@ -3646,6 +3839,199 @@ mod kept_limit_tests {
         assert_eq!(kept_limit(u64::MAX, None), 512 << 20);
         assert_eq!(kept_limit(7680 << 20, Some(0)), 0);
         assert_eq!(kept_limit(7680 << 20, Some(1024 << 20)), 1024 << 20);
+    }
+}
+
+#[cfg(test)]
+mod compaction_refusals_tests {
+    use super::{
+        COMPACT_MOST_BYTES, COMPACT_MOST_REFUSED, COMPACT_REPROBE_FRAMES, Look, Refusals, Step, Walked, walk,
+    };
+
+    // Six mutations, all run 2026-12-13 before this change went in:
+    // (a) `Refusals::admits` returning `true` — what `compact` did before —
+    //     fails `a_refused_texture_is_not_asked_again_within_the_wait`;
+    // (b) deleting the admission check from `walk` (the line `compact` itself
+    //     runs) fails the same test on "the four it refused are passed over";
+    // (c) deleting the age bound in `Refusals::enter` fails
+    //     `the_age_bound_asks_a_refused_texture_again`;
+    // (d) deleting the removal check from `Refusals::enter` fails
+    //     `a_store_removal_forgets_the_refusals`;
+    // (e) making `Step::Skip` spend the refusal budget fails
+    //     `a_candidate_with_nothing_to_move_keeps_the_budget`;
+    // (f) making `Look::removals` forget unconditionally fails
+    //     `a_removal_mid_look_forgets_before_the_walk_continues` on "an
+    //     unchanged count forgets nothing".
+    //
+    // Not covered here: the two `Store.removals` increments (`drop_named`,
+    // `enter`'s supersede). Reaching either needs a kept texture with a made
+    // card texture, so it needs a device. Those two lines are verified by
+    // reading and by the in-game `skipped`/`moved` counters, not by this
+    // suite; the consumer side above is covered against an injected count.
+
+    /// What a step does in issue #1468's heap: the four emptiest heaps cannot
+    /// take a texture, and one behind them can.
+    fn blocked(texture: usize) -> Step {
+        if texture == 4 { Step::Moved(1 << 20) } else { Step::Refused }
+    }
+
+    /// One look over `order`, driven by the same [`walk`] `compact` runs.
+    fn one_look(
+        refusals: &mut Refusals,
+        frame: u64,
+        removals: u64,
+        order: &[usize],
+        step: impl FnMut(usize) -> Step,
+    ) -> Walked {
+        let mut look = Look::new(refusals, frame, removals);
+        walk(&mut look, order, step)
+    }
+
+    #[test]
+    fn a_look_stops_at_the_refusal_budget() {
+        let order: Vec<usize> = (0..8).collect();
+        let mut refusals = Refusals::default();
+        let mut stepped = Vec::new();
+        let looked = one_look(&mut refusals, 1, 0, &order, |texture| {
+            stepped.push(texture);
+            Step::Refused
+        });
+        assert_eq!(stepped, vec![0, 1, 2, 3], "a look refuses at most {COMPACT_MOST_REFUSED}");
+        assert_eq!(looked.refused, COMPACT_MOST_REFUSED);
+        assert_eq!(looked.skipped, 0);
+    }
+
+    #[test]
+    fn a_refused_texture_is_not_asked_again_within_the_wait() {
+        // Issue #1468's shape: the textures in the emptiest heaps cannot move,
+        // so each look spent its whole refusal budget on them and the one
+        // behind them was never reached.
+        let order: Vec<usize> = (0..8).collect();
+        let mut refusals = Refusals::default();
+
+        let first = one_look(&mut refusals, 1, 0, &order, blocked);
+        assert_eq!(first.refused, COMPACT_MOST_REFUSED);
+        assert_eq!(first.moved, 0);
+        assert_eq!(first.skipped, 0);
+
+        let mut stepped = Vec::new();
+        let second = one_look(&mut refusals, 2, 0, &order, |texture| {
+            stepped.push(texture);
+            blocked(texture)
+        });
+        assert_eq!(stepped.first(), Some(&4), "the look reaches the texture behind the refused ones: {stepped:?}");
+        assert_eq!(second.moved, 1, "the texture behind them moves");
+        assert_eq!(second.skipped, 4, "the four a recent look refused are passed over, not asked again");
+    }
+
+    #[test]
+    fn a_look_with_room_moves_each_candidate_in_order() {
+        // The case that must keep passing: remembering refusals may not skip a
+        // texture that can move.
+        let order: Vec<usize> = (0..8).collect();
+        let mut refusals = Refusals::default();
+        let looked = one_look(&mut refusals, 1, 0, &order, |_| Step::Moved(1 << 20));
+        assert_eq!(looked.moved, order.len());
+        assert_eq!(looked.refused, 0);
+        assert_eq!(looked.skipped, 0);
+    }
+
+    #[test]
+    fn a_move_forgets_the_refusals() {
+        let order: Vec<usize> = (0..8).collect();
+        let mut refusals = Refusals::default();
+        let _ = one_look(&mut refusals, 1, 0, &order, |_| Step::Refused);
+        // The next look moves the texture behind the refused four; that move
+        // forgets them, so the look after it starts at the head again.
+        let _ = one_look(&mut refusals, 2, 0, &order, blocked);
+        let mut stepped = Vec::new();
+        let _ = one_look(&mut refusals, 3, 0, &order, |texture| {
+            stepped.push(texture);
+            Step::Refused
+        });
+        assert_eq!(stepped.first(), Some(&0), "a move means these are not the heaps that refused: {stepped:?}");
+    }
+
+    #[test]
+    fn the_age_bound_asks_a_refused_texture_again() {
+        let order: Vec<usize> = (0..8).collect();
+        let mut refusals = Refusals::default();
+        let _ = one_look(&mut refusals, 1, 0, &order, |_| Step::Refused);
+        let mut stepped = Vec::new();
+        let _ = one_look(&mut refusals, 1 + COMPACT_REPROBE_FRAMES, 0, &order, |texture| {
+            stepped.push(texture);
+            Step::Refused
+        });
+        assert_eq!(stepped.first(), Some(&0), "a refused address may hold another texture after the wait");
+    }
+
+    #[test]
+    fn a_store_removal_forgets_the_refusals() {
+        let order: Vec<usize> = (0..8).collect();
+        let mut refusals = Refusals::default();
+        let _ = one_look(&mut refusals, 1, 0, &order, |_| Step::Refused);
+
+        // No kept texture left the store: the four stay passed over.
+        let kept = one_look(&mut refusals, 2, 0, &order, |_| Step::Refused);
+        assert_eq!(kept.skipped, 4, "nothing left the store, nothing forgotten");
+
+        // One left, by any path (trim, release, a superseded texture): room may
+        // have appeared, so the look asks them again.
+        let dropped = one_look(&mut refusals, 3, 1, &order, |_| Step::Refused);
+        assert_eq!(dropped.skipped, 0, "a removal asks the refused textures again");
+        assert_eq!(dropped.refused, COMPACT_MOST_REFUSED);
+    }
+
+    #[test]
+    fn a_removal_mid_look_forgets_before_the_walk_continues() {
+        // `compact` drops sparse-heap keeps after the look starts and before
+        // the walk, and refreshes the count through this method. An unchanged
+        // count must forget nothing, or every look would forget and the
+        // refusals would never be remembered.
+        let order: Vec<usize> = (0..8).collect();
+        let mut refusals = Refusals::default();
+        let _ = one_look(&mut refusals, 1, 0, &order, |_| Step::Refused);
+
+        let mut look = Look::new(&mut refusals, 2, 0);
+        look.removals(0);
+        let kept = walk(&mut look, &order, |_| Step::Refused);
+        assert_eq!(kept.skipped, 4, "an unchanged count forgets nothing");
+
+        let mut look = Look::new(&mut refusals, 3, 0);
+        look.removals(1);
+        let dropped = walk(&mut look, &order, |_| Step::Refused);
+        assert_eq!(dropped.skipped, 0, "a changed count asks them again");
+    }
+
+    #[test]
+    fn a_candidate_with_nothing_to_move_keeps_the_budget() {
+        // `Step::Skip` is a candidate whose texture is not ready (`made` or
+        // `desc` said no): it must not spend the refusal budget, or the look
+        // would end before reaching anything that can move.
+        let order: Vec<usize> = (0..8).collect();
+        let mut refusals = Refusals::default();
+        let mut stepped = Vec::new();
+        let looked = one_look(&mut refusals, 1, 0, &order, |texture| {
+            stepped.push(texture);
+            if texture == 7 { Step::Moved(1 << 20) } else { Step::Skip }
+        });
+        assert_eq!(stepped.len(), order.len(), "every candidate was asked: {stepped:?}");
+        assert_eq!(looked.refused, 0, "a skip is not a refusal");
+        assert_eq!(looked.moved, 1, "the movable one behind them moved");
+    }
+
+    #[test]
+    fn the_bytes_budget_ends_a_look() {
+        let order: Vec<usize> = (0..8).collect();
+        let mut refusals = Refusals::default();
+        let mut stepped = Vec::new();
+        let looked = one_look(&mut refusals, 1, 0, &order, |texture| {
+            stepped.push(texture);
+            Step::Moved(COMPACT_MOST_BYTES)
+        });
+        assert_eq!(stepped, vec![0], "one move of the whole budget ends the look");
+        assert_eq!(looked.moved, 1);
+        assert_eq!(looked.bytes, COMPACT_MOST_BYTES);
     }
 }
 
