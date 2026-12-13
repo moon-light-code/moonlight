@@ -1049,6 +1049,9 @@ fn send(job: Job) -> bool {
 /// Writes to a unique temporary path beside the entry, then renames it when whole.
 fn write(dir: &Path, index: &DiskIndex, name: &str, blob: &[u8], replace: bool) {
     let _zone = larp_tracy::zone!("pipeline blob: write");
+    if !crate::cache_space::admit(dir, HEADER.saturating_add(blob.len())) {
+        return;
+    }
     let path = path_of(dir, name);
     let key = parse_hex(name);
     if !replace && std::fs::metadata(&path).is_ok_and(|m| m.is_file() && m.len() > HEADER as u64) {
