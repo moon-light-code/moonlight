@@ -1760,8 +1760,8 @@ fn streamline_frame(
         crate::streamline::dlssg(false, count);
         false
     };
-    if plain {
-        return off(&mut earlier, &STEPPED_ASIDE, "plain");
+    if let Some(reason) = stand_aside_reason(plain, title_idle()) {
+        return off(&mut earlier, &STEPPED_ASIDE, reason);
     }
     let Some(inputs) = inputs else { return off(&mut earlier, &NO_INPUTS, "no_inputs") };
     let Some(view) = inputs.camera.as_ref().and_then(|camera| View::of(camera, &inputs)) else {
@@ -2169,6 +2169,57 @@ pub(crate) fn report(frames: f64) {
     );
 }
 
+/// Whether the title is idle for frame generation: on its pause menu or
+/// with its window not in front. The input layer sets it each poll and the
+/// presenting thread reads it, so it is a lone flag with no ordering needs.
+pub struct IdleFlag(AtomicBool);
+
+impl IdleFlag {
+    pub const fn new() -> Self {
+        Self(AtomicBool::new(false))
+    }
+
+    pub fn set(&self, idle: bool) {
+        self.0.store(idle, Relaxed);
+    }
+
+    pub fn get(&self) -> bool {
+        self.0.load(Relaxed)
+    }
+}
+
+impl Default for IdleFlag {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// The process's flag: frame generation stands aside while it is set.
+static TITLE_IDLE: IdleFlag = IdleFlag::new();
+
+/// Set by the input layer each poll: paused, in a menu, or unfocused.
+pub fn set_title_idle(idle: bool) {
+    TITLE_IDLE.set(idle);
+}
+
+/// Whether the input layer last saw the title paused or unfocused.
+pub fn title_idle() -> bool {
+    TITLE_IDLE.get()
+}
+
+/// Why a Streamline frame stands aside before its inputs are read, if it
+/// does. Paused or switched away, Streamline's pacing can stop finishing the
+/// card's work (#846), so nothing is generated until play resumes.
+fn stand_aside_reason(plain: bool, idle: bool) -> Option<&'static str> {
+    if plain {
+        Some("plain")
+    } else if idle {
+        Some("paused")
+    } else {
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Arc, AtomicBool, COPY_SLOTS, CopySlot, continuous_interval, copy_slot, dlss_status, recent_presents};
@@ -2228,5 +2279,27 @@ mod tests {
         in_flight.pop();
         assert_eq!(copy_slot(&pool, |&key| key == last), Some(CopySlot::Reuse(last)));
         assert_eq!(copy_slot(&pool, |&key| key == 0), Some(CopySlot::Replace(last)));
+    }
+
+    #[test]
+    fn frame_generation_stands_aside_while_idle_and_resumes_after() {
+        use super::{IdleFlag, stand_aside_reason};
+        // A flag of the test's own, so no other test can change it between
+        // a store and a load. The process's flag is the same type.
+        let idle = IdleFlag::new();
+        // In play: frames are generated.
+        assert_eq!(stand_aside_reason(false, idle.get()), None);
+        // Paused or unfocused: every frame stands aside, which sends
+        // `dlssg(false, ..)` through `off`.
+        idle.set(true);
+        assert_eq!(stand_aside_reason(false, idle.get()), Some("paused"));
+        // Still idle on the next frames: it stays aside.
+        assert_eq!(stand_aside_reason(false, idle.get()), Some("paused"));
+        // Back in play or in front: generated again.
+        idle.set(false);
+        assert_eq!(stand_aside_reason(false, idle.get()), None);
+        // A plain frame keeps its own reason whatever the title does.
+        assert_eq!(stand_aside_reason(true, true), Some("plain"));
+        assert_eq!(stand_aside_reason(true, false), Some("plain"));
     }
 }
