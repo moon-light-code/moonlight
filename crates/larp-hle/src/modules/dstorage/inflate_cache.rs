@@ -224,10 +224,27 @@ fn serve_with_limit(request: &Request, limit: usize) -> Option<Result<Entry<'_>,
         // in dstorage.rs require the exact size instead.
         let wanted = super::store::wanted(request, super::file_id(request));
         let stored = wanted.as_ref().and_then(|w| w.get()).filter(|s| s.bytes().len() <= size as usize);
-        let data = if let Some(stored) = stored {
+        let data = if let (Some(wanted), Some(stored)) = (&wanted, stored) {
+            if super::store::check() {
+                let mut decoded = vec![0; size as usize];
+                let n = super::unpacked_source(request, 0)
+                    .and_then(|source| super::inflate(&source, &mut decoded))
+                    .ok();
+                wanted.checked(request, stored.bytes(), n.map(|n| &decoded[..n]));
+            }
             stored.bytes().to_vec()
         } else {
-            let compressed = super::unpacked_source(request, 0)?;
+            let ahead = wanted.as_ref().and_then(|w| w.read_ahead(request));
+            let (compressed, pending) = match ahead {
+                Some((bytes, pending)) => {
+                    let mut source = Scratch::read(bytes.len()).map_err(|_| {
+                        super::fail(request, super::E_OUTOFMEMORY, "allocating read-ahead source")
+                    })?;
+                    source.copy_from_slice(&bytes);
+                    (SourceBytes::Buffered(source), Some(pending))
+                }
+                None => (super::unpacked_source(request, 0)?, None),
+            };
             let mut data = vec![0; size as usize];
             // #820/#827: a decoder may have written part of a block when it
             // fails, with no reliable byte count. Keep the same source alive
@@ -236,7 +253,13 @@ fn serve_with_limit(request: &Request, limit: usize) -> Option<Result<Entry<'_>,
                 return Ok(Entry::Replay(compressed));
             };
             data.truncate(n);
-            if let Some(wanted) = wanted && let Some(kept) = wanted.keep(&data) {
+            if let Some(pending) = pending {
+                // Only publish a speculative read after the requested stream
+                // inflated successfully. Keep one representation on disk.
+                for (window, kept) in pending {
+                    window.put(kept);
+                }
+            } else if let Some(wanted) = wanted && let Some(kept) = wanted.keep(&data) {
                 wanted.put(kept);
             }
             data

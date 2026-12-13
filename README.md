@@ -209,10 +209,21 @@ Keep the shader cache when updating. The first launch can take longer while VODK
 If the game is on a mechanical hard drive and your cache is on an SSD, try
 `LARP_DSTORAGE_ARCHIVES=1`. This adds plain file reads and decoded zlib
 blocks up to 4 MiB each to the existing DirectStorage cache. The first
-visit still reads the archives. Replay the same scene and check
-`dstorage store: archive cache` in the log for cumulative hits in release builds.
-The default remains BCPack only. The existing shader and pipeline caches
-are unaffected.
+visit still reads the archives. Replay the same scene and look for
+`dstorage store: archive cache` in the release log. The counters include
+BCPack, which remains the only default. These options leave the shader
+and pipeline caches unchanged.
+
+On drives with costly seeks, also try `LARP_DSTORAGE_READAHEAD_KB=64`
+(64, 128 or 256 KiB, disabled by default). With archive caching enabled,
+small zlib requests can reuse nearby compressed data. For a stream that
+fits in the selected size and misses both the RAM and decoded caches,
+the RAM cache path reads one or two aligned windows. It saves those bytes
+after a successful inflate. This can reduce seeks at the cost of extra
+bytes read and more cache space. Compare
+`window_hits` and `window_reads` on your route. The overall lookup count
+includes the probes for these windows. Remove the setting if most windows
+are read only once.
 
 Set `LARP_DSTORAGE_CACHE_GB` to a size that fits your SSD (for example,
 `20` for a 20 GiB data file). These entries share the BCPack limit and

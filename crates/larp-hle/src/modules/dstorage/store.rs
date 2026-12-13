@@ -571,6 +571,71 @@ pub(super) fn archives() -> bool {
     *ON.get_or_init(|| std::env::var_os("LARP_DSTORAGE_ARCHIVES").is_some_and(|v| v == "1"))
 }
 
+/// Optional aligned source windows for nearby zlib requests on a seek-bound
+/// drive. Store them as plain file reads, so no new record format is needed.
+fn window_bytes() -> u64 {
+    static SIZE: OnceLock<u64> = OnceLock::new();
+    *SIZE.get_or_init(|| match std::env::var("LARP_DSTORAGE_READAHEAD_KB").ok().as_deref() {
+        Some("64") => 64 << 10,
+        Some("128") => 128 << 10,
+        Some("256") => 256 << 10,
+        _ => 0,
+    })
+}
+
+static WINDOW_HITS: AtomicU64 = AtomicU64::new(0);
+static WINDOW_READS: AtomicU64 = AtomicU64::new(0);
+
+impl<'a> Wanted<'a> {
+    /// On a decoded miss, assemble just the requested stream from one or
+    /// two windows. A miss when the store is full, an invalid range or a
+    /// failed larger read falls back to the normal exact read and recovery.
+    pub(super) fn read_ahead(&self, request: &Request) -> Option<(Vec<u8>, Vec<(Wanted<'a>, Kept)>)> {
+        let width = window_bytes();
+        let n = u64::from(request.source_size);
+        let end = request.offset.checked_add(n)?;
+        let store = STORE.get()?;
+        if request.options != ZLIB || n == 0 || n > width || end > self.file.size
+            || request.file_source().is_none() || store.state.load(Acquire) != READY || check()
+        {
+            return None;
+        }
+        let mut bytes = Vec::with_capacity(n as usize);
+        let mut pending = Vec::new();
+        let mut start = request.offset / width * width;
+        while start < end {
+            let len = width.min(self.file.size - start);
+            let window = Request {
+                options: 0,
+                offset: start,
+                source_size: len as u32,
+                destination_size: len as u32,
+                ..*request
+            };
+            let wanted = Wanted { key: Key::of(self.file, &window), file: self.file };
+            let from = request.offset.saturating_sub(start) as usize;
+            let to = len.min(end - start) as usize;
+            if let Some(stored) = wanted.get().filter(|s| s.bytes().len() == len as usize) {
+                bytes.extend_from_slice(&stored.bytes()[from..to]);
+                WINDOW_HITS.fetch_add(1, Relaxed);
+            } else {
+                if store.full.load(Relaxed) || !store.writing.load(Acquire) {
+                    return None;
+                }
+                let mut data = vec![0; len as usize];
+                super::stats::timed(super::Phase::Read, || super::read_archive(&window, &mut data)).ok()?;
+                WINDOW_READS.fetch_add(1, Relaxed);
+                bytes.extend_from_slice(&data[from..to]);
+                if let Some(kept) = wanted.keep(&data) {
+                    pending.push((wanted, kept));
+                }
+            }
+            start += len;
+        }
+        Some((bytes, pending))
+    }
+}
+
 /// The new requests share the existing byte cap, CRC and bounded writer.
 /// Skip large sequential reads and empty requests.
 fn archive_candidate(request: &Request) -> bool {
@@ -709,19 +774,26 @@ impl Wanted<'_> {
             UNREADY.fetch_add(1, Relaxed);
             return None;
         }
+        if !archives() || cfg!(feature = "diagnostics") {
+            return self.get_from(store);
+        }
+        static LOOKUPS: AtomicU64 = AtomicU64::new(0);
+        let ticket = LOOKUPS.fetch_add(1, Relaxed) + 1;
         let stored = self.get_from(store);
-        if archives() && !cfg!(feature = "diagnostics") {
-            static LOOKUPS: AtomicU64 = AtomicU64::new(0);
-            let lookups = LOOKUPS.fetch_add(1, Relaxed) + 1;
-            if lookups.is_multiple_of(4096) {
-                tracing::info!(
-                    lookups,
-                    hits = HITS.load(Relaxed),
-                    bad = BAD.load(Relaxed),
-                    mb = DATA_END.load(Relaxed) >> 20,
-                    "dstorage store: archive cache"
-                );
-            }
+        if ticket.is_multiple_of(4096) {
+            // Other readers can finish while this thread reads the record.
+            // Sample the number of started lookups after the hit count.
+            let hits = HITS.load(Relaxed);
+            let lookups = LOOKUPS.load(Relaxed);
+            tracing::info!(
+                lookups,
+                hits,
+                bad = BAD.load(Relaxed),
+                window_hits = WINDOW_HITS.load(Relaxed),
+                window_reads = WINDOW_READS.load(Relaxed),
+                mb = DATA_END.load(Relaxed) >> 20,
+                "dstorage store: archive cache"
+            );
         }
         stored
     }
@@ -1028,13 +1100,20 @@ mod tests {
             let mut buf = vec![0; zlib_rs::compress_bound(8192)];
             let (compressed, code) = zlib_rs::compress_slice(&mut buf, &[0x53; 8192], Default::default());
             assert_eq!(code, zlib_rs::ReturnCode::Ok);
-            std::fs::write(dir.0.join("source.bin"), compressed).unwrap();
-            for pass in ["write", "read", "disabled"] {
+            std::fs::write(dir.0.join("source.bin"), &*compressed).unwrap();
+            let mut windows = vec![0; (64 << 10) - 4];
+            windows[16..16 + compressed.len()].copy_from_slice(compressed);
+            windows.extend_from_slice(compressed);
+            std::fs::write(dir.0.join("windows.bin"), windows).unwrap();
+            for pass in ["write", "read", "disabled", "full", "span", "reuse"] {
+                let windows = matches!(pass, "full" | "span" | "reuse");
                 let status = std::process::Command::new(std::env::current_exe().unwrap())
                     .current_dir(&dir.0)
                     .arg("archive_dispatch_survives_restart")
                     .env(CHILD, pass)
                     .env("LARP_DSTORAGE_ARCHIVES", if pass == "disabled" { "0" } else { "1" })
+                    .env("LARP_DSTORAGE_READAHEAD_KB", if windows { "64" } else { "0" })
+                    .env_remove("LARP_DSTORAGE_CACHE_CHECK")
                     .env("LARP_DSTORAGE_CACHE_GB", "1")
                     .env("LARP_INFLATE_CACHE_MB", "64")
                     .status()
@@ -1052,8 +1131,14 @@ mod tests {
         };
         open(std::env::current_dir().unwrap());
         wait(|| STORE.get().is_some_and(|s| s.state.load(Acquire) == READY));
-        let path = "source.bin";
-        let input = std::fs::read(path).unwrap();
+        let windows = pass == "full" || pass == "span" || pass == "reuse";
+        if pass == "full" || pass == "reuse" {
+            // A full store can serve previous windows, but a miss must
+            // fall back to an exact read without speculative I/O.
+            STORE.get().unwrap().full.store(true, Relaxed);
+        }
+        let path = if windows { "windows.bin" } else { "source.bin" };
+        let input = std::fs::read("source.bin").unwrap();
         let handle = std::fs::File::open(path).unwrap();
         let id = FileId::of(path, &handle);
         let file = Instance {
@@ -1061,7 +1146,16 @@ mod tests {
             refs: std::sync::atomic::AtomicU32::new(1),
             state: File::new(handle, id),
         };
-        for options in [0, ZLIB, ZLIB] {
+        // The second stream spans two windows and ends exactly at EOF.
+        // The next process can read the unseen first stream without an HDD read.
+        let cases: &[(u64, u64)] = if pass == "full" || pass == "span" {
+            &[(ZLIB, (64 << 10) - 4)]
+        } else if pass == "reuse" {
+            &[(ZLIB, 16), (ZLIB, (64 << 10) - 4), (ZLIB, 16)]
+        } else {
+            &[(0, 0), (ZLIB, 0), (ZLIB, 0)]
+        };
+        for &(options, offset) in cases {
             let mut out = [0xa5; 8193];
             let req = Request {
                 options,
@@ -1069,7 +1163,7 @@ mod tests {
                 _page_offset: 0,
                 destination_size: out.len() as u32,
                 source: std::ptr::from_ref(&file).cast(),
-                offset: 0,
+                offset,
                 source_size: input.len() as u32,
                 intermediate_size: 0,
                 tag: 0,
@@ -1079,6 +1173,23 @@ mod tests {
             let expected: &[u8] = if options == 0 { &input } else { &[0x53; 8192] };
             assert_eq!(&out[..expected.len()], expected);
             assert!(out[expected.len()..].iter().all(|&v| v == 0xa5));
+        }
+        if pass == "full" {
+            assert_eq!(WINDOW_READS.load(Relaxed), 0);
+            assert_eq!(WINDOW_HITS.load(Relaxed), 0);
+            assert_eq!(ENTRIES.load(Relaxed), 2);
+            return;
+        }
+        if pass == "span" {
+            wait(|| ENTRIES.load(Relaxed) == 4);
+            assert_eq!(WINDOW_READS.load(Relaxed), 2);
+            assert_eq!(WINDOW_HITS.load(Relaxed), 0);
+            return;
+        }
+        if pass == "reuse" {
+            assert_eq!(WINDOW_READS.load(Relaxed), 0);
+            assert_eq!(WINDOW_HITS.load(Relaxed), 3);
+            return;
         }
         if pass == "write" {
             wait(|| ENTRIES.load(Relaxed) == 2);
