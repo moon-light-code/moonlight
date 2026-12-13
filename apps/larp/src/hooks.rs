@@ -2472,6 +2472,22 @@ pub fn turn_limit(blake3_hex: &str, base: usize) {
     }
 }
 
+/// Tells the layer where the title keeps its mip job limits, its frame step
+/// and its streaming speed threshold in the image at `base`, if it is a
+/// build we have them for: the limits then follow the frame rate
+/// (`larp_gpu::texjobs`). Call before the title runs.
+pub fn tex_jobs(blake3_hex: &str, base: usize) {
+    let Some(m) = larp_game::hooks::hooks(blake3_hex).and_then(|h| h.mip_counts) else {
+        tracing::warn!("hook: none for this build (mip job limits): the title's limits stay as they are at any frame rate");
+        return;
+    };
+    larp_hle::texjobs::install(larp_hle::texjobs::Title {
+        limits: base + m.limits,
+        step: base + m.step,
+        speed_threshold: base + m.motion + 0x30,
+    });
+}
+
 /// Mip streaming's decisions as they were, for the diagnostics counts
 /// (`larp_gpu::texevents::mips`): add entry, eligible, lower caps,
 /// records' expiry, handle release, record init, owner band (the swap-in's
