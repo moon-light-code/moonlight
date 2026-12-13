@@ -1571,6 +1571,47 @@ fn hide_pipeline_banner() -> bool {
     })
 }
 
+/// Whether the "Compiling pipelines" bar is hidden: at start as
+/// `LARP_HIDE_PIPELINE_BANNER` or `LARP_PIPELINE_BANNER=off` say, then
+/// flipped by each [`toggle_banner`] (Shift+F9). Not saved: the launcher's
+/// option sets how the next run starts.
+fn banner_hidden() -> &'static AtomicBool {
+    static HIDDEN: OnceLock<AtomicBool> = OnceLock::new();
+    HIDDEN.get_or_init(|| {
+        let banner = std::env::var("LARP_PIPELINE_BANNER").unwrap_or_default().trim().to_ascii_lowercase();
+        AtomicBool::new(hide_pipeline_banner() || matches!(banner.as_str(), "off" | "0"))
+    })
+}
+
+/// Whether [`toggle_banner`] was used: from then on the bar shows for any
+/// batch while it is shown, `LARP_PIPELINE_BANNER=startup` or not.
+static TOGGLED: AtomicBool = AtomicBool::new(false);
+
+/// The last [`toggle_banner`]: when, and whether it hid the bar. The
+/// progress thread says which for [`NOTE_FOR`], so that a press with
+/// nothing being made is not a silent one.
+static NOTE: Mutex<Option<(Instant, bool)>> = Mutex::new(None);
+const NOTE_FOR: Duration = Duration::from_secs(2);
+
+/// Shows the "Compiling pipelines" bar if it was hidden, hides it if it
+/// was shown, from the progress thread's next look (a quarter second).
+/// Startup holding and compilation go on either way.
+pub(crate) fn toggle_banner() {
+    let hidden = !banner_hidden().fetch_xor(true, Ordering::Relaxed);
+    TOGGLED.store(true, Ordering::Relaxed);
+    *NOTE.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), hidden));
+    tracing::info!(hidden, "pipelines: progress bar toggled (Shift+F9)");
+}
+
+/// What the progress thread shows at the top.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Shown {
+    /// The batch's count, with the minutes left if known.
+    Progress { made: u64, of: u64, left: Option<u64> },
+    /// The bar was just shown (`false`) or hidden (`true`).
+    Note { hidden: bool },
+}
+
 /// Starts the thread that shows the queue's progress across the top of
 /// the picture while pipelines are being made, a bar and "made / of" for
 /// the batch since the queue was last empty (while the title is held, and
@@ -1580,19 +1621,24 @@ fn progress() {
     /// made in play would flash the bar.
     const SHOWN_FROM: u64 = 10;
     let banner = std::env::var("LARP_PIPELINE_BANNER").unwrap_or_default().trim().to_ascii_lowercase();
-    let hide_banner = hide_pipeline_banner() || matches!(banner.as_str(), "off" | "0");
     let startup_only = banner == "startup";
     let spawned = std::thread::Builder::new().name("larp-pipelines-progress".into()).spawn(move || {
-        // What was finished when the batch began, and since when the queue is empty.
+        // What was finished when the batch began, and since when the queue
+        // is empty.
         let mut batch_from = FINISHED.load(Ordering::Relaxed);
         let mut empty_since: Option<Instant> = None;
-        let mut shown: Option<(u64, u64)> = None;
+        // What was finished, and when, as the rate for the minutes left
+        // began to be measured: in the startup hold once the list is
+        // queued (before, the queue is not yet all there).
+        let mut rate_from: Option<(u64, Instant)> = None;
+        let mut shown: Option<Shown> = None;
         loop {
             std::thread::sleep(Duration::from_millis(250));
             let waiting = WAITING.load(Ordering::Relaxed);
             let made = FINISHED.load(Ordering::Relaxed).saturating_sub(batch_from);
             let of = made + waiting;
             let hold = HOLD.load(Ordering::Relaxed);
+            let mut idle = false;
             if waiting == 0 {
                 let since = *empty_since.get_or_insert_with(Instant::now);
                 if hold && LISTED_QUEUED.load(Ordering::Relaxed) && since.elapsed() >= HOLD_EMPTY {
@@ -1611,20 +1657,39 @@ fn progress() {
                 }
                 if !HOLD.load(Ordering::Relaxed) {
                     batch_from = FINISHED.load(Ordering::Relaxed);
-                    if shown.take().is_some() {
-                        crate::overlay::hide_top();
-                    }
-                    continue;
+                    rate_from = None;
+                    idle = true;
                 }
             } else {
                 empty_since = None;
             }
-            let visible = !hide_banner && (hold || (!startup_only && of >= SHOWN_FROM));
-            if visible && shown != Some((made, of)) {
-                shown = Some((made, of));
-                crate::overlay::show_at_top(progress_panel(made, of));
-            } else if !visible && shown.take().is_some() {
-                crate::overlay::hide_top();
+            if !idle && rate_from.is_none() && !(hold && !LISTED_QUEUED.load(Ordering::Relaxed)) {
+                rate_from = Some((FINISHED.load(Ordering::Relaxed), Instant::now()));
+            }
+            let note = NOTE
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .filter(|(at, _)| at.elapsed() < NOTE_FOR)
+                .map(|(_, hidden)| Shown::Note { hidden });
+            let any_batch = !startup_only || TOGGLED.load(Ordering::Relaxed);
+            let visible = !idle && !banner_hidden().load(Ordering::Relaxed) && (hold || (any_batch && of >= SHOWN_FROM));
+            let want = note.or_else(|| {
+                visible.then(|| {
+                    let left = rate_from.and_then(|(from, at)| {
+                        minutes_left(FINISHED.load(Ordering::Relaxed).saturating_sub(from), waiting, at.elapsed())
+                    });
+                    Shown::Progress { made, of, left }
+                })
+            });
+            if want != shown {
+                match want {
+                    Some(Shown::Progress { made, of, left }) => {
+                        crate::overlay::show_at_top(progress_panel(made, of, left));
+                    }
+                    Some(Shown::Note { hidden }) => crate::overlay::show_at_top(note_panel(hidden)),
+                    None => crate::overlay::hide_top(),
+                }
+                shown = want;
             }
         }
     });
@@ -1634,27 +1699,53 @@ fn progress() {
     }
 }
 
-/// The progress panel: the count, and a bar under it.
-fn progress_panel(made: u64, of: u64) -> crate::overlay::Panel {
+/// Whole minutes left for the batch at the rate it has been made at,
+/// rounded up: `None` until it has run [`ESTIMATE_AFTER`] and made
+/// [`ESTIMATE_FROM`], as the first seconds' rate says little.
+fn minutes_left(made: u64, waiting: u64, elapsed: Duration) -> Option<u64> {
+    const ESTIMATE_AFTER: Duration = Duration::from_secs(5);
+    const ESTIMATE_FROM: u64 = 50;
+    if elapsed < ESTIMATE_AFTER || made < ESTIMATE_FROM || waiting == 0 {
+        return None;
+    }
+    let seconds = (waiting as f64 * elapsed.as_secs_f64() / made as f64).ceil() as u64;
+    Some(seconds.div_ceil(60).max(1))
+}
+
+/// The progress panel: the count and, once it can be told, about how many
+/// minutes are left ([`minutes_left`]), and a bar under them.
+fn progress_panel(made: u64, of: u64, left: Option<u64>) -> crate::overlay::Panel {
     use crate::overlay::{Band, Panel, Row, Span, Tone};
-    const COLUMNS: u16 = 40;
+    const COLUMNS: u16 = 48;
+    const LABEL: &str = "Compiling pipelines";
     let count = format!("{made} / {of}");
     let filled = if of == 0 { u16::MAX } else { (made * u64::from(u16::MAX) / of) as u16 };
+    let mut spans = vec![Span { column: 0, text: LABEL.into(), tone: Tone::Text }];
+    if let Some(minutes) = left {
+        let text = if minutes > 99 { "~99+ min".to_owned() } else { format!("~{minutes} min") };
+        spans.push(Span { column: LABEL.len() as u16 + 2, text, tone: Tone::Dim });
+    }
+    spans.push(Span { column: COLUMNS.saturating_sub(count.len() as u16), text: count, tone: Tone::Value });
     Panel {
         columns: COLUMNS,
         rows: vec![
-            Row {
-                band: Band::Plain,
-                spans: vec![
-                    Span { column: 0, text: "Compiling pipelines".into(), tone: Tone::Text },
-                    Span { column: COLUMNS - count.len() as u16, text: count, tone: Tone::Value },
-                ],
-            },
+            Row { band: Band::Plain, spans },
             Row {
                 band: Band::Meter { parts: vec![(filled, crate::overlay::accent_rgb())], mark: None, thick: 4 },
                 spans: Vec::new(),
             },
         ],
+    }
+}
+
+/// The note a [`toggle_banner`] leaves for [`NOTE_FOR`]: whether the bar
+/// now shows.
+fn note_panel(hidden: bool) -> crate::overlay::Panel {
+    use crate::overlay::{Band, Panel, Row, Span, Tone};
+    let text = if hidden { "Pipeline progress bar: hidden" } else { "Pipeline progress bar: shown" };
+    Panel {
+        columns: text.len() as u16,
+        rows: vec![Row { band: Band::Plain, spans: vec![Span { column: 0, text: text.into(), tone: Tone::Text }] }],
     }
 }
 
@@ -2753,6 +2844,34 @@ mod tests {
                 assert_eq!(notified(QUEUED), bulk || worker < 2);
                 assert_eq!(notified(REQUESTED), bulk || worker < 3);
             }
+        }
+    }
+
+    #[test]
+    fn minutes_left_waits_for_a_rate_then_rounds_up() {
+        let s = Duration::from_secs;
+        // Too early, too few made, or nothing left: no estimate.
+        assert_eq!(minutes_left(1_000, 1_000, s(4)), None);
+        assert_eq!(minutes_left(49, 1_000, s(60)), None);
+        assert_eq!(minutes_left(1_000, 0, s(60)), None);
+        // 1,000 made in 10 s, 3,000 left: 30 s, shown as 1 min.
+        assert_eq!(minutes_left(1_000, 3_000, s(10)), Some(1));
+        // 1,000 made in 60 s, 2,500 left: 150 s, 3 min.
+        assert_eq!(minutes_left(1_000, 2_500, s(60)), Some(3));
+        // 100,000 left at 100 a second: 17 min.
+        assert_eq!(minutes_left(6_000, 100_000, s(60)), Some(17));
+    }
+
+    #[test]
+    fn the_progress_panel_fits_its_columns_with_an_estimate() {
+        for (made, of, left) in [(0, 0, None), (95_303, 102_422, Some(2)), (999_999, 9_999_999, Some(20_000))] {
+            let panel = progress_panel(made, of, left);
+            let spans = &panel.rows[0].spans;
+            for pair in spans.windows(2) {
+                assert!(pair[0].column as usize + pair[0].text.len() < pair[1].column as usize, "{spans:?}");
+            }
+            let last = spans.last().unwrap();
+            assert_eq!(last.column as usize + last.text.len(), panel.columns as usize);
         }
     }
 

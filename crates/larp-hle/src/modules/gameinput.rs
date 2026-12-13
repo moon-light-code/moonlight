@@ -378,16 +378,28 @@ fn with_keys(pad: PadState, keys: &PadState) -> PadState {
 }
 
 /// The performance panel's key, F9 (`larp_gpu::overlay::perf`): each
-/// press shows or hides the panel. The title is not given the key.
+/// press shows or hides the panel; with Shift held, the "Compiling
+/// pipelines" bar instead (`larp_gpu::pipeline::toggle_banner`). The
+/// title is not given the key.
 fn perf_key(mut keys: Vec<KeyState>) -> Vec<KeyState> {
     const F9: u8 = 0x78;
     static HELD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     let held = keys.iter().any(|k| k.virtual_key == F9);
     if HELD.swap(held, Ordering::Relaxed) != held && held {
-        larp_gpu::overlay::perf::toggle();
+        if shift_held(&keys) {
+            larp_gpu::pipeline::toggle_banner();
+        } else {
+            larp_gpu::overlay::perf::toggle();
+        }
     }
     keys.retain(|k| k.virtual_key != F9);
     keys
+}
+
+/// Whether a Shift key is among `keys`: the generic one or either side's
+/// (devices report the sides).
+fn shift_held(keys: &[KeyState]) -> bool {
+    keys.iter().any(|k| matches!(k.virtual_key, 0x10 | 0xA0 | 0xA1))
 }
 
 /// Diagnostics: F6 captures the next frame with its targets
@@ -2576,6 +2588,25 @@ pub(super) fn extended_scan_code(vk: u8, raw_scan: u32) -> u32 {
         raw_scan | 0xE000
     } else {
         raw_scan
+    }
+}
+
+#[cfg(test)]
+mod perf_key_tests {
+    use super::{KeyState, shift_held};
+
+    fn key(virtual_key: u8) -> KeyState {
+        KeyState { virtual_key, ..KeyState::default() }
+    }
+
+    #[test]
+    fn either_shift_key_counts_as_shift() {
+        for shift in [0x10, 0xA0, 0xA1] {
+            assert!(shift_held(&[key(0x78), key(shift)]), "{shift:#x}");
+        }
+        // Ctrl, Alt and a letter are not Shift.
+        assert!(!shift_held(&[key(0x78), key(0xA2), key(0xA4), key(b'W')]));
+        assert!(!shift_held(&[]));
     }
 }
 

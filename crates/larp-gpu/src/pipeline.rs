@@ -1227,6 +1227,12 @@ fn only_a_working_render_phase_barrier_allows_input_during_startup() {
     }
 }
 
+/// Shows the "Compiling pipelines" bar if hidden, else hides it
+/// (`make::toggle_banner`): Shift+F9.
+pub fn toggle_banner() {
+    make::toggle_banner();
+}
+
 /// Holds the calling title thread until every queued pipeline is made
 /// (`make::wait_until_all_made`).
 pub fn wait_until_all_made() {
