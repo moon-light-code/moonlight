@@ -3424,6 +3424,12 @@ pub(super) fn early_depth(io: &StageIo, outputs: &[SigElement]) -> bool {
         && !outputs.iter().any(|o| matches!(o.kind, 14 | 17 | 18 | 19 | 20))
 }
 
+/// `LARP_FMA_SPLIT` (on unless `=0`).
+fn fma_split() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("LARP_FMA_SPLIT").is_none_or(|v| v != "0"))
+}
+
 impl<'a> Lower<'a> {
     fn new(
         x: &'a Parts<'a>,
@@ -5814,6 +5820,14 @@ impl<'a> Lower<'a> {
         let sign = self.s.m.bin(c, op, ia, ib);
         let signed = self.as_float(sign);
         self.s.m.select(c, zeros, signed, r)
+    }
+
+    fn fused(&mut self, a: V, b: V, c: V) -> V {
+        if !fma_split() {
+            return self.fmad(a, b, c);
+        }
+        let m = self.s.m.bin(self.cur, Bin::ExactMul, a, b);
+        self.s.m.bin(self.cur, Bin::ExactAdd, m, c)
     }
 
     fn fmad(&mut self, a: V, b: V, c: V) -> V {
@@ -11502,9 +11516,8 @@ impl<'a> Lower<'a> {
                 float(self, r)
             }
             "v_fma_f32" | "v_fmaak_f32" | "v_fmamk_f32" => {
-                // shortcut: DXIL has no fused f32 multiply-add; FMad lets the driver fuse.
                 let (a, bb, cc) = (f(self, 0)?, f(self, 1)?, f(self, 2)?);
-                let r = self.fmad(a, bb, cc);
+                let r = self.fused(a, bb, cc);
                 float(self, r)
             }
             "v_div_scale_f32" => {
@@ -11670,7 +11683,8 @@ impl<'a> Lower<'a> {
                     }
                 };
                 let r = match name {
-                    "v_fmac_f32" => self.fmad(a, bb, acc),
+                    "v_fmac_f32" => self.fused(a, bb, acc),
+                    "v_mac_f32" if fma_split() && super::by_hash::tiled_shadow() => self.fused(a, bb, acc),
                     // Keep `v_mac_f32` / `v_mac_legacy_f32` unfused (`fmul` + `fadd`),
                     // matching RDNA2 hardware semantics. Turning unfused MAC into DXIL
                     // `FMad` breaks 1-ULP `SV_Position` invariance between depth prepass
@@ -11690,6 +11704,10 @@ impl<'a> Lower<'a> {
             "v_mad_f32" | "v_madak_f32" | "v_madmk_f32" | "v_mad_legacy_f32" => {
                 let (a, bb, cc) = (f(self, 0)?, f(self, 1)?, f(self, 2)?);
                 let legacy = name == "v_mad_legacy_f32";
+                if !legacy && fma_split() && super::by_hash::tiled_shadow() {
+                    let r = self.fused(a, bb, cc);
+                    return float(self, r);
+                }
                 // Keep unfused RDNA2 `v_mad_*` as separate `fmul` + `fadd` to preserve
                 // bit-exact `SV_Position` invariance across depth prepass / G-buffer passes.
                 let m = if legacy {
