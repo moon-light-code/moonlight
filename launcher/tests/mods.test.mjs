@@ -57,6 +57,32 @@ test('busy state prevents changes but leaves browsing and refresh available', ()
   assert.match(renderMods({ ...list, vise: null, mods: [] }, '', false, false), /No native mods found/)
 })
 
+test('the save profile folder comes first and marks the shared mods it skips', async () => {
+  globalThis.document = { documentElement: {} }
+  const list = {
+    ...fixture(),
+    noMods: false,
+    vise: null,
+    profile: 'Old & new',
+    folders: [{ path: 'own', profile: true }, { path: 'mods', default: true, skipped: true }],
+    mods: [
+      { name: 'mine.asi', enabled: true, path: 'own/mine.asi', folder: 'own' },
+      { name: 'shared.dll', enabled: true, path: 'mods/shared.dll', folder: 'mods' },
+    ],
+  }
+  for (const [language] of LAUNCHER_LANGUAGES.slice(1)) {
+    await setLanguage(language)
+    const html = renderMods(list, '', false, false)
+    const own = html.indexOf('id="mods-open-profile"')
+    assert.ok(own > 0 && own < html.indexOf('id="mods-open-default"'), language)
+    assert.ok(html.includes(t('Save profile') + ': Old &amp; new'), language)
+    assert.equal(html.split(t('Off for this save profile')).length - 1, 1, language)
+    assert.ok(!html.includes(t('Save profile') + ': ' + t('Default')), language)
+    assert.ok(renderMods({ ...list, profile: '' }, '', false, false).includes(t('Save profile') + ': ' + t('Default')), language)
+  }
+  await setLanguage('en')
+})
+
 const packages = ['agility', 'sdl', 'dlss', 'dlss-int8', 'dlss-rr', 'streamline', 'mfg', 'fsr', 'xess']
   .map(id => ({ id, status: 'Verified' }))
 const settings = { upscaler: 'default', generator: 'default', generation: 'off', int8: false, rr: 'off', unlocker: false }

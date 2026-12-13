@@ -1,0 +1,11 @@
+[package]
+name = "larp-profile"
+description = "Save profile rules shared by the runtime and the launcher: which names are allowed, and where each profile's files live."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

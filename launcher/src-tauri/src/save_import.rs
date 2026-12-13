@@ -237,7 +237,10 @@ fn copy_tree(from: &Path, to: &Path) -> Result<u64> {
     Ok(copied)
 }
 
-pub(crate) fn import_saves(source: &Path, data_dir: &Path) -> Result<String> {
+/// Copies the saves of `source` (a `data` folder) into save profile
+/// `profile` of VODKA's `data_dir` (empty: the default profile), after
+/// moving that profile's own saves to `saves-backup-<time>` beside them.
+pub(crate) fn import_saves(source: &Path, data_dir: &Path, profile: &str) -> Result<String> {
     let saves = source.join(TITLE).join("saves");
     ensure!(
         plain_dir(&saves),
@@ -245,8 +248,15 @@ pub(crate) fn import_saves(source: &Path, data_dir: &Path) -> Result<String> {
         source.display()
     );
     let from = fs::canonicalize(saves)?;
-    let title = crate::config::data_dir(data_dir)?.join(TITLE);
-    let to = title.join("saves");
+    let data_dir = crate::config::data_dir(data_dir)?;
+    ensure!(
+        crate::profiles::exists(&data_dir, profile),
+        "Save profile {profile} no longer exists"
+    );
+    // The folder that holds the profile's `saves`: the title folder for the
+    // default profile, `profiles\<name>` for a named one.
+    let to = crate::profiles::saves_dir(&data_dir, profile);
+    let title = to.parent().context("Save folder has no parent")?.to_owned();
 
     // Check the nearest existing ancestor before creating a directory that
     // could be inside the source. Resolve aliases in either direction.
@@ -270,6 +280,13 @@ pub(crate) fn import_saves(source: &Path, data_dir: &Path) -> Result<String> {
         source.display()
     );
 
+    // A new profile's empty saves folder needs no backup. remove_dir only
+    // takes an empty directory, so saves are never lost here.
+    if fs::symlink_metadata(&to).is_ok_and(|m| m.is_dir() && !linked(&m))
+        && fs::read_dir(&to)?.next().is_none()
+    {
+        fs::remove_dir(&to)?;
+    }
     let backup = install_staged_saves(&staged, &title)?;
     let note = backup.map_or_else(String::new, |path| {
         format!(
@@ -387,7 +404,7 @@ mod tests {
         assert_eq!(story_slots(&saves).0, 1);
 
         let before = snapshot(temp.path());
-        let error = import_saves(&source, &current).unwrap_err();
+        let error = import_saves(&source, &current, "").unwrap_err();
         assert_eq!(
             error.to_string(),
             "Unusable save containers: Player, SARC0000. Choose another backup."
@@ -407,7 +424,7 @@ mod tests {
         write_version(&game, "Player", "v9", &["settings"]);
         let newer = save_layout::container_dir(&game, "Player").join("v10/manifest");
         fs::create_dir_all(&newer).unwrap();
-        let error = import_saves(&source, &current).unwrap_err();
+        let error = import_saves(&source, &current, "").unwrap_err();
         assert_eq!(
             error.to_string(),
             "Unusable save containers: Player. Choose another backup."
@@ -423,7 +440,7 @@ mod tests {
         fs::remove_file(partial.join("1")).unwrap();
         assert_eq!(story_slots(&saves).0, 1);
         let before = snapshot(&saves);
-        import_saves(&source, &current).unwrap();
+        import_saves(&source, &current, "").unwrap();
         assert_eq!(snapshot(&saves), before);
         assert_eq!(snapshot(&current.join(TITLE).join("saves")), before);
     }
@@ -445,7 +462,7 @@ mod tests {
         assert_eq!(story_slots(&saves).0, 1);
 
         let before = snapshot(temp.path());
-        let error = import_saves(&source, &current).unwrap_err();
+        let error = import_saves(&source, &current, "").unwrap_err();
         assert_eq!(
             error.to_string(),
             "Unusable save containers: Player, SARC0002. Choose another backup."
@@ -455,7 +472,7 @@ mod tests {
         write_version(&game, "Player", "v1", &["settings"]);
         write_version(&game, "SARC0002", "v2", &[]);
         let before = snapshot(&saves);
-        import_saves(&source, &current).unwrap();
+        import_saves(&source, &current, "").unwrap();
         assert_eq!(snapshot(&saves), before);
         assert_eq!(snapshot(&current.join(TITLE).join("saves")), before);
     }
@@ -474,7 +491,7 @@ mod tests {
         let reject = |expected: &str| {
             assert_eq!(story_slots(&saves).0, 1);
             let before = snapshot(temp.path());
-            let error = import_saves(&source, &current).unwrap_err();
+            let error = import_saves(&source, &current, "").unwrap_err();
             assert_eq!(
                 error.to_string(),
                 format!("Unusable save containers: {expected}. Choose another backup.")
@@ -498,7 +515,7 @@ mod tests {
         write(&game.join("SARC0000.old"), b"backup");
         write(&game.join("Player~0123456789abcdef"), b"unrelated");
         let before = snapshot(&saves);
-        import_saves(&source, &current).unwrap();
+        import_saves(&source, &current, "").unwrap();
         assert_eq!(snapshot(&current.join(TITLE).join("saves")), before);
     }
 
@@ -521,7 +538,7 @@ mod tests {
         let nested = save_layout::container_dir(&game.join("archive"), "Player");
         write(&nested.join("v1/manifest"), b"unrelated");
         let before = snapshot(&saves);
-        import_saves(&source, &current).unwrap();
+        import_saves(&source, &current, "").unwrap();
         assert_eq!(snapshot(&current.join(TITLE).join("saves")), before);
     }
 
@@ -545,12 +562,12 @@ mod tests {
             write(&game.join(version).join("manifest"), b"unused");
         }
         assert_eq!(story_slots(&saves).0, 0);
-        assert!(import_saves(&source, &current).is_err());
+        assert!(import_saves(&source, &current, "").is_err());
         assert_unchanged(&title);
 
         write(&game.join("SARC0001/save"), b"legacy");
         assert_eq!(story_slots(&saves).0, 1);
-        import_saves(&source, &current).unwrap();
+        import_saves(&source, &current, "").unwrap();
         assert_eq!(fs::read(title.join(LEGACY)).unwrap(), b"legacy");
         assert_eq!(
             fs::read(source.join(TITLE).join(LEGACY)).unwrap(),
@@ -570,7 +587,7 @@ mod tests {
         write(&title.join(LEGACY), b"original");
         let reject = || {
             assert_eq!(story_slots(&saves).0, 0);
-            assert!(import_saves(&source, &current).is_err());
+            assert!(import_saves(&source, &current, "").is_err());
             assert_unchanged(&title);
         };
         write(&old.join("my notes"), b"personal notes");
@@ -609,7 +626,7 @@ mod tests {
         fs::create_dir_all(&bad).unwrap();
         assert!(save_layout::complete_manifest(&slot.join("v2")).is_err());
         assert_eq!(story_slots(&saves), (0, 0));
-        assert!(import_saves(&source, &current).is_err());
+        assert!(import_saves(&source, &current, "").is_err());
         assert_unchanged(&title);
 
         fs::remove_dir(&bad).unwrap();
@@ -655,7 +672,7 @@ mod tests {
         let title = current.join(TITLE);
         for data in [b"first", b"other", b"final"] {
             write(&source.join(TITLE).join(LEGACY), data);
-            let message = import_saves(&source, &current).unwrap();
+            let message = import_saves(&source, &current, "").unwrap();
             assert_eq!(message.contains("saves-backup-"), data != b"first");
             assert_eq!(fs::read(title.join(LEGACY)).unwrap(), data);
         }
@@ -680,15 +697,15 @@ mod tests {
         let empty = temp.path().join("empty");
         fs::create_dir_all(empty.join(TITLE).join("saves")).unwrap();
         for source in [&empty, &current] {
-            assert!(import_saves(source, &current).is_err());
+            assert!(import_saves(source, &current, "").is_err());
             assert_unchanged(&title);
         }
 
         let nested = saves.join("nested");
-        assert!(import_saves(&current, &nested).is_err());
+        assert!(import_saves(&current, &nested, "").is_err());
         assert!(!nested.exists());
         write(&nested.join(TITLE).join(LEGACY), b"nested");
-        assert!(import_saves(&nested, &current).is_err());
+        assert!(import_saves(&nested, &current, "").is_err());
         assert_unchanged(&title);
     }
 
@@ -734,7 +751,7 @@ mod tests {
         let current = temp.path().join("current");
         let title = current.join(TITLE);
         write(&title.join(LEGACY), b"original");
-        let error = import_saves(&source, &current).unwrap_err();
+        let error = import_saves(&source, &current, "").unwrap_err();
         assert!(error.to_string().contains("Copying the saves"));
         assert_unchanged(&title);
     }
@@ -749,7 +766,7 @@ mod tests {
         write(&title.join(LEGACY), b"original");
         write(&source.join(TITLE).join(LEGACY), b"valid");
         std::os::unix::fs::symlink(&source, source.join(TITLE).join("saves/loop")).unwrap();
-        assert!(import_saves(&source, &current).is_err());
+        assert!(import_saves(&source, &current, "").is_err());
         assert_unchanged(&title);
     }
 }

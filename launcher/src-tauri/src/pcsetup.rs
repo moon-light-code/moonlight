@@ -1332,11 +1332,21 @@ mod tests {
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].slots, 1);
 
-        let message = crate::save_import::import_saves(&larp, &vodka).unwrap();
+        let message = crate::save_import::import_saves(&larp, &vodka, "").unwrap();
         assert!(message.contains("Imported 2"), "{message}");
         assert!(vodka.join(TITLE).join("saves").join("0009000000000001").is_dir());
         let backups = fs::read_dir(vodka.join(TITLE)).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with("saves-backup-")).count();
         assert_eq!(backups, 1);
+
+        // Into a named profile: the default saves are left alone.
+        assert!(crate::save_import::import_saves(&larp, &vodka, "Imported").is_err(), "the profile must exist");
+        crate::profiles::create(&vodka, "Imported", None).unwrap();
+        let message = crate::save_import::import_saves(&larp, &vodka, "Imported").unwrap();
+        assert!(message.contains("Imported 2"), "{message}");
+        let profile = crate::profiles::saves_dir(&vodka, "Imported");
+        assert!(profile.join("0009000000000001").is_dir());
+        assert!(!profile.parent().unwrap().read_dir().unwrap().flatten().any(|e| e.file_name().to_string_lossy().starts_with("saves-backup-")));
+        assert!(vodka.join(TITLE).join("saves").join("0009000000000001").is_dir());
     }
 
     #[test]

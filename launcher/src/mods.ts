@@ -9,7 +9,9 @@ type Vise = {
   watch: boolean; plugins: ModFile[]; scripts: ModFile[]
 }
 export interface ModList {
-  folders: { path: string; exists: boolean; default: boolean; fromEnv: boolean }[]
+  /** The active save profile, whose own folder comes first; null without a data folder. */
+  profile: string | null
+  folders: { path: string; exists: boolean; default: boolean; fromEnv: boolean; profile: boolean; skipped: boolean }[]
   mods: NativeMod[]
   noMods: boolean
   warnings: string[]
@@ -40,12 +42,15 @@ export function renderMods(list: ModList | undefined, extra: string, nativeOff: 
   const disabled = nativeOff || list.noMods
   const paused = t('Inactive')
   const conflict = t('File conflict')
+  const skipped = t('Off for this save profile')
   const native = list.folders.map(dir => {
-    const kind = dir.default ? 'default' : 'extra'
-    const title = dir.fromEnv ? 'LARP_MODS_DIR' : dir.default ? t('Mods folder') : t('Extra mods folder')
+    const kind = dir.profile ? 'profile' : dir.default ? 'default' : 'extra'
+    const title = dir.profile ? `${t('Save profile')}: ${list.profile || t('Default')}`
+      : dir.fromEnv ? 'LARP_MODS_DIR' : dir.default ? t('Mods folder') : t('Extra mods folder')
     const files = list.mods.filter(file => file.folder === dir.path)
     return folder(kind, dir.path, title) + files.map(file => {
-      const note = file.conflict ? conflict : file.shadowed ? t('Duplicate name') : disabled ? paused : file.viaViceHook ? 'ViceHook' : ''
+      const note = file.conflict ? conflict : file.shadowed ? t('Duplicate name') : disabled ? paused
+        : dir.skipped ? skipped : file.viaViceHook ? 'ViceHook' : ''
       return row(file.name, { kind: 'file', path: file.path }, file.enabled, note, file.conflict)
     }).join('')
   }).join('')

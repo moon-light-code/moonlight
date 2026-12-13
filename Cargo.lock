@@ -299,6 +299,7 @@ dependencies = [
  "larp-loader",
  "larp-opus",
  "larp-pe",
+ "larp-profile",
  "larp-tracy",
  "opus-pure",
  "tracing",
@@ -347,6 +348,10 @@ dependencies = [
  "larp-tracy",
  "tracing",
 ]
+
+[[package]]
+name = "larp-profile"
+version = "0.1.0"
 
 [[package]]
 name = "larp-shader"

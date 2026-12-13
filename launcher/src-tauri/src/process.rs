@@ -58,6 +58,8 @@ pub struct Line {
 struct Active {
     kind: Option<Kind>,
     child: Option<Child>,
+    /// The job holding `child` and anything it starts (an in-game relaunch).
+    job: Option<crate::job::Job>,
     cancelled: bool,
 }
 
@@ -298,6 +300,9 @@ const MANAGED_LARP_ENV_KEYS: &[&str] = &[
     "LARP_CACHE_DIR",
     "LARP_SHADER_REPLACE",
     "LARP_DATA_DIR",
+    "LARP_SAVE_PROFILE",
+    "LARP_PROFILE_MODS_DIR",
+    "LARP_SHARED_MODS",
     "LARP_DLSS_PATH",
     "LARP_FSR_PATH",
     "LARP_XESS_PATH",
@@ -418,6 +423,22 @@ fn prepare_command(config: &Config, root: &Path, kind: Kind) -> Result<Command> 
             .context("Key bindings file (Settings -> Keybinds)")?;
     }
     let data = config::data_dir(&paths.data_dir)?;
+    let profile = config.launch.save_profile.trim();
+    if !profile.is_empty() {
+        anyhow::ensure!(
+            crate::profiles::exists(&data, profile),
+            "Save profile {profile} no longer exists. Pick another one on the Play screen."
+        );
+    }
+    child.env("LARP_SAVE_PROFILE", profile);
+    // The profile's own mods load first; the shared ones (`mods` beside
+    // vodka.exe, `LARP_MODS_DIR`) only when the profile wants them. Both are
+    // always set, so values inherited from the player's environment never
+    // pick another profile's mods.
+    child.env("LARP_PROFILE_MODS_DIR", crate::profiles::mods_dir(&data, profile));
+    let shared_mods = crate::profiles::read_meta(&data, profile).shared_mods;
+    child.env("LARP_SHARED_MODS", if shared_mods { "1" } else { "0" });
+    let data_dir_checked = data.clone();
     child.env("LARP_DATA_DIR", data);
     let dlss_dir = resolve_runtime_dir(root, &paths.game_dir, "dlss", "nvngx_dlss.dll")
         .unwrap_or_else(|| root.join("dlss"));
@@ -465,7 +486,8 @@ fn prepare_command(config: &Config, root: &Path, kind: Kind) -> Result<Command> 
     child.env("LARP_OVERLAY_THEME", overlay_theme_env(&config.theme));
 
     let launch = &config.launch;
-    let saved_settings = crate::settings::load(&paths.data_dir).unwrap_or_default();
+    let saved_settings =
+        crate::settings::load(&data_dir_checked, config.launch.save_profile.trim()).unwrap_or_default();
     let xess_fg_mult = if saved_settings
         .get("frame_generator")
         .map(String::as_str)
@@ -923,6 +945,10 @@ impl Runner {
         let mut active = self.active.lock().unwrap();
         if active.kind.is_some() {
             active.cancelled = true;
+            // A relaunched game is no longer `child`: end the whole job.
+            if let Some(job) = &active.job {
+                job.terminate();
+            }
             if let Some(child) = active.child.as_mut()
                 && child.try_wait()?.is_none()
             {
@@ -956,7 +982,8 @@ impl Runner {
         }
         let first = prepare_command(&config, &root, kind)?;
         if kind == Kind::Play {
-            settings::save(&config.paths.data_dir, &changes)?;
+            let data = config::data_dir(&config.paths.data_dir)?;
+            settings::save(&data, config.launch.save_profile.trim(), &changes)?;
         }
         let logs = base.join("logs");
         fs::create_dir_all(&logs)?;
@@ -981,6 +1008,7 @@ impl Runner {
         *active = Active {
             kind: Some(kind),
             child: None,
+            job: None,
             cancelled: false,
         };
         drop(active);
@@ -1139,6 +1167,7 @@ impl Runner {
         let pid = child.id();
         let stdout = child.stdout.take().unwrap();
         let stderr = child.stderr.take().unwrap();
+        active.job = crate::job::Job::holding(&child);
         active.child = Some(child);
         drop(active);
 
@@ -1163,7 +1192,7 @@ impl Runner {
         let mut exit = None;
         let mut disconnected = false;
         let mut exited_at = None;
-        while exit.is_none() || !disconnected {
+        loop {
             let mut lines = Vec::new();
             match receive.recv_timeout(Duration::from_millis(60)) {
                 Ok(line) => lines.push(line),
@@ -1210,18 +1239,27 @@ impl Runner {
                     .as_mut()
                     .unwrap()
                     .try_wait()?;
-                if exit.is_some() {
-                    exited_at = Some(Instant::now());
-                }
             }
-            if exited_at.is_some_and(|time| time.elapsed() > Duration::from_secs(1)) {
+            // Over once vodka.exe has ended and nothing it started (a game
+            // that relaunched itself) still runs.
+            if exit.is_some()
+                && exited_at.is_none()
+                && self.active.lock().unwrap().job.as_ref().is_none_or(|job| job.running() == 0)
+            {
+                exited_at = Some(Instant::now());
+            }
+            if exited_at.is_some_and(|time| disconnected || time.elapsed() > Duration::from_secs(1)) {
                 break;
             }
-            if disconnected && exit.is_none() {
+            if disconnected && exited_at.is_none() {
                 thread::sleep(Duration::from_millis(60));
             }
         }
-        self.active.lock().unwrap().child = None;
+        {
+            let mut active = self.active.lock().unwrap();
+            active.child = None;
+            active.job = None;
+        }
         Ok(RunReport {
             exit: exit.unwrap(),
             pid,
@@ -1936,6 +1974,56 @@ mod tests {
         );
         assert_eq!(progress("PROGRESS 0/0"), None);
         assert_eq!(progress("containers   10 (1 duplicates skipped)"), None);
+    }
+
+    #[test]
+    fn play_passes_the_save_profile() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("launcher");
+        let game = temp.path().join("game");
+        fs::create_dir_all(&game).unwrap();
+        fs::write(game.join(GAME_EXE), b"exe").unwrap();
+        let data = temp.path().join("data");
+        let mut config = Config {
+            paths: config::Paths {
+                game_dir: game,
+                larp_exe: root.join("vodka.exe"),
+                data_dir: data.clone(),
+                cache_dir: temp.path().join("cache"),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let env = |child: &Command| {
+            child
+                .get_envs()
+                .find(|(key, _)| *key == "LARP_SAVE_PROFILE")
+                .and_then(|(_, value)| value.map(|v| v.to_string_lossy().into_owned()))
+        };
+
+        let child = prepare_command(&config, &root, Kind::Play).unwrap();
+        assert_eq!(env(&child).as_deref(), Some(""), "the default profile clears any inherited one");
+
+        config.launch.save_profile = "Modded".into();
+        let error = prepare_command(&config, &root, Kind::Play).unwrap_err();
+        assert!(error.to_string().contains("no longer exists"), "{error}");
+
+        crate::profiles::create(&data, "Modded", None).unwrap();
+        let child = prepare_command(&config, &root, Kind::Play).unwrap();
+        assert_eq!(env(&child).as_deref(), Some("Modded"));
+
+        let var = |child: &Command, name: &str| {
+            child
+                .get_envs()
+                .find(|(key, _)| *key == name)
+                .and_then(|(_, value)| value.map(|v| v.to_string_lossy().into_owned()))
+        };
+        let mods = crate::profiles::mods_dir(&data, "Modded");
+        assert_eq!(var(&child, "LARP_PROFILE_MODS_DIR"), Some(mods.to_string_lossy().into_owned()));
+        assert_eq!(var(&child, "LARP_SHARED_MODS").as_deref(), Some("1"));
+        crate::profiles::set_shared_mods(&data, "Modded", false).unwrap();
+        let child = prepare_command(&config, &root, Kind::Play).unwrap();
+        assert_eq!(var(&child, "LARP_SHARED_MODS").as_deref(), Some("0"));
     }
 
     #[test]

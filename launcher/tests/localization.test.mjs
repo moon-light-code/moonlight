@@ -419,7 +419,7 @@ test('startup recovery renders localized notices and opens only the relevant des
 test('save import results and option changes render localized, escaped labels', async () => {
   const main = ts.createSourceFile('main.ts', read('../src/main.ts'), ts.ScriptTarget.Latest, true)
   const functions = main.statements.filter(node => ts.isFunctionDeclaration(node) &&
-    ['renderSaves', 'setLaunchOptionValue', 'launchChoiceLabel'].includes(node.name?.text))
+    ['renderSaves', 'setLaunchOptionValue', 'launchChoiceLabel', 'profileLabel'].includes(node.name?.text))
   const source = functions.map(node => node.getText()).join('\n') + '\n;({ renderSaves, setLaunchOptionValue })'
   const path = 'F:/Old & new'
   const setupResults = {}
@@ -451,6 +451,14 @@ test('save import results and option changes render localized, escaped labels', 
       setupResults['saves:' + JSON.stringify([config.paths.dataDir, path])] = raw
       assert.ok(renderSaves().includes('<p class="runtime-files-note">' + esc(expected) + '</p>'), code + ' ' + raw)
     }
+    // Imports go into the save profile picked on the Play screen.
+    assert.ok(renderSaves().includes(esc(t('Import into {0}', t('Default')))), code)
+    config.launch.saveProfile = 'Old & new'
+    assert.ok(renderSaves().includes(esc(t('Import into {0}', 'Old & new'))), code)
+    setupResults['saves-profile:' + JSON.stringify([config.paths.dataDir, path])] = 'LarpCity'
+    assert.ok(renderSaves().includes(esc(t('Pick {0} on the Play screen to play it.', 'LarpCity'))), code)
+    delete setupResults['saves-profile:' + JSON.stringify([config.paths.dataDir, path])]
+    delete config.launch.saveProfile
   }
 })
 

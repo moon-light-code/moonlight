@@ -27,7 +27,8 @@ function fixture() {
     settingsRequest: 0, pathFields: [], icons: {},
     settingValue: () => '', t: key => 'translated ' + key, tx: key => key, esc: String, backendText: String,
     el() {}, renderNotice() {}, updateSetupBadge() {}, flushPendingWrites() {}, saveConfig() {},
-    refreshSettings() {}, refreshReady() {}, renderPane() { state.html = state.renderSaves() },
+    refreshSettings() {}, refreshReady() {}, refreshSaveProfiles() {}, profileLabel: name => name || 'Default',
+    renderPane() { state.html = state.renderSaves() },
     open: async () => state.pick,
     invoke(command, args) {
       const request = Promise.withResolvers()

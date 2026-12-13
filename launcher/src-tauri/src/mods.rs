@@ -17,6 +17,9 @@ use crate::config::Config;
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModList {
+    /// The active save profile, whose own folder is listed first. `None`
+    /// until a data folder is set.
+    pub profile: Option<String>,
     pub folders: Vec<ModFolder>,
     pub mods: Vec<ModEntry>,
     pub vise: Option<Vise>,
@@ -31,6 +34,26 @@ pub struct ModFolder {
     pub exists: bool,
     pub default: bool,
     pub from_env: bool,
+    /// The active save profile's own folder (`LARP_PROFILE_MODS_DIR`).
+    pub profile: bool,
+    /// A shared folder the active save profile does not load
+    /// (`LARP_SHARED_MODS=0`).
+    pub skipped: bool,
+}
+
+/// The active save profile: its name, its own mods folder and whether it
+/// also loads the shared folders, as `process.rs` passes them to the game.
+fn save_profile(config: &Config) -> Option<(String, PathBuf, bool)> {
+    if config.paths.data_dir.as_os_str().is_empty() {
+        return None;
+    }
+    let data = crate::config::data_dir(&config.paths.data_dir).ok()?;
+    let name = config.launch.save_profile.trim();
+    if !crate::profiles::exists(&data, name) {
+        return None;
+    }
+    let shared = crate::profiles::read_meta(&data, name).shared_mods;
+    Some((name.to_owned(), crate::profiles::mods_dir(&data, name), shared))
 }
 
 #[derive(Debug, Serialize)]
@@ -381,6 +404,8 @@ fn native_folders(
             exists: true,
             default: false,
             from_env: config.paths.mods_dir.as_os_str().is_empty(),
+            profile: false,
+            skipped: false,
         }),
         Err(e) => warnings.push(format!("Extra mods folder: {e:#}")),
         Ok(None) => (),
@@ -394,6 +419,8 @@ fn native_folders(
                 exists,
                 default: true,
                 from_env: false,
+                profile: false,
+                skipped: false,
             })
         });
         match default {
@@ -413,6 +440,27 @@ fn native_folders(
             Err(e) => warnings.push(format!("Default mods folder: {e:#}")),
         }
     }
+    // The game loads the save profile's own folder first, then the shared
+    // ones unless the profile turned them off (apps/larp/src/mods.rs).
+    if let Some((_, path, shared)) = save_profile(config) {
+        for folder in &mut folders {
+            folder.skipped = !shared;
+        }
+        match check_dir(&path) {
+            Ok(exists) => folders.insert(
+                0,
+                ModFolder {
+                    path,
+                    exists,
+                    default: false,
+                    from_env: false,
+                    profile: true,
+                    skipped: false,
+                },
+            ),
+            Err(e) => warnings.push(format!("Save profile mods folder: {e:#}")),
+        }
+    }
     folders
 }
 
@@ -428,13 +476,16 @@ fn native_mods(folders: &[ModFolder], warnings: &mut Vec<String>) -> Vec<ModEntr
             }
         };
         // As in apps/larp/src/mods.rs, a shadowed host cannot claim ASIs here.
-        let host = !seen.contains("vicehook.dll")
+        // A folder the save profile skips is not loaded at all.
+        let host = !folder.skipped
+            && !seen.contains("vicehook.dll")
             && items
                 .iter()
                 .any(|item| item.enabled && item.name.eq_ignore_ascii_case("vicehook.dll"));
         for item in items {
             let kind = native_kind(&item.name).expect("native scan filters file extensions");
-            let shadowed = item.enabled && !seen.insert(item.name.to_ascii_lowercase());
+            let shadowed =
+                !folder.skipped && item.enabled && !seen.insert(item.name.to_ascii_lowercase());
             mods.push(ModEntry {
                 name: item.name,
                 path: item.path,
@@ -673,6 +724,7 @@ pub fn list(config: &Config) -> ModList {
         None
     };
     ModList {
+        profile: save_profile(config).map(|(name, ..)| name),
         folders,
         mods,
         vise,
@@ -703,6 +755,7 @@ pub fn open_target(config: &Config, kind: &str) -> Result<PathBuf> {
     let dir = match kind {
         "default" => runner(config)?.join("mods"),
         "extra" => return extra_dir(config)?.context("No extra mods folder selected"),
+        "profile" => save_profile(config).context("Set the data folder and pick a save profile first")?.1,
         "plugins" | "scripts" => {
             let settings = vise_config(vise_root(config)?.context("VISE is not installed")?)?;
             if kind == "plugins" {
@@ -928,6 +981,49 @@ mod tests {
         let json = serde_json::to_value(state)?;
         assert!(json["noMods"].is_boolean() && json["folders"][0]["fromEnv"].is_boolean());
         assert!(json["mods"][0]["viaViceHook"].is_boolean());
+        Ok(())
+    }
+
+    #[test]
+    fn save_profile_folder_loads_first_and_can_skip_the_shared_ones() -> Result<()> {
+        let mut f = Fixture::new();
+        let c = &mut f.config;
+        let default = open_target(c, "default")?;
+        assert!(open_target(c, "profile").is_err(), "no data folder yet");
+        c.paths.data_dir = f.root.parent().unwrap().join("data");
+        fs::create_dir(&c.paths.data_dir)?;
+        crate::profiles::create(&c.paths.data_dir, "Modded", None)?;
+        c.launch.save_profile = "Modded".into();
+
+        let own = open_target(c, "profile")?;
+        assert_eq!(own, crate::profiles::mods_dir(&c.paths.data_dir, "Modded"));
+        fs::write(own.join("Shared.asi"), [])?;
+        fs::write(default.join("shared.ASI"), [])?;
+        fs::write(default.join("other.dll"), [])?;
+
+        let state = list(c);
+        assert!(state.warnings.is_empty(), "{:?}", state.warnings);
+        assert_eq!(state.profile.as_deref(), Some("Modded"));
+        assert_eq!(state.folders[0].path, own);
+        assert!(state.folders[0].profile && !state.folders.iter().any(|f| f.skipped));
+        let get = |state: &ModList, name: &str| state.mods.iter().find(|m| m.name == name).unwrap().shadowed;
+        assert!(!get(&state, "Shared.asi") && get(&state, "shared.ASI"), "the profile's copy wins");
+
+        crate::profiles::set_shared_mods(&c.paths.data_dir, "Modded", false)?;
+        let state = list(c);
+        assert!(state.folders.iter().all(|f| f.profile != f.skipped));
+        assert!(!get(&state, "shared.ASI"), "a skipped folder shadows nothing");
+        assert!(set_enabled(c, &own.join("Shared.asi"), false).is_ok());
+
+        // The default profile has its own folder too; a missing profile has none.
+        c.launch.save_profile.clear();
+        assert_eq!(list(c).profile.as_deref(), Some(""));
+        assert_eq!(open_target(c, "profile")?, crate::profiles::mods_dir(&c.paths.data_dir, ""));
+        c.launch.save_profile = "Gone".into();
+        let state = list(c);
+        assert!(state.profile.is_none() && !state.folders.iter().any(|f| f.profile || f.skipped));
+        let json = serde_json::to_value(state)?;
+        assert!(json["folders"][0]["profile"].is_boolean() && json["folders"][0]["skipped"].is_boolean());
         Ok(())
     }
 

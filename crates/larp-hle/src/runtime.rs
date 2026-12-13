@@ -88,10 +88,18 @@ pub struct Title {
     pub id: u32,
     /// The store's product id (empty if the manifest has none).
     pub store_id: String,
-    /// Persistent local storage: our folder for it and the title's quota.
-    /// Game saves live beside it ([`Title::saves`]).
+    /// The title's folder in the data directory (`<data>/<id>`): the
+    /// default profile's saves, settings and storage, and `profiles`.
+    pub data: PathBuf,
+    /// Persistent local storage: our folder for it (the save profile's,
+    /// [`Title::profile_storage`]) and the title's quota.
     pub storage: PathBuf,
     pub storage_bytes: u64,
+    /// The save profile the launcher picked (`LARP_SAVE_PROFILE`): empty
+    /// for the default one, else a name [`valid_save_profile`] accepts. The
+    /// saves, the settings file and persistent local storage (where the
+    /// title keeps its own options menu) are all per profile.
+    pub save_profile: String,
 }
 
 impl Title {
@@ -110,22 +118,110 @@ impl Title {
         Title {
             id: id.unwrap_or(0),
             store_id: get("Game/StoreId").unwrap_or_default().to_owned(),
+            data: PathBuf::new(),
             storage: PathBuf::new(),
             storage_bytes: storage_mb.unwrap_or(0) << 20,
+            save_profile: String::new(),
         }
     }
 
-    /// Where game saves live: next to persistent local storage, under the
-    /// data directory, never the cache.
-    pub fn saves(&self) -> PathBuf {
-        self.storage.with_file_name("saves")
+    /// The save profile's `file`: `<data>/<id>/<file>` for the default
+    /// profile, `<data>/<id>/profiles/<name>/<file>` for a named one.
+    fn in_profile(&self, file: &str) -> PathBuf {
+        larp_profile::path(&self.data, &self.save_profile, file)
     }
 
-    /// The layer's settings file for the title (`crate::settings`): beside
-    /// the saves.
-    pub fn settings_file(&self) -> PathBuf {
-        self.storage.with_file_name("settings.ini")
+    /// Where the save profile's persistent local storage lives, relative to
+    /// the data directory (for `larp_core::Config::data_subdir`).
+    pub fn profile_storage(id: u32, save_profile: &str) -> String {
+        format!("{id:08X}/{}", larp_profile::relative(save_profile, larp_profile::STORAGE))
     }
+
+    /// Where game saves live: under the data directory, never the cache.
+    /// The default profile keeps them in `saves`, a named one in
+    /// `profiles/<name>/saves`.
+    pub fn saves(&self) -> PathBuf {
+        self.in_profile(larp_profile::SAVES)
+    }
+
+    /// The layer's settings file for the title (`crate::settings`): the
+    /// default profile's beside `saves`, a named profile's own in its folder
+    /// (`profiles/<name>/settings.ini`), so each profile keeps its own
+    /// graphics settings and the F10 overlay writes back to the right one.
+    pub fn settings_file(&self) -> PathBuf {
+        self.in_profile(larp_profile::SETTINGS)
+    }
+
+    /// For a named profile without its own settings file or storage yet (one
+    /// made before profiles had their own, or run without the launcher),
+    /// starts them as copies of the default profile's, which it used until
+    /// now. Call before the title runs and before `storage` is made.
+    pub fn seed_profile(&self) {
+        if self.save_profile.is_empty() {
+            return;
+        }
+        let default_settings = self.data.join(larp_profile::SETTINGS);
+        let own_settings = self.settings_file();
+        if default_settings.is_file() && !own_settings.exists() {
+            let copied = own_settings
+                .parent()
+                .map_or(Ok(()), std::fs::create_dir_all)
+                .and_then(|()| std::fs::copy(&default_settings, &own_settings).map(drop));
+            if let Err(error) = copied {
+                tracing::warn!(%error, path = %own_settings.display(), "could not start the save profile's settings file");
+            }
+        }
+        let default_storage = self.data.join(larp_profile::STORAGE);
+        let own_storage = self.in_profile(larp_profile::STORAGE);
+        if default_storage.is_dir()
+            && !own_storage.exists()
+            && let Err(error) = copy_tree(&default_storage, &own_storage)
+        {
+            tracing::warn!(%error, path = %own_storage.display(), "could not start the save profile's storage");
+        }
+    }
+}
+
+/// Copies the folder `from` and everything in it to `to`.
+fn copy_tree(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let target = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_tree(&entry.path(), &target)?;
+        } else {
+            std::fs::copy(entry.path(), &target)?;
+        }
+    }
+    Ok(())
+}
+
+/// Why save profile `name` cannot be used for a title with id `id`, if it
+/// cannot. A named profile needs a valid name and the title's id: the
+/// launcher keeps profiles under the id's folder (`7952987A`), so a run
+/// without `MicrosoftGame.config` (id 0) would put the profile's saves in
+/// `00000000`, where the launcher never looks. The default profile (empty
+/// name) always works and keeps the folders it always had.
+pub fn save_profile_problem(id: u32, name: &str) -> Option<String> {
+    if name.is_empty() {
+        None
+    } else if !valid_save_profile(name) {
+        Some(format!("LARP_SAVE_PROFILE {name:?} is not a valid save profile name"))
+    } else if id == 0 {
+        Some(format!(
+            "save profile {name:?} needs the title id from MicrosoftGame.config, which was not found or not read: \
+             check the game folder, or pick the Default profile"
+        ))
+    } else {
+        None
+    }
+}
+
+/// Whether `name` can name a save profile's folder: the rule the launcher
+/// uses too ([`larp_profile::name_problem`]).
+pub fn valid_save_profile(name: &str) -> bool {
+    larp_profile::valid_name(name)
 }
 
 /// Each element of an XML text as its path from the root (`Game/TitleId`)
@@ -232,5 +328,78 @@ pub fn use_console_timers() {
     // SAFETY: process-wide timer resolution request.
     unsafe {
         timeBeginPeriod(1);
+    }
+}
+
+#[cfg(test)]
+mod save_profile_tests {
+    use super::*;
+
+    #[test]
+    fn profile_names_that_can_be_folders() {
+        for good in ["Main story", "100 run", "Modded-2", "v1.0_run", "Ünïcode"] {
+            assert!(valid_save_profile(good), "{good}");
+        }
+        for bad in ["", " lead", "trail ", ".hidden", "dot.", "..", "a/b", "a\\b", "c:", "CON", "nul.txt", "com1", "LPT9", "Default", &"x".repeat(41)] {
+            assert!(!valid_save_profile(bad), "{bad}");
+        }
+        assert!(valid_save_profile("COM10"));
+        assert!(valid_save_profile("Console"));
+    }
+
+    #[test]
+    fn a_profile_starts_with_copies_of_the_default_settings_and_storage() {
+        let temp = std::env::temp_dir().join(format!("larp-profile-seed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&temp);
+        let data = temp.join("7952987A");
+        std::fs::create_dir_all(data.join("storage").join("settings")).unwrap();
+        std::fs::write(data.join("settings.ini"), "frame_rate = 30\n").unwrap();
+        std::fs::write(data.join("storage").join("settings").join("settings.xml"), "<gamma value=\"15\" />").unwrap();
+        let mut title = Title { data: data.clone(), save_profile: "Modded".into(), ..Title::default() };
+
+        title.seed_profile();
+        let own_storage = data.join("profiles").join("Modded").join("storage");
+        assert_eq!(std::fs::read_to_string(title.settings_file()).unwrap(), "frame_rate = 30\n");
+        assert_eq!(
+            std::fs::read_to_string(own_storage.join("settings").join("settings.xml")).unwrap(),
+            "<gamma value=\"15\" />"
+        );
+
+        // Once the profile has its own, they are kept.
+        std::fs::write(title.settings_file(), "frame_rate = 60\n").unwrap();
+        std::fs::write(own_storage.join("settings").join("settings.xml"), "<gamma value=\"40\" />").unwrap();
+        title.seed_profile();
+        assert_eq!(std::fs::read_to_string(title.settings_file()).unwrap(), "frame_rate = 60\n");
+        assert_eq!(
+            std::fs::read_to_string(own_storage.join("settings").join("settings.xml")).unwrap(),
+            "<gamma value=\"40\" />"
+        );
+
+        // The default profile is never touched.
+        title.save_profile.clear();
+        title.seed_profile();
+        assert_eq!(std::fs::read_to_string(title.settings_file()).unwrap(), "frame_rate = 30\n");
+        let _ = std::fs::remove_dir_all(&temp);
+    }
+
+    #[test]
+    fn named_profiles_need_the_title_id() {
+        assert_eq!(save_profile_problem(0, ""), None, "default always works");
+        assert_eq!(save_profile_problem(0x7952987A, ""), None);
+        assert_eq!(save_profile_problem(0x7952987A, "Modded"), None);
+        assert!(save_profile_problem(0, "Modded").unwrap().contains("MicrosoftGame.config"));
+        assert!(save_profile_problem(0x7952987A, "a/b").unwrap().contains("not a valid"));
+    }
+
+    #[test]
+    fn saves_settings_and_storage_follow_the_profile() {
+        let mut title = Title { data: PathBuf::from("data/7952987A"), ..Title::default() };
+        assert_eq!(title.saves(), PathBuf::from("data/7952987A/saves"));
+        assert_eq!(title.settings_file(), PathBuf::from("data/7952987A/settings.ini"));
+        assert_eq!(Title::profile_storage(0x7952987A, ""), "7952987A/storage");
+        title.save_profile = "Modded".into();
+        assert_eq!(title.saves(), PathBuf::from("data/7952987A/profiles/Modded/saves"));
+        assert_eq!(title.settings_file(), PathBuf::from("data/7952987A/profiles/Modded/settings.ini"));
+        assert_eq!(Title::profile_storage(0x7952987A, "Modded"), "7952987A/profiles/Modded/storage");
     }
 }
