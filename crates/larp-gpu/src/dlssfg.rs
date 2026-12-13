@@ -1148,9 +1148,7 @@ impl Presenting {
 
     fn present(&self) {
         let _zone = larp_tracy::zone!("frame generation: swap chain Present");
-        let (sync_interval, flags) = crate::host::present_params();
-        // SAFETY: our swap chain, whose current buffer a list on the queue writes.
-        crate::host::presented(unsafe { self.swap_chain.Present(sync_interval, flags) });
+        let _ = crate::host::present_swap_chain(&self.swap_chain);
         PRESENTED.fetch_add(1, Relaxed);
     }
 
@@ -1319,6 +1317,7 @@ fn switch(
         drop_finished(presenting);
         forget_inputs();
         GENERATED_EACH.store(0, Relaxed);
+        crate::display_sync::generated(0);
         RUNNING.store(0, Relaxed);
         tracing::info!("frame generation: off; the title's frames are presented as they are");
         return 0;
@@ -1426,6 +1425,7 @@ pub(crate) fn present(
     let inputs = held(&SUBMITTED).take();
     // Why this frame is presented as it is, if it is.
     let aside = |p: &mut Presenting, counter: &AtomicU64| {
+        crate::display_sync::generated(0);
         counter.fetch_add(1, Relaxed);
         p.anew = true;
         p.earlier = None;
@@ -1587,6 +1587,7 @@ pub(crate) fn present(
             }
         }
         // The title's picture is in ours: shown from there, once.
+        crate::display_sync::generated(0);
         p.anew = true;
         p.earlier = None;
         p.show(host, Shown::Kept);
@@ -1597,10 +1598,11 @@ pub(crate) fn present(
     p.earlier = Some(view);
     RESETS.fetch_add(u64::from(reset), Relaxed);
     GENERATED[generator.index()].fetch_add(u64::from(each), Relaxed);
+    crate::display_sync::generated(each);
     // The first generated frame now; the others and the title's own at
     // even steps of its frame time.
     p.show(host, Shown::Generated(0));
-    let step = p.interval / (each + 1);
+    let step = crate::display_sync::picture_step(p.interval, each + 1);
     for k in 1..each {
         p.waiting.push_back((now + step * k, Shown::Generated(k as usize)));
     }
@@ -1658,6 +1660,7 @@ fn dlss_status(asked: u32, most: u32, recent: Option<u64>) -> String {
 
 /// Streamline's frame generation off, its resources kept.
 fn streamline_off() {
+    crate::display_sync::generated(0);
     crate::streamline::dlssg(false, 1);
     SL_PRESENTS.store(0, Relaxed);
     SL_EACH.store(0, Relaxed);
@@ -1751,6 +1754,7 @@ fn streamline_frame(
     }
     static SL_WAS_ON: AtomicBool = AtomicBool::new(false);
     let off = |earlier: &mut Option<View>, counter: &AtomicU64, reason: &'static str| {
+        crate::display_sync::generated(0);
         counter.fetch_add(1, Relaxed);
         SL_PRESENTS.store(0, Relaxed);
         *earlier = None;
@@ -1934,6 +1938,7 @@ fn streamline_frame(
             // Focus recovery already cleared the previous view and tried Off.
             // Do not send a second slDLSSGSetOptions on this frame (#227).
             FAILED[Generator::Dlss.index()].fetch_add(1, Relaxed);
+            crate::display_sync::generated(0);
             SL_WAS_ON.store(false, Relaxed);
             tracing::warn!(
                 requested = count,
@@ -1970,7 +1975,7 @@ fn streamline_frame(
     // This reading covers the preceding interval. Exclude transitions and
     // record it before F9 applies its post-rearm grace estimate.
     SL_PRESENTS.store(recent_presents(SL_PRESENTS.load(Relaxed), continuous, state), Relaxed);
-    let (status, presented) = if let Some((status, presented, most)) = state {
+    let (status, presented, budget) = if let Some((status, presented, most)) = state {
         // The panel's shown rate (F9) counts only the frames Streamline actually
         // generated. Allow a brief post-rearm grace window (5 presents) so
         // Alt-Tab recovery does not flicker to 1x, but never fabricate generated
@@ -2008,12 +2013,19 @@ fn streamline_frame(
                 "DLSS frame generation: running"
             );
         }
-        (status, presented)
+        (status, presented, extra.min(active_count))
     } else {
         // Issue #205: persistent slDLSSGGetState failures must still feed stuck-FG recovery
         // rather than silently bypassing it.
-        (u32::MAX, 1)
+        (u32::MAX, 1, 0)
     };
+    if !focused || (state.is_some() && status != 0) {
+        crate::display_sync::generated(0);
+    } else if changed || focus_regained || active_count != count {
+        crate::display_sync::generated(budget);
+    } else {
+        crate::display_sync::reported(budget);
+    }
     static STUCK: AtomicU32 = AtomicU32::new(0);
     static TRIES: AtomicU32 = AtomicU32::new(0);
     static LAST_RETRY: Mutex<Option<Instant>> = Mutex::new(None);
@@ -2099,6 +2111,20 @@ pub(crate) fn before_resize() {
     p.wait();
 }
 
+/// After a late wake or blocking Present, several slots may already have
+/// passed. Under display pacing only the newest due image is useful.
+/// Always keep the title's own picture, even if it is late.
+fn skip_expired(waiting: &mut VecDeque<(Instant, Shown)>, now: Instant) -> u64 {
+    let mut skipped = 0;
+    while matches!(waiting.front(), Some((_, Shown::Generated(_))))
+        && waiting.get(1).is_some_and(|(at, _)| *at <= now)
+    {
+        waiting.pop_front();
+        skipped += 1;
+    }
+    skipped
+}
+
 /// The thread that shows the pictures that wait, each at its time.
 fn pacer() {
     crate::host::frame_thread();
@@ -2113,9 +2139,14 @@ fn pacer() {
                 if at > now {
                     WAITING.wait_timeout(presenting, at - now).unwrap_or_else(|e| e.into_inner()).0
                 } else {
-                    if let Some(p) = presenting.as_mut()
-                        && let Some((_, shown)) = p.waiting.pop_front()
-                    {
+                    if let Some(p) = presenting.as_mut() {
+                        if p.waiting.len() > 1 && crate::display_sync::paced_by_display() {
+                            let skipped = skip_expired(&mut p.waiting, now);
+                            if skipped != 0 {
+                                DROPPED.fetch_add(skipped, Relaxed);
+                            }
+                        }
+                        let Some((_, shown)) = p.waiting.pop_front() else { continue };
                         let _zone = larp_tracy::zone!("frame generation: show a waiting picture");
                         p.show(host, shown);
                     }
@@ -2172,6 +2203,22 @@ pub(crate) fn report(frames: f64) {
 #[cfg(test)]
 mod tests {
     use super::{Arc, AtomicBool, COPY_SLOTS, CopySlot, continuous_interval, copy_slot, dlss_status, recent_presents};
+
+    #[test]
+    fn late_pacer_keeps_the_latest_due_picture_and_never_skips_the_real_one() {
+        use super::{Duration, Instant, Shown::{Generated, Kept}, VecDeque, skip_expired};
+        let start = Instant::now();
+        let at = |us| start + Duration::from_micros(us);
+        let pictures = [(at(4000), Generated(1)), (at(8000), Generated(2)), (at(12000), Kept)];
+        for (wake, skipped) in [(4000, 0), (7999, 0), (8000, 1), (11999, 1), (12000, 2), (50000, 2)] {
+            let mut queue = VecDeque::from(pictures);
+            assert_eq!(skip_expired(&mut queue, at(wake)), skipped);
+            assert!(queue.iter().copied().eq(pictures[skipped as usize..].iter().copied()));
+        }
+        let mut queue = VecDeque::from([(at(4000), Kept), (at(8000), Generated(1))]);
+        assert_eq!(skip_expired(&mut queue, at(10000)), 0);
+        assert_eq!(queue.len(), 2);
+    }
 
     #[test]
     fn dlss_status_separates_configured_and_reported_frames() {

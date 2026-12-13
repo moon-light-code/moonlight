@@ -14703,61 +14703,54 @@ fn buffers() -> u32 {
     }
 }
 
-/// Whether the swap chain was made to present without waiting for the
-/// screen's refresh and with tearing allowed (the system says it can:
-/// `DXGI_FEATURE_PRESENT_ALLOW_TEARING`). A present that names it goes to the
-/// screen when it is made, which a screen of variable refresh follows
-/// (G-SYNC, FreeSync); one that does not is held to the fixed refresh, in a
-/// window as on the whole screen. Set where the swap chain is made.
-static TEARING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+// The window thread only invalidates. Read the current output on the
+// presenting thread so a move, Alt+Enter or a refresh change picks up
+// the monitor under the game, including in windowed mode.
+pub(crate) static OUTPUT_CHANGED: AtomicBool = AtomicBool::new(false);
+static DISPLAY_CHANGED: AtomicBool = AtomicBool::new(false);
 
-/// The swap chain's flags, at its making and at every resize (which must
-/// name them again).
-fn swap_chain_flags() -> DXGI_SWAP_CHAIN_FLAG {
-    if TEARING.load(Ordering::Relaxed) { DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING } else { DXGI_SWAP_CHAIN_FLAG(0) }
-}
-
-/// The flags of a present at interval 0 ([`TEARING`]).
-pub(crate) fn present_flags() -> DXGI_PRESENT {
-    if TEARING.load(Ordering::Relaxed) { DXGI_PRESENT_ALLOW_TEARING } else { DXGI_PRESENT(0) }
-}
-
-/// Whether explicit VSync (`LARP_VSYNC=1`) was requested.
-pub(crate) fn vsync_requested() -> bool {
-    static VSYNC: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *VSYNC.get_or_init(|| {
-        std::env::var("LARP_VSYNC")
-            .ok()
-            .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "on" | "true"))
-    })
-}
-
-/// Resolved `(sync_interval, flags)` for `IDXGISwapChain::Present`.
-/// When `LARP_VSYNC=1`, uses `Present(1, 0)` on plain/FSR/XeSS paths and on
-/// Streamline DLSS-G when `is_vsync_support_available` is supported (falling
-/// back to `Present(0, 0)` if Streamline explicitly reports VSync unsupported).
-pub(crate) fn present_params() -> (u32, DXGI_PRESENT) {
-    if vsync_requested() {
-        if crate::streamline::active()
-            && crate::dlssfg::dlss_wanted()
-            && crate::streamline::dlssg_vsync_supported() == Some(false)
-        {
-            static SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-            if !SAID.swap(true, Ordering::Relaxed) {
-                tracing::warn!(
-                    "VSync: Streamline reports DLSS-G VSync unavailable on this driver/display \
-                     (is_vsync_support_available=false); falling back to sync_interval=0 without tearing"
-                );
+fn sync_output(
+    hwnd: HWND,
+    width: u32,
+    height: u32,
+    flags: DXGI_SWAP_CHAIN_FLAG,
+    refresh: &mut crate::display_sync::refresh::Cache,
+) {
+    use windows::Win32::Graphics::Gdi::{
+        DEVMODEW, ENUM_CURRENT_SETTINGS, EnumDisplaySettingsW, GetMonitorInfoW,
+        MONITOR_DEFAULTTONEAREST, MONITORINFOEXW, MonitorFromWindow,
+    };
+    let _dpi = PerMonitorDpiAwareness::enter();
+    let mut monitor = MONITORINFOEXW::default();
+    monitor.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
+    let mut mode = DEVMODEW { dmSize: size_of::<DEVMODEW>() as u16, ..Default::default() };
+    // SAFETY: our window, initialized sizes and storage for both queries.
+    let fits = unsafe {
+        let handle = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        if GetMonitorInfoW(handle, &mut monitor.monitorInfo).as_bool() {
+            if !EnumDisplaySettingsW(PCWSTR(monitor.szDevice.as_ptr()), ENUM_CURRENT_SETTINGS, &mut mode).as_bool() {
+                mode.dmDisplayFrequency = 0;
             }
-            return (0, DXGI_PRESENT(0));
+            let m = monitor.monitorInfo.rcMonitor;
+            width <= m.right.saturating_sub(m.left).max(0) as u32
+                && height <= m.bottom.saturating_sub(m.top).max(0) as u32
+        } else {
+            false
         }
-        return (1, DXGI_PRESENT(0));
+    };
+    if DISPLAY_CHANGED.swap(false, Ordering::AcqRel) {
+        *refresh = Default::default();
     }
-    (0, present_flags())
+    let allow = fits && flags.contains(DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING);
+    let millihz = if allow { refresh.millihz(&monitor.szDevice, mode.dmDisplayFrequency) } else { 0 };
+    crate::display_sync::output(allow, millihz);
 }
 
 struct Presenter {
     swap_chain: IDXGISwapChain3,
+    refresh: crate::display_sync::refresh::Cache,
+    // ResizeBuffers must repeat the creation flags even after an F10 change.
+    flags: DXGI_SWAP_CHAIN_FLAG,
     width: u32,
     height: u32,
     format: DXGI_FORMAT,
@@ -15480,11 +15473,12 @@ impl Host {
             // SAFETY: no back buffer is held; every submission was waited for.
             let resized = unsafe {
                 p.swap_chain
-                    .ResizeBuffers(buffers(), width, height, format, swap_chain_flags())
+                    .ResizeBuffers(buffers(), width, height, format, p.flags)
             };
             match resized {
                 Ok(()) => {
                     (p.width, p.height, p.format) = (width, height, format);
+                    OUTPUT_CHANGED.store(true, Ordering::Release);
                     let was = SWAPCHAIN_SIZE.swap(
                         (u64::from(width) << 32) | u64::from(height),
                         Ordering::AcqRel,
@@ -15513,6 +15507,9 @@ impl Host {
                     return None;
                 }
             }
+        }
+        if OUTPUT_CHANGED.load(Ordering::Acquire) && OUTPUT_CHANGED.swap(false, Ordering::AcqRel) {
+            sync_output(p.hwnd, width, height, p.flags, &mut p.refresh);
         }
         // Frame generation shows the frame itself, behind the frames it
         // generates before it, unless the frame is read back at once.
@@ -15673,10 +15670,7 @@ impl Host {
                 if xefg {
                     crate::xefg::before_present();
                 }
-                let (sync_interval, flags) = present_params();
-                let present_t0 = std::time::Instant::now();
-                presented(p.swap_chain.Present(sync_interval, flags));
-                note_hitch_us(HITCH_PRESENT, present_t0.elapsed().as_micros() as u64);
+                let _ = present_swap_chain(&p.swap_chain);
                 if xefg {
                     crate::xefg::after_present();
                 }
@@ -15719,8 +15713,8 @@ impl Host {
                     factory = proxy;
                 }
             }
-            // Presents that the screen's refresh does not hold, where the
-            // system has them ([`TEARING`]).
+            // Reserve the capability for live switches. The present flags
+            // decide whether it is used on any particular frame.
             let mut tearing = windows::core::BOOL(0);
             let asked = factory.cast::<IDXGIFactory5>().and_then(|f| {
                 f.CheckFeatureSupport(
@@ -15732,28 +15726,11 @@ impl Host {
             let no_tearing = std::env::var("LARP_NO_TEARING")
                 .ok()
                 .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "on" | "true"));
-            let oversized = {
-                use windows::Win32::Graphics::Gdi::{
-                    GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
-                };
-                let _dpi = PerMonitorDpiAwareness::enter();
-                let mut monitor =
-                    MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
-                if GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut monitor)
-                    .as_bool()
-                {
-                    let m = monitor.rcMonitor;
-                    let mw = u32::try_from(m.right - m.left).unwrap_or(0);
-                    let mh = u32::try_from(m.bottom - m.top).unwrap_or(0);
-                    mw > 0 && mh > 0 && (width > mw || height > mh)
-                } else {
-                    false
-                }
+            let flags = if !no_tearing && asked.is_ok() && tearing.as_bool() {
+                DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING
+            } else {
+                DXGI_SWAP_CHAIN_FLAG(0)
             };
-            TEARING.store(
-                !no_tearing && !oversized && asked.is_ok() && tearing.as_bool(),
-                Ordering::Relaxed,
-            );
             let desc = DXGI_SWAP_CHAIN_DESC1 {
                 Width: width,
                 Height: height,
@@ -15765,7 +15742,7 @@ impl Host {
                 BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
                 BufferCount: buffers(),
                 SwapEffect: DXGI_SWAP_EFFECT_FLIP_DISCARD,
-                Flags: swap_chain_flags().0 as u32,
+                Flags: flags.0 as u32,
                 ..Default::default()
             };
             let swap_chain = if let Some(intel) =
@@ -15814,18 +15791,24 @@ impl Host {
             }
             let copy = self.new_list()?;
             copy.close();
+            let mut refresh = Default::default();
+            sync_output(hwnd, width, height, flags, &mut refresh);
+            let (sync_interval, present_flags) = crate::display_sync::present_params();
             tracing::info!(
                 width,
                 height,
                 format = format.0,
-                tearing = TEARING.load(Ordering::Relaxed),
-                vsync = vsync_requested(),
-                sync_interval = present_params().0,
+                tearing = present_flags == DXGI_PRESENT_ALLOW_TEARING,
+                vsync = crate::display_sync::vsync_requested(),
+                sync_interval,
+                display_sync = %crate::display_sync::status(),
                 "swap chain: presenting to a window"
             );
             self.log_video_memory("right after the swap chain is made");
             Ok(Presenter {
                 swap_chain,
+                refresh,
+                flags,
                 width,
                 height,
                 format,
@@ -16012,13 +15995,24 @@ pub(crate) fn shown_dpi() -> Option<(u32, u32)> {
     }
 }
 
-/// The result of a swap chain's Present: one other than plain success is
-/// said once for each result, since a swap chain that shows nothing says
-/// why only there.
-pub(crate) fn presented(result: windows::core::HRESULT) {
+/// Both the title and the local generator submit here. Time the DXGI call
+/// alone, excluding XeLL sleep, logging and all other bookkeeping.
+pub(crate) fn present_swap_chain(chain: &IDXGISwapChain3) -> windows::core::HRESULT {
+    let (interval, flags) = crate::display_sync::present_params();
+    let full = crate::overlay::perf::full();
+    let start = (full || hitch_threshold_us() != 0).then(std::time::Instant::now);
+    // SAFETY: the caller owns the chain and has submitted its buffer.
+    let result = unsafe { chain.Present(interval, flags) };
+    if let Some(start) = start {
+        let us = start.elapsed().as_micros() as u64;
+        note_hitch_us(HITCH_PRESENT, us);
+        if full {
+            crate::overlay::perf::present_time(us);
+        }
+    }
     crate::overlay::perf::presented();
     if result.0 == 0 {
-        return;
+        return result;
     }
     static SAID: Mutex<Vec<i32>> = Mutex::new(Vec::new());
     let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
@@ -16030,6 +16024,7 @@ pub(crate) fn presented(result: windows::core::HRESULT) {
             "swap chain: Present did not plainly succeed (said once per result)"
         );
     }
+    result
 }
 
 /// What a list notes as its last use of a texture for every use that
@@ -16881,6 +16876,12 @@ pub fn alt_enter(hwnd: *mut std::ffi::c_void, message: u32, wparam: usize, lpara
         message,
         WM_ACTIVATE | WM_SIZE | WM_DISPLAYCHANGE | WM_DPICHANGED | WM_WINDOWPOSCHANGED
     );
+    if watched && hwnd as usize == shown {
+        if message == WM_DISPLAYCHANGE {
+            DISPLAY_CHANGED.store(true, Ordering::Release);
+        }
+        OUTPUT_CHANGED.store(true, Ordering::Release);
+    }
     let borderless = if watched && hwnd as usize == shown {
         WINDOWED
             .lock()
@@ -18197,6 +18198,113 @@ mod borderless_tests {
         assert!(!Borderless { exact: false, composed: true, wine: true }.stays_short());
         assert!(!Borderless { exact: false, composed: false, wine: true }.stays_short());
         assert!(!Borderless { exact: true, composed: true, wine: true }.stays_short());
+    }
+
+    #[test]
+    #[ignore = "requires a desktop and a D3D12 adapter with DXGI tearing support"]
+    fn display_sync_switches_and_resizes_a_real_flip_chain() -> windows::core::Result<()> {
+        use super::*;
+        use crate::display_sync::{self as sync, Mode};
+        // Use a hidden window and the default hardware adapter. No game,
+        // vendor profile changes or frame-generation DLLs needed.
+        // SAFETY: initialized descriptors and COM outputs, HWND created
+        // and destroyed on this thread after dropping the chain.
+        unsafe {
+            let _dpi = PerMonitorDpiAwareness::enter();
+            let factory: IDXGIFactory5 = CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0))?;
+            let mut supported = windows::core::BOOL(0);
+            factory.CheckFeatureSupport(
+                DXGI_FEATURE_PRESENT_ALLOW_TEARING,
+                std::ptr::from_mut(&mut supported).cast(),
+                size_of_val(&supported) as u32,
+            )?;
+            assert!(supported.as_bool());
+            let mut device: Option<ID3D12Device> = None;
+            D3D12CreateDevice(None, D3D_FEATURE_LEVEL_12_0, &mut device)?;
+            let device = device.unwrap();
+            let queue: ID3D12CommandQueue = device.CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC::default())?;
+            let hwnd = CreateWindowExW(
+                WS_EX_NOACTIVATE, w!("STATIC"), w!("DXGI test"), WS_POPUP,
+                0, 0, 320, 180, None, None, None, None,
+            )?;
+            let flags = DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING;
+            let desc = DXGI_SWAP_CHAIN_DESC1 {
+                Width: 320, Height: 180, Format: DXGI_FORMAT_R8G8B8A8_UNORM,
+                SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
+                BufferCount: BUFFERS, SwapEffect: DXGI_SWAP_EFFECT_FLIP_DISCARD,
+                Flags: flags.0 as u32, ..Default::default()
+            };
+            let chain = factory.CreateSwapChainForHwnd(&queue, hwnd, &desc, None, None)?.cast::<IDXGISwapChain3>()?;
+            let mut refresh = Default::default();
+            for (width, height) in [(320, 180), (640, 360)] {
+                if width != desc.Width {
+                    chain.ResizeBuffers(BUFFERS, width, height, desc.Format, flags)?;
+                }
+                for mode in [Mode::Default, Mode::Vrr, Mode::Vsync, Mode::Tearing] {
+                    sync::ask(mode);
+                    sync_output(hwnd, width, height, flags, &mut refresh);
+                    let (interval, present) = sync::present_params();
+                    let result = present_swap_chain(&chain);
+                    eprintln!("{width}x{height} {} Present({interval}, {present:?}) {result:?}", sync::status());
+                    result.ok()?;
+                    assert_eq!(result.0, 0);
+                    assert!(sync::panel_label().len() + "Sync ".len() <= 30);
+                    assert_eq!(interval, u32::from(mode == Mode::Vsync));
+                    assert_eq!(sync::paced_by_display(), matches!(mode, Mode::Vrr | Mode::Vsync));
+                    assert_eq!(present == DXGI_PRESENT_ALLOW_TEARING, matches!(mode, Mode::Vrr | Mode::Tearing));
+                }
+            }
+            sync::ask(Mode::Vrr);
+            let adapter = factory.EnumAdapterByLuid::<IDXGIAdapter1>(device.GetAdapterLuid())?;
+            for i in 0.. {
+                let Ok(output) = adapter.EnumOutputs(i) else { break };
+                let desc = output.GetDesc()?;
+                if desc.AttachedToDesktop.as_bool() {
+                    let r = desc.DesktopCoordinates;
+                    SetWindowPos(hwnd, None, r.left, r.top, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER)?;
+                    sync_output(hwnd, 640, 360, flags, &mut refresh);
+                    eprintln!("output {i} at ({}, {}) {}", r.left, r.top, sync::status());
+                    present_swap_chain(&chain).ok()?;
+                }
+            }
+            let title = std::time::Duration::from_micros(16_667);
+            sync::output(true, 59_940);
+            assert_eq!(sync::panel_label(), "VRR limit 56.94 fps");
+            assert_eq!(sync::status(), "VRR requested, 59.94 Hz, limit 56.94 fps");
+            sync::generated(1);
+            assert!(sync::status().ends_with("(2x, 28.470 rendered)"));
+            sync::output(true, 120_000);
+            assert_eq!(sync::interval(title).as_nanos(), 17_094_018);
+            assert_eq!(sync::picture_step(title, 2).as_nanos(), 8_547_009);
+            sync::reported(1);
+            sync::reported(0);
+            assert_eq!(sync::interval(title).as_nanos(), 17_094_018);
+            sync::reported(0);
+            assert_eq!(sync::interval(title), title);
+            sync::reported(3);
+            assert_eq!(sync::interval(title).as_nanos(), 34_188_035);
+            sync::generated(0);
+            sync::reported(0);
+            assert_eq!(sync::interval(title), title);
+            sync::generated(1);
+            sync::ask(Mode::Default);
+            assert_eq!(sync::interval(title), title);
+            assert_eq!(sync::picture_step(title, 2), title / 2);
+            sync::ask(Mode::Vrr);
+            sync::output(true, 0);
+            assert!(!sync::paced_by_display());
+            assert_eq!(sync::present_params(), (0, DXGI_PRESENT(0)));
+            assert_eq!(sync::interval(title), title);
+            assert_eq!(sync::panel_label(), "No tearing (fallback)");
+            sync_output(hwnd, u32::MAX, u32::MAX, flags, &mut refresh);
+            assert_eq!(sync::present_params(), (0, DXGI_PRESENT(0)));
+            assert_eq!(sync::interval(title), title);
+            sync::generated(0);
+            sync::ask(Mode::Default);
+            drop(chain);
+            DestroyWindow(hwnd)
+        }
     }
 
     #[test]

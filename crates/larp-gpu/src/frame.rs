@@ -42,16 +42,14 @@ fn sleep_spin_split(wait: Duration) -> (Duration, Duration) {
     }
 }
 
-/// Hybrid sleep + `SPIN_MARGIN` spin tail wait; returns immediately when
-/// `wait` is zero.
-fn sleep_then_spin(wait: Duration) {
-    if wait.is_zero() {
-        return;
-    }
-    let Some(deadline) = Instant::now().checked_add(wait) else {
+/// Hybrid sleep + `SPIN_MARGIN` spin tail. Polls have no deadline.
+fn sleep_then_spin(deadline: Option<Instant>) {
+    let Some(deadline) = deadline else {
         return;
     };
-    let (coarse, _) = sleep_spin_split(wait);
+    // Clock bookkeeping, tracing and a possible preemption already spent
+    // part of the budget. Never restart that budget on the way to sleep.
+    let (coarse, _) = sleep_spin_split(deadline.saturating_duration_since(Instant::now()));
     if !coarse.is_zero() {
         std::thread::sleep(coarse);
     }
@@ -62,6 +60,9 @@ fn sleep_then_spin(wait: Duration) {
 
 struct Clock {
     start: Instant,
+    /// Keep the title's interval to restore it after a live VRR, monitor
+    /// or frame generation change.
+    requested: Duration,
     interval: Duration,
     /// The tick number at `start` (ticks go on across interval changes).
     first: u64,
@@ -96,7 +97,7 @@ pub fn apply_live_fps(fps: Option<u32>) {
     set_clock_interval(interval);
 }
 
-fn set_clock_interval(interval: Duration) {
+fn set_clock_interval(requested: Duration) {
     // A new interval starts from now, after the last tick handed out.
     let first = LAST
         .iter()
@@ -105,9 +106,24 @@ fn set_clock_interval(interval: Duration) {
         .unwrap_or(0);
     *clock() = Some(Clock {
         start: Instant::now(),
-        interval,
+        requested,
+        interval: crate::display_sync::interval(requested),
         first,
     });
+}
+
+impl Clock {
+    /// Preserve the time already spent on this tick when a frame
+    /// generator pauses or resumes partway through a frame.
+    fn retime(&mut self, now: Instant, interval: Duration) {
+        if self.interval != interval {
+            let elapsed = now.duration_since(self.start).as_nanos();
+            let previous = self.interval.as_nanos().max(1);
+            self.first += (elapsed / previous) as u64;
+            self.start = now - Duration::from_nanos((elapsed % previous) as u64);
+            self.interval = interval;
+        }
+    }
 }
 
 fn effective_interval_us(asked_us: u32) -> Duration {
@@ -144,11 +160,6 @@ pub(crate) extern "system" fn set_interval(
     S_OK
 }
 
-/// The clock's interval now (a sixtieth before the title set one).
-fn clock_interval() -> Duration {
-    clock().as_ref().map_or(SIXTIETH, |c| c.interval)
-}
-
 /// Device method: events are scheduled at every tick.
 pub(crate) extern "system" fn schedule(
     _: This,
@@ -173,25 +184,48 @@ fn last(kind: u32) -> &'static AtomicU64 {
     &LAST[(kind as usize).min(LAST.len() - 1)]
 }
 
-/// The next tick after now and after the last one a wait for `kind` ended
-/// on (an event happens once per tick: a wait woken a little early must not
-/// let the next one end on the same tick), and how long until it.
-fn next_tick(kind: u32) -> (u64, Duration) {
+struct Tick {
+    number: u64,
+    sampled: Instant,
+    wait: Duration,
+    interval: Duration,
+}
+
+impl Tick {
+    fn deadline(&self, limit: Duration) -> Option<Instant> {
+        let wait = self.wait.min(limit);
+        if wait.is_zero() { None } else { self.sampled.checked_add(wait) }
+    }
+}
+
+impl Clock {
+    /// An event happens once per tick. Even a slightly early wake must
+    /// not let the next wait consume the same tick.
+    fn next(&self, now: Instant, last: u64) -> Tick {
+        let elapsed = now.duration_since(self.start).as_nanos();
+        let interval = self.interval.as_nanos().max(1);
+        let number = (self.first + (elapsed / interval + 1) as u64).max(last + 1);
+        let at = u128::from(number - self.first) * interval;
+        Tick {
+            number,
+            sampled: now,
+            wait: Duration::from_nanos((at - elapsed) as u64),
+            interval: self.interval,
+        }
+    }
+}
+
+fn next_tick(kind: u32) -> Tick {
     let mut clock = clock();
+    let now = Instant::now();
     let c = clock.get_or_insert_with(|| Clock {
-        start: Instant::now(),
+        start: now,
+        requested: SIXTIETH,
         interval: SIXTIETH,
         first: 0,
     });
-    let elapsed = c.start.elapsed().as_nanos();
-    let interval = c.interval.as_nanos().max(1);
-    let tick =
-        (c.first + (elapsed / interval + 1) as u64).max(last(kind).load(Ordering::Relaxed) + 1);
-    let at = u128::from(tick - c.first) * interval;
-    (
-        tick,
-        Duration::from_nanos(at.saturating_sub(elapsed) as u64),
-    )
+    c.retime(now, crate::display_sync::interval(c.requested));
+    c.next(now, last(kind).load(Ordering::Relaxed))
 }
 
 /// Device method: blocks until the next tick (or the time-out); an origin
@@ -209,10 +243,10 @@ pub(crate) extern "system" fn wait(
     larp_tracy::title_thread_name("title: waits for frame events");
     let _zones = crate::submitzones::enter(crate::submitzones::Place::FrameWait);
     let origin = kind == ORIGIN;
-    let (mut tick, mut wait) = next_tick(kind);
+    let mut tick = next_tick(kind);
     let limit = Duration::from_millis(u64::from(timeout_ms));
     // A poll: its time is up before the clock's next tick can come.
-    let _timed = crate::framewaits::call(if limit < clock_interval() {
+    let _timed = crate::framewaits::call(if limit < tick.interval {
         crate::framewaits::Call::EventPoll
     } else {
         crate::framewaits::Call::EventWait
@@ -222,28 +256,27 @@ pub(crate) extern "system" fn wait(
     // tick that passed: sleeping on to the next one cost 17 ms of every
     // 730 ms frame (one run: "2.0 frame waits sleeping 16.8 ms"). Polls (a
     // time-out shorter than a tick) answer as before.
-    if limit >= wait
-        && tick > last(kind).load(Ordering::Relaxed) + 1
+    if limit >= tick.wait
+        && tick.number > last(kind).load(Ordering::Relaxed) + 1
     {
-        tick -= 1;
-        wait = Duration::ZERO;
+        tick.number -= 1;
+        tick.wait = Duration::ZERO;
     }
-    let wait_us = wait.min(limit).as_micros() as u64;
+    let wait_us = tick.wait.min(limit).as_micros() as u64;
     crate::framewaits::slept(wait_us);
     crate::host::note_hitch_us(crate::host::HITCH_FRAME_WAIT, wait_us);
-    let hr = if wait > limit {
-        sleep_then_spin(limit);
+    sleep_then_spin(tick.deadline(limit));
+    let hr = if tick.wait > limit {
         TIMEOUT
     } else {
-        sleep_then_spin(wait);
-        last(kind).fetch_max(tick, Ordering::Relaxed);
+        last(kind).fetch_max(tick.number, Ordering::Relaxed);
         S_OK
     };
     #[cfg(feature = "diagnostics")]
     {
         use crate::copystat::{C, add};
         add(C::PaceWaits, 1);
-        add(C::PaceUs, wait.min(limit).as_micros() as u64);
+        add(C::PaceUs, wait_us);
     }
     // A frame begun on a time-out takes no tick: its flip still does.
     if origin && (hr == S_OK || flags & TOKEN_ON_TIMEOUT != 0) {
@@ -266,8 +299,8 @@ pub(crate) extern "system" fn wait(
         timeout_ms,
         flags,
         hr,
-        tick,
-        wait_us = wait.as_micros() as u64,
+        tick = tick.number,
+        wait_us = tick.wait.as_micros() as u64,
         frame = current(),
         "frame wait: returned"
     );
@@ -294,6 +327,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn changing_the_display_cap_keeps_ticks_and_the_time_already_spent() {
+        let start = Instant::now();
+        let ms = Duration::from_millis;
+        let mut clock = Clock { start, requested: ms(10), interval: ms(10), first: 12 };
+        clock.retime(start + ms(34), ms(20));
+        assert_eq!((clock.first, clock.start), (15, start + ms(30)));
+        clock.retime(start + ms(55), clock.requested);
+        assert_eq!((clock.first, clock.start), (16, start + ms(50)));
+        assert_eq!(clock.interval, ms(10));
+        clock.retime(start + ms(80), clock.requested);
+        assert_eq!((clock.first, clock.start), (16, start + ms(50)));
+    }
+
+    #[test]
     fn sleep_spin_split_keeps_zero_overhead_and_caps_spin_tail_at_1500us() {
         assert_eq!(sleep_spin_split(Duration::ZERO), (Duration::ZERO, Duration::ZERO));
         assert_eq!(
@@ -314,10 +361,27 @@ mod tests {
         );
 
         let t0 = Instant::now();
-        sleep_then_spin(Duration::ZERO);
+        sleep_then_spin(None);
         assert!(t0.elapsed() < Duration::from_millis(5));
+    }
 
-        sleep_then_spin(Duration::MAX);
+    #[test]
+    fn tick_and_timeout_deadlines_share_the_original_clock_sample() {
+        let start = Instant::now();
+        let ms = Duration::from_millis;
+        let clock = Clock { start, requested: ms(5), interval: ms(10), first: 42 };
+        let tick = clock.next(start + ms(13), 43);
+        assert_eq!(tick.number, 44);
+        assert_eq!(tick.interval, ms(10));
+        let resumed = start + ms(17);
+        let remaining = |limit| tick.deadline(limit).unwrap().saturating_duration_since(resumed);
+        assert_eq!(remaining(ms(100)), ms(3));
+        assert_eq!(remaining(ms(5)), ms(1));
+        assert_eq!(remaining(ms(2)), Duration::ZERO);
+        assert_eq!(tick.deadline(ms(0)), None);
+        assert_eq!(Tick { wait: Duration::MAX, ..tick }.deadline(Duration::MAX), None);
+        let early = clock.next(start + ms(19), 44);
+        assert_eq!((early.number, early.wait), (45, ms(11)));
     }
 
     #[test]
