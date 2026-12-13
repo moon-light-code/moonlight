@@ -190,6 +190,7 @@ let tokensOpen = false
 let colorSaveTimer: number | undefined
 const copyFeedback = new WeakMap<HTMLButtonElement, { html: string; timer: number }>()
 let bindingsState: Bindings | undefined
+let savedBindings: Bindings | undefined
 let bindingsPath = ''
 let bindingsExists = false
 let bindingsLoading = false
@@ -590,6 +591,12 @@ function flashSaved(label: string): void {
 function updateSyncPill(): void {
   const pill = el('settings-sync-pill')
   if (!pill) return
+  if (settingsTab === 'keybinds' && bindingsError) {
+    pill.classList.remove('is-busy', 'is-flash')
+    pill.innerHTML = `<span class="dot warn"></span><span>${tx('Error')}</span>`
+    pill.title = backendText(bindingsError)
+    return
+  }
   if (savingCount > 0) {
     pill.classList.add('is-busy')
     pill.innerHTML = `<span class="dot live"></span><span>${tx('Saving…')}</span>`
@@ -604,9 +611,9 @@ function updateSyncPill(): void {
   pill.title = t('Changes save automatically')
 }
 
-function reportSaveFailure(error: unknown): void {
+function reportSaveFailure(error: unknown, actions?: NoticeAction[]): void {
   lastSaveFailure = { error }
-  setNotice(error, true)
+  setNotice(error, true, actions)
 }
 
 function saveConfig(flashLabel?: string, cacheDir?: string): Promise<void> {
@@ -1874,7 +1881,8 @@ function mouseButtonToToken(button: number): string | null {
 }
 
 function applyBindings(payload: BindingsPayload): void {
-  bindingsState = payload.bindings
+  savedBindings = payload.bindings
+  bindingsState = structuredClone(savedBindings)
   bindingsPath = payload.path
   bindingsExists = payload.exists
   bindingsError = undefined
@@ -1927,8 +1935,13 @@ function persistBindings(label = t('Saved'), reset = false): Promise<void> {
   bindingsQueue = bindingsQueue.then(async () => {
     const payload = reset
       ? await invoke<BindingsPayload>('reset_bindings', paths)
-      : await invoke<BindingsPayload>('save_bindings', { ...paths, bindings: snapshot })
-    if (revision !== bindingsRevision) return
+      : await invoke<BindingsPayload>('save_bindings', { ...paths, bindings: snapshot, expected: savedBindings })
+    // Queued edits compare against the preceding successful write even if
+    // the screen already holds a newer edit.
+    if (revision !== bindingsRevision) {
+      savedBindings = payload.bindings
+      return
+    }
     applyBindings(payload)
     if (!config.paths.bindings && payload.path) {
       config.paths.bindings = payload.path
@@ -1938,7 +1951,7 @@ function persistBindings(label = t('Saved'), reset = false): Promise<void> {
   }).catch(error => {
     if (revision !== bindingsRevision) return
     bindingsError = error instanceof Error ? error.message : String(error)
-    reportSaveFailure(error)
+    reportSaveFailure(error, [{ label: 'Reload', action: 'reload-bindings', primary: true }])
   }).finally(() => {
     savingCount = Math.max(0, savingCount - 1)
     updateSyncPill()
@@ -2295,6 +2308,7 @@ function replaceContent(host: HTMLElement, html: string): void {
 function drawSettingsTabContent(): void {
   const host = el('settings-content')
   if (!host) return
+  updateSyncPill()
 
   // Update underline tabs active state
   for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-settings-tab]')) {

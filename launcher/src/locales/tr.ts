@@ -703,6 +703,7 @@ export default {
   "Reload": "Yeniden yükle",
   "Reload / Cancel / Melee": "Şarjör değiştir / İptal / Yakın dövüş",
   "Reload INI": "INI dosyasını yeniden yükle",
+  "bindings.ini changed outside the launcher. Your changes were not saved. Reload the file and try again.": "bindings.ini dosyası başlatıcı dışında değiştirildi. Değişiklikleriniz kaydedilmedi. Dosyayı yeniden yükleyip tekrar deneyin.",
   "Reload bindings.ini from disk": "bindings.ini dosyasını diskten yeniden yükle",
   "Reload settings.ini from disk": "settings.ini dosyasını diskten yeniden yükle",
   "Reload weapon, melee, or go back in menus.": "Şarjör değiştirir, yakın dövüş saldırısı yapar veya menüde geri döner.",

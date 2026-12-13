@@ -256,7 +256,7 @@ function requiredMessages() {
   for (const match of settings.matchAll(/(?:label: |untested\("[^"]+", )"([^"]+)"/g)) required.add(match[1])
   for (const match of read('../src-tauri/src/runtimes.rs').matchAll(/detail: "([^"]+)"/g)) required.add(match[1])
   // Native diagnostics and status messages that reach the UI without a frontend literal.
-  const nativeSources = ['main', 'process', 'runtimes', 'pcsetup', 'save_import']
+  const nativeSources = ['main', 'process', 'runtimes', 'pcsetup', 'save_import', 'bindings']
     .map(name => read('../src-tauri/src/' + name + '.rs')).join('\n')
   for (const message of [
     "The driver's shader heap is raised for vodka.exe (fewer 0x887A0005 device resets).",
@@ -268,6 +268,7 @@ function requiredMessages() {
     "Stop the current operation before importing saves.",
     "Choose a save folder separate from the current VODKA saves.",
     "Backup already exists. Please retry the import.",
+    "bindings.ini changed outside the launcher. Your changes were not saved. Reload the file and try again.",
     "AMD shader compiler crashed (0xC0000005). Update your Radeon driver. If it happens again, share launcher.log.",
     "Crash (0xC0000005 in AMD shader compiler): Update your AMD Radeon driver, try Series S, and share launcher.log if the crash repeats.",
   ]) {

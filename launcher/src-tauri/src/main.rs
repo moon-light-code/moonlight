@@ -153,10 +153,11 @@ fn save_bindings(
     bindings_path: PathBuf,
     game_dir: PathBuf,
     bindings: bindings::Bindings,
+    expected: bindings::Bindings,
 ) -> Reply<bindings::BindingsPayload> {
     let _lock = settings_write(&state.settings_io)?;
     let target = bindings::resolve_path(&bindings_path, &game_dir, &state.base);
-    reply(bindings::save(&target, bindings))
+    reply(bindings::save_checked(&target, bindings, Some(&expected)))
 }
 
 #[tauri::command]

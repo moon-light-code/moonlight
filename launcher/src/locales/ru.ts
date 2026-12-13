@@ -866,6 +866,7 @@ export default {
   "Reload": "Обновить",
   "Reload / Cancel / Melee": "Перезарядка / отмена / ближний бой",
   "Reload INI": "Загрузить INI заново",
+  "bindings.ini changed outside the launcher. Your changes were not saved. Reload the file and try again.": "Файл bindings.ini был изменён вне лаунчера. Ваши изменения не сохранены. Загрузите файл заново и повторите попытку.",
   "Reload bindings.ini from disk": "Загрузить bindings.ini с диска заново",
   "Reload settings.ini from disk": "Загрузить settings.ini с диска заново",
   "Reload weapon, melee, or go back in menus.": "Перезарядка оружия, удар в ближнем бою или возврат в меню.",

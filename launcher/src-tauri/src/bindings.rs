@@ -681,18 +681,34 @@ pub fn load(path: &Path) -> Result<BindingsPayload> {
 }
 
 pub fn save(path: &Path, bindings: Bindings) -> Result<BindingsPayload> {
+    save_checked(path, bindings, None)
+}
+
+pub fn save_checked(
+    path: &Path,
+    bindings: Bindings,
+    expected: Option<&Bindings>,
+) -> Result<BindingsPayload> {
     let mut clean = validate_and_normalize(bindings)?;
     // Preserve sections and unknown assignments from disk without exposing
     // arbitrary INI lines as writable fields in the frontend payload.
     let mut extras = String::new();
     let original = settings::read_optional(path)?;
+    let mut on_disk = parse_with_extras(&original, |line| {
+        extras.push_str(line);
+        extras.push('\n');
+    })?;
+    // F10 can change any binding while the launcher is open. Compare only
+    // editor-owned fields, preserving the switch and extra lines from disk.
     if !original.is_empty() {
-        let on_disk = parse_with_extras(&original, |line| {
-            extras.push_str(line);
-            extras.push('\n');
-        })?;
-        // The user may have edited the switch while the Keybinds tab was open.
         clean.enabled = on_disk.enabled;
+    }
+    if let Some(expected) = expected {
+        on_disk.enabled = expected.enabled;
+        ensure!(
+            &on_disk == expected,
+            "bindings.ini changed outside the launcher. Your changes were not saved. Reload the file and try again."
+        );
     }
     write_bindings(path, clean, &extras)
 }
@@ -750,6 +766,57 @@ mod tests {
         assert!(text.contains("Enabled = 1"));
         let parsed = parse(&text).expect("default ini should parse cleanly");
         assert_eq!(parsed, def);
+    }
+
+    #[test]
+    fn stale_launcher_edit_keeps_live_controls_until_reload() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("bindings.ini");
+        let initial = load(&path).unwrap().bindings;
+        let mut edited = initial.clone();
+        edited.sensitivity = 0.21;
+        let live = "A = Enter\nRB = Q, Mouse5\nAimSensitivity = 0.002\n";
+        fs::write(&path, live).unwrap();
+        let err = save_checked(&path, edited, Some(&initial)).unwrap_err();
+        assert!(err.to_string().contains("changed outside the launcher"));
+        assert_eq!(fs::read_to_string(&path).unwrap(), live);
+
+        let reloaded = load(&path).unwrap().bindings;
+        let mut retry = reloaded.clone();
+        retry.sensitivity = 0.21;
+        let saved = save_checked(&path, retry, Some(&reloaded)).unwrap();
+        assert_eq!(saved, load(&path).unwrap());
+        assert_eq!(saved.bindings.keys["RB"], ["Q", "Mouse5"]);
+        assert_eq!(saved.bindings.aim_sensitivity, 0.002);
+        assert_eq!(saved.bindings.sensitivity, 0.21);
+
+        // A later in-game edit to a single scalar is also a conflict.
+        let mut live = saved.bindings.clone();
+        live.invert_y = !live.invert_y;
+        fs::write(&path, format_ini(&live)).unwrap();
+        assert!(save_checked(&path, saved.bindings.clone(), Some(&saved.bindings)).is_err());
+        assert_eq!(load(&path).unwrap().bindings, live);
+    }
+
+    #[test]
+    fn checked_edits_accept_new_defaults_and_preserve_unowned_fields() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("bindings.ini");
+        let initial = load(&path).unwrap().bindings;
+        let mut first = initial.clone();
+        first.keys.insert("A".into(), vec!["Enter".into()]);
+        let saved = save_checked(&path, first, Some(&initial)).unwrap();
+
+        let mut disk = saved.bindings.clone();
+        disk.enabled = false;
+        fs::write(&path, format_ini(&disk) + "[Extension]\nCustomValue = 7\n").unwrap();
+        let mut next = saved.bindings.clone();
+        next.invert_y = true;
+        let updated = save_checked(&path, next, Some(&saved.bindings)).unwrap();
+        assert!(!updated.bindings.enabled);
+        assert!(updated.bindings.invert_y);
+        assert!(fs::read_to_string(&path).unwrap().contains("[Extension]\nCustomValue = 7"));
+        assert_eq!(updated, load(&path).unwrap());
     }
 
     #[test]

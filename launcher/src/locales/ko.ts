@@ -842,6 +842,7 @@ export default {
   "Reload": "새로고침",
   "Reload / Cancel / Melee": "재장전 / 취소 / 근접 공격",
   "Reload INI": "INI 새로고침",
+  "bindings.ini changed outside the launcher. Your changes were not saved. Reload the file and try again.": "런처 외부에서 bindings.ini 파일이 변경되었습니다. 변경 사항이 저장되지 않았습니다. 파일을 다시 불러온 후 다시 시도하세요.",
   "Reload bindings.ini from disk": "디스크에서 bindings.ini 다시 불러오기",
   "Reload settings.ini from disk": "디스크에서 settings.ini 다시 불러오기",
   "Reload weapon, melee, or go back in menus.": "무기 재장전, 근접 공격 또는 메뉴 뒤로 가기.",

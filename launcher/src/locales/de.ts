@@ -708,6 +708,7 @@ export default {
   "Reload": "Neu laden",
   "Reload / Cancel / Melee": "Nachladen / Abbrechen / Nahkampf",
   "Reload INI": "INI neu laden",
+  "bindings.ini changed outside the launcher. Your changes were not saved. Reload the file and try again.": "Die Datei bindings.ini wurde außerhalb des Launchers geändert. Deine Änderungen wurden nicht gespeichert. Lade die Datei neu und versuche es erneut.",
   "Reload bindings.ini from disk": "bindings.ini vom Laufwerk neu laden",
   "Reload settings.ini from disk": "settings.ini vom Laufwerk neu laden",
   "Reload weapon, melee, or go back in menus.": "Nachladen, im Nahkampf angreifen oder im Menü zurückgehen.",

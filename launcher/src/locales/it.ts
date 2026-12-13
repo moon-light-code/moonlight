@@ -708,6 +708,7 @@ export default {
   "Reload": "Ricarica",
   "Reload / Cancel / Melee": "Ricarica / Annulla / Corpo a corpo",
   "Reload INI": "Ricarica INI",
+  "bindings.ini changed outside the launcher. Your changes were not saved. Reload the file and try again.": "Il file bindings.ini è stato modificato al di fuori del launcher. Le modifiche non sono state salvate. Ricarica il file e riprova.",
   "Reload bindings.ini from disk": "Ricarica bindings.ini dal disco",
   "Reload settings.ini from disk": "Ricarica settings.ini dal disco",
   "Reload weapon, melee, or go back in menus.": "Ricarica l’arma, attacca in mischia o torna indietro nei menu.",

@@ -856,6 +856,7 @@ export default {
   "Reload": "重新載入",
   "Reload / Cancel / Melee": "裝填 / 取消 / 近戰",
   "Reload INI": "重新載入 INI",
+  "bindings.ini changed outside the launcher. Your changes were not saved. Reload the file and try again.": "bindings.ini 已在啟動器外被修改。你的變更尚未儲存。請重新載入檔案後再試一次。",
   "Reload bindings.ini from disk": "從磁碟重新載入 bindings.ini",
   "Reload settings.ini from disk": "從磁碟重新載入 settings.ini",
   "Reload weapon, melee, or go back in menus.": "裝填武器、發動近戰攻擊或返回上一級選單。",

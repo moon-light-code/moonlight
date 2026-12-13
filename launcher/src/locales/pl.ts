@@ -708,6 +708,7 @@ export default {
   "Reload": "Wczytaj ponownie",
   "Reload / Cancel / Melee": "Przeładowanie / anulowanie / walka wręcz",
   "Reload INI": "Wczytaj ponownie INI",
+  "bindings.ini changed outside the launcher. Your changes were not saved. Reload the file and try again.": "Plik bindings.ini został zmieniony poza programem uruchamiającym. Twoje zmiany nie zostały zapisane. Wczytaj plik ponownie i spróbuj jeszcze raz.",
   "Reload bindings.ini from disk": "Wczytaj ponownie bindings.ini z dysku",
   "Reload settings.ini from disk": "Wczytaj ponownie settings.ini z dysku",
   "Reload weapon, melee, or go back in menus.": "Przeładowuje broń, wykonuje atak wręcz lub cofa w menu.",

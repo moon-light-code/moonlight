@@ -703,6 +703,7 @@ export default {
   "Reload": "إعادة التحميل",
   "Reload / Cancel / Melee": "إعادة تلقيم / إلغاء / قتال قريب",
   "Reload INI": "إعادة تحميل INI",
+  "bindings.ini changed outside the launcher. Your changes were not saved. Reload the file and try again.": "تغيّر ملف bindings.ini خارج المشغّل. لم تُحفظ تغييراتك. أعد تحميل الملف وحاول مرة أخرى.",
   "Reload bindings.ini from disk": "إعادة تحميل bindings.ini من القرص",
   "Reload settings.ini from disk": "إعادة تحميل settings.ini من القرص",
   "Reload weapon, melee, or go back in menus.": "إعادة تلقيم السلاح أو القتال عن قرب أو الرجوع في القوائم.",
