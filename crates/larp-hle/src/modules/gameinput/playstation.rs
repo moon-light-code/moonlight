@@ -471,10 +471,15 @@ pub(super) fn set_levels(feedback: super::Feedback, left: f32, right: f32) {
     };
 }
 
-/// `LARP_DS_TRIGGER_RUMBLE=wall`, as [`larp_core::switch::word`] reads it.
-fn parse_wall_mode(raw: Option<&str>) -> bool {
+/// `LARP_DS_TRIGGER_RUMBLE` (`wall` or `off`), as [`larp_core::switch::word`] reads it.
+fn parse_trigger_rumble(raw: Option<&str>) -> Option<&'static str> {
     let raw = raw.map(std::ffi::OsStr::new);
-    larp_core::switch::word_in("LARP_DS_TRIGGER_RUMBLE", raw, &["wall"]).is_some()
+    larp_core::switch::word_in("LARP_DS_TRIGGER_RUMBLE", raw, &["wall", "off"])
+}
+
+/// `LARP_DS_TRIGGER_RUMBLE=wall`.
+fn parse_wall_mode(raw: Option<&str>) -> bool {
+    parse_trigger_rumble(raw) == Some("wall")
 }
 
 fn trigger_rumble_wall() -> bool {
@@ -488,7 +493,43 @@ fn trigger_rumble_wall() -> bool {
 /// vibration (`0x26`) with dynamic frequency (`28..=80` Hz), or `0x21` rigid wall
 /// when `LARP_DS_TRIGGER_RUMBLE=wall`.
 fn vibration(level: f32) -> Trigger {
+    if trigger_rumble_off() {
+        return [0u8; 11];
+    }
     vibration_for_mode(level, trigger_rumble_wall())
+}
+
+/// `LARP_DS_TRIGGER_RUMBLE=off`: drop the trigger levels `SetRumble` carries
+/// (the Xbox build's impulse-trigger rumble, which the PS5 build does not
+/// have); the title's own PS5 trigger effects are still forwarded.
+fn trigger_rumble_off() -> bool {
+    static OFF: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
+        let raw = std::env::var("LARP_DS_TRIGGER_RUMBLE").ok();
+        parse_trigger_rumble(raw.as_deref()) == Some("off")
+    });
+    *OFF
+}
+
+/// How the title's motor speeds reach a DualSense (`LARP_DS_RUMBLE`): unset,
+/// the legacy compatible vibration; `v2`, the second emulation Linux
+/// `hid-playstation` uses for the DualSense Edge and for a DualSense from
+/// firmware 2.21; `off`, no motor rumble (haptics and trigger effects stay).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RumbleMode {
+    Legacy,
+    V2,
+    Off,
+}
+
+fn rumble_mode() -> RumbleMode {
+    static MODE: std::sync::LazyLock<RumbleMode> = std::sync::LazyLock::new(|| {
+        match larp_core::switch::word("LARP_DS_RUMBLE", &["v2", "off"]) {
+            Some("v2") => RumbleMode::V2,
+            Some("off") => RumbleMode::Off,
+            _ => RumbleMode::Legacy,
+        }
+    });
+    *MODE
 }
 
 fn vibration_for_mode(level: f32, wall: bool) -> Trigger {
@@ -961,8 +1002,28 @@ pub(super) fn rumble_report_with_lightbar(
     triggers: Triggers,
     lightbar: Option<[u8; 3]>,
 ) -> Vec<u8> {
-    let (low, high) = ((low >> 8) as u8, (high >> 8) as u8);
-    let min_usb = if pad == Sony::DualSense && lightbar.is_some() {
+    rumble_report_in_mode(pad, bluetooth, length, low, high, triggers, lightbar, rumble_mode())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn rumble_report_in_mode(
+    pad: Sony,
+    bluetooth: bool,
+    length: usize,
+    low: u16,
+    high: u16,
+    triggers: Triggers,
+    lightbar: Option<[u8; 3]>,
+    mode: RumbleMode,
+) -> Vec<u8> {
+    // The switch is for the DualSense family; a DualShock 4 has real motors.
+    let mode = if pad == Sony::DualSense { mode } else { RumbleMode::Legacy };
+    let (low, high) = if mode == RumbleMode::Off {
+        (0, 0)
+    } else {
+        ((low >> 8) as u8, (high >> 8) as u8)
+    };
+    let min_usb = if pad == Sony::DualSense && (lightbar.is_some() || mode == RumbleMode::V2) {
         48
     } else {
         32
@@ -993,6 +1054,9 @@ pub(super) fn rumble_report_with_lightbar(
     // DualSense: compatible vibration and haptics select, plus the triggers
     // that carry an effect. DualShock 4: motors, plus RGB light bar when set.
     r[common] = match pad {
+        // Haptics select always; the legacy compatible-vibration bit only
+        // without `LARP_DS_RUMBLE=v2` (which sets its own bit further down).
+        Sony::DualSense if mode == RumbleMode::V2 => 0x02,
         Sony::DualSense => 0x03,
         Sony::DualShock4 => 0x01,
     };
@@ -1004,6 +1068,11 @@ pub(super) fn rumble_report_with_lightbar(
     r[motors + 1] = low;
     match pad {
         Sony::DualSense => {
+            // DS_OUTPUT_VALID_FLAG2_COMPATIBLE_VIBRATION2 (0x04), as Linux
+            // `hid-playstation` sets it under `use_vibration_v2`.
+            if mode == RumbleMode::V2 && r.len() > common + 38 {
+                r[common + 38] |= 0x04;
+            }
             if triggers.right[0] != 0 {
                 r[common] |= 0x04;
                 r[common + 10..common + 21].copy_from_slice(&triggers.right);
@@ -2341,6 +2410,38 @@ mod tests {
     }
 
     #[test]
+    fn the_rumble_mode_picks_the_dualsense_vibration_flag() {
+        let report = |pad, bluetooth, mode| {
+            let off = Triggers::default();
+            rumble_report_in_mode(pad, bluetooth, 48, 0xFF00, 0x8000, off, None, mode)
+        };
+        // Legacy: compatible vibration and haptics select in flag 0, flag 2 clear.
+        let r = report(Sony::DualSense, false, RumbleMode::Legacy);
+        assert_eq!(&r[..5], &[0x02, 0x03, 0x00, 0x80, 0xFF]);
+        assert_eq!(r[39], 0x00);
+        // v2: haptics select only, and the second vibration bit in flag 2.
+        let r = report(Sony::DualSense, false, RumbleMode::V2);
+        assert_eq!(&r[..5], &[0x02, 0x02, 0x00, 0x80, 0xFF]);
+        assert_eq!(r[39], 0x04);
+        // A short USB write still reaches flag 2.
+        let off = Triggers::default();
+        let r = rumble_report_in_mode(Sony::DualSense, false, 32, 1, 1, off, None, RumbleMode::V2);
+        assert_eq!((r.len(), r[39]), (48, 0x04));
+        // Over Bluetooth the same bytes sit two further on, under the CRC.
+        let r = report(Sony::DualSense, true, RumbleMode::V2);
+        assert_eq!((r[3], r[41]), (0x02, 0x04));
+        assert_eq!(&r[74..78], &crc32(&[&[0xA2], &r[..74]]).to_le_bytes());
+        // Off: the motors stay still.
+        let r = report(Sony::DualSense, false, RumbleMode::Off);
+        assert_eq!(&r[..5], &[0x02, 0x03, 0x00, 0x00, 0x00]);
+        // A DualShock 4 ignores the switch.
+        for mode in [RumbleMode::V2, RumbleMode::Off] {
+            let r = report(Sony::DualShock4, false, mode);
+            assert_eq!(&r[..6], &[0x05, 0x01, 0x00, 0x00, 0x80, 0xFF]);
+        }
+    }
+
+    #[test]
     fn rumble_reports_put_the_motors_where_sony_reads_them() {
         let r = rumble_report(Sony::DualSense, false, 48, 0xFF00, 0x8000, Triggers::default());
         assert_eq!(r.len(), 48);
@@ -2537,6 +2638,8 @@ mod tests {
         assert!(parse_wall_mode(Some("wall ")));
         assert!(parse_wall_mode(Some(" WALL ")));
         assert!(!parse_wall_mode(Some("0 ")));
+        assert!(!parse_wall_mode(Some("off")));
+        assert_eq!(parse_trigger_rumble(Some(" Off ")), Some("off"));
         assert!(!parse_wall_mode(None));
 
         let wall = vibration_for_mode(1.0, true);
