@@ -36,6 +36,18 @@ impl Size {
             _ => Size::Off,
         }
     }
+
+    /// The size a `LARP_PERF_OVERLAY` value names: off (`0`, `off`), simple
+    /// (`mini`, `small`, `simple`), or full (`1`, `2`, `full`); `None` for any
+    /// other text.
+    pub fn parse(text: &str) -> Option<Size> {
+        match text.trim().to_ascii_lowercase().as_str() {
+            "" | "0" | "off" => Some(Size::Off),
+            "mini" | "small" | "simple" => Some(Size::Simple),
+            "1" | "2" | "full" => Some(Size::Full),
+            _ => None,
+        }
+    }
 }
 
 /// Presses of F9 so far (`Size::of(TOGGLES)` cycles Off -> Simple -> Full -> Off);
@@ -49,10 +61,9 @@ fn toggles() -> u32 {
     if t != UNREAD {
         return t;
     }
-    let start = match std::env::var("LARP_PERF_OVERLAY").unwrap_or_default().trim().to_ascii_lowercase().as_str() {
-        "" | "0" | "off" => Size::Off,
-        "mini" | "small" | "simple" => Size::Simple,
-        _ => Size::Full,
+    let start = match std::env::var("LARP_PERF_OVERLAY") {
+        Ok(text) => Size::parse(&text).unwrap_or(Size::Full),
+        Err(_) => Size::Off,
     };
     let _ = TOGGLES.compare_exchange(UNREAD, start as u32, Ordering::AcqRel, Ordering::Acquire);
     TOGGLES.load(Ordering::Acquire)
@@ -76,6 +87,34 @@ pub fn toggle() {
             // and force an immediate redraw on the next frame.
             if let Some(s) = held.as_mut() {
                 s.switch_session(next);
+            }
+        }
+    }
+}
+
+/// Sets the performance overlay's mode (the settings menu and the launcher):
+/// Off hides it; Simple and Full show it, keeping the collected history when
+/// switching between the two. F9 still cycles from there.
+pub fn ask(size: Size) {
+    // Read the environment first, as `toggle` does, so a setting applied
+    // before the first frame is not overwritten by it.
+    let _ = toggles();
+    // Under the sampler's lock, so that a panel being made as it is hidden
+    // is not shown after.
+    let mut held = sampler::lock();
+    if Size::of(TOGGLES.load(Ordering::Acquire)) == size {
+        return;
+    }
+    TOGGLES.store(size as u32, Ordering::Release);
+    match size {
+        Size::Off => {
+            *held = None;
+            sampler::clear();
+            super::hide_corner();
+        }
+        Size::Simple | Size::Full => {
+            if let Some(s) = held.as_mut() {
+                s.switch_session(size as u32);
             }
         }
     }
@@ -332,6 +371,26 @@ fn frame_lows_match_the_sorted_tail_across_cutoffs_and_ties() {
         let mean = |k: usize| times[..k].iter().sum::<f32>() / k as f32;
         assert_eq!(got, Some([mean(n.div_ceil(100)), mean(n.div_ceil(1000)), times[0]]));
     }
+}
+
+#[cfg(test)]
+#[test]
+fn size_parses_every_env_spelling() {
+    for (text, size) in [
+        ("", Size::Off),
+        ("0", Size::Off),
+        ("off", Size::Off),
+        (" OFF ", Size::Off),
+        ("mini", Size::Simple),
+        ("small", Size::Simple),
+        ("Simple", Size::Simple),
+        ("1", Size::Full),
+        ("2", Size::Full),
+        ("full", Size::Full),
+    ] {
+        assert_eq!(Size::parse(text), Some(size), "{text}");
+    }
+    assert_eq!(Size::parse("banana"), None);
 }
 
 mod sampler {

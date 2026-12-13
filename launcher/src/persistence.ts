@@ -166,6 +166,19 @@ async function refreshSettings(report = false): Promise<void> {
     if (request !== state.settingsRequest) return
     const changed = JSON.stringify(snapshot) !== JSON.stringify(state.values)
     state.values = snapshot
+    if (!state.migratedPerfOverlay && state.config.launch.perfOverlay) {
+      state.migratedPerfOverlay = true
+      // values holds only non-default keys, so an absent perf_overlay means Off.
+      if (!('perf_overlay' in state.values)) {
+        state.pendingSettingWrites.perf_overlay = 'full'
+        await flushSettingWrites()
+      }
+      // Keep the old switch if the new value could not be saved: the next start retries.
+      if ('perf_overlay' in state.values) {
+        delete state.config.launch.perfOverlay
+        void saveConfig().catch(() => { /* saveConfig already reports errors. */ })
+      }
+    }
     if (changed) {
       if (state.tab === 'Play') views.updateQuickGraphics()
       else if (state.tab === 'Settings' && (state.search || state.changedOnly || state.settingsTab !== 'folders')) views.refreshSettingsViewPreservingFocus()

@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Performance overlay
+- The launcher's on/off **Performance Overlay** switch is now a **Performance overlay type** choice: Off, Simple (compact figure) or Full (the whole panel). The same choice is in F10 → Picture. It is saved in `settings.ini`, so it survives restarts; F9 still cycles it during play, and `LARP_PERF_OVERLAY` overrides it for one run.
+
 ## 0.7.5 - 1-click Reflex 2 Frame Warp runtime installer
 
 **Upgrading from v0.7.2, v0.7.3, or v0.7.4?** Keep your existing shader cache. v0.7.5 preserves **100% of existing CPU VSH5 shader translations and cached PSO blobs** with **zero full shader rebuild**.

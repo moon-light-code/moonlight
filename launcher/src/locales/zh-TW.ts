@@ -589,6 +589,8 @@ export default {
   "Draws at a lower resolution and upscales the picture.": "以較低解析度渲染，再放大畫面。",
   "Drive-By Aim": "駕車瞄準",
   "Performance overlay size": "效能覆蓋層大小",
+  "Performance overlay type": "效能覆蓋層類型",
+  "Simple": "簡潔",
   "PlayStation input": "PlayStation 輸入",
   "Native input": "原生",
   "Auto keeps your input overrides. Try SDL if your controller does not respond.": "自動模式會保留自訂輸入設定。如果控制器沒有反應，請試試 SDL。",

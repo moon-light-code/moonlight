@@ -98,12 +98,6 @@ export const launchFields: LaunchFieldMeta[] = [
     control: 'toggle',
   },
   {
-    key: 'perfOverlay',
-    label: 'Performance Overlay',
-    description: 'Press F9 to show FPS, frame time and video memory use.',
-    control: 'toggle',
-  },
-  {
     key: 'hidePipelineBanner',
     label: 'Hide compilation progress',
     description: 'Hides the progress bar. Compilation continues in the background.',
@@ -477,7 +471,7 @@ export const graphicsTabFields: string[] = [
   'vsync',
   'frame_rate',
   'gamma',
-  'perfOverlay',
+  'perf_overlay',
   'panel_scale',
   'hidePipelineBanner',
 ]

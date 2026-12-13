@@ -584,6 +584,8 @@ export default {
   "Draws at a lower resolution and upscales the picture.": "낮은 내부 해상도로 렌더링한 뒤 고해상도로 업스케일합니다.",
   "Drive-By Aim": "차량 사격 조준",
   "Performance overlay size": "성능 오버레이 크기",
+  "Performance overlay type": "성능 오버레이 유형",
+  "Simple": "간단",
   "PlayStation input": "PlayStation 입력",
   "Native input": "네이티브",
   "Auto keeps your input overrides. Try SDL if your controller does not respond.": "자동 모드에서는 사용자 지정 입력 설정이 유지됩니다. 컨트롤러가 반응하지 않으면 SDL을 사용해 보세요.",

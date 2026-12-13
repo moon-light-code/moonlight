@@ -550,6 +550,8 @@ export default {
   "Draw distance scale": "مقياس مسافة الرسم",
   "Drive-By Aim": "التصويب من المركبة",
   "Performance overlay size": "حجم عرض مؤشرات الأداء",
+  "Performance overlay type": "نوع عرض مؤشرات الأداء",
+  "Simple": "بسيط",
   "PlayStation input": "إدخال PlayStation",
   "Native input": "مباشر",
   "Auto keeps your input overrides. Try SDL if your controller does not respond.": "يحتفظ الوضع التلقائي بإعدادات الإدخال المخصّصة. جرّب SDL إذا لم تستجب وحدة التحكم.",

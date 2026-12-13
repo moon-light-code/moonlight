@@ -596,6 +596,8 @@ export default {
   "Draws at a lower resolution and upscales the picture.": "Рендерит в более низком разрешении и масштабирует изображение.",
   "Drive-By Aim": "Прицеливание из транспорта",
   "Performance overlay size": "Размер панели производительности",
+  "Performance overlay type": "Тип панели производительности",
+  "Simple": "Простая",
   "PlayStation input": "Ввод с контроллера PlayStation",
   "Native input": "Прямой",
   "Auto keeps your input overrides. Try SDL if your controller does not respond.": "Режим «Авто» сохраняет ваши настройки ввода. Если контроллер не отвечает, попробуйте SDL.",

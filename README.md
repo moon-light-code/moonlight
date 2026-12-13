@@ -93,7 +93,7 @@ For Series S DLAA, select an output resolution up to 2560×1440, then choose DLS
 
 On either profile, DLSS at 1920×1080 uses 1920×1080 for DLAA, 1280×720 for Quality and 960×544 for Performance. Scaled modes round to whole 16-pixel tiles to keep reflection buffers aligned. The launcher shows the expected input size beside each mode. Press F9 to see the game’s actual render and output sizes. The separate DLSS model preset changes how DLSS processes the image.
 
-Choose **Performance overlay size** in **Graphics** or **F10 → Picture** to resize the F9 panel from 75% to 200%. The panel shrinks to fit smaller windows. The default is 100%. An explicit `LARP_PANEL_SCALE` value such as `125%` overrides the saved size.
+Press F9 to cycle the performance overlay: off, a simple figure (frame rate, frame time, 1% low), then the full panel (graph, lows, GPU, CPU, memory, pipelines). Choose **Performance overlay type** and **Performance overlay size** in **Graphics** or **F10 → Picture**; the type is saved in `settings.ini`, and F9 still cycles it during play. The panel shrinks to fit smaller windows. The default size is 100%. An explicit `LARP_PANEL_SCALE` value such as `125%` overrides the saved size, and `LARP_PERF_OVERLAY` (`0`/`off`, `mini`/`simple`, `1`/`full`) overrides the saved type for one run.
 
 **XeSS frame generation** — Install **Intel XeSS** under **Runtimes**, set **Frame generation** to **2x**, then select **XeSS** as the **Frame generator** on NVIDIA or AMD. Restart the game. You can keep DLSS as your upscaler. This selects Intel’s swap chain and skips MFG Unlocker. It does not load a separate XeSS engine from an external SM86 pack.
 

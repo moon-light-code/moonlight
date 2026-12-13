@@ -528,6 +528,12 @@ fn every_key_prepare_command_sets_is_managed() {
     }
     for def in SETTINGS {
         if let Some(key) = def.env {
+            // The overlay type is saved in settings.ini; an inherited
+            // LARP_PERF_OVERLAY is the user's per-run override.
+            if key.eq_ignore_ascii_case("LARP_PERF_OVERLAY") {
+                assert!(!is_managed_larp_env("LARP_PERF_OVERLAY"));
+                continue;
+            }
             assert!(
                 is_managed_larp_env(&key.to_ascii_uppercase()),
                 "SETTINGS env key {key} not managed"
@@ -670,6 +676,7 @@ fn unmanaged_larp_overrides_pass_through() {
         "LARP_NO_MODS",
         "LARP_WARP",
         "LARP_D3D12_DRED",
+        "LARP_PERF_OVERLAY",
     ] {
         assert!(
             !is_managed_larp_env(key),

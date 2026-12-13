@@ -517,6 +517,8 @@ export default {
   "Optional. Mods here load first.": "Opcional. Os mods desta pasta são carregados primeiro.",
   "Other downloads": "Outros downloads",
   "Performance overlay size": "Tamanho da sobreposição de desempenho",
+  "Performance overlay type": "Tipo de sobreposição de desempenho",
+  "Simple": "Simples",
   "Plugins": "Plugins",
   "Processed": "Processados",
   "Recommended for your GPU": "Recomendado para sua GPU",

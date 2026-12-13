@@ -550,6 +550,8 @@ export default {
   "Draw distance scale": "Görüş mesafesi çarpanı",
   "Drive-By Aim": "Araçtan nişan al",
   "Performance overlay size": "Performans göstergesi boyutu",
+  "Performance overlay type": "Performans göstergesi türü",
+  "Simple": "Basit",
   "PlayStation input": "PlayStation girişi",
   "Native input": "Yerel",
   "Auto keeps your input overrides. Try SDL if your controller does not respond.": "Otomatik mod özel giriş ayarlarınızı korur. Kontrol cihazınız yanıt vermiyorsa SDL’yi deneyin.",
