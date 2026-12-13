@@ -16,6 +16,7 @@ const formattedMessages: readonly [RegExp, string][] = [
   [/^(.+) running: its overlay can crash Frame Generation or cost frames\. Close it if you have problems\.$/, '{0} running: its overlay can crash Frame Generation or cost frames. Close it if you have problems.'],
   [/\b(\d+) GB RAM: 16 GB or more is needed; keep the pagefile System Managed and close other apps\./, '{0} GB RAM: 16 GB or more is needed; keep the pagefile System Managed and close other apps.'],
   [/\b(\d+) GB RAM\./, '{0} GB RAM.'],
+  [/Only (\d+) GB free on ([A-Z]:), where the graphics driver keeps its shader cache: keep at least 10 GB free\./, 'Only {0} GB free on {1}, where the graphics driver keeps its shader cache: keep at least 10 GB free.'],
   [/Only (\d+) GB free on the shader cache drive: keep at least 20 GB free\.$/, 'Only {0} GB free on the shader cache drive: keep at least 20 GB free.'],
   [/\b(\d+) GB free on the shader cache drive\.$/, '{0} GB free on the shader cache drive.'],
   [/^Fetching checksums for v([^\s]+)…$/, 'Fetching checksums for v{0}…'],

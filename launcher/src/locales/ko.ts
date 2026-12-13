@@ -678,6 +678,7 @@ export default {
   "Only when Upscaler is set to DLSS or Auto (FSR/XeSS handle sharpening).": "업스케일러가 DLSS 또는 자동일 때만 적용됩니다 (FSR/XeSS는 자체 선명화 사용).",
   "Only when Upscaler is set to DLSS or Auto.": "업스케일러가 DLSS 또는 자동일 때만 적용됩니다.",
   "Only {0} GB free on the shader cache drive: keep at least 20 GB free.": "셰이더 캐시 드라이브 여유 공간이 {0} GB뿐입니다: 최소 20 GB 이상 확보하세요.",
+  "Only {0} GB free on {1}, where the graphics driver keeps its shader cache: keep at least 10 GB free.": "그래픽 드라이버가 셰이더 캐시를 저장하는 {1}의 여유 공간이 {0} GB뿐입니다: 최소 10 GB를 비워 두세요.",
   "Open Folder": "폴더 열기",
   "Open Graphics Settings": "그래픽 설정 열기",
   "Open LarpCity releases": "LarpCity 릴리스 열기",

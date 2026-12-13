@@ -690,6 +690,7 @@ export default {
   "Only when Upscaler is set to DLSS or Auto (FSR/XeSS handle sharpening).": "僅在超解析度設為 DLSS 或「自動」時可用。FSR 和 XeSS 內建銳化功能。",
   "Only when Upscaler is set to DLSS or Auto.": "僅當超解析度設為 DLSS 或自動時可用。",
   "Only {0} GB free on the shader cache drive: keep at least 20 GB free.": "著色器快取所在的磁碟僅剩 {0} GB；請留出至少 20 GB。",
+  "Only {0} GB free on {1}, where the graphics driver keeps its shader cache: keep at least 10 GB free.": "顯示卡驅動程式存放著色器快取的 {1} 僅剩 {0} GB；請留出至少 10 GB。",
   "Open Folder": "開啟資料夾",
   "Open Graphics Settings": "開啟圖形設定",
   "Open LarpCity releases": "開啟 LarpCity 釋出頁",

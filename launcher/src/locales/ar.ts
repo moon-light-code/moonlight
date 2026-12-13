@@ -591,6 +591,7 @@ export default {
   "Only when Upscaler is set to DLSS or Auto (FSR/XeSS handle sharpening).": "متاح فقط عند ضبط رفع الدقة على DLSS أو «تلقائي» (تتولى FSR وXeSS تحسين الحدة تلقائيًا).",
   "Only when Upscaler is set to DLSS or Auto.": "متاح فقط عند ضبط رفع الدقة على DLSS أو «تلقائي».",
   "Only {0} GB free on the shader cache drive: keep at least 20 GB free.": "المساحة المتاحة على قرص التخزين المؤقت للمظللات هي {0} غيغابايت فقط. اترك 20 غيغابايت على الأقل متاحة.",
+  "Only {0} GB free on {1}, where the graphics driver keeps its shader cache: keep at least 10 GB free.": "المساحة المتاحة على {1} هي {0} غيغابايت فقط، وهو القرص الذي يحفظ فيه برنامج تشغيل الرسومات ذاكرة التظليل المؤقتة: اترك 10 غيغابايت على الأقل.",
   "Open Folder": "فتح المجلد",
   "Open Graphics Settings": "فتح إعدادات الرسومات",
   "Open LarpCity releases": "فتح إصدارات LarpCity",

@@ -816,6 +816,19 @@ fn free_gb(_path: &Path) -> Option<f64> {
     None
 }
 
+/// The graphics driver writes its own shader cache under `%LOCALAPPDATA%` (NVIDIA `DXCache`, AMD
+/// `DxcCache`, `D3DSCache`), usually C:, whatever the cache folder is: a first run after a translator
+/// change grew NVIDIA's by about 8 GB (#1275). A warning when that drive is another one and low.
+fn driver_cache_warning(cache_dir: &Path, driver_dir: &Path, free_gb: impl Fn(&Path) -> Option<f64>) -> Option<String> {
+    let drive = |p: &Path| p.components().next().map(|c| c.as_os_str().to_string_lossy().to_ascii_uppercase());
+    let driver = drive(driver_dir)?;
+    if drive(cache_dir).as_ref() == Some(&driver) {
+        return None; // the shader cache drive's check covers it
+    }
+    let free = free_gb(driver_dir)?;
+    (free < 10.0).then(|| format!("Only {free:.0} GB free on {driver}, where the graphics driver keeps its shader cache: keep at least 10 GB free."))
+}
+
 fn check_memory(facts: &Facts, cache_dir: &Path) -> Check {
     let title = "Memory and disk";
     let mut notes = Vec::new();
@@ -827,6 +840,13 @@ fn check_memory(facts: &Facts, cache_dir: &Path) -> Check {
         } else {
             notes.push(format!("{:.0} GB RAM.", facts.ram_gb));
         }
+    }
+    // Before the shader cache drive's note: the frontend matches that one at the end of the text.
+    if let Some(local) = std::env::var_os("LOCALAPPDATA")
+        && let Some(note) = driver_cache_warning(cache_dir, Path::new(&local), free_gb)
+    {
+        status = Status::Warn;
+        notes.push(note);
     }
     if let Some(free) = (!cache_dir.as_os_str().is_empty()).then(|| free_gb(cache_dir)).flatten() {
         if free < 20.0 {
@@ -1027,6 +1047,19 @@ fn collect_sources(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn driver_cache_drive_warns_only_when_separate_and_low() {
+        let local = Path::new(r"C:\Users\x\AppData\Local");
+        let low = |_: &Path| Some(4.2);
+        assert_eq!(
+            driver_cache_warning(Path::new(r"D:\vodka\cache"), local, low).as_deref(),
+            Some("Only 4 GB free on C:, where the graphics driver keeps its shader cache: keep at least 10 GB free.")
+        );
+        assert_eq!(driver_cache_warning(Path::new(r"c:\vodka\cache"), local, low), None);
+        assert_eq!(driver_cache_warning(Path::new(r"D:\vodka\cache"), local, |_| Some(25.0)), None);
+        assert_eq!(driver_cache_warning(Path::new(r"D:\vodka\cache"), local, |_| None), None);
+    }
 
     #[test]
     fn presets_follow_vram() {

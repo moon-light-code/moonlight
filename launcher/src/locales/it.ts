@@ -603,6 +603,7 @@ export default {
   "Only when Upscaler is set to DLSS or Auto (FSR/XeSS handle sharpening).": "Solo con l’upscaler su DLSS o Auto (FSR e XeSS gestiscono la nitidezza autonomamente).",
   "Only when Upscaler is set to DLSS or Auto.": "Solo con l’upscaler su DLSS o Auto.",
   "Only {0} GB free on the shader cache drive: keep at least 20 GB free.": "Solo {0} GB liberi sull’unità della cache shader. Lascia almeno 20 GB liberi.",
+  "Only {0} GB free on {1}, where the graphics driver keeps its shader cache: keep at least 10 GB free.": "Solo {0} GB liberi su {1}, dove il driver grafico salva la sua cache shader. Lascia almeno 10 GB liberi.",
   "Open Folder": "Apri cartella",
   "Open Graphics Settings": "Apri impostazioni grafiche",
   "Open LarpCity releases": "Apri le versioni di LarpCity",
