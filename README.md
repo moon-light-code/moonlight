@@ -36,6 +36,10 @@ If a PlayStation controller does not respond, install **SDL3** under **Runtimes*
 
 If the mouse pointer stays visible while you use a controller, try setting `LARP_HIDE_PAD_CURSOR=1`. You can also edit `bindings.ini` during play. The game reloads saved changes automatically.
 
+Open or close the **F10 settings menu** with **View + Menu** (**Create + Options** on PlayStation) or **LB + RB + View** on one controller. Use the D-pad or left stick to move, **A** to confirm, **B** to go back and **LB/RB** to switch tabs.
+
+For **controller-only gameplay**, set the environment variable `LARP_CONTROLS=pad` before starting the launcher or game. **F9** still cycles the performance overlay, and **F10** and keyboard navigation still work in settings. Remove the variable and restart to restore mouse and keyboard gameplay.
+
 ### GUI launcher
 
 Keep `vodka-launcher.exe` beside `vodka.exe`. Start on **Play**, choose your game folder and install the recommended files under **Runtimes**. Use **Repair** for files that fail verification. Set graphics options on **Play** and remap keys in **Settings → Controls**. Changes save automatically. If the launcher reports a missing Microsoft Edge WebView2 Runtime, install or repair the Evergreen Runtime and reopen the launcher. The `vodka.exe` command line works without WebView2.
@@ -203,6 +207,8 @@ Choose **Settings → Advanced → Shader preparation**. **Full** is the launche
 ## Diagnosing long frames
 
 For a repeatable GPU crash, enable **Settings → Advanced → GPU crash details** before launching again. This adds diagnostic overhead. Turn it off after collecting the log. Command-line users can set `LARP_D3D12_DRED=hw` for hardware breadcrumbs on supported devices.
+
+To change the FPS limit in F10, use **Picture → Frame-rate cap** (`frame_rate`). **Untested → Desired frame rate** (`desired_fps`) is a separate game setting. If controls stop responding after a change, include the `settings menu:` lines from `launcher.log` in your report. They show whether the menu closed and released input.
 
 Keep the shader cache when updating. The first launch can take longer while VODKA refreshes the pipeline manifest. It loads previously used pipelines and shadow casters while there is enough free RAM and Windows commit space.
 

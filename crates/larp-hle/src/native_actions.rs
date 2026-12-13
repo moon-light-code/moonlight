@@ -901,25 +901,25 @@ unsafe fn update_control_indices(base: u64, st: &mut EngineState, seat: Option<S
     true
 }
 
-/// Reads the currently active single-button alternatives for a mapping. A source
-/// paired with another source or a stick direction cannot stand in for a key.
-unsafe fn active_pad_sources(base: u64, m: u64) -> u16 {
+/// None for an inactive mapping. An active mapping without a single pad button
+/// (e.g. a chord) still counts as present, with an empty mask.
+unsafe fn active_pad_sources(base: u64, m: u64) -> Option<u16> {
     if unsafe { ((m + 0x41) as *const u8).read() } != 1 {
-        return 0;
+        return None;
     }
     let class = unsafe { (m as *const u64).read_unaligned() }.wrapping_sub(base);
     if !matches!(class, CLASS_PLAIN | CLASS_STEPS | CLASS_THRESHOLD) {
-        return 0;
+        return Some(0);
     }
     let set = unsafe { ((m + 0x10) as *const u64).read_unaligned() };
     if !ptr_ok(set) {
-        return 0;
+        return Some(0);
     }
     let count = unsafe { ((set + 4) as *const u32).read_unaligned() } as usize;
     let entries = unsafe { ((set + 8) as *const u64).read_unaligned() };
     let capacity = unsafe { (set as *const u32).read_unaligned() } as usize;
     if count == 0 || count > 32 || count > capacity || !ptr_ok(entries) {
-        return 0;
+        return Some(0);
     }
 
     let mut sources = 0;
@@ -931,7 +931,7 @@ unsafe fn active_pad_sources(base: u64, m: u64) -> u16 {
             sources |= 1 << (source - 0x3000);
         }
     }
-    sources
+    Some(sources)
 }
 
 fn choose_pad_source(sources: u16, preferred: u8) -> Option<u8> {
@@ -948,10 +948,13 @@ fn choose_pad_source(sources: u16, preferred: u8) -> Option<u8> {
 struct LayoutMasks {
     common: [u16; 14],
     specific: [u16; 14],
+    /// Also records enabled controls whose mappings are not plain pad buttons.
+    observed: u16,
 }
 
 impl LayoutMasks {
     fn include(&mut self, target: LayoutTarget, mask: u16) {
+        self.observed |= 1 << target.source;
         let masks = if target.specific { &mut self.specific } else { &mut self.common };
         masks[usize::from(target.source)] |= mask;
     }
@@ -966,6 +969,30 @@ impl LayoutMasks {
         }
         layout
     }
+
+    fn resolve_in(&self, seat: Option<Seat>, previous: PadLayout) -> PadLayout {
+        let current = self.resolve();
+        // In dialogue the Standard cycle A -> LS -> B -> X -> A can lose
+        // just B -> X (#1147, #1171). Falling back to B there duplicates
+        // LS -> B and leaves X unreachable, with both prompts showing Space.
+        // Never override even a chord-only B mapping or another use of X.
+        const B: u8 = 5;
+        const X: u8 = 7;
+        if seat != Some(Seat::None)
+            || self.observed & (1 << B) != 0
+            || self.common[6] != 1 << 10
+            || self.common[10] != 1 << B
+            || self.common[7] != 1 << 6
+            || self.common.iter().any(|mask| mask & (1 << X) != 0)
+        {
+            return current;
+        }
+        // Keep only a previously confirmed route in the same context.
+        // A seat or control-table change clears LAYOUT before this scan.
+        let mut complete = current;
+        complete.set(B, X);
+        if complete == previous { previous } else { current }
+    }
 }
 
 /// Read only. The game's save and physical controller mappings stay intact.
@@ -975,11 +1002,12 @@ unsafe fn read_layout(base: u64, count: usize, cptr: u64, st: &EngineState, cand
         let ctl = unsafe { ((mapping + 0x18) as *const u16).read_unaligned() };
         if let Some(&Some(target)) = st.layout_targets.get(usize::from(ctl))
             && unsafe { control_enabled(cptr, count, ctl) }
+            && let Some(mask) = unsafe { active_pad_sources(base, mapping) }
         {
-            masks.include(target, unsafe { active_pad_sources(base, mapping) });
+            masks.include(target, mask);
         }
     }
-    masks.resolve()
+    masks.resolve_in(st.layout_seat, pad_layout(Seat::None))
 }
 
 struct MinigameScan {
@@ -1819,13 +1847,57 @@ mod tests {
         mapping[0] = base + CLASS_PLAIN;
         mapping[2] = std::ptr::addr_of!(sources) as u64;
         let address = mapping.as_ptr() as u64;
-        assert_eq!(unsafe { active_pad_sources(base, address) }, 0);
+        assert_eq!(unsafe { active_pad_sources(base, address) }, None);
         mapping[8] = 1 << 8; // active flag at +0x41
-        let mask = unsafe { active_pad_sources(base, mapping.as_ptr() as u64) };
+        let mask = unsafe { active_pad_sources(base, mapping.as_ptr() as u64) }.unwrap();
         assert_eq!(mask, 1 << 7);
         assert_eq!(choose_pad_source(mask, 5), Some(7));
         assert_eq!(choose_pad_source(mask | (1 << 5), 5), Some(5));
         assert_eq!(choose_pad_source(mask | (1 << 6), 5), None);
+        let chord = Sources { capacity: 1, count: 1, entries: entries[1].as_ptr() as u64 };
+        mapping[2] = std::ptr::addr_of!(chord) as u64;
+        assert_eq!(unsafe { active_pad_sources(base, mapping.as_ptr() as u64) }, Some(0));
+    }
+
+    fn partial_standard_layout() -> LayoutMasks {
+        let mut masks = LayoutMasks::default();
+        for (from, to) in [(6, 10), (7, 6), (10, 5)] {
+            masks.include(LayoutTarget { source: from, specific: false }, 1 << to);
+        }
+        masks
+    }
+
+    #[test]
+    fn dialogue_keeps_both_buttons_when_one_standard_mapping_disappears() {
+        let foot = Some(Seat::None);
+        let previous = PadLayout::with_routes(&[(6, 10), (7, 6), (10, 5), (5, 7)]);
+        let masks = partial_standard_layout();
+        let resolved = masks.resolve_in(foot, previous);
+        let caps = larp_game::prompts::KeyCapLayout::foot(|source| resolved.source(source));
+        assert_eq!(caps.foot_label(6), Some(7)); // A shows the X binding (Space).
+        assert_eq!(caps.foot_label(7), Some(5)); // X must show the B binding, not Space again.
+        assert_eq!(resolved.source(5), 7);
+        assert_eq!(masks.resolve_in(foot, resolved), previous);
+    }
+
+    #[test]
+    fn dialogue_never_overrides_an_explicit_mapping_or_another_context() {
+        let foot = Some(Seat::None);
+        let previous = PadLayout::with_routes(&[(6, 10), (7, 6), (10, 5), (5, 7)]);
+        let masks = partial_standard_layout();
+        for seat in [None, Some(Seat::Driver), Some(Seat::BoatDriver)] {
+            assert_eq!(masks.resolve_in(seat, previous), masks.resolve());
+        }
+        // A first scan, Classic, or a previous custom layout cannot supply the missing route.
+        for other in [PadLayout::default(), PadLayout::with_routes(&[(5, 7)])] {
+            assert_eq!(masks.resolve_in(foot, other), masks.resolve());
+        }
+        // Explicit B -> B, non-button mappings, ambiguous alternatives, and an occupied X.
+        for (from, sources) in [(5, 1 << 5), (5, 0), (5, (1 << 6) | (1 << 7)), (4, 1 << 7)] {
+            let mut active = partial_standard_layout();
+            active.include(LayoutTarget { source: from, specific: false }, sources);
+            assert_eq!(active.resolve_in(foot, previous), active.resolve());
+        }
     }
 
     #[test]
