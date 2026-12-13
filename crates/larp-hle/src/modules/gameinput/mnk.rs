@@ -527,6 +527,10 @@ fn is_unbound(input: &str) -> bool {
 
 struct Bindings {
     enabled: bool,
+    /// `FollowPadLayout` (default 1). 0: the file names the pad buttons of the
+    /// player's own in-game layout, so keys press them as written and the
+    /// prompts name them as written, as in 0.6.3. The same key as #1084.
+    follow_pad_layout: bool,
     buttons: Vec<(u8, u32)>,
     axes: [Vec<u8>; AXES.len()],
     sensitivity: f32,
@@ -861,6 +865,7 @@ fn decode_bindings(file: &str) -> Result<(Bindings, bool), String> {
     let mut has_actions = false;
     let mut b = Bindings {
         enabled: true,
+        follow_pad_layout: true,
         buttons: Vec::new(),
         axes: Default::default(),
         sensitivity: 0.045,
@@ -895,6 +900,10 @@ fn decode_bindings(file: &str) -> Result<(Bindings, bool), String> {
         let out = out.trim();
         if out.eq_ignore_ascii_case("Enabled") {
             b.enabled = flag(input).ok_or_else(err)?;
+            continue;
+        }
+        if out.eq_ignore_ascii_case("FollowPadLayout") || out.eq_ignore_ascii_case("follow_pad_layout") {
+            b.follow_pad_layout = flag(input).ok_or_else(err)?;
             continue;
         }
         if out.eq_ignore_ascii_case("Sensitivity") {
@@ -1086,6 +1095,9 @@ fn decode_bindings(file: &str) -> Result<(Bindings, bool), String> {
     // disabled the handbrake. Horn and lean still consume their keys.
     if b.buttons.iter().any(|&(vk, bit)| bit == X && reserved_land_key(&b, vk)) {
         b.land_literals.push(7);
+    }
+    if !b.follow_pad_layout {
+        tracing::info!("bindings.ini: FollowPadLayout = 0, keys press the pad buttons as written");
     }
     Ok((b, has_actions))
 }
@@ -1961,6 +1973,12 @@ fn eval_pad(
     gameplay_controls: GameplayControls,
 ) -> PadState {
     let in_world = ui == UiMode::None;
+    // `FollowPadLayout = 0`: press the pad buttons as written.
+    let gameplay_controls = if b.follow_pad_layout {
+        gameplay_controls
+    } else {
+        GameplayControls { layout: PadLayout::default(), ..gameplay_controls }
+    };
     // Flight axes and gear remain available during Quick Navigation. Only
     // yaw and the Space override yield to the overlay.
     let flying = in_world && seat == Seat::AircraftPilot;
@@ -2380,6 +2398,13 @@ pub(super) fn sample(keys: &[KeyState]) -> Option<Sample> {
         gameplay_controls.sprint_tap_release = sprint_tap_release && !unlocked && !positional_stick;
     } else if in_world && driving && !radial_wheel && !quick_nav && !any_cinematic {
         gameplay_controls.layout = crate::native_actions::pad_layout(seat);
+    }
+    // `FollowPadLayout = 0`: the file was written for the player's own
+    // in-game layout. Following that layout as well translated the keys a
+    // second time: two prompts on different buttons (a dialogue's greet and
+    // taunt) named the same key while one of the buttons had no key at all.
+    if !b.follow_pad_layout {
+        gameplay_controls.layout = PadLayout::default();
     }
     // Select pre-rendered keyboard labels for these routes. Menus, the
     // quick-nav overlay, aircraft, F5 and physical pads retain their own icons.
@@ -4388,5 +4413,37 @@ mod tests {
             .find(|(k, _)| *k == larp_core::pad::PadControl::A)
             .map(|(_, v)| v)
             .unwrap_or_default()
+    }
+
+    #[test]
+    fn follow_pad_layout_off_presses_and_names_buttons_as_written() {
+        // The game's Standard layout as 0.7.0 reads it: sprint on LS, jump on
+        // A, crouch on B.
+        let controls = GameplayControls {
+            layout: PadLayout::with_routes(&[(6, 10), (7, 6), (10, 5)]),
+            ..Default::default()
+        };
+        let press = |b: &Bindings, vk: u8| {
+            let keys = [ks(vk)];
+            eval_pad(
+                b, |key| key_held(&keys, key), &keys, Seat::None, false, false,
+                UiMode::None, PadState::default(), 0, [0.0; 2], controls,
+            )
+            .buttons
+        };
+        let standard = "A = Space, Enter\nB = Ctrl, R, Backspace\nX = X\nLS = Shift\nMoveUp = W\n";
+        let follow = parse(standard).expect("parses");
+        assert!(follow.follow_pad_layout);
+        // Followed: Space (A) lands on the sprint button, X (X) on the jump button.
+        assert_eq!(press(&follow, 0x20), LEFT_STICK);
+        assert_eq!(press(&follow, b'X'), A);
+
+        let literal = parse(&format!("FollowPadLayout = 0\n{standard}")).expect("parses");
+        assert!(!literal.follow_pad_layout);
+        assert_eq!(press(&literal, 0x20), A);
+        assert_eq!(press(&literal, b'X'), X);
+        assert_eq!(press(&literal, 0xa0), LEFT_STICK);
+        assert_eq!(press(&literal, b'R'), B);
+        assert!(parse("FollowPadLayout = maybe\nMoveUp = W\n").is_err());
     }
 }
