@@ -125,7 +125,7 @@ pub(super) fn prepare_command_for_adapter(
     kind: Kind,
     warp: Option<&std::ffi::OsStr>,
 ) -> Result<Command> {
-    build(&LaunchContext, config, root, kind, warp, true)
+    build(&LaunchContext, config, root, kind, warp, None, true)
 }
 
 #[cfg(target_os = "linux")]
@@ -140,6 +140,7 @@ pub(crate) fn dry_check(mut config: Config) -> Result<String> {
         root,
         Kind::Play,
         ctx.inherited("LARP_WARP"),
+        ctx.inherited("LARP_RT").and_then(|v| v.to_str()),
         false,
     )?;
     ctx.preflight(&child, true)
@@ -151,6 +152,7 @@ pub(super) fn build(
     root: &Path,
     kind: Kind,
     warp: Option<&std::ffi::OsStr>,
+    rt_override: Option<&str>,
     write: bool,
 ) -> Result<Command> {
     let paths = &config.paths;
@@ -197,6 +199,16 @@ pub(super) fn build(
         );
     };
     child.env("LARP_SHADER_REPLACE", dir);
+    // Normalize before offline shader preparation returns. Keep absent
+    // values absent there so the default manifest identity stays unchanged.
+    let rt = match rt_override.map(str::trim) {
+        Some(mode) if mode.eq_ignore_ascii_case("off") => Some("off"),
+        Some(mode) if mode.eq_ignore_ascii_case("hardware") => Some("hardware"),
+        _ => None,
+    };
+    if let Some(mode) = rt {
+        child.env("LARP_RT", mode);
+    }
     let launch = &config.launch;
     if kind == Kind::Shaders {
         // Match the screen effects selected during play without requiring a writable profile.
@@ -352,7 +364,7 @@ pub(super) fn build(
             .env("LARP_DLSS_INT8_DIR", dir);
     }
     child
-        .env("LARP_RT", "hardware")
+        .env("LARP_RT", rt.unwrap_or("hardware"))
         .env("LARP_ULTRAWIDE", if launch.ultrawide { "1" } else { "0" });
     // Optional mods never block shader preparation or Play. A missing
     // custom folder is reported in Mods and can be cleared there.

@@ -65,8 +65,12 @@ pub(super) fn planned(
     translate: bool,
 ) -> Result<Command> {
     let warp = ctx.warp();
+    #[cfg(windows)]
+    let rt = std::env::var("LARP_RT").ok();
+    #[cfg(target_os = "linux")]
+    let rt = ctx.inherited("LARP_RT").and_then(|v| v.to_str()).map(str::to_owned);
     let create = |write| -> Result<Command> {
-        let mut child = build(ctx, config, root, kind, warp.as_deref(), write)?;
+        let mut child = build(ctx, config, root, kind, warp.as_deref(), rt.as_deref(), write)?;
         append_action_args(&mut child, config, kind, translate);
         Ok(child)
     };
