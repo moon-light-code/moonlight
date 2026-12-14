@@ -123,6 +123,7 @@ pub fn report_unhandled_crashes() {
 
 /// Installs the handlers; call once before running title code.
 pub fn report_crashes() {
+    crate::console_insn::configure();
     // SAFETY: the handler stays valid for the process lifetime.
     unsafe { AddVectoredExceptionHandler(0, Some(handler)) };
     // The title later installs its own filter and calls report_unhandled first.

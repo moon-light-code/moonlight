@@ -198,6 +198,13 @@ const RUNTIME_ONLY: &[&str] = &[
     "LARP_ALIAS_WHOLE",
     "LARP_ALIAS_SHARE_MIN",
     "LARP_LATEWARP_PATH",
+    // Loader: rewrites monitorx/mwaitx in the title's code, not a shader.
+    // Loader: rewrite the title's monitorx/mwaitx/insertq code, not a shader.
+    "LARP_PATCH_WAITS",
+    // Loader: rewrites monitorx/mwaitx in the title's code, not a shader.
+    "LARP_PATCH_WAITS",
+    // Loader: runs insertq natively where it first faults, not a shader.
+    "LARP_PATCH_INSERTQ",
 ];
 /// Nor do those with these prefixes.
 const RUNTIME_ONLY_PREFIXES: [&str; 3] = ["LARP_PRELOAD_", "LARP_LOG_", "LARP_FRAME_WARP"];
