@@ -71,6 +71,7 @@ The graphics driver must expose Shader Model 6.6 and enhanced barriers through v
 
 ## Paths, options and troubleshooting
 
+- If a Bluetooth DualShock 4 responds to buttons but has no rumble under Proton, try **Setup → PlayStation HID → Off** and restart the game. This sets `LARP_DUALSENSE=0` for the child process. It disables VODKA's direct HID reader for **all** PlayStation pads, so the host must provide input (for example through XInput). Direct features such as light bar control may be lost. Select **Inherit** and restart to restore your previous environment. This is a workaround for [#1904](https://github.com/skuza-oss/vodka/issues/1904).
 - Saves default to `$XDG_DATA_HOME/vodka/data` (usually `~/.local/share/vodka/data`). The default prefix is a sibling named `proton` or `wine`. Cache defaults to `$XDG_CACHE_HOME/vodka` (usually `~/.cache/vodka`). Keep saves, prefix and cache separate and outside the source tree. Back up saves before changing builds or runners.
 - Set `LARP_LINUX_DATA`, `LARP_LINUX_CACHE` and `WINEPREFIX` to absolute Linux directories to override these defaults. The wrapper also accepts absolute Linux paths in `LARP_DATA_DIR` and `LARP_CACHE_DIR`. It converts paths to Windows syntax before launching. Avoid colons and backslashes in Linux filenames.
 - Set `LARP_GAME_EXE` to reuse a game path. Put runtime options after `--`. For example, `LARP_FRAME_RATE=60 bash linux/run.sh "$LARP_GAME_EXE" -- --console series-s`. Output and exit status go directly to your terminal. For logs, append `>>"$HOME/vodka.log" 2>&1`.

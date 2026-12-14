@@ -18,6 +18,7 @@ SCALES = {
 }
 OPTIONS = {
     "runner": ("Proton", "Wine"),
+    "playstation_hid": (DEFAULT, "Off"),
     "console": ("Series S", "Series X"),
     "mode": ("Full", "Balanced", "Fast"),
     "resolution": (DEFAULT, "1280x720", "1280x800", "1664x936", "1680x1050", "1920x1080",
@@ -77,6 +78,9 @@ def commands(action, values):
     """Return argv lists and one consistent child environment. Never invoke a shell string."""
     runner = values["runner"].lower()
     env = dict(os.environ, VODKA_RUNNER=runner)
+    # Let the host handle PlayStation pads when Proton misidentifies a Bluetooth DS4.
+    if values["playstation_hid"] == "Off":
+        env["LARP_DUALSENSE"] = "0"
     # A standalone Wine prefix and a Proton compat directory are incompatible.
     # Inherit WINEPREFIX only for the runner selected in the calling shell.
     inherited = os.environ.get("VODKA_RUNNER") or "proton"
@@ -292,8 +296,11 @@ class Launcher:
             entry(paths, row, key)
         ttk.Label(paths, text="Blank paths use your environment or automatic defaults. Set only the runner you use.",
                   foreground=muted).grid(row=7, columnspan=4, sticky="w", pady=8)
+        choice(paths, 8, 0, "PlayStation HID", "playstation_hid")
+        ttk.Label(paths, text="Try Off for missing Bluetooth rumble.",
+                  foreground=muted).grid(row=8, column=2, columnspan=2, sticky="w", padx=12)
         self.install = ttk.Button(paths, text="Install shader compiler…", command=lambda: self.start("compiler"))
-        self.install.grid(row=8, columnspan=4, sticky="w")
+        self.install.grid(row=9, columnspan=4, sticky="w")
         self.fields.append(self.install)
         log_actions = ttk.Frame(self.logtab)
         log_actions.pack(side="bottom", fill="x", pady=(8, 0))

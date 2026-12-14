@@ -19,6 +19,22 @@ class SettingsTests(unittest.TestCase):
         self.values = launcher.settings(self.path)
         self.values.update(game="/media/My drive/$(example) ; test", runner="Proton")
 
+    def test_playstation_hid_fallback_is_opt_in(self):
+        launcher.save(self.path, {"game": self.values["game"]})
+        values = launcher.settings(self.path)
+        with patch.dict(os.environ, {"LARP_DUALSENSE": "native"}):
+            self.assertEqual(launcher.commands("play", values)[1]["LARP_DUALSENSE"], "native")
+            values["playstation_hid"] = "Off"
+            launcher.save(self.path, values)
+            restored = launcher.settings(self.path)
+            for runner in ("Proton", "Wine"):
+                for action in ("play", "check", "prepare"):
+                    env = launcher.commands(action, dict(restored, runner=runner))[1]
+                    self.assertEqual(env["LARP_DUALSENSE"], "0")
+            self.assertEqual(os.environ["LARP_DUALSENSE"], "native")
+            restored["playstation_hid"] = launcher.DEFAULT
+            self.assertEqual(launcher.commands("play", restored)[1]["LARP_DUALSENSE"], "native")
+
     def test_atomic_settings(self):
         launcher.save(self.path, self.values)
         self.assertEqual(launcher.settings(self.path), self.values)
