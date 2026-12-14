@@ -208,6 +208,12 @@ Keep the shader cache when updating. The first launch can take longer while VODK
 
 The log reports frame intervals of 65 ms or more after startup. Search for `hitch: frame interval` and `DLSS frame generation: paused`. Times are in milliseconds. The preparation, wait and presentation counters can overlap, so adding them can overstate the delay.
 
+If the game is on a hard drive and you have some free SSD space, leave the game folder in place. In **Settings → Game & Paths → Shader Cache Directory**, select a dedicated folder on the SSD. This also puts the decoded texture store in its `dstorage` subfolder. Command-line users can set `LARP_CACHE_DIR` to the same folder.
+
+Use **Settings → Advanced → DirectStorage Cache Cap** to limit new texture data on disk. The default is 256 GiB. Choose a cap that leaves room for shaders, pipelines and other files. Lowering it does not shrink existing files. **Texture cache** sets a separate limit in video memory.
+
+The first visit still reads the game archives. Drive the same route twice and compare the `hitch: frame interval` lines. Repeat visits can reuse decoded BCPack textures. A new cache folder starts cold, and a change to the BCPack decoder automatically rebuilds the texture store as you play.
+
 Each hitch report shows the time and volume of data copied from the game's memory during preparation (`copies_ms`, `copies_mb`). `copyback_ms` measures time spent comparing and copying results back, and `copyback_mb` counts the data that changed. Both pairs measure activity between consecutive presents. Worker activity can cross frame boundaries, so compare several reports from the same view before attributing a slowdown to copying or streaming.
 
 Optional environment variables for troubleshooting are listed below. Restart the game after changing one.
