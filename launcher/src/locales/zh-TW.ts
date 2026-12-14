@@ -1272,6 +1272,7 @@ export default {
   "shaders ": "著色器",
   "so": "使",
   "sprints,": "衝刺、",
+  "If this happens at startup, keep DLSS selected, turn off Frame Generation and try enabling 2× with F10 in game.": "如果啟動時發生此問題，請保持選取 DLSS，關閉畫格生成，再於遊戲中按 F10 嘗試啟用 2× 畫格生成。",
   "try Frame Generation Off": "嘗試關閉影格生成",
   "try Ray Tracing Off to test stability": "嘗試關閉光線追蹤，檢查是否穩定",
   "try Series S profile to cut VRAM usage": "試著改用 Series S 設定檔以減少顯示記憶體用量",

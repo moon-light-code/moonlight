@@ -1293,6 +1293,7 @@ export default {
   "runtime folder": "папка компонентов",
   "shader-replace is already clean.": "В shader-replace уже нет сторонних файлов.",
   "shaders ": "шейдеров",
+  "If this happens at startup, keep DLSS selected, turn off Frame Generation and try enabling 2× with F10 in game.": "Если это происходит при запуске, оставьте DLSS выбранным, отключите генерацию кадров и попробуйте включить 2× в игре через F10.",
   "try Frame Generation Off": "попробуйте отключить генерацию кадров",
   "try Ray Tracing Off to test stability": "попробуйте отключить трассировку лучей для проверки стабильности",
   "try Series S profile to cut VRAM usage": "попробуйте профиль Series S, чтобы снизить расход видеопамяти",

@@ -1279,6 +1279,7 @@ export default {
   "saves": "sauvegardes",
   "shaders ": "shaders ",
   "to look at": "à vérifier",
+  "If this happens at startup, keep DLSS selected, turn off Frame Generation and try enabling 2× with F10 in game.": "Si cela arrive au démarrage, gardez DLSS sélectionné, désactivez la génération d’images et essayez de passer à 2× avec F10 en jeu.",
   "try Frame Generation Off": "essayez la génération d’images désactivée",
   "try Ray Tracing Off to test stability": "essayez de désactiver le ray tracing pour tester la stabilité",
   "try Series S profile to cut VRAM usage": "essayez le profil Series S pour réduire l’utilisation de mémoire vidéo",

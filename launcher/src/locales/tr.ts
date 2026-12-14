@@ -1036,6 +1036,7 @@ export default {
   "off": "kapalı",
   "rcas": "rcas",
   "runtime folder": "bileşen klasörü",
+  "If this happens at startup, keep DLSS selected, turn off Frame Generation and try enabling 2× with F10 in game.": "Başlangıçta bu hata oluşursa DLSS seçili kalsın. Kare üretimini kapatın ve oyunda F10 ile 2× seçeneğini etkinleştirmeyi deneyin.",
   "try Frame Generation Off": "kare oluşturmayı kapatmayı deneyin",
   "try Series S profile to cut VRAM usage": "VRAM kullanımını azaltmak için Series S profilini deneyin",
   "unknown date": "tarih bilinmiyor",

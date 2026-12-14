@@ -1036,6 +1036,7 @@ export default {
   "off": "disattivato",
   "rcas": "rcas",
   "runtime folder": "cartella dei runtime",
+  "If this happens at startup, keep DLSS selected, turn off Frame Generation and try enabling 2× with F10 in game.": "Se succede all’avvio, lascia selezionato DLSS, disattiva la generazione dei fotogrammi e prova ad attivare 2× con F10 in gioco.",
   "try Frame Generation Off": "prova a disattivare la generazione di fotogrammi",
   "try Series S profile to cut VRAM usage": "prova il profilo Series S per ridurre l’uso della VRAM",
   "unknown date": "data sconosciuta",

@@ -508,6 +508,16 @@ function refineFailureNotice({ kind, message: raw, startupError, total }: Proces
   if (/internal VODKA error|0xc0000409/i.test(raw) && !isVramOom) {
     return { text: raw, actions: [logs] }
   }
+  if (kind === 'play' && raw === 'NVIDIA NGX (_nvngx.dll, 0xC0000005)') {
+    // NGX also handles upscaling. Only suggest the #1913 workaround for DLSS FG.
+    if (settingValue('frame_generator') === 'dlss' && ['2x', '3x', '4x'].includes(settingValue('frame_generation'))) {
+      return {
+        text: raw + '. ' + t('If this happens at startup, keep DLSS selected, turn off Frame Generation and try enabling 2× with F10 in game.'),
+        actions: [{ label: 'Upscaling & Frame Gen', action: 'notice-open-upscaling', primary: true }, logs],
+      }
+    }
+    return { text: raw, actions: [{ ...logs, primary: true }] }
+  }
   if (gpuCode) {
     // Only the canonical Play diagnosis carries a separate removal reason.
     // Neither a hang nor a reset establishes memory pressure.
@@ -3940,11 +3950,12 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
       await pickPath('gameDir')
       break
     case 'notice-open-graphics':
+    case 'notice-open-upscaling':
       capturingBind = null
-      settingsTab = 'graphics'
+      settingsTab = name === 'notice-open-upscaling' ? 'upscaling' : 'graphics'
       if (tab === 'Settings') drawSettingsTabContent()
       else selectTab('Settings')
-      el('category-graphics')?.focus()
+      el('category-' + settingsTab)?.focus()
       break
     case 'hero-play':
     case 'topbar-launch':

@@ -1249,6 +1249,7 @@ export default {
   "rcas": "RCAS",
   "runtime folder": "런타임 폴더",
   "shaders ": "셰이더 ",
+  "If this happens at startup, keep DLSS selected, turn off Frame Generation and try enabling 2× with F10 in game.": "시작할 때 발생하면 DLSS를 선택한 상태에서 프레임 생성을 끈 다음 게임에서 F10을 눌러 2×를 켜 보세요.",
   "try Frame Generation Off": "프레임 생성 끄기 시도",
   "try Ray Tracing Off to test stability": "안정성 확인을 위해 레이 트레이싱 끄기 시도",
   "try Series S profile to cut VRAM usage": "VRAM 사용량을 줄이기 위해 Series S 프로필 시도",

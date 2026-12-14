@@ -494,7 +494,7 @@ test('startup recovery renders localized notices and opens only the relevant des
       }
     }
   }
-  for (const action of ['notice-open-setup', 'notice-open-graphics']) {
+  for (const action of ['notice-open-setup', 'notice-open-graphics', 'notice-open-upscaling']) {
     state.tab = 'Settings'
     state.settingsTab = 'keybinds'
     state.capturingBind = { action: 'jump', index: 0 }
@@ -506,6 +506,7 @@ test('startup recovery renders localized notices and opens only the relevant des
     await handlers.click(event)
     capture.mousedown({ target: new Element(), button: 0, preventDefault: () => assert.fail('hidden capture') })
     assert.equal(state.capturingBind, null)
+    if (action === 'notice-open-upscaling') assert.equal(state.settingsTab, 'upscaling')
     assert.deepEqual(calls.splice(0), action === 'notice-open-setup' ? ['tab-Setup'] : [])
   }
   state.selection = 'F:/supported'
@@ -533,6 +534,27 @@ test('GPU removal preserves the verified reason and reserves memory advice for V
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
   }).outputText, state)
   const notice = (message, kind = 'play') => state.refineFailureNotice({ kind, message, startupError: null })
+  const ngx = 'NVIDIA NGX (_nvngx.dll, 0xC0000005)'
+  assert.equal(notice(ngx).actions[0].action, 'open-logs')
+  const settings = { frame_generator: 'dlss', frame_generation: 'off' }
+  state.settingValue = key => settings[key] ?? 'default'
+  assert.equal(notice(ngx).text, ngx)
+  settings.frame_generation = '2x'
+  for (const code of ['en', ...languages]) {
+    await setLanguage(code, null)
+    const result = notice(ngx)
+    assert.equal(result.actions[0].action, 'notice-open-upscaling')
+    assert.equal(result.actions[1].action, 'open-logs')
+    assert.match(result.text, /F10/)
+    if (code !== 'en') assert.ok(!result.text.includes('If this happens at startup'), code)
+  }
+  await setLanguage('en', null)
+  for (const other of [notice(ngx, 'shaders'), notice('title said: ' + ngx)]) {
+    assert.ok(!other.text.includes('F10'))
+  }
+  settings.frame_generator = 'fsr'
+  assert.equal(notice(ngx).text, ngx)
+  state.settingValue = () => 'default'
   const prefix = 'GPU failure (0x887A0005). '
   const hung = 'DXGI_ERROR_DEVICE_HUNG (0x887A0006)'
   const reset = 'DXGI_ERROR_DEVICE_RESET (0x887A0007)'

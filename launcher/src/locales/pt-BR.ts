@@ -1036,6 +1036,7 @@ export default {
   "off": "desativado",
   "rcas": "RCAS",
   "runtime folder": "pasta dos runtimes",
+  "If this happens at startup, keep DLSS selected, turn off Frame Generation and try enabling 2× with F10 in game.": "Se isso acontecer ao iniciar, mantenha o DLSS selecionado, desative a geração de quadros e tente ativar 2× com F10 no jogo.",
   "try Frame Generation Off": "experimente desativar a geração de quadros",
   "try Series S profile to cut VRAM usage": "experimente o perfil Series S para reduzir o uso de VRAM",
   "unknown date": "data desconhecida",

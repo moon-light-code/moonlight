@@ -1233,6 +1233,7 @@ export default {
   "rcas": "RCAS",
   "runtime folder": "运行库文件夹",
   "shaders ": "着色器",
+  "If this happens at startup, keep DLSS selected, turn off Frame Generation and try enabling 2× with F10 in game.": "如果启动时出现此问题，请保留 DLSS 选项，关闭帧生成，然后在游戏中按 F10 尝试开启 2× 帧生成。",
   "try Frame Generation Off": "尝试关闭帧生成",
   "try Ray Tracing Off to test stability": "尝试关闭光线追踪，检查是否稳定",
   "try Series S profile to cut VRAM usage": "尝试改用 Series S 预设以减少显存占用",

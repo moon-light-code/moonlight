@@ -1726,6 +1726,9 @@ fn diagnose_run(kind: Kind, code: Option<i32>, panic: Option<&str>, crash_tail: 
                 kind.label()
             )
         }
+        0xC000_0005 if kind == Kind::Play && module == "_nvngx.dll" => {
+            "NVIDIA NGX (_nvngx.dll, 0xC0000005)".into()
+        }
         0xC000_0005 if kind == Kind::Shaders && module == "amdxc64.dll" => {
             "AMD shader compiler crashed (0xC0000005). Update your Radeon driver. If it happens again, share launcher.log.".into()
         }
@@ -2660,6 +2663,26 @@ mod tests {
         let message = diagnose_run(Kind::Play, Some(0xE06D_7363_u32 as i32), None, "");
         assert!(message.contains("Update your GPU driver"), "{message}");
         assert!(!message.contains("exit code"), "{message}");
+    }
+
+    #[test]
+    fn ngx_play_fault_requires_a_matching_exception_site() {
+        let code = Some(0xC000_0005_u32 as i32);
+        let site = "larp: unhandled exception 0xc0000005 at _NVNGX.dll+0x1234";
+        let expected = "NVIDIA NGX (_nvngx.dll, 0xC0000005)";
+        assert_eq!(diagnose_run(Kind::Play, code, None, site), expected);
+        for kind in [Kind::Shaders, Kind::Profile] {
+            assert_ne!(diagnose_run(kind, code, None, site), expected);
+        }
+        for other in [
+            site.replace("0xc0000005", "0x80000003"),
+            site.replace("_NVNGX", "other_NVNGX"),
+            format!("title said: {site}"),
+            format!("{site}\nlarp: unhandled exception 0xc0000005 at other.dll+0x42"),
+            "larp: unhandled exception 0xc0000005 at other.dll+0x42\n  _nvngx.dll+0x1234".into(),
+        ] {
+            assert_ne!(diagnose_run(Kind::Play, code, None, &other), expected);
+        }
     }
 
     #[test]

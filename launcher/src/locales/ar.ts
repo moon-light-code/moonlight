@@ -1036,6 +1036,7 @@ export default {
   "off": "معطّل",
   "rcas": "RCAS",
   "runtime folder": "مجلد مكونات التشغيل",
+  "If this happens at startup, keep DLSS selected, turn off Frame Generation and try enabling 2× with F10 in game.": "إذا حدث هذا عند بدء التشغيل، أبقِ DLSS محددًا وأوقف توليد الإطارات ثم جرّب تفعيل 2× باستخدام F10 داخل اللعبة.",
   "try Frame Generation Off": "جرّب تعطيل توليد الإطارات",
   "try Series S profile to cut VRAM usage": "جرّب ملف تعريف Series S لتقليل استهلاك ذاكرة الفيديو",
   "unknown date": "تاريخ غير معروف",
