@@ -1562,6 +1562,37 @@ fn prior_quads() -> &'static HashSet<String> {
     QUADS.get_or_init(super::created::quads)
 }
 
+// Extend the opt-in cut predictor. Listed and newly created pipelines
+// share the same admission limits and memory checks.
+fn mesh_pair_hash(s: &str) -> Option<u64> {
+    (s.len() == 16 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+        .then(|| u64::from_str_radix(s, 16).ok())?
+}
+
+fn mesh_pairs(raw: &str) -> HashSet<(u64, u64)> {
+    raw.split(',')
+        .filter_map(|pair| {
+            let (mesh, pixel) = pair.trim().split_once(':')?;
+            Some((mesh_pair_hash(mesh)?, mesh_pair_hash(pixel)?))
+        })
+        .collect()
+}
+
+fn extra_mesh_pair(pairs: &HashSet<(u64, u64)>, first: (&str, &str), pixel: &str) -> bool {
+    if pairs.is_empty() || first.0 != "mesh" {
+        return false;
+    }
+    let (Some(mesh), Some(ps)) = (mesh_pair_hash(first.1), mesh_pair_hash(pixel)) else {
+        return false;
+    };
+    pairs.contains(&(mesh, ps))
+}
+
+fn requested_mesh_pairs() -> &'static HashSet<(u64, u64)> {
+    static PAIRS: OnceLock<HashSet<(u64, u64)>> = OnceLock::new();
+    PAIRS.get_or_init(|| mesh_pairs(&std::env::var("LARP_PRELOAD_MESH_PAIRS").unwrap_or_default()))
+}
+
 // Whiskey v0.1.1 (@frizzynero) identified these exact stage pairs and
 // the 8755... mesh. The other mesh blocked a local first draw at zero RTs.
 // A material using the same mesh is a different candidate.
@@ -1592,7 +1623,7 @@ fn cut_pair(a: (&str, &str), b: (&str, &str)) -> bool {
         (("vertex", "6afab03d484fdba3"), "397891dd39597b0b") |
         (("mesh", "51143b3b48a006c2"), "5a85914b4dbf77fa") |
         (("vertex", "f9d0d11bffca1372"), "84115dd138edbac6")
-    )
+    ) || extra_mesh_pair(requested_mesh_pairs(), first, pixel)
 }
 
 /// Leave room for the observed mesh even when many material states are
@@ -4344,6 +4375,22 @@ mod tests {
         assert!(!leaves(15, 12, true));
         assert!(leaves(15, 12, false));
         assert!(!leaves(11, 12, false));
+    }
+
+    #[test]
+    fn cut_mesh_preload_requires_an_exact_pair_in_the_right_stages() {
+        let mesh = "0123456789abcdef";
+        let pixel = "fedcba9876543210";
+        let raw = format!("{mesh}:{pixel}, {mesh}:{pixel},short:{pixel},{mesh}:000000000000000g");
+        let pairs = mesh_pairs(&raw.to_uppercase());
+        assert_eq!(pairs.len(), 1);
+        assert!(extra_mesh_pair(&pairs, ("mesh", mesh), pixel));
+        assert!(!extra_mesh_pair(&pairs, ("mesh", mesh), mesh));
+        assert!(!extra_mesh_pair(&pairs, ("mesh", pixel), mesh));
+        assert!(!extra_mesh_pair(&pairs, ("vertex", mesh), pixel));
+        assert!(!extra_mesh_pair(&mesh_pairs("0000000000000001:0000000000000002"), ("mesh", "1"), "2"));
+        assert!(mesh_pairs("").is_empty());
+        assert!(mesh_pairs("0000000000000001:2").is_empty());
     }
 
     #[test]
