@@ -161,6 +161,12 @@ where
     ret
 }
 
+// Only the low byte of each flag is meaningful to diagnostics. Leave the
+// full register values untouched when forwarding calls to the title.
+fn logged_flag(raw: u32) -> u8 {
+    raw as u8
+}
+
 unsafe extern "system" fn hook_spatial_init(
     this: *mut c_void,
     device: *mut c_void,
@@ -176,6 +182,7 @@ unsafe extern "system" fn hook_spatial_init(
     // for `SpatialInitFn`.
     let orig: SpatialInitFn = unsafe { std::mem::transmute(orig_addr) };
 
+    let started = std::time::Instant::now();
     // SAFETY: forwarding the title's exact arguments to the original function.
     let ret = unsafe { orig(this, device, headphones, device_changed, config) };
     if ret & 0xFF != 0 {
@@ -183,8 +190,9 @@ unsafe extern "system" fn hook_spatial_init(
         // report of missing sounds otherwise cannot tell this path from the
         // fallback below (#3794).
         tracing::info!(
-            headphones,
-            device_changed,
+            headphones = logged_flag(headphones),
+            device_changed = logged_flag(device_changed),
+            init_us = started.elapsed().as_micros() as u64,
             "audio: the title set up its spatial output on the selected endpoint (no fallback)"
         );
         return ret;
@@ -465,7 +473,7 @@ mod win_probe {
                     endpoint = info.friendly_name.as_deref().unwrap_or("<unknown>"),
                     endpoint_id = info.id.as_deref().unwrap_or("<unknown>"),
                     form_factor = ?info.form_factor,
-                    headphones = fallback_headphones,
+                    headphones = super::logged_flag(fallback_headphones),
                     "audio: recovered spatial audio using fallback endpoint"
                 );
                 return ret;
@@ -480,7 +488,7 @@ mod win_probe {
                     endpoint = info.friendly_name.as_deref().unwrap_or("<unknown>"),
                     endpoint_id = info.id.as_deref().unwrap_or("<unknown>"),
                     form_factor = ?info.form_factor,
-                    headphones = fallback_headphones,
+                    headphones = super::logged_flag(fallback_headphones),
                     "audio: recovered spatial audio using fallback endpoint with force_stereo=1"
                 );
                 return stereo_ret;
@@ -499,7 +507,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn working_endpoint_passes_through_once() {
+    fn logs_only_the_flag_bytes_and_forwards_the_original_arguments() {
+        const HEADPHONES: u32 = 2622041089;
+        const CHANGED: u32 = 905682688;
+        assert_eq!(logged_flag(HEADPHONES), 1);
+        assert_eq!(logged_flag(CHANGED), 0);
+        assert_eq!(logged_flag(CHANGED + 1), 1);
+
         unsafe extern "system" fn init(
             this: *mut c_void,
             device: *mut c_void,
@@ -509,7 +523,11 @@ mod tests {
         ) -> u32 {
             // SAFETY: the test passes its own counter for the duration of the call.
             unsafe { *this.cast::<usize>() += 1 };
-            if device.is_null() && headphones == 1 && changed == 0 && config.is_null() {
+            if device.is_null()
+                && headphones == HEADPHONES
+                && changed == CHANGED
+                && config.is_null()
+            {
                 0x101
             } else {
                 1
@@ -522,8 +540,8 @@ mod tests {
             hook_spatial_init(
                 (&raw mut calls).cast(),
                 std::ptr::null_mut(),
-                1,
-                0,
+                HEADPHONES,
+                CHANGED,
                 std::ptr::null(),
             )
         };
