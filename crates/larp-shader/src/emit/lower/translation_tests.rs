@@ -182,13 +182,12 @@ fn round_rpi_handles_both_sides_of_ties_and_large_odd_integers() {
 
 #[test]
 fn move_and_select_modifiers_match_integer_masks() {
-    // v_mov_b32 v0, -abs(v1) must clear the sign before flipping it.
+    // v_mov_b32 v0, -abs(v1) sets the sign bit in a single integer OR.
     let [lo, hi] = vop3(0x181, 0, 257, 0, 0);
     let mov = emit_image_load_cs(&[lo | 1 << 8, hi | 1 << 29]);
-    let [a0, a1] = vop3(0x11b, 6, 257, 255, 0);
-    let [x0, x1] = vop3(0x11d, 0, 262, 255, 0);
-    let masks = emit_image_load_cs(&[a0, a1, 0x7fff_ffff, x0, x1, 0x8000_0000]);
-    assert!(mov == masks, "modified move differs from AND then XOR");
+    let [o0, o1] = vop3(0x11c, 0, 257, 255, 0);
+    let signed = emit_image_load_cs(&[o0, o1, 0x8000_0000]);
+    assert!(mov == signed, "negative absolute value differs from setting the sign bit");
 
     // v_cndmask_b32 v0, -v1, abs(v2), vcc. The mask is a separate operand.
     let cmp = 0x7c00_0000 | 0xc2 << 17 | 3 << 9 | 128;

@@ -986,10 +986,11 @@ impl Module {
     /// Whether `v` may hold a non-finite float (`±Inf` or `NaN`) from a direct
     /// non-finite-producing op (`fdiv`/`v_rcp_f32`, `log2`, `rsqrt`, `exp2`, or
     /// a non-finite constant), traced up to `depth` hops through selects, phis,
-    /// bitcasts, negations, and `fabs`.
+    /// bitcasts, sign masks, negations, and `fabs`.
     pub(crate) fn may_be_non_finite(&self, v: V, depth: u32) -> bool {
         match v {
-            V::Const(_) => self.f32_value(v).is_some_and(|x| !x.is_finite()),
+            // Register floats are often literal i32 bits behind a bitcast.
+            V::Const(_) => self.float_k(v).is_some_and(|x| !x.is_finite()),
             V::Inst(idx) => {
                 let inst = &self.insts[idx as usize];
                 match &inst.op {
@@ -1051,6 +1052,21 @@ impl Module {
                     {
                         self.may_be_non_finite(*b, depth - 1)
                     }
+                    // Clearing, setting or toggling the sign bit preserves
+                    // the exponent. Follow these through a register bitcast
+                    // without treating unrelated integer masks as floats.
+                    Op::Bin(op @ (Bin::And | Bin::Or | Bin::Xor), a, b)
+                        if depth > 0 && matches!(self.types[inst.ty.0 as usize], TypeDef::Int(32)) =>
+                    {
+                        let mask = if *op == Bin::And { 0x7fff_ffff } else { 0x8000_0000 };
+                        if self.int_k(*a) == Some((32, mask)) {
+                            self.may_be_non_finite(*b, depth - 1)
+                        } else if self.int_k(*b) == Some((32, mask)) {
+                            self.may_be_non_finite(*a, depth - 1)
+                        } else {
+                            false
+                        }
+                    }
                     Op::Select(_, t, f) if depth > 0 => {
                         self.may_be_non_finite(*t, depth - 1)
                             || self.may_be_non_finite(*f, depth - 1)
@@ -1087,7 +1103,8 @@ impl Module {
                 strict[i as usize] = match &inst.op {
                     Op::Bin(Bin::SDiv, _, _) => true,
                     Op::Bin(Bin::Add | Bin::Sub | Bin::Mul, a, b) => {
-                        self.may_be_non_finite(*a, 2) || self.may_be_non_finite(*b, 2)
+                        // A sign mask between two register bitcasts takes three hops.
+                        self.may_be_non_finite(*a, 3) || self.may_be_non_finite(*b, 3)
                     }
                     _ => false,
                 };

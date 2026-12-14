@@ -86,7 +86,28 @@ fn round_rpi(s: &mut Shader, c: usize, a: V) -> V {
     s.m.select(c, up, next, down)
 }
 
+// A sign modifier on a 32-bit word (or the high word of a double). For
+// -abs(x), set the sign directly so the non-finite check can still see
+// the source through a bitcast on either side of the operation.
+fn sign_mask(abs: bool, neg: bool) -> Option<(Bin, u32)> {
+    match (abs, neg) {
+        (false, false) => None,
+        (true, false) => Some((Bin::And, 0x7fff_ffff)),
+        (false, true) => Some((Bin::Xor, 0x8000_0000)),
+        (true, true) => Some((Bin::Or, 0x8000_0000)),
+    }
+}
+
 fn legacy_product(m: &mut Module, block: usize, a: V, b: V, fast: bool) -> V {
+    // The legacy rule returns +0 even for -0 * infinity or NaN. Fold
+    // before emitting the product, including literal register bitcasts.
+    let ka = m.float_k(a);
+    let kb = m.float_k(b);
+    // Guest threads can treat denormal inputs as zero. Only fold ±0 bits.
+    let literal_zero = |x: f32| x.to_bits() & 0x7fff_ffff == 0;
+    if ka.is_some_and(literal_zero) || kb.is_some_and(literal_zero) {
+        return m.f32(0);
+    }
     let product = m.bin(block, Bin::Mul, a, b);
     if fast {
         return product;
@@ -97,10 +118,9 @@ fn legacy_product(m: &mut Module, block: usize, a: V, b: V, fast: bool) -> V {
     // for two dynamic operands fall through to the 2-compare baseline instead of emitting
     // FAbs + FAbs + FMin + OEQ (which bloats DXIL without helping).
     if host_float_bits() & 2 != 0 {
-        let nonzero_normal = |x: V| m.float_k(x).is_some_and(|k| k.is_normal());
-        let asked = if nonzero_normal(a) {
+        let asked = if ka.is_some_and(f32::is_normal) {
             Some(b)
-        } else if nonzero_normal(b) {
+        } else if kb.is_some_and(f32::is_normal) {
             Some(a)
         } else {
             None
@@ -149,13 +169,93 @@ fn host_float_bits_gating_and_legacy_mul_shortcut() {
 #[cfg(test)]
 #[test]
 fn legacy_product_fast_path_emits_one_instruction() {
-    for (fast, result) in [(true, V::Inst(0)), (false, V::Inst(4))] {
+    for (fast, result) in [(true, V::Inst(2)), (false, V::Inst(6))] {
         let mut module = Module::default();
         let block = module.new_block();
-        let zero = module.f32(0);
-        let infinity = module.f32(f32::INFINITY.to_bits());
-        assert_eq!(legacy_product(&mut module, block, zero, infinity, fast), result);
+        let float = module.float();
+        let ptr = module.global("input", float, 3);
+        let x = module.load(block, ptr);
+        let y = module.load(block, ptr);
+        assert_eq!(legacy_product(&mut module, block, x, y, fast), result);
     }
+}
+
+#[test]
+fn legacy_mul_by_literal_zero_folds_without_emitting_a_product() {
+    let mut m = Module::default();
+    let b = m.new_block();
+    let float = m.float();
+    let ptr = m.global("input", float, 3);
+    let positive = m.f32(0);
+    let negative = m.f32((-0.0f32).to_bits());
+    let bits = m.i32(0x8000_0000);
+    let cast = m.cast(b, Cast::Bitcast, bits, float);
+    // A literal -0 times positive one would produce -0 with an IEEE
+    // multiply. The legacy instruction requires positive zero in both modes.
+    for x in [
+        m.load(b, ptr),
+        m.f32(1.0f32.to_bits()),
+        m.f32((-1.0f32).to_bits()),
+        m.f32(f32::INFINITY.to_bits()),
+        m.f32(f32::NAN.to_bits()),
+    ] {
+        for zero in [positive, negative, cast] {
+            for fast in [false, true] {
+                assert_eq!(legacy_product(&mut m, b, x, zero, fast), positive);
+                assert_eq!(legacy_product(&mut m, b, zero, x, fast), positive);
+            }
+        }
+    }
+    let x = m.load(b, ptr);
+    assert_eq!(x, V::Inst(2), "only the cast and the first load precede this");
+    for subnormal in [m.f32(1), m.f32(0x8000_0001)] {
+        assert!(matches!(legacy_product(&mut m, b, subnormal, x, true), V::Inst(_)));
+    }
+}
+
+#[test]
+fn legacy_mul_recognizes_non_finite_register_bits_and_sign_changes() {
+    let mut m = Module::default();
+    let b = m.new_block();
+    let (float, int) = (m.float(), m.int(32));
+    for bits in [0x7f80_0000, 0xffc0_0000, 0x3f80_0000, 1, 0x8000_0000] {
+        let raw = m.i32(bits);
+        let value = m.cast(b, Cast::Bitcast, raw, float);
+        assert_eq!(m.may_be_non_finite(value, 3), !f32::from_bits(bits).is_finite());
+    }
+    let one = m.f32(1.0f32.to_bits());
+    let ptr = m.global("input", float, 3);
+    let x = m.load(b, ptr);
+    let reciprocal = m.bin(b, Bin::SDiv, one, x);
+    let bits = m.cast(b, Cast::Bitcast, reciprocal, int);
+    assert!(sign_mask(false, false).is_none());
+    for (abs, neg) in [(true, false), (false, true), (true, true)] {
+        let (op, mask) = sign_mask(abs, neg).unwrap();
+        for word in [0, 0x8000_0000, 1, 0x8000_0001, 0x7f80_0000, 0xffc0_1234] {
+            let result = match op {
+                Bin::And => word & mask,
+                Bin::Or => word | mask,
+                Bin::Xor => word ^ mask,
+                _ => unreachable!(),
+            };
+            let magnitude = if abs { word & 0x7fff_ffff } else { word };
+            assert_eq!(result, if neg { magnitude ^ 0x8000_0000 } else { magnitude });
+        }
+        let k = m.i32(mask);
+        for (lhs, rhs) in [(bits, k), (k, bits)] {
+            let masked = m.bin(b, op, lhs, rhs);
+            let f = m.cast(b, Cast::Bitcast, masked, float);
+            assert!(m.may_be_non_finite(f, 3));
+            let V::Inst(i) = m.bin(b, Bin::Mul, f, x) else { unreachable!() };
+            assert!(m.strict_fp_insts()[i as usize], "fast math would discard the infinity");
+        }
+    }
+    let mask = m.i32(0x007f_ffff);
+    let mantissa = m.bin(b, Bin::And, bits, mask);
+    let finite = m.cast(b, Cast::Bitcast, mantissa, float);
+    assert!(!m.may_be_non_finite(finite, 3));
+    let V::Inst(i) = m.bin(b, Bin::Mul, finite, x) else { unreachable!() };
+    assert!(!m.strict_fp_insts()[i as usize]);
 }
 
 /// The ten class bits are sNaN, qNaN, -inf, -normal, -subnormal, -0,
@@ -6082,13 +6182,9 @@ impl<'a> Lower<'a> {
         let op = v.src.get(k).ok_or("a missing operand")?;
         let mut x = self.src_bits(inst, k, op)?;
         let c = self.cur;
-        if v.abs >> k & 1 != 0 {
-            let m = self.s.m.i32(0x7FFF_FFFF);
-            x = self.s.m.bin(c, Bin::And, x, m);
-        }
-        if v.neg >> k & 1 != 0 {
-            let m = self.s.m.i32(0x8000_0000);
-            x = self.s.m.bin(c, Bin::Xor, x, m);
+        if let Some((op, mask)) = sign_mask(v.abs >> k & 1 != 0, v.neg >> k & 1 != 0) {
+            let m = self.s.m.i32(mask);
+            x = self.s.m.bin(c, op, x, m);
         }
         Ok(x)
     }
@@ -14405,13 +14501,9 @@ impl<'a> Lower<'a> {
             _ => return Err("a 64-bit float operand"),
         };
         let c = self.cur;
-        if v.abs >> k & 1 != 0 {
-            let mask = self.s.m.i32(0x7FFF_FFFF);
-            hi = self.s.m.bin(c, Bin::And, hi, mask);
-        }
-        if v.neg >> k & 1 != 0 {
-            let sign = self.s.m.i32(0x8000_0000);
-            hi = self.s.m.bin(c, Bin::Xor, hi, sign);
+        if let Some((op, mask)) = sign_mask(v.abs >> k & 1 != 0, v.neg >> k & 1 != 0) {
+            let m = self.s.m.i32(mask);
+            hi = self.s.m.bin(c, op, hi, m);
         }
         Ok((lo, hi))
     }
