@@ -518,6 +518,7 @@ export default {
   "Other downloads": "Inne pliki do pobrania",
   "Performance overlay size": "Rozmiar nakładki wydajności",
   "Performance overlay type": "Typ nakładki wydajności",
+  "Type of the F9 performance overlay: simple keeps the frame rate and 1% low; full adds the graph, GPU, CPU and memory rows.": "Typ nakładki F9: Prosta zostawia FPS i 1% low; Pełna dodaje wykres, GPU, CPU i pamięć.",
   "Simple": "Prosta",
   "Plugins": "Wtyczki",
   "Processed": "Przetworzono",

@@ -580,6 +580,7 @@ export default {
   "Drive-By Aim": "驾车瞄准",
   "Performance overlay size": "性能监控面板大小",
   "Performance overlay type": "性能监控面板类型",
+  "Type of the F9 performance overlay: simple keeps the frame rate and 1% low; full adds the graph, GPU, CPU and memory rows.": "F9 性能面板的类型：简洁保留帧率和 1% 低帧；完整还会显示图表、GPU、CPU 和内存。",
   "Simple": "简洁",
   "PlayStation input": "PlayStation 输入",
   "Native input": "原生",

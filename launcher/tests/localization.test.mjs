@@ -182,6 +182,7 @@ test('Graphics groups the F9 type with its size and translates both labels', asy
     assert.ok(catalog['Performance overlay size'], code)
     assert.ok(catalog['Simple'], code)
     assert.ok(catalog[friendlyDescriptions.panel_scale]?.includes('F9'), code)
+    assert.ok(catalog[friendlyDescriptions.perf_overlay]?.includes('F9'), code)
   }
 })
 

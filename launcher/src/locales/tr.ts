@@ -551,6 +551,7 @@ export default {
   "Drive-By Aim": "Araçtan nişan al",
   "Performance overlay size": "Performans göstergesi boyutu",
   "Performance overlay type": "Performans göstergesi türü",
+  "Type of the F9 performance overlay: simple keeps the frame rate and 1% low; full adds the graph, GPU, CPU and memory rows.": "F9 göstergesinin türü: Basit FPS ve %1 düşük değeri tutar; Tam grafik, GPU, CPU ve bellek satırlarını ekler.",
   "Simple": "Basit",
   "PlayStation input": "PlayStation girişi",
   "Native input": "Yerel",

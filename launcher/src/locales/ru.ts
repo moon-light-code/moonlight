@@ -597,6 +597,7 @@ export default {
   "Drive-By Aim": "Прицеливание из транспорта",
   "Performance overlay size": "Размер панели производительности",
   "Performance overlay type": "Тип панели производительности",
+  "Type of the F9 performance overlay: simple keeps the frame rate and 1% low; full adds the graph, GPU, CPU and memory rows.": "Тип панели F9: Простая оставляет FPS и 1% низких; Полная добавляет график, ГП, ЦП и память.",
   "Simple": "Простая",
   "PlayStation input": "Ввод с контроллера PlayStation",
   "Native input": "Прямой",

@@ -585,6 +585,7 @@ export default {
   "Drive-By Aim": "차량 사격 조준",
   "Performance overlay size": "성능 오버레이 크기",
   "Performance overlay type": "성능 오버레이 유형",
+  "Type of the F9 performance overlay: simple keeps the frame rate and 1% low; full adds the graph, GPU, CPU and memory rows.": "F9 성능 오버레이 유형: 간단은 프레임률과 1% 최저값을 유지하고, 전체는 그래프와 GPU, CPU, 메모리 행을 추가합니다.",
   "Simple": "간단",
   "PlayStation input": "PlayStation 입력",
   "Native input": "네이티브",

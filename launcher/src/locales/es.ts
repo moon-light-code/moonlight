@@ -518,6 +518,7 @@ export default {
   "Other downloads": "Otras descargas",
   "Performance overlay size": "Tamaño de la superposición de rendimiento",
   "Performance overlay type": "Tipo de superposición de rendimiento",
+  "Type of the F9 performance overlay: simple keeps the frame rate and 1% low; full adds the graph, GPU, CPU and memory rows.": "Tipo de la superposición F9: Simple mantiene los FPS y el 1 % low; Completo añade el gráfico, GPU, CPU y memoria.",
   "Simple": "Simple",
   "Plugins": "Plugins",
   "Processed": "Procesados",

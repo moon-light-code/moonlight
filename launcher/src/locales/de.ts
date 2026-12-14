@@ -518,6 +518,7 @@ export default {
   "Other downloads": "Weitere Downloads",
   "Performance overlay size": "Größe des Leistungs-Overlays",
   "Performance overlay type": "Art der Leistungsanzeige",
+  "Type of the F9 performance overlay: simple keeps the frame rate and 1% low; full adds the graph, GPU, CPU and memory rows.": "Art der F9-Leistungsanzeige: Einfach zeigt Bildrate und 1-%-Low; Voll ergänzt Diagramm, GPU-, CPU- und Speicherzeilen.",
   "Simple": "Einfach",
   "Plugins": "Plugins",
   "Processed": "Verarbeitet",

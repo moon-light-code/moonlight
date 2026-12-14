@@ -551,6 +551,7 @@ export default {
   "Drive-By Aim": "التصويب من المركبة",
   "Performance overlay size": "حجم عرض مؤشرات الأداء",
   "Performance overlay type": "نوع عرض مؤشرات الأداء",
+  "Type of the F9 performance overlay: simple keeps the frame rate and 1% low; full adds the graph, GPU, CPU and memory rows.": "نوع عرض الأداء F9: البسيط يبقي معدل الإطارات وأدنى 1%، والكامل يضيف الرسم البياني وGPU وCPU والذاكرة.",
   "Simple": "بسيط",
   "PlayStation input": "إدخال PlayStation",
   "Native input": "مباشر",

@@ -546,6 +546,7 @@ export default {
   "Other downloads": "Autres téléchargements",
   "Performance overlay size": "Taille de l’affichage des performances",
   "Performance overlay type": "Type d’affichage des performances",
+  "Type of the F9 performance overlay: simple keeps the frame rate and 1% low; full adds the graph, GPU, CPU and memory rows.": "Type de l’affichage F9 des performances : Simple garde la fréquence d’images et le 1 % low ; Complet ajoute le graphique, le GPU, le CPU et la mémoire.",
   "Simple": "Simple",
   "Plugins": "Plugins",
   "Processed": "Traités",
