@@ -362,6 +362,7 @@ impl Context {
         if ffx::device_removed() {
             return Err("the host device is removed".to_owned());
         }
+        let _event = const { crate::pix::Event::new("FSR.Generate") }.begin(list);
         let unfit = unfit_frame(
             self.size,
             self.max_render,
