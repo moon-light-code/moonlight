@@ -375,6 +375,11 @@ fn load() -> Result<String, String> {
         return Err(format!("no FidelityFX loader at {path}"));
     }
     let module = module as usize;
+    if crate::xefg::mfg_standalone() {
+        // Wait before resolving exports so MFG-Unlocker's background worker has
+        // installed its HookFfx export detours on amd_fidelityfx_loader_dx12.dll.
+        std::thread::sleep(std::time::Duration::from_millis(600));
+    }
     let (create, destroy, configure, query, dispatch) = (
         export(module, c"ffxCreateContext")?,
         export(module, c"ffxDestroyContext")?,

@@ -333,6 +333,22 @@ fn once_failed(what: &str, result: u32) {
     }
 }
 
+fn normalize_xemfg_read_state(stated: u32) -> u32 {
+    if stated & ffx::STATE_COMPUTE_READ == 0 {
+        return stated;
+    }
+    // Normalize combined read bitmasks (such as COMPUTE_READ | PIXEL_READ | COPY_SRC = 0x1C)
+    // to the exact single/paired FfxApiResourceStates bits that MFG-Unlocker's
+    // FfxStateToD3d12 switch accepts (COMPUTE_READ, PIXEL_COMPUTE_READ, or GENERIC_READ).
+    if stated & (1 << 3) != 0 {
+        ffx::STATE_PIXEL_COMPUTE_READ
+    } else if stated & (1 << 4) != 0 {
+        (1 << 4) | ffx::STATE_COMPUTE_READ
+    } else {
+        ffx::STATE_COMPUTE_READ
+    }
+}
+
 /// `ffxDispatch` on an FSR context: the title's description recorded by the
 /// runtime into the title's host list where the dispatch stands, with the
 /// host list and host resources in place of the title's (each described as
@@ -379,9 +395,17 @@ pub(crate) fn dispatch(ctx: &Context, ctx_flags: u32, desc: *const u8, title_lis
         if missing.is_empty() {
             let mut d = title;
             d.header.next = std::ptr::null_mut();
-            d.command_list = list.list.as_raw();
+            let mut xemfg_list = crate::xefg::mfg_standalone()
+                .then(|| crate::xefg::XemfgListAdapter::boxed(list.list.as_raw()));
+            d.command_list = match xemfg_list.as_deref_mut() {
+                Some(adapter) => adapter.as_raw(),
+                None => list.list.as_raw(),
+            };
             for (i, resource) in d.resources.iter_mut().enumerate() {
-                let stated = if moved.iter().any(|m| m.0 == i) { needs(i) } else { title.resources[i].state };
+                let mut stated = if moved.iter().any(|m| m.0 == i) { needs(i) } else { title.resources[i].state };
+                if crate::xefg::mfg_standalone() && i != OUTPUT {
+                    stated = normalize_xemfg_read_state(stated);
+                }
                 *resource = match host[i] {
                     Some(h) => ffx::resource(h, stated),
                     None => ffx::Resource::NONE,
@@ -396,6 +420,9 @@ pub(crate) fn dispatch(ctx: &Context, ctx_flags: u32, desc: *const u8, title_lis
                 // SAFETY: the runtime's context, an open host list and live host resources.
                 unsafe { (api.dispatch)(handle, &d.header) }
             }));
+            if let Some(adapter) = xemfg_list {
+                list.hold(adapter);
+            }
         } else {
             runtime.missed();
             SKIPPED.fetch_add(1, Relaxed);

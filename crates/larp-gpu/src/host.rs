@@ -2072,11 +2072,19 @@ fn checked_device(
     vendor: u32,
     usage: HostUse,
 ) -> Result<(ID3D12Device, bool), DeviceFailure> {
+    if usage == HostUse::Gameplay && crate::xefg::wants_mfg_unlocker(vendor) {
+        // Universal MFG-Unlocker's XeMFG standalone host takes over the plain
+        // D3D12 swap chain to unlock 3x/4x XeSS Multi-Frame Generation on AMD
+        // and NVIDIA GPUs; stage its runtime/config and load it before device
+        // and DXGI factory creation.
+        crate::xefg::prepare_mfg_unlocker();
+    }
     if vendor == 0x10de {
         // NVIDIA's interposers and profile must be ready before its device.
         static PREPARE: std::sync::Once = std::sync::Once::new();
         PREPARE.call_once(|| {
             if usage == HostUse::Gameplay {
+                crate::xefg::clear_mfg_standalone_if_unused();
                 crate::streamline::load_mfg_unlocker();
                 crate::streamline::load_dlss_int8();
             }

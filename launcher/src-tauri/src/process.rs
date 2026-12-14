@@ -233,9 +233,9 @@ fn resolve_mfg_unlocker(
     root: &Path,
     game_dir: &Path,
     launch: &config::LaunchOptions,
-    streamline_present: bool,
+    runtime_present: bool,
 ) -> Result<Option<PathBuf>> {
-    if !launch.use_mfg_unlocker || !streamline_present {
+    if !launch.use_mfg_unlocker || !runtime_present {
         return Ok(None);
     }
     if !launch.mfg_unlocker.as_os_str().is_empty() {
@@ -539,27 +539,35 @@ fn prepare_command_for_adapter(
             Some("2x") => Some("2"),
             Some("3x") => Some("3"),
             Some("4x") => Some("4"),
+            Some("5x") => Some("5"),
+            Some("6x") => Some("6"),
             _ => None,
         }
     } else {
         None
     };
-    if let Some(mult) = xess_fg_mult {
+    let mfg_runtime_present = if let Some(mult) = xess_fg_mult {
         if kind == Kind::Play {
             child.env("LARP_XESS_FG", mult);
         }
+        // XeSS 2x-6x on AMD/NVIDIA uses Universal MFG-Unlocker's XeMFG standalone
+        // host when `use_mfg_unlocker` is enabled (no Streamline required), so F10
+        // and Backspace can switch live across 2x-6x.
+        xess_dir.join("libxess_fg.dll").is_file()
+            && xess_dir.join("libxell.dll").is_file()
     } else {
-        match resolve_mfg_unlocker(root, &paths.game_dir, launch, streamline_dir.is_some()) {
-            Ok(Some(mfg)) => {
-                child.env("LARP_MFG_UNLOCKER", mfg);
-                if kind == Kind::Play {
-                    mark_mfg_menu_seen(root);
-                }
+        streamline_dir.is_some()
+    };
+    match resolve_mfg_unlocker(root, &paths.game_dir, launch, mfg_runtime_present) {
+        Ok(Some(mfg)) => {
+            child.env("LARP_MFG_UNLOCKER", mfg);
+            if kind == Kind::Play {
+                mark_mfg_menu_seen(root);
             }
-            // A stale optional DLL path must not block offline preparation.
-            Err(error) if kind == Kind::Play => return Err(error),
-            _ => {}
         }
+        // A stale optional DLL path must not block offline preparation.
+        Err(error) if kind == Kind::Play => return Err(error),
+        _ => {}
     }
     if launch.resolution != DEFAULT {
         let resolution = SETTINGS.iter().find(|def| def.key == "resolution").unwrap();
@@ -1214,20 +1222,24 @@ impl Runner {
         // A portable config may have been created on an RTX machine. Only
         // change this launch, preserving the saved choices for that PC.
         let mut config = config;
-        let nvidia = crate::hardware::detect().vendor_id == Some(0x10de);
+        let vendor = crate::hardware::detect().vendor_id;
+        let nvidia = vendor == Some(0x10de);
+        let intel = vendor == Some(0x8086);
         ensure!(
             kind != Kind::Profile || nvidia,
             "NVIDIA profile requires an NVIDIA GPU."
         );
         if !nvidia {
-            config.launch.use_mfg_unlocker = false;
+            if intel {
+                config.launch.use_mfg_unlocker = false;
+            }
             config.launch.dlss_int8 = "off".into();
             config.launch.dlss_preset = DEFAULT.into();
         }
-        let first = prepare_command(&config, &root, kind)?;
         if kind == Kind::Play {
             settings::save(&config.paths.data_dir, &changes)?;
         }
+        let first = prepare_command(&config, &root, kind)?;
         let logs = base.join("logs");
         fs::create_dir_all(&logs)?;
         let log = OpenOptions::new()
@@ -3610,6 +3622,61 @@ mod tests {
             fs::read(&ini).unwrap(),
             b"[Overlay]\r\nLayoutScale=1.5\r\nFirstLaunchMenuShown=1\r\n"
         );
+    }
+
+    #[test]
+    fn xess_mfg_3x_4x_passes_mfg_unlocker_without_streamline() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("launcher");
+        let game = temp.path().join("game");
+        let data = temp.path().join("data");
+        for (dir, file) in [
+            ("mfg", "MFGUnlocker.dll"),
+            ("xess", "libxess.dll"),
+            ("xess", "libxess_fg.dll"),
+            ("xess", "libxell.dll"),
+            ("shader-replace", "x"),
+        ] {
+            fs::create_dir_all(root.join(dir)).unwrap();
+            fs::write(root.join(dir).join(file), b"dll").unwrap();
+        }
+        fs::create_dir_all(&game).unwrap();
+        fs::create_dir_all(&data).unwrap();
+        fs::write(game.join(GAME_EXE), b"exe").unwrap();
+        let config = Config {
+            paths: config::Paths {
+                game_dir: game,
+                larp_exe: root.join("vodka.exe"),
+                data_dir: data.clone(),
+                cache_dir: temp.path().join("cache"),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+
+        // 6x XeSS FG without Streamline: sets both LARP_XESS_FG=6 and LARP_MFG_UNLOCKER.
+        let settings_file = crate::settings::path(&data);
+        fs::create_dir_all(settings_file.parent().unwrap()).unwrap();
+        fs::write(&settings_file, "frame_generator = xess\nframe_generation = 6x\n").unwrap();
+        let child = prepare_command(&config, &root, Kind::Play).unwrap();
+        let envs: std::collections::HashMap<_, _> = child
+            .get_envs()
+            .filter_map(|(k, v)| Some((k.to_str()?.to_owned(), v?.to_str()?.to_owned())))
+            .collect();
+        assert_eq!(envs.get("LARP_XESS_FG").map(String::as_str), Some("6"));
+        assert!(envs.contains_key("LARP_MFG_UNLOCKER"));
+
+        // With `use_mfg_unlocker = false`, keeps native XeSS swap chain without MFG-Unlocker.
+        let mut no_unlocker = config.clone();
+        no_unlocker.launch.use_mfg_unlocker = false;
+        fs::write(&settings_file, "frame_generator = xess\nframe_generation = 2x\n").unwrap();
+        let child2 = prepare_command(&no_unlocker, &root, Kind::Play).unwrap();
+        let envs2: std::collections::HashMap<_, _> = child2
+            .get_envs()
+            .filter_map(|(k, v)| Some((k.to_str()?.to_owned(), v?.to_str()?.to_owned())))
+            .collect();
+        assert_eq!(envs2.get("LARP_XESS_FG").map(String::as_str), Some("2"));
+        assert!(!envs2.contains_key("LARP_MFG_UNLOCKER"));
     }
 
     #[test]

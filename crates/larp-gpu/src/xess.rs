@@ -236,6 +236,11 @@ fn load() -> Result<String, String> {
         return Err(format!("{LIBRARY} at {path} did not load"));
     }
     let module = module as usize;
+    if crate::xefg::mfg_standalone() {
+        // Wait before resolving xessD3D12Execute so MFG-Unlocker's background worker
+        // has installed its HookXess export detour on libxess.dll.
+        std::thread::sleep(std::time::Duration::from_millis(600));
+    }
     let get_version = export(module, c"xessGetVersion")?;
     // SAFETY: the library's exports, of these signatures (`xess.h`,
     // `xess_d3d12.h`).
@@ -630,9 +635,18 @@ pub(crate) fn dispatch(
         descriptor_heap_offset: 0,
     };
     crate::cardzones::own(list, "layer: upscaler (XeSS)");
+    let mut xemfg_list = crate::xefg::mfg_standalone()
+        .then(|| crate::xefg::XemfgListAdapter::boxed(list.list.as_raw()));
+    let cmd_list = match xemfg_list.as_deref_mut() {
+        Some(adapter) => adapter.as_raw(),
+        None => list.list.as_raw(),
+    };
     // SAFETY: an initialised context, an open host list and live host
     // resources in the states the runtime asks.
-    let result = unsafe { (api.execute)(runtime.handle, list.list.as_raw(), &params) };
+    let result = unsafe { (api.execute)(runtime.handle, cmd_list, &params) };
+    if let Some(adapter) = xemfg_list {
+        list.hold(adapter);
+    }
     drop(s);
     // The runtime set its own heaps, root signature and pipeline.
     state.after_foreign(list);

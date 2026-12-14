@@ -64,7 +64,10 @@ test('only recommend packages needed by the selected GPU and features', () => {
   const plan = (vendorId, overrides) => runtimePlan(packages, { vendorId }, { ...settings, ...overrides }).recommended.map(p => p.id)
   assert.deepEqual(plan(0x1002), ['agility', 'sdl', 'fsr'])
   assert.deepEqual(plan(0x1002, { upscaler: 'dlss', generator: 'dlss', generation: '2x', unlocker: true }), ['agility', 'sdl', 'fsr'])
-  assert.deepEqual(plan(0x8086, { upscaler: 'xess' }), ['agility', 'sdl', 'xess'])
+  assert.deepEqual(plan(0x1002, { upscaler: 'fsr', generator: 'xess', generation: '2x', unlocker: true }), ['agility', 'sdl', 'mfg', 'fsr', 'xess'])
+  assert.deepEqual(plan(0x1002, { upscaler: 'fsr', generator: 'xess', generation: '6x', unlocker: true }), ['agility', 'sdl', 'mfg', 'fsr', 'xess'])
+  assert.deepEqual(plan(0x1002, { upscaler: 'fsr', generator: 'xess', generation: '4x', unlocker: false }), ['agility', 'sdl', 'fsr', 'xess'])
+  assert.deepEqual(plan(0x8086, { upscaler: 'xess', generator: 'xess', generation: '4x', unlocker: true }), ['agility', 'sdl', 'xess'])
   assert.deepEqual(plan(0x10de, { upscaler: 'off' }), ['agility', 'sdl'])
   assert.deepEqual(plan(0x10de, { rr: 'on', int8: true, generation: '3x', unlocker: true }),
     ['agility', 'sdl', 'dlss', 'dlss-int8', 'dlss-rr', 'streamline', 'mfg'])

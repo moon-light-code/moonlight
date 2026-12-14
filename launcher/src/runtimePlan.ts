@@ -41,6 +41,8 @@ export function runtimePlan(packages: Package[], gpu: Hardware | undefined, sele
     if (fg === 'dlss') {
       wanted.add('streamline')
       if (selected.unlocker) wanted.add('mfg')
+    } else if (fg === 'xess' && target !== 'intel' && selected.unlocker) {
+      wanted.add('mfg')
     }
   }
   const recommended = packages.filter(pkg => wanted.has(pkg.id))

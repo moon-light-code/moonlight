@@ -144,8 +144,11 @@ impl Generator {
     }
 }
 
-/// The count last given to [`ask`].
+/// The count last given to [`ask`], clamped to [`MOST_GENERATED`] for
+/// VODKA's own DLSS/FSR generators, plus the unclamped `0..=5` count (`off`
+/// and `2x..=6x`) for Universal MFG-Unlocker XeSS Multi-Frame Generation.
 static ASKED: AtomicU32 = AtomicU32::new(0);
+static ASKED_RAW: AtomicU32 = AtomicU32::new(0);
 
 /// The generator last given to [`ask_generator`]: 1 DLSS, 2 FSR, 3 XeSS,
 /// 0 the default.
@@ -254,7 +257,12 @@ pub fn offered() -> Result<(Generator, u32), String> {
 /// any thread at any time; taken at the title's next present. What will be
 /// generated: `count` within what [`offered`] says, 0 where it offers none.
 pub fn ask(count: u32) -> u32 {
+    let raw = count.min(5);
+    ASKED_RAW.store(raw, Relaxed);
     ASKED.store(count.min(MOST_GENERATED), Relaxed);
+    if crate::xefg::mfg_standalone() {
+        crate::xefg::set_mfg_live_multiplier(if raw == 0 { 0 } else { raw + 1 });
+    }
     wanted().1
 }
 
@@ -271,14 +279,14 @@ pub fn ask_generator(which: Option<u32>) {
     );
 }
 
-/// Multiplier (`2..=4`) requested via `settings.ini` when `frame_generator = xess`
-/// (`3`) and `frame_generation` is non-zero (`1..=3` generated frames), else `0`.
+/// Multiplier (`2..=6`) requested via `settings.ini` when `frame_generator = xess`
+/// (`3`) and `frame_generation` is non-zero (`1..=5` generated frames), else `0`.
 pub(crate) fn asked_xess_multiplier() -> u32 {
     if ASKED_GENERATOR.load(Relaxed) != 3 {
         return 0;
     }
-    let generated = ASKED.load(Relaxed);
-    if (1..=3).contains(&generated) { generated + 1 } else { 0 }
+    let generated = ASKED_RAW.load(Relaxed);
+    if (1..=5).contains(&generated) { generated + 1 } else { 0 }
 }
 
 fn unavailable_status(why: &str) -> String {
@@ -294,9 +302,12 @@ fn unavailable_status(why: &str) -> String {
 /// For the settings menu: how frame generation stands against what was
 /// asked for, and which generator generates; empty while none is asked for.
 pub fn status() -> String {
+    if crate::xefg::mfg_standalone() {
+        return crate::xefg::mfg_status_line();
+    }
     if crate::xefg::presents() {
         let cap_note = match crate::xefg::capped() {
-            Some((req, cap)) => format!(" ({req}x requested; Intel caps XeSS FG at {cap}x on non-Intel GPUs — 3x/4x require Intel Arc)"),
+            Some((req, cap)) => format!(" ({req}x requested; Intel caps XeSS FG at {cap}x on non-Intel GPUs without Universal MFG-Unlocker)"),
             None => String::new(),
         };
         return match crate::xefg::status() {
@@ -357,7 +368,7 @@ fn asked() -> u32 {
 /// Intel's swap chain (`crate::xefg`), taken at startup, and the layer's
 /// own generators never stand in for it.
 fn wanted() -> (Generator, u32) {
-    if ASKED_GENERATOR.load(Relaxed) == 3 {
+    if ASKED_GENERATOR.load(Relaxed) == 3 || crate::xefg::mfg_standalone() {
         return (Generator::Fsr, 0);
     }
     let generator = chosen();

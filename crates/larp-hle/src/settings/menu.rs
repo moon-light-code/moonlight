@@ -219,6 +219,39 @@ pub(crate) fn input_with_pad_ids(held: u32, anything: bool, raw_vks: &[u8], ids:
     poll_with_pad_ids(s, held, anything, raw_vks, ids)
 }
 
+fn sync_mfg_unlocker_choice(s: &mut State) {
+    if !larp_gpu::xefg::mfg_standalone() {
+        return;
+    }
+    let Some(mult) = larp_gpu::xefg::mfg_configured_multiplier() else {
+        return;
+    };
+    let label = match mult {
+        0 => "off",
+        2 => "2x",
+        3 => "3x",
+        4 => "4x",
+        5 => "5x",
+        6 => "6x",
+        _ => return,
+    };
+    let Some(opt) = s.opts.iter_mut().find(|o| o.def.target == Target::FrameGeneration) else {
+        return;
+    };
+    if opt.env.is_some() {
+        return;
+    }
+    let Some(choice_idx) = opt.def.choices.iter().position(|c| c.text == label) else {
+        return;
+    };
+    let next = Some(choice_idx);
+    if opt.wanted != next || opt.running != next {
+        opt.wanted = next;
+        opt.running = next;
+        let _ = save_choice(&s.path, &mut s.file, opt.def, label);
+    }
+}
+
 fn poll_with_pad_ids(s: &mut State, held: u32, anything: bool, raw_vks: &[u8], ids: [u64; BACK_PADS]) -> bool {
     // Retire a replaced connection permanently, even if it returns during grace.
     // Leave the navigation mask alone so uninterrupted B is still one Back edge.
@@ -249,6 +282,7 @@ fn poll(s: &mut State, held: u32, anything: bool, raw_vks: &[u8]) -> bool {
         if s.menu.open {
             close_with(s, TOGGLE);
         } else {
+            sync_mfg_unlocker_choice(s);
             s.menu.open = true;
             s.menu.swallow = None;
             show(s);

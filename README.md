@@ -91,7 +91,7 @@ On either profile, DLSS at 1920×1080 uses 1920×1080 for DLAA, 1280×720 for Qu
 
 Choose **Performance overlay size** in **Graphics** or **F10 → Picture** to resize the F9 panel from 75% to 200%. The panel shrinks to fit smaller windows. The default is 100%. An explicit `LARP_PANEL_SCALE` value such as `125%` overrides the saved size.
 
-**XeSS frame generation** — Install **Intel XeSS** under **Runtimes**, set **Frame generation** to **2x**, then select **XeSS** as the **Frame generator** on NVIDIA or AMD. Restart the game. You can keep DLSS as your upscaler. This selects Intel’s swap chain and skips MFG Unlocker. It does not load a separate XeSS engine from an external SM86 pack.
+**XeSS frame generation** — Install **Intel XeSS** under **Runtimes**, set **Frame generation** to **2x–6x**, then select **XeSS** as the **Frame generator** on NVIDIA or AMD. Restart the game. You can keep DLSS or FSR as your upscaler. With **Frame generation unlocker** disabled at **2x**, VODKA uses Intel’s swap chain directly (with HUD-less separation). With **Universal MFG-Unlocker** installed and enabled, VODKA stages `RTXMFG-XeSS\libxess_fg.dll` and `libxell.dll`, configures `RTXMFG-Universal.json`, hands swap-chain takeover to MFG-Unlocker’s XeMFG standalone host (**2x–6x**), and keeps the in-game **F10** menu, **F9** FPS counter, and MFG-Unlocker’s **Backspace** menu synced live. It does not load a separate XeSS engine from an external SM86 pack.
 
 FSR is also available for both upscaler and frame generator (`frame_generator = fsr`, `frame_generation = 2x`). The benchmark figures below count native rendered frames with frame generation disabled.
 
