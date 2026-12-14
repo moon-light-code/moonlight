@@ -5729,6 +5729,11 @@ impl State {
         static FRAME: AtomicU64 = AtomicU64::new(0);
         static WHOLE_PASS: std::sync::Mutex<()> = std::sync::Mutex::new(());
         let frame = crate::frame::current();
+        // LarpCeption port (lighting split): a lighting worker's list does not run
+        // the pass itself when the previous frame's has run; another list runs it.
+        if DEFER_HEAP_PASS.with(|d| d.get()) && FRAME.load(Ordering::Acquire) >= frame.max(1) {
+            return Some(gpu);
+        }
         let Some(pass) = HeapPass::begin(&FRAME, &WHOLE_PASS, frame) else {
             return Some(gpu);
         };
@@ -12819,4 +12824,15 @@ mod lasts_tests {
         assert_matches_owe(&built);
         assert!(built.owes(5));
     }
+}
+
+thread_local! {
+    static DEFER_HEAP_PASS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// LarpCeption port: set while a subrender lighting worker records (`apps/larp`
+/// `subrender`'s lighting split), so its lists leave the once-a-frame heap
+/// buffer pass to another list when the previous frame's has run.
+pub fn set_defer_heap_pass(defer: bool) {
+    DEFER_HEAP_PASS.with(|d| d.set(defer));
 }
