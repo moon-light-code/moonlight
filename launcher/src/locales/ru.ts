@@ -1069,6 +1069,7 @@ export default {
   "System drive": "Системный диск",
   "System managed": "Управляется системой",
   "System managed, but only {0} GB free on {1} — Windows needs ~20 GB free to grow the pagefile or the game can crash with os error 1455.": "Размером файла подкачки управляет Windows. На диске {1} свободно только {0} ГБ. Для увеличения файла подкачки нужно около 20 ГБ, иначе возможен сбой с ошибкой ОС 1455.",
+  "System managed. The current commit limit is less than 16 GiB above physical RAM. Shader preparation may slow down. Close memory-heavy apps if needed.": "Управляется системой. Текущий лимит выделения памяти превышает объём ОЗУ менее чем на 16 ГиБ. Подготовка шейдеров может замедлиться. При необходимости закройте приложения, потребляющие много памяти.",
   "System managed: Windows grows it when the game needs more memory.": "Размер определяет Windows. Система увеличит файл подкачки при нехватке памяти.",
   "Take cover on foot or fire from vehicles.": "Занять укрытие пешком или стрелять из транспорта.",
   "Tap A": "Нажатие A",

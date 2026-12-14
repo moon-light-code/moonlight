@@ -872,6 +872,7 @@ export default {
   "System drive": "Unidade do sistema",
   "System managed": "Gerenciado pelo sistema",
   "System managed, but only {0} GB free on {1} — Windows needs ~20 GB free to grow the pagefile or the game can crash with os error 1455.": "Gerenciado pelo sistema, mas só há {0} GB livres em {1}. O Windows precisa de cerca de 20 GB livres para ampliar o arquivo de paginação. Sem esse espaço, o jogo pode travar (os error 1455).",
+  "System managed. The current commit limit is less than 16 GiB above physical RAM. Shader preparation may slow down. Close memory-heavy apps if needed.": "Gerenciado pelo sistema. O limite de memória comprometida excede a RAM física em menos de 16 GiB. A preparação de shaders pode ficar lenta. Se necessário, feche aplicativos que consomem muita memória.",
   "System managed: Windows grows it when the game needs more memory.": "Gerenciado pelo sistema. O Windows aumenta o arquivo quando o jogo precisa de mais memória.",
   "Take cover on foot or fire from vehicles.": "Entrar em cobertura a pé ou atirar de dentro de veículos.",
   "Tap A": "Tocar em A",

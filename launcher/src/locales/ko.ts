@@ -1034,6 +1034,7 @@ export default {
   "System drive": "시스템 드라이브",
   "System managed": "시스템에서 관리",
   "System managed, but only {0} GB free on {1} — Windows needs ~20 GB free to grow the pagefile or the game can crash with os error 1455.": "페이징 파일은 시스템 관리로 설정되어 있지만 {1}의 여유 공간이 {0} GB뿐입니다. Windows가 페이징 파일을 늘리려면 약 20 GB가 필요합니다. 공간이 부족하면 오류 1455로 게임이 종료될 수 있습니다.",
+  "System managed. The current commit limit is less than 16 GiB above physical RAM. Shader preparation may slow down. Close memory-heavy apps if needed.": "시스템 관리 중입니다. 현재 커밋 한도가 실제 RAM보다 16GiB 미만으로 높습니다. 셰이더 준비가 느려질 수 있습니다. 필요하면 메모리를 많이 쓰는 앱을 닫으세요.",
   "System managed: Windows grows it when the game needs more memory.": "시스템 관리: 게임에 메모리가 더 필요할 때 Windows가 자동으로 크기를 늘립니다.",
   "Take cover on foot or fire from vehicles.": "도보 시 엄폐하거나 차량에서 사격합니다.",
   "Tap A": "A 짧게 누르기",

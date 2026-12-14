@@ -872,6 +872,7 @@ export default {
   "System drive": "محرك أقراص النظام",
   "System managed": "يديره النظام",
   "System managed, but only {0} GB free on {1} — Windows needs ~20 GB free to grow the pagefile or the game can crash with os error 1455.": "يديره النظام، لكن المتاح {0} غيغابايت فقط على {1}. يحتاج Windows إلى نحو 20 غيغابايت لزيادة حجم ملف ترحيل الصفحات، وإلا فقد تتعطل اللعبة مع ظهور os error 1455.",
+  "System managed. The current commit limit is less than 16 GiB above physical RAM. Shader preparation may slow down. Close memory-heavy apps if needed.": "يديره النظام. حد الذاكرة الملتزم بها حاليًا أقل من حجم الذاكرة الفعلية مضافًا إليه 16 GiB. قد يتباطأ إعداد المظللات. أغلق التطبيقات التي تستهلك ذاكرة كبيرة عند الحاجة.",
   "System managed: Windows grows it when the game needs more memory.": "يديره النظام. يزيد Windows حجمه عندما تحتاج اللعبة إلى ذاكرة إضافية.",
   "Take cover on foot or fire from vehicles.": "الاحتماء على الأقدام أو إطلاق النار من المركبات.",
   "Tap A": "اضغط A ضغطة سريعة",

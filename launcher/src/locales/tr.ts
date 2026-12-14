@@ -872,6 +872,7 @@ export default {
   "System drive": "Sistem sürücüsü",
   "System managed": "Sistem tarafından yönetilir",
   "System managed, but only {0} GB free on {1} — Windows needs ~20 GB free to grow the pagefile or the game can crash with os error 1455.": "Sistem yönetiminde ancak yalnızca {0} GB boş alan var (sürücü: {1}). Windows'un disk belleği dosyasını büyütmesi için yaklaşık 20 GB boş alan gerekir. Aksi hâlde oyun os error 1455 hatasıyla çökebilir.",
+  "System managed. The current commit limit is less than 16 GiB above physical RAM. Shader preparation may slow down. Close memory-heavy apps if needed.": "Sistem tarafından yönetiliyor. Geçerli bellek taahhüt sınırı ile fiziksel RAM arasındaki fark 16 GiB’tan az. Gölgelendirici hazırlığı yavaşlayabilir. Gerekirse çok bellek kullanan uygulamaları kapatın.",
   "System managed: Windows grows it when the game needs more memory.": "Sistem yönetiminde. Oyun daha fazla belleğe ihtiyaç duyduğunda Windows dosyayı büyütür.",
   "Take cover on foot or fire from vehicles.": "Yayayken sipere girer, araçta ateş eder.",
   "Tap A": "A'ya dokun",

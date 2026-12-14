@@ -1022,6 +1022,7 @@ export default {
   "System drive": "系统盘",
   "System managed": "由系统管理",
   "System managed, but only {0} GB free on {1} — Windows needs ~20 GB free to grow the pagefile or the game can crash with os error 1455.": "页面文件已由系统管理，但 {1} 仅剩 {0} GB。Windows 需要约 20 GB 可用空间来扩展页面文件，否则游戏可能崩溃并报错 os error 1455。",
+  "System managed. The current commit limit is less than 16 GiB above physical RAM. Shader preparation may slow down. Close memory-heavy apps if needed.": "由系统管理。当前提交限制比物理内存高出不到 16 GiB，着色器准备可能会变慢。必要时请关闭占用大量内存的应用。",
   "System managed: Windows grows it when the game needs more memory.": "由系统管理。游戏需要更多内存时，Windows 会自动扩大页面文件。",
   "Take cover on foot or fire from vehicles.": "步行时进入掩体，或在载具中开火。",
   "Tap A": "轻按 A",

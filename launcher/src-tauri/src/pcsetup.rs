@@ -142,6 +142,8 @@ struct Facts {
     /// Hardware (non-software) adapters.
     adapters: usize,
     ram_gb: f64,
+    // Snapshot of the commit limit relative to RAM, not free memory or pagefile usage.
+    commit_above_ram: Option<u64>,
 }
 
 #[cfg(windows)]
@@ -191,6 +193,9 @@ fn facts() -> Facts {
         }
         let mut memory = MEMORYSTATUSEX { dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
         if GlobalMemoryStatusEx(&mut memory).is_ok() {
+            if memory.ullTotalPageFile > 0 && memory.ullTotalPhys > 0 {
+                facts.commit_above_ram = Some(memory.ullTotalPageFile.saturating_sub(memory.ullTotalPhys));
+            }
             facts.ram_gb = memory.ullTotalPhys as f64 / (1u64 << 30) as f64;
         }
     }
@@ -309,6 +314,19 @@ fn managed_pagefile_drives(paging_files: &str, existing: Option<&str>, sys_drive
     drives
 }
 
+fn managed_commit_check(above_ram: Option<u64>) -> Check {
+    if above_ram.is_some_and(|bytes| bytes < 16 << 30) {
+        Check::new(
+            "pagefile",
+            "Windows pagefile",
+            Status::Warn,
+            "System managed. The current commit limit is less than 16 GiB above physical RAM. Shader preparation may slow down. Close memory-heavy apps if needed.",
+        )
+    } else {
+        Check::new("pagefile", "Windows pagefile", Status::Ok, "System managed: Windows grows it when the game needs more memory.")
+    }
+}
+
 fn check_pagefile(facts: &Facts) -> Check {
     let title = "Windows pagefile";
     let raw = reg_value(MEMORY_KEY, "PagingFiles");
@@ -337,7 +355,7 @@ fn check_pagefile(facts: &Facts) -> Check {
                     ),
                 )
             } else {
-                Check::new("pagefile", title, Status::Ok, "System managed: Windows grows it when the game needs more memory.")
+                managed_commit_check(facts.commit_above_ram)
             }
         }
         Some(Pagefile::Custom(mb)) if mb >= wanted_mb => {
@@ -1093,6 +1111,18 @@ mod tests {
         assert_eq!(recommended_preset(10.0), Some(("series-s", "default")));
         assert_eq!(recommended_preset(12.0), None);
         assert_eq!(recommended_preset(0.0), None);
+    }
+
+    #[test]
+    fn managed_commit_warning_is_advisory_and_uses_the_current_limit() {
+        for bytes in [0, 4122 << 20, (16 << 30) - 1] {
+            let check = managed_commit_check(Some(bytes));
+            assert_eq!(check.status, Status::Warn);
+            assert!(check.fix.is_none() && !check.admin && !check.reboot);
+        }
+        for available in [None, Some(16 << 30), Some(32 << 30)] {
+            assert_eq!(managed_commit_check(available).status, Status::Ok);
+        }
     }
 
     #[test]
