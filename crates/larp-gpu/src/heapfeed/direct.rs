@@ -402,6 +402,61 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires a D3D12 staging arena"]
+    fn a_coalesced_copy_holds_every_stripe_it_grew_into() {
+        // The feed and its direct marks are process-wide. Use a fresh feed,
+        // even when other hardware tests have already submitted work.
+        const CHILD: &str = "LARP_TEST_DIRECT_STRIPES";
+        if std::env::var_os(CHILD).is_none() {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--ignored", "--exact", std::thread::current().name().unwrap(), "--nocapture"])
+                .env(CHILD, "1")
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(
+                output.status.success() && stdout.contains("1 passed;"),
+                "{stdout}{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            return;
+        }
+
+        let title = vec![0x5a_u8; 5 * SPAN];
+        let mut mapped = vec![0_u8; title.len()];
+        let start = title.as_ptr() as usize;
+        let want = super::super::feed().staging.cut(8192).err().unwrap();
+        let mut made = Some(want.make().expect("D3D12 upload arena"));
+        let mut feed = super::super::feed();
+        feed.direct = mapped.as_mut_ptr() as usize;
+        super::start(title.len());
+        let marks = super::MARKS.get().unwrap();
+        marks.sent([(0, title.len() as u64)].into_iter(), 1);
+        let mut queue = |at, len| {
+            assert!(feed.queue(start, start + at, start + at + len, &mut made).is_ok());
+        };
+        // Two consecutive staging allocations merge across a stripe.
+        queue(SPAN - 8192, 8192);
+        queue(SPAN, 8192);
+        // A later snapshot also fits in the 16-byte arena padding of
+        // the previous piece, crossing into a stripe it did not cover.
+        queue(3 * SPAN - 4100, 4097);
+        queue(3 * SPAN - 4099, 4105);
+        assert_eq!(feed.queued.len(), 2);
+        assert_eq!((feed.queued[0].pieces, feed.queued[0].len), (2, 16384));
+        assert_eq!((feed.queued[1].pieces, feed.queued[1].len), (1, 4106));
+        let check = |i, done| marks.check(i * SPAN, i * SPAN + 1, done, 2);
+        assert_eq!([check(1, 1), check(3, 1)], [Verdict::CopyPending; 2]);
+        assert_eq!(check(4, 1), Verdict::InPlace);
+        marks.sent(feed.queued.iter().map(|q| (q.at, q.len)), 2);
+        for i in 0..4 {
+            assert_eq!(check(i, 1), Verdict::CopyPending);
+            assert_eq!(check(i, 2), Verdict::InPlace);
+        }
+        feed.direct = 0;
+    }
+
+    #[test]
     fn a_pending_copy_keeps_the_stripe_queued() {
         // Copy cut by submission 10; 9 finished: not yet run.
         assert!(!may_write(10, 0, 9, 9));

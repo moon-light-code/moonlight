@@ -3996,6 +3996,38 @@ mod coalesce_tests {
     }
 
     #[test]
+    fn queue_uses_the_configured_gap_for_an_interior_large_write() {
+        // Isolate both the global feed and the OnceLock environment settings.
+        const CHILD: &str = "LARP_TEST_QUEUE_GAP_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let child = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "heapfeed::coalesce_tests::queue_uses_the_configured_gap_for_an_interior_large_write"])
+                .env(CHILD, "1")
+                .env("LARP_HEAP_GAP", "12288")
+                .env("LARP_HEAP_COALESCE", "1")
+                .output()
+                .unwrap();
+            let log = String::from_utf8_lossy(&child.stdout);
+            assert!(child.status.success() && log.contains("1 passed"), "{log} {}", String::from_utf8_lossy(&child.stderr));
+            return;
+        }
+
+        let bytes = vec![1u8; 12290];
+        let start = bytes.as_ptr() as usize;
+        let mut feed = FEED.lock().unwrap_or_else(|e| e.into_inner());
+        assert!(feed.heap.is_none());
+        feed.cards_own.push((start + 20000, start + 21000));
+        assert_eq!(coalesce_gap(), 12288);
+        assert!(feed.queue(start, start, start + 1, &mut None).is_ok());
+        assert!(feed.queue(start, start + 12289, start + 12290, &mut None).is_ok());
+        assert_eq!(feed.pending_small.len(), 2);
+        // No GPU heap or staging arena in this process. A conflict drains
+        // pending_small before the large write requests its first arena.
+        assert!(feed.queue(start, start + 4096, start + 8193, &mut None).is_err());
+        assert!(feed.pending_small.is_empty(), "large write bypassed the configured bridge");
+    }
+
+    #[test]
     fn clipped_pairs_match_capture_order_across_every_retry_boundary() {
         for (first, second) in [((5, 10), (0, 9)), ((0, 15), (0, 4)), ((0, 10), (6, 9)), ((0, 5), (9, 6))] {
             let mut data = Vec::new();
