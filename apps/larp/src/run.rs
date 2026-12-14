@@ -295,7 +295,7 @@ pub fn run(
     larp_hle::mouselook::install_for(&hash, image.base());
     larp_hle::vehicle::install_for(&hash, image.base());
     // Waking the title's job workers at its main thread's task-graph joins
-    // (`LARP_JOIN_WAKE`, auto-on at 12+ logical threads; 0 disables).
+    // (`LARP_JOIN_WAKE=1`, opt-in, default off).
     // SAFETY: the mapped title image; no title thread runs yet.
     unsafe { larp_hle::joinwake::install(&hash, image.base()) };
     larp_hle::native_actions::install_for(&hash, image.base());
