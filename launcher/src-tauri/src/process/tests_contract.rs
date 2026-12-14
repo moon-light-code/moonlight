@@ -145,7 +145,7 @@ fn configured_play_and_balanced_have_distinct_environment_contracts() {
         subrender_workers: 5,
         lazy_pipelines: true,
         prepare_mode: "balanced".into(),
-        perf_overlay: true,
+        perf_overlay: Some(true),
         hide_pipeline_banner: true,
         game_language: "pt-BR".into(),
         ultrawide: true,
