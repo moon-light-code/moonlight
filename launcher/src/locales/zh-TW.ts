@@ -351,6 +351,8 @@ export default {
   "All recommended runtimes are verified.": "所有建議的執行環境均已驗證。",
   "All settings": "全部設定",
   "Allow Tearing (VRR / Low Latency)": "允許畫面撕裂（VRR / 低延遲）",
+  "Stream-friendly borderless": "直播用無邊框模式",
+  "On Windows, leave one pixel below the borderless window to help screen capture. May increase latency.": "在 Windows 上，無邊框視窗下方會保留一個像素，方便擷取畫面。可能增加延遲。",
   "Allow tearing": "允許畫面撕裂",
   "Amber": "琥珀色",
   "Appearance": "外觀",

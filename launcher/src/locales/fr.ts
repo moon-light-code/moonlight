@@ -346,6 +346,8 @@ export default {
   "All recommended runtimes are verified.": "Tous les composants recommandés sont vérifiés.",
   "All settings": "Tous les paramètres",
   "Allow Tearing (VRR / Low Latency)": "Autoriser le déchirement de l’image (VRR / faible latence)",
+  "Stream-friendly borderless": "Sans bordure pour le streaming",
+  "On Windows, leave one pixel below the borderless window to help screen capture. May increase latency.": "Sous Windows, laisse un pixel sous la fenêtre sans bordure pour faciliter la capture. Peut augmenter la latence.",
   "Allow tearing": "Autoriser les déchirures d’image",
   "Amber": "Ambre",
   "Appearance": "Apparence",

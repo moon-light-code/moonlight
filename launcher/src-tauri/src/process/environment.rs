@@ -423,6 +423,10 @@ pub(super) fn build(
     if !launch.game_language.is_empty() && launch.game_language != "auto" {
         child.env("LARP_GAME_LANGUAGE", &launch.game_language);
     }
+    // Only opt in for Windows Play. Otherwise preserve any user override.
+    if kind == Kind::Play && !crate::platform::WRAPPED && launch.stream_borderless {
+        child.env("LARP_BORDERLESS_COMPOSED", "1");
+    }
     if !launch.allow_tearing {
         child.env("LARP_NO_TEARING", "1");
     }

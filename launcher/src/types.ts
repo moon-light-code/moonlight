@@ -56,6 +56,7 @@ export interface LaunchOptions {
   gameLanguage: string
   ultrawide: boolean
   disableNativeMods: boolean
+  streamBorderless: boolean
   allowTearing: boolean
   vsync: boolean
   asyncCompute: boolean

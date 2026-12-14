@@ -345,6 +345,8 @@ export default {
   "All Runtimes Verified": "Zweryfikowano wszystkie komponenty",
   "All recommended runtimes are verified.": "Zweryfikowano wszystkie zalecane komponenty.",
   "All settings": "Wszystkie ustawienia",
+  "Stream-friendly borderless": "Bez ramek do transmisji",
+  "On Windows, leave one pixel below the borderless window to help screen capture. May increase latency.": "W systemie Windows zostawia jeden piksel pod oknem bez ramek, aby ułatwić przechwytywanie ekranu. Może zwiększyć opóźnienie.",
   "Allow tearing": "Zezwalaj na rozrywanie obrazu",
   "Amber": "Bursztynowy",
   "Appearance": "Wygląd",

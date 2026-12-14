@@ -166,6 +166,12 @@ export const launchFields: LaunchFieldMeta[] = [
     control: 'toggle',
   },
   {
+    key: 'streamBorderless',
+    label: 'Stream-friendly borderless',
+    description: 'On Windows, leave one pixel below the borderless window to help screen capture. May increase latency.',
+    control: 'toggle',
+  },
+  {
     key: 'allowTearing',
     label: 'Allow tearing',
     description: 'Reduces input delay. Turn off if you see horizontal lines.',
@@ -464,6 +470,7 @@ export const keybindGroups: KeybindGroupMeta[] = [
 export const graphicsTabFields: string[] = [
   'console',
   'display_mode',
+  'streamBorderless',
   'hdr',
   'resolution',
   'ultrawide',

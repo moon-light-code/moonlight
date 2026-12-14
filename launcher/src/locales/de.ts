@@ -345,6 +345,8 @@ export default {
   "All Runtimes Verified": "Alle Runtimes geprüft",
   "All recommended runtimes are verified.": "Alle empfohlenen Runtimes wurden geprüft.",
   "All settings": "Alle Einstellungen",
+  "Stream-friendly borderless": "Randlos für Streams",
+  "On Windows, leave one pixel below the borderless window to help screen capture. May increase latency.": "Unter Windows bleibt für die Bildschirmaufnahme ein Pixel unter dem randlosen Fenster frei. Die Latenz kann steigen.",
   "Allow tearing": "Tearing zulassen",
   "Amber": "Bernstein",
   "Appearance": "Darstellung",

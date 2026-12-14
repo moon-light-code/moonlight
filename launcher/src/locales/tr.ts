@@ -345,6 +345,8 @@ export default {
   "All Runtimes Verified": "Tüm bileşenler doğrulandı",
   "All recommended runtimes are verified.": "Önerilen tüm bileşenler doğrulandı.",
   "All settings": "Tüm ayarlar",
+  "Stream-friendly borderless": "Yayın için kenarlıksız mod",
+  "On Windows, leave one pixel below the borderless window to help screen capture. May increase latency.": "Windows’ta ekran yakalamayı kolaylaştırmak için kenarlıksız pencerenin altında bir piksel bırakır. Gecikmeyi artırabilir.",
   "Allow tearing": "Ekran yırtılmasına izin ver",
   "Amber": "Kehribar",
   "Appearance": "Görünüm",

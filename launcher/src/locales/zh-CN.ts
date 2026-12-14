@@ -345,6 +345,8 @@ export default {
   "All good": "全部正常",
   "All recommended runtimes are verified.": "所有推荐运行库均已校验。",
   "All settings": "全部设置",
+  "Stream-friendly borderless": "直播无边框模式",
+  "On Windows, leave one pixel below the borderless window to help screen capture. May increase latency.": "在 Windows 上，无边框窗口底部会留出一个像素，便于捕获屏幕。可能增加延迟。",
   "Allow tearing": "允许画面撕裂",
   "Amber": "琥珀色",
   "Appearance": "外观",

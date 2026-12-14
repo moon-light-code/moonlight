@@ -54,6 +54,25 @@ test('Game Default labels only the upscaler and preserves the saved off value', 
   assert.equal(renderDimensions('series-s', 'default', 'native', button('upscaler').value, true), '')
 })
 
+test('stream-friendly borderless follows window mode and platform', () => {
+  const field = launchFields.find(f => f.key === 'streamBorderless')
+  assert.equal(field.control, 'toggle')
+  assert.ok(graphicsTabFields.includes(field.key))
+  const fn = statements.find(n => ts.isFunctionDeclaration(n) && n.name?.text === 'getFieldDimState')
+  const platform = { runnerChoices: [] }
+  let mode = 'default'
+  const context = { config: { launch: {} }, boot: { platform }, settingValue: () => mode }
+  runInNewContext(launcherScript(fn.getText()), context)
+  const disabled = () => context.getFieldDimState(field.key).disabled
+  assert.equal(disabled(), false)
+  mode = 'windowed'
+  assert.equal(disabled(), true)
+  mode = 'borderless'
+  assert.equal(disabled(), false)
+  platform.runnerChoices.push('proton')
+  assert.equal(disabled(), true)
+})
+
 test('Series S native mode matches supported DLSS output sizes', () => {
   for (const mode of ['dlss', 'default']) {
     for (const size of ['default', '1280x720', '1280x800', '1664x936', '1680x1050', '1920x1080', '1920x1200', '2560x1440']) assert.ok(allowsNative('series-s', size, mode, true))

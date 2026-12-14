@@ -467,7 +467,12 @@ fn mfg_unlocker_auto_resolves_and_requires_streamline() {
 }
 
 /// These overrides pass through unless the user explicitly selects a mode.
-const OPTIONAL_OVERRIDES: &[&str] = &["LARP_D3D12_DRED", "LARP_DUALSENSE", "LARP_DS_SDL"];
+const OPTIONAL_OVERRIDES: &[&str] = &[
+    "LARP_D3D12_DRED",
+    "LARP_DUALSENSE",
+    "LARP_DS_SDL",
+    "LARP_BORDERLESS_COMPOSED",
+];
 
 /// Every `"LARP_*"` key literal in `prepare_command`'s source, so a key added there later
 /// without adding it to [`MANAGED_LARP_ENV_KEYS`] fails this test.
@@ -558,6 +563,7 @@ fn every_key_prepare_command_sets_is_managed() {
     launch.dlss_preset = "k".into();
     launch.dlss_int8 = "m-int8".into();
     launch.ultimate_edition = true;
+    launch.stream_borderless = true;
     launch.allow_tearing = false;
     launch.ds_input = PlayStationInput::Native;
     launch.ds_triggers = false;
@@ -577,6 +583,7 @@ fn every_key_prepare_command_sets_is_managed() {
         .collect();
     for key in [
         "LARP_RESOLUTION",
+        "LARP_BORDERLESS_COMPOSED",
         "LARP_NO_TEARING",
         "LARP_MIP_BIAS",
         "LARP_KEPT_MIPS_MB",
@@ -627,6 +634,7 @@ fn optional_overrides_preserve_auto_and_route_playstation_independently_of_effec
     };
     let child = prepare_command(&config, &root, Kind::Play).unwrap();
     assert_eq!(launch_env(&child, "LARP_D3D12_DRED"), None);
+    assert!(!child.get_envs().any(|(key, _)| key == "LARP_BORDERLESS_COMPOSED"));
     assert_eq!(config.launch.ds_input, PlayStationInput::Auto);
     for key in ["LARP_DUALSENSE", "LARP_DS_SDL", "LARP_SDL_PATH"] {
         // No explicit assignment or removal, even when inherited.

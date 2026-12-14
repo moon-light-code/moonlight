@@ -347,6 +347,8 @@ export default {
   "All recommended runtimes are verified.": "권장 런타임을 모두 검증했습니다.",
   "All settings": "전체 설정",
   "Allow Tearing (VRR / Low Latency)": "티어링 허용 (VRR / 저지연)",
+  "Stream-friendly borderless": "방송용 테두리 없는 창",
+  "On Windows, leave one pixel below the borderless window to help screen capture. May increase latency.": "Windows에서 화면 캡처를 돕기 위해 테두리 없는 창 아래에 1픽셀을 남깁니다. 지연 시간이 늘어날 수 있습니다.",
   "Allow tearing": "화면 찢어짐 허용",
   "Amber": "호박색",
   "Appearance": "꾸미기",

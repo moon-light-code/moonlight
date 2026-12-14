@@ -342,6 +342,8 @@ export default {
   "All recommended runtimes are verified.": "Все рекомендуемые компоненты проверены.",
   "All settings": "Все настройки",
   "Allow Tearing (VRR / Low Latency)": "Разрешить разрывы изображения (VRR / низкая задержка)",
+  "Stream-friendly borderless": "Без рамки для стримов",
+  "On Windows, leave one pixel below the borderless window to help screen capture. May increase latency.": "В Windows оставляет один пиксель под окном без рамки, чтобы облегчить захват экрана. Задержка может увеличиться.",
   "Allow tearing": "Разрешить разрывы изображения",
   "Amber": "Янтарь",
   "An installation is already in progress": "Установка уже выполняется",

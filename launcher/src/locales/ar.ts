@@ -345,6 +345,8 @@ export default {
   "All Runtimes Verified": "تم التحقق من جميع مكونات التشغيل",
   "All recommended runtimes are verified.": "تم التحقق من جميع مكونات التشغيل الموصى بها.",
   "All settings": "كل الإعدادات",
+  "Stream-friendly borderless": "نافذة بلا حدود للبث",
+  "On Windows, leave one pixel below the borderless window to help screen capture. May increase latency.": "في ويندوز، يترك بكسلًا واحدًا أسفل النافذة بلا حدود لتسهيل التقاط الشاشة. قد يزيد زمن الاستجابة.",
   "Allow tearing": "السماح بتمزق الصورة",
   "Amber": "كهرماني",
   "Appearance": "المظهر",
