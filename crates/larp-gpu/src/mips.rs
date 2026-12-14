@@ -2323,7 +2323,12 @@ impl Store {
         }
         let Some([heaps, taken]) = crate::texheap::bytes() else { return };
         let mut free = heaps.saturating_sub(taken) + going;
-        while free < asked {
+        // LarpCeption port (opt-in `LARP_KEPT_FLOOR_MB`): over the card's
+        // target, stop dropping kept textures at a floor, so a tight budget does
+        // not drop them all and make the streamer load them again. The floor is
+        // at most half the kept limit, so the trim can always free memory.
+        let floor = over_budget_floor(kept_floor(), self.limit);
+        while free < asked && self.kept_bytes > floor {
             let Some(bytes) = self.drop_oldest(frame) else { break };
             free += bytes;
         }
@@ -2382,6 +2387,35 @@ impl Store {
 /// An explicit launch limit takes precedence over the target-based ceiling.
 fn kept_limit(target: u64, cap: Option<u64>) -> u64 {
     cap.unwrap_or_else(|| (target / 24).clamp(128 << 20, 512 << 20))
+}
+
+/// `LARP_KEPT_FLOOR_MB`: kept mip textures retained even while over the
+/// VRAM target. Off (`0`) unless set. LarpCeption port: it keeps a tight budget
+/// from dropping every kept texture and thrashing the streamer.
+fn kept_floor() -> u64 {
+    static FLOOR: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *FLOOR.get_or_init(|| {
+        let bytes = parse_kept_floor(std::env::var("LARP_KEPT_FLOOR_MB").ok().as_deref());
+        if bytes != 0 {
+            tracing::info!(mb = bytes >> 20, "kept mip levels: over-budget retention floor (LARP_KEPT_FLOOR_MB)");
+        }
+        bytes
+    })
+}
+
+/// The default when `LARP_KEPT_FLOOR_MB` is unset or unreadable.
+const KEPT_FLOOR_DEFAULT_MB: u64 = 0;
+
+fn parse_kept_floor(value: Option<&str>) -> u64 {
+    let mb = value.and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(KEPT_FLOOR_DEFAULT_MB);
+    mb.min(1 << 20) << 20
+}
+
+/// The floor the over-budget trim stops at: the asked floor, but at most half
+/// the kept limit. `trim_to_limit` already holds kept bytes at or under the
+/// limit, so a floor at the limit would stop the over-budget trim entirely.
+fn over_budget_floor(floor: u64, limit: u64) -> u64 {
+    floor.min(limit / 2)
 }
 
 /// `LARP_KEPT_MIPS_MB=<n>`: an optional override of [`kept_limit`], in MiB.
@@ -4048,8 +4082,31 @@ mod row_tests {
 
 #[cfg(test)]
 mod kept_limit_tests {
-    use super::{AtomicU64, CompactionMode, Mips, Relaxed, RwLock, compaction_mode, compaction_pressure, kept_limit, try_trim};
+    use super::{over_budget_floor, parse_kept_floor, AtomicU64, CompactionMode, Mips, Relaxed, RwLock, compaction_mode, compaction_pressure, kept_limit, try_trim};
     use crate::cardmem::{Figures, compaction_threshold_for};
+
+    #[test]
+    fn kept_floor_is_off_by_default_and_parsed_in_mib() {
+        assert_eq!(parse_kept_floor(None), 0);
+        assert_eq!(parse_kept_floor(Some("")), 0);
+        assert_eq!(parse_kept_floor(Some("abc")), 0);
+        assert_eq!(parse_kept_floor(Some(" 384 ")), 384 << 20);
+        assert_eq!(parse_kept_floor(Some("0")), 0);
+        assert_eq!(parse_kept_floor(Some(&u64::MAX.to_string())), (1 << 20) << 20);
+    }
+
+    #[test]
+    fn over_budget_floor_always_leaves_the_trim_room() {
+        // Small limits (cards under ~9 GB, or a low LARP_KEPT_MIPS_MB): the
+        // trim can still drop down to half the limit.
+        assert_eq!(over_budget_floor(384 << 20, 128 << 20), 64 << 20);
+        assert_eq!(over_budget_floor(384 << 20, 384 << 20), 192 << 20);
+        // Large limits: the asked floor holds.
+        assert_eq!(over_budget_floor(128 << 20, 512 << 20), 128 << 20);
+        // Off, or nothing kept: the trim drops everything, as before.
+        assert_eq!(over_budget_floor(0, 512 << 20), 0);
+        assert_eq!(over_budget_floor(384 << 20, 0), 0);
+    }
 
     #[test]
     fn contended_trim_leaves_the_frame_available_for_a_split_submission() {

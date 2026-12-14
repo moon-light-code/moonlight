@@ -187,6 +187,8 @@ const RUNTIME_ONLY: &[&str] = &[
     "LARP_UPLOAD_TAILS",
     "LARP_SHED_DXIL",
     "LARP_COMPACT_TEXTURES",
+    // Kept-mip retention floor over budget (mips.rs kept_floor).
+    "LARP_KEPT_FLOOR_MB",
     "LARP_COMPACT_TIMING",
     "LARP_GPU_DETILE",
     "LARP_DLSS_KEEP_SR",
