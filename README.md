@@ -44,6 +44,14 @@ To watch the opening videos, turn off **Settings → Game & Paths → Skip Intro
 
 **Go back to an older version** in **Settings → Game & Paths → Previous versions**. Select an eligible stable release from v0.4.15 onward, then confirm **Install and restart**. This changes the VODKA launcher and runtime together. Game files, saves and caches stay in place. Older launchers may ignore newer settings, so keep a copy of custom settings and shaders. Use **Check updates** to return to the latest release.
 
+#### Enable DLSS 5 Neural Rendering on Windows
+
+1. Open **System → Runtimes**. Look for **DLSS 5 Neural Rendering**. The frame generation package alone does not provide this feature.
+2. On GeForce RTX 50, use the NVIDIA-signed package (`dlss/nvngx_dlssnr.dll`). For GeForce RTX 20/30/40 the optional openNR compatibility package is **unsigned** (`dlss-nr-compat/nvngx_dlssnr.dll`). Leave the feature off if you do not want to use unsigned code. **Verify all runtimes** checks file hashes, which does not confer an NVIDIA signature.
+3. In **Settings → Upscaling & Frame Gen**, select an active upscaler such as DLSS, then turn on **Neural Rendering (DLSS 5)**. Start the game and check **Logs** for neural rendering messages.
+
+If NGX reports the feature unavailable, a verified file alone cannot enable it. Check the selected GPU and driver, then turn Neural Rendering off to compare. This experimental option can increase VRAM use and reduce frame rate.
+
 ### First-person camera
 
 First-person FOV requires the supported 1.0.2.1 game executable. Open **Settings → Graphics → First-person FOV** or use **F10 → Picture** in the game. Select **Default** to keep the original camera, or choose 70° to 120°. The number is the base horizontal angle on a 16:9 screen. Zoom and camera effects can change the visible angle. **F7** switches camera mode on supported builds.
