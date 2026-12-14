@@ -186,9 +186,11 @@ pub(super) struct Front {
     /// by `words` that have been `AddRef`d on the title thread and will move
     /// into [`Recording`]'s `inner.refs` at [`Self::hand_over`].
     refs: Vec<usize>,
-    /// Last object retained for this recording (avoids redundant atomics on
-    /// repeated binds of the same PSO/heap).
-    last_ref: usize,
+    // Each referenced object stays pinned through CLOSE. Collisions only
+    // cause an extra AddRef, paired with a matching entry in refs.
+    pins: [usize; 32],
+    // Start translation early, batch only while the consumer is behind.
+    handoff_words: usize,
     closed: bool,
     submitted: bool,
     /// Blocks [`allocate_upload`] handed out while nothing was recorded (the
@@ -212,13 +214,14 @@ impl Front {
             return;
         }
         let addr = ptr as usize;
-        if addr == self.last_ref {
+        let slot = ((addr >> 4) ^ (addr >> 11)) & 31;
+        if addr == self.pins[slot] {
             return;
         }
         // SAFETY: title is actively passing this COM pointer into a list call.
         unsafe { com_add_ref(ptr) };
         self.refs.push(addr);
-        self.last_ref = addr;
+        self.pins[slot] = addr;
     }
 
     /// Lets go of the recording there is: one never submitted is not run
@@ -238,7 +241,8 @@ impl Front {
             }
         }
         self.words.clear();
-        self.last_ref = 0;
+        self.pins.fill(0);
+        self.handoff_words = CHUNK;
         let refs = std::mem::take(&mut self.refs);
         if !refs.is_empty() {
             release_refs(refs);
@@ -264,7 +268,7 @@ impl Front {
         }
         self.words.push(op | (args.len() as u64) << 16);
         self.words.extend_from_slice(args);
-        if self.words.len() >= chunk() {
+        if self.words.len() >= self.handoff_words {
             self.hand_over();
         }
     }
@@ -287,7 +291,7 @@ impl Front {
         }
         let len = (self.words.len() - at - 1) as u64;
         self.words[at] = op | len << 16;
-        if self.words.len() >= chunk() {
+        if self.words.len() >= self.handoff_words {
             self.hand_over();
         }
     }
@@ -302,6 +306,9 @@ impl Front {
         let refs = std::mem::take(&mut self.refs);
         let schedule = {
             let mut inner = held(&recording.inner);
+            // Bound latency to one 384-word chunk if caught up. Avoid
+            // repeated locking when another chunk is already waiting.
+            self.handoff_words = if inner.has_pending() { 2 * CHUNK } else { CHUNK };
             inner.chunks.push(words);
             inner.advance(&recording.handed);
             if !refs.is_empty() {
@@ -403,7 +410,7 @@ fn take_word_buf() -> Vec<u64> {
         }
     }
     if n == 0 {
-        return Vec::with_capacity(chunk() + 256);
+        return Vec::with_capacity(2 * chunk() + 128);
     }
     let first = pulled[0].take().unwrap();
     if n > 1 {
@@ -453,7 +460,7 @@ static WORK: Condvar = Condvar::new();
 
 // Ordinary hand-offs stay FIFO. A worker draining a long background list
 // checks for blocked submissions only between complete chunks (#811).
-const WORKER_QUANTUM: usize = 4;
+const WORKER_QUANTUM: usize = 2;
 static SUBMITTING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 fn early_priority() -> bool {
@@ -953,6 +960,7 @@ fn start() {
         }
     }
     tracing::info!(
+        astra = "B1-pins-batches",
         threads = n,
         largest_first = largest_first(),
         priority = if boost_prio { "above_normal" } else { "normal" },
@@ -2260,7 +2268,7 @@ mod pool_tests {
     fn streams_of_the_usual_size_are_kept_as_before() {
         let mut pool = Pool::new();
         for _ in 0..2000 {
-            pool.keep(&mut Vec::with_capacity(chunk() + 256));
+            pool.keep(&mut Vec::with_capacity(2 * chunk() + 128));
         }
         // The count, not the bytes, is what stops them (5 MiB < 8 MiB).
         assert_eq!(pool.streams.len(), 1024);
