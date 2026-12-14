@@ -1198,7 +1198,8 @@ fn wait_for(p: &Arc<Pending>, frame: u64) {
             being_made = waiting(),
             shaders = ?p.shaders,
             key = %p.key(),
-            prior_draw = prior_draws().contains(p.key()),
+            prior_draw = logged_prior_draw(&PRIOR_DRAWN, p.key()),
+            quad_variant = p.base.is_some(),
             tier = p.preload_tier(),
             warmed = p.warmed.load(Ordering::Relaxed),
             "pipeline: stall on draw/dispatch"
@@ -1549,12 +1550,19 @@ fn lazy_pipelines() -> bool {
     })
 }
 
+static PRIOR_DRAWN: OnceLock<HashSet<String>> = OnceLock::new();
+
+// A stall can precede lazy preload. Omit the field until the snapshot
+// exists rather than starting a history read or waiting for the reader.
+fn logged_prior_draw(history: &OnceLock<HashSet<String>>, key: &str) -> Option<bool> {
+    history.get().map(|keys| keys.contains(key))
+}
+
 /// Share one snapshot with the list reader. A title creation can win the
 /// race with listed() and put a pipeline on the workers' queue first.
 /// Mark it *before* either path can warm and discard a previously used PSO.
 fn prior_draws() -> &'static HashSet<String> {
-    static DRAWN: OnceLock<HashSet<String>> = OnceLock::new();
-    DRAWN.get_or_init(super::created::drawn)
+    PRIOR_DRAWN.get_or_init(super::created::drawn)
 }
 
 fn prior_quads() -> &'static HashSet<String> {
@@ -4032,6 +4040,17 @@ mod tests {
         assert_eq!(live.preload_tier(), TIER_DRAWN);
         let variant = shared(Pending::quad_of(&prior));
         assert!(Arc::ptr_eq(&variant, &shared(Pending::quad_of(&live))));
+    }
+
+    #[test]
+    fn stall_logging_does_not_initialize_history_or_guess_variant_membership() {
+        let history = OnceLock::new();
+        let base = "0123456789abcdef0123456789abcdef";
+        let quad = quad_key(base);
+        assert_eq!(logged_prior_draw(&history, base), None);
+        history.set(HashSet::from([quad.clone()])).unwrap();
+        assert_eq!(logged_prior_draw(&history, base), Some(false));
+        assert_eq!(logged_prior_draw(&history, &quad), Some(true));
     }
 
     #[test]
