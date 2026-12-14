@@ -10,6 +10,7 @@
 
 pub mod apu;
 pub mod audio;
+pub mod copies;
 pub mod d3d12x;
 pub mod display;
 pub mod dsp;
@@ -58,5 +59,6 @@ pub(crate) fn all() -> Vec<HleModule> {
         waits::module(),
         xmem::module(),
         xsystem::module(),
+        copies::module(),
     ]
 }
