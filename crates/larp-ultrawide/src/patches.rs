@@ -438,7 +438,9 @@ fn memory_only(o: &Options, hud_at: Option<usize>, pages_at: Option<usize>) -> V
     let Some((rx, ry)) = o.res else { return vec![] };
     // The submenus are laid out at the HUD's factor (hud_k: 4K proportions, then hud_scale), not at 4K's: with hud_scale 1.2
     // the pause map's cursor ring and blips took the 4K layout while the rest of its UI took the scaled one.
-    let menu_k = hud_k(o).filter(|k| *k > 1.001);
+    // A larger HUD can use a smaller render target. Without the HUD allocation
+    // both the menu and the rest of the UI must keep their original scale.
+    let menu_k = hud_at.and_then(|_| hud_k(o));
     let mut p = vec![];
     if let Some(at) = pages_at {
         // Page pool, 64 KB pages (+0x1d488b1 `mov esi, 0x2c60`: 710 MB Series X), checked at +0x2473e83 (int3 when the
@@ -474,7 +476,7 @@ fn memory_only(o: &Options, hud_at: Option<usize>, pages_at: Option<usize>) -> V
         p.push((MENU_CAVE, vec![0; cave.len()], cave));
         entry = Some(MENU_CAVE);
     }
-    if let (Some(k), Some(at)) = (hud_k(o), hud_at) {
+    if let (Some(k), Some(at)) = (menu_k, hud_at) {
         let (code, mut sites) = hud_stubs(rx, ry, k, at);
         p.push((at, vec![0; code.len()], code));
         p.append(&mut sites);
@@ -1277,6 +1279,47 @@ mod tests {
     fn menu_cave_dump() {
         let c = super::menu_cave(3440, 1440, 1.5, 0x1122334455667788);
         assert_eq!(&c[c.len() - 11..c.len() - 5], &super::hex("56574883ec68")[..]);
+    }
+
+    #[test]
+    fn submenus_follow_both_directions_of_hud_scaling_and_its_availability() {
+        for (res, scale, expected) in [
+            ((3440, 1440), Some(2.0), Some(0.75)),
+            ((5120, 2160), Some(1.25), Some(0.8)),
+            ((3440, 1440), None, Some(1.5)),
+            ((5120, 2160), None, Some(1.01)),
+            ((3840, 2160), None, None),
+        ] {
+            let o = crate::options::Options { res: Some(res), hud_scale: scale, ..Default::default() };
+            for at in [Some(0x1000_0000), None] {
+                let plan = super::memory_only(&o, at, None);
+                let menu = plan.iter().find(|p| p.0 == super::MENU_CAVE);
+                let wanted = at.and(expected);
+                assert_eq!(menu.is_some(), wanted.is_some(), "{res:?} {scale:?} {at:?}");
+                assert_eq!(plan.iter().any(|p| p.0 == super::SETVP), wanted.is_some());
+                if let Some(k) = wanted {
+                    let bytes = super::menu_cave(res.0, res.1, k, super::MENU_STATE.as_ptr() as usize);
+                    assert_eq!(menu.unwrap().2, bytes);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn smaller_hud_targets_use_the_same_dimensions_in_storage_and_viewport_checks() {
+        let at = 0x1000_0000;
+        for (res, scale, w, h) in [
+            ((3440, 1440), 2.0, 2580u32, 1080u32),
+            ((5120, 2160), 1.25, 4096, 1728),
+        ] {
+            let o = crate::options::Options { res: Some(res), hud_scale: Some(scale), ..Default::default() };
+            let plan = super::memory_only(&o, Some(at), None);
+            let code = &plan.iter().find(|p| p.0 == at).expect("HUD allocation").2;
+            assert_eq!(code[0x20..0x24], w.to_le_bytes());
+            assert_eq!(code[0x24..0x28], h.to_le_bytes());
+            let viewport = [(w as f32).to_le_bytes(), (h as f32).to_le_bytes()].concat();
+            assert!(code.windows(8).any(|bytes| bytes == viewport.as_slice()));
+        }
     }
 
     #[test]
