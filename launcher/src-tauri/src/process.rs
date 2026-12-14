@@ -381,6 +381,16 @@ fn is_managed_larp_env(upper_name: &str) -> bool {
 
 const NATIVE_MODS_OVERRIDE: &str = "LARP_NO_MODS";
 
+fn apply_hardware_launch_overrides(config: &mut Config, hardware: &crate::hardware::Hardware) {
+    if hardware.vendor_id != Some(0x10de) {
+        config.launch.use_mfg_unlocker = false;
+        config.launch.dlss_int8 = "off".into();
+        config.launch.dlss_preset = DEFAULT.into();
+    } else if hardware.has_native_dlss_mfg() {
+        config.launch.use_mfg_unlocker = false;
+    }
+}
+
 fn prepare_command(config: &Config, root: &Path, kind: Kind) -> Result<Command> {
     prepare_command_for_adapter(config, root, kind, std::env::var_os("LARP_WARP").as_deref())
 }
@@ -1214,16 +1224,13 @@ impl Runner {
         // A portable config may have been created on an RTX machine. Only
         // change this launch, preserving the saved choices for that PC.
         let mut config = config;
-        let nvidia = crate::hardware::detect().vendor_id == Some(0x10de);
+        let hardware = crate::hardware::detect();
+        let nvidia = hardware.vendor_id == Some(0x10de);
         ensure!(
             kind != Kind::Profile || nvidia,
             "NVIDIA profile requires an NVIDIA GPU."
         );
-        if !nvidia {
-            config.launch.use_mfg_unlocker = false;
-            config.launch.dlss_int8 = "off".into();
-            config.launch.dlss_preset = DEFAULT.into();
-        }
+        apply_hardware_launch_overrides(&mut config, &hardware);
         let first = prepare_command(&config, &root, kind)?;
         if kind == Kind::Play {
             settings::save(&config.paths.data_dir, &changes)?;
@@ -3342,6 +3349,84 @@ mod tests {
             resolve_mfg_unlocker(&root, &game, &launch, true).unwrap(),
             None
         );
+    }
+
+    #[test]
+    fn native_dlss_mfg_gpu_skips_mfg_unlocker_injection_even_when_present() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("launcher");
+        let game = temp.path().join("game");
+        for (dir, file) in [
+            ("mfg", "MFGUnlocker.dll"),
+            ("streamline", "sl.interposer.dll"),
+            ("shader-replace", "x"),
+        ] {
+            fs::create_dir_all(root.join(dir)).unwrap();
+            fs::write(root.join(dir).join(file), b"dll").unwrap();
+        }
+        fs::create_dir_all(&game).unwrap();
+        fs::write(game.join(GAME_EXE), b"exe").unwrap();
+
+        let base_cfg = || {
+            let mut cfg = Config {
+                paths: config::Paths {
+                    game_dir: game.clone(),
+                    larp_exe: root.join("vodka.exe"),
+                    data_dir: temp.path().join("data"),
+                    cache_dir: temp.path().join("cache"),
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            cfg.launch.dlss_preset = "K".into();
+            cfg.launch.dlss_int8 = "m-int8".into();
+            cfg.launch.mfg_unlocker = root.join("missing-custom.dll");
+            cfg
+        };
+
+        let make_hw = |vendor_id, device_id, gpu: &str| {
+            let mut hw = crate::hardware::detect();
+            hw.vendor_id = vendor_id;
+            hw.device_id = device_id;
+            hw.gpu = Some(gpu.into());
+            hw
+        };
+
+        // RTX 50: skips MFG-Unlocker even if installed or custom DLL (missing or existing) is set,
+        // while keeping DLSS options intact.
+        let rtx50 = make_hw(Some(0x10de), Some(0x2c05), "NVIDIA GeForce RTX 5070 Ti");
+        let mut cfg50 = base_cfg();
+        apply_hardware_launch_overrides(&mut cfg50, &rtx50);
+        assert!(!cfg50.launch.use_mfg_unlocker);
+        assert_eq!(cfg50.launch.dlss_preset, "K");
+        assert_eq!(cfg50.launch.dlss_int8, "m-int8");
+        let child50 = prepare_command(&cfg50, &root, Kind::Play).unwrap();
+        assert!(child_env(&child50, "LARP_MFG_UNLOCKER").is_none());
+        assert!(!root.join(MFG_UI_INI).exists());
+
+        let existing_custom = root.join("custom-mfg.dll");
+        fs::write(&existing_custom, b"dll").unwrap();
+        cfg50.launch.mfg_unlocker = existing_custom;
+        let child50_existing = prepare_command(&cfg50, &root, Kind::Play).unwrap();
+        assert!(child_env(&child50_existing, "LARP_MFG_UNLOCKER").is_none());
+        assert!(!root.join(MFG_UI_INI).exists());
+
+        // RTX 40: keeps MFG-Unlocker enabled and injects it normally when valid.
+        let rtx40 = make_hw(Some(0x10de), Some(0x2704), "NVIDIA GeForce RTX 4080");
+        let mut cfg40 = base_cfg();
+        cfg40.launch.mfg_unlocker = PathBuf::new();
+        apply_hardware_launch_overrides(&mut cfg40, &rtx40);
+        assert!(cfg40.launch.use_mfg_unlocker);
+        let child40 = prepare_command(&cfg40, &root, Kind::Play).unwrap();
+        assert!(child_env(&child40, "LARP_MFG_UNLOCKER").is_some());
+
+        // Non-NVIDIA: disables MFG-Unlocker and resets DLSS options.
+        let amd = make_hw(Some(0x1002), Some(0x744c), "AMD Radeon RX 7900 XTX");
+        let mut cfg_amd = base_cfg();
+        apply_hardware_launch_overrides(&mut cfg_amd, &amd);
+        assert!(!cfg_amd.launch.use_mfg_unlocker);
+        assert_eq!(cfg_amd.launch.dlss_int8, "off");
+        assert_eq!(cfg_amd.launch.dlss_preset, DEFAULT);
     }
 
     /// These overrides pass through unless the user explicitly selects a mode.

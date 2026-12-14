@@ -1,4 +1,4 @@
-import { runtimePlan, vendor } from './runtimePlan'
+import { hasNativeDlssMfg, runtimePlan, vendor } from './runtimePlan'
 import { updateFrameMetrics } from './frameMetrics'
 import { renderMods, type ModChange, type ModList } from './mods'
 import { ShaderStats } from './shaderStats'
@@ -261,6 +261,10 @@ function isNvidiaGpu(): boolean {
   return vendor(hardware) === 'nvidia'
 }
 
+function hasNativeMfgGpu(): boolean {
+  return hasNativeDlssMfg(hardware)
+}
+
 function isIntelGpu(): boolean {
   return vendor(hardware) === 'intel'
 }
@@ -384,13 +388,15 @@ function isFieldModified(key: string): boolean {
 
 function dlssFgStackState(): {
   checked: boolean
+  nativeMfg: boolean
   dlssReady: boolean
   streamlineReady: boolean
   mfgReady: boolean
   missingIds: string[]
 } {
+  const nativeMfg = hasNativeMfgGpu()
   if (!runtimesChecked || packages.length === 0) {
-    return { checked: false, dlssReady: false, streamlineReady: false, mfgReady: false, missingIds: [] }
+    return { checked: false, nativeMfg, dlssReady: false, streamlineReady: false, mfgReady: nativeMfg, missingIds: [] }
   }
   const ok = (id: string) => {
     const p = packages.find(pkg => pkg.id === id)
@@ -398,12 +404,13 @@ function dlssFgStackState(): {
   }
   const dlssReady = ok('dlss')
   const streamlineReady = ok('streamline')
-  const mfgReady = ok('mfg')
+  const mfgInstalled = ok('mfg')
+  const mfgReady = nativeMfg || mfgInstalled
   const missingIds: string[] = []
   if (!dlssReady) missingIds.push('dlss')
   if (!streamlineReady) missingIds.push('streamline')
-  if (!mfgReady) missingIds.push('mfg')
-  return { checked: true, dlssReady, streamlineReady, mfgReady, missingIds }
+  if (!nativeMfg && !mfgInstalled) missingIds.push('mfg')
+  return { checked: true, nativeMfg, dlssReady, streamlineReady, mfgReady, missingIds }
 }
 
 /** Contextual dimming rules inspired by Downhill Revived (`when` + `offHint`). */
@@ -441,9 +448,14 @@ function getFieldDimState(key: string): { disabled: boolean; offHint?: string } 
     // Resolve Auto at click time so the generator and multiplier share one save.
     if (hardwarePending) return { disabled: true, offHint: t('Detecting…') }
   }
-  if (key === 'useMfgUnlocker') {
-    if (fgOff) return { disabled: true, offHint: t('Turn on Frame Generation above to use MFG-Unlocker.') }
-    if (gen === 'fsr' || gen === 'xess') return { disabled: true, offHint: t('Only used with DLSS Frame Generation.') }
+  if (key === 'useMfgUnlocker' || key === 'mfgUnlocker') {
+    if (hasNativeMfgGpu()) {
+      return { disabled: true, offHint: t('Not needed on this GPU. Native DLSS Multi Frame Generation is already supported.') }
+    }
+    if (key === 'useMfgUnlocker') {
+      if (fgOff) return { disabled: true, offHint: t('Turn on Frame Generation above to use MFG-Unlocker.') }
+      if (gen === 'fsr' || gen === 'xess') return { disabled: true, offHint: t('Only used with DLSS Frame Generation.') }
+    }
   }
   return { disabled: false }
 }
@@ -1249,6 +1261,25 @@ function renderMfgBannerOnPlay(): string {
 
   if (!stack.checked) return ''
 
+  if (stack.nativeMfg) {
+    if (stack.streamlineReady) return ''
+    return `
+      <div class="mfg-inline-bar is-missing">
+        <div class="mfg-inline-info">
+          <span class="dot warn"></span>
+          <span>
+            <strong>${tx('NVIDIA Streamline Required')}</strong>
+            <span class="mfg-inline-sub">${tx('Install NVIDIA Streamline for native DLSS Frame Generation.')}</span>
+          </span>
+        </div>
+        <div class="mfg-inline-actions">
+          <button type="button" class="btn sm primary" data-action="install-dlss-fg">
+            ${icons.download}<span>${tx('Install Streamline')}</span>
+          </button>
+        </div>
+      </div>`
+  }
+
   if (stack.streamlineReady && stack.mfgReady) {
     const enabled = config.launch.useMfgUnlocker
     return `
@@ -1596,8 +1627,9 @@ function renderLaunchFieldRow(field: LaunchFieldMeta): string {
 
   if (field.control === 'dll') {
     const strVal = String(val ?? '')
+    const disabledAttr = dim.disabled ? ' disabled' : ''
     return `
-      <div class="setting-row is-path-row ${modified ? 'is-modified' : ''}" data-row-key="${esc(field.key)}">
+      <div class="setting-row is-path-row ${modified ? 'is-modified' : ''} ${dim.disabled ? 'is-dimmed' : ''}" data-row-key="${esc(field.key)}">
         <div class="setting-path-head">
           <div class="setting-info">
             <div class="setting-label-row">
@@ -1608,13 +1640,13 @@ function renderLaunchFieldRow(field: LaunchFieldMeta): string {
           </div>
           <button type="button" class="btn sm icon-only ghost revert-btn"
             data-revert-kind="option" data-revert-key="${esc(field.key)}"
-            title="${tx('Clear {0}', t(field.label))}" aria-label="${tx('Clear {0}', t(field.label))}">${icons.revert}</button>
+            title="${tx('Clear {0}', t(field.label))}" aria-label="${tx('Clear {0}', t(field.label))}"${disabledAttr}>${icons.revert}</button>
         </div>
         <div class="path-input-group">
           <input class="input" id="${id}" data-path="mfgUnlocker" spellcheck="false"
-            value="${esc(strVal)}" placeholder="${tx('Auto · uses built-in mfg/MFGUnlocker.dll')}" title="${esc(strVal)}">
-          ${strVal ? `<button type="button" class="btn sm icon-only ghost" data-clear-path="mfgUnlocker" title="${tx('Clear override')}" aria-label="${tx('Clear override')}">${icons.close}</button>` : ''}
-          <button type="button" class="btn sm" id="browse-mfgUnlocker" data-pick="mfgUnlocker">${icons.folder}<span>${tx('Browse')}</span></button>
+            value="${esc(strVal)}" placeholder="${tx('Auto · uses built-in mfg/MFGUnlocker.dll')}" title="${esc(strVal)}"${disabledAttr}>
+          ${strVal ? `<button type="button" class="btn sm icon-only ghost" data-clear-path="mfgUnlocker" title="${tx('Clear override')}" aria-label="${tx('Clear override')}"${disabledAttr}>${icons.close}</button>` : ''}
+          <button type="button" class="btn sm" id="browse-mfgUnlocker" data-pick="mfgUnlocker"${disabledAttr}>${icons.folder}<span>${tx('Browse')}</span></button>
         </div>
       </div>`
   }
@@ -1756,7 +1788,7 @@ function renderUpscalingCallout(): string {
       <div class="callout-actions">
         ${
           needsInstall
-            ? `<button type="button" class="btn sm primary" data-action="install-dlss-fg">${icons.download}<span>${tx('Install DLSS FG + MFG')}</span></button>`
+            ? `<button type="button" class="btn sm primary" data-action="install-dlss-fg">${icons.download}<span>${stack.nativeMfg ? tx('Install Streamline') : tx('Install DLSS FG + MFG')}</span></button>`
             : ''
         }
         <button type="button" class="btn sm ${needsInstall ? '' : 'primary'}" data-action="apply-best-preset">${tx('Apply RTX preset')}</button>
@@ -2620,10 +2652,15 @@ function runtimeFolderFor(pkg: Package): string {
   return pkg.folder ? `${root}\\${pkg.folder}` : root
 }
 
+function isMfgNotNeeded(pkg: Package): boolean {
+  return pkg.id === 'mfg' && hasNativeMfgGpu() && pkg.status !== 'Verified'
+}
+
 function renderRuntimeBadgeHtml(status: string): string {
   if (status === 'Verified') return `${icons.shieldCheck}<span>${tx('SHA-256 Verified')}</span>`
   if (status === 'Downloading') return `<span class="dot live"></span><span>${tx('Downloading')}</span>`
   if (status === 'Installed') return `<span class="dot warn"></span><span>${tx('Hash Mismatch')}</span>`
+  if (status === 'NotNeeded') return `<span class="dot hollow"></span><span>${tx('Not needed on this GPU')}</span>`
   return `<span class="dot hollow"></span><span>${tx('Missing')}</span>`
 }
 
@@ -2636,7 +2673,8 @@ function renderRuntimes(): string {
     ? [...recommended, ...optional]
         .map((pkg, index) => {
           const isDownloading = runtimeBusy && runtimeProgress?.id === pkg.id
-          const status = isDownloading ? 'Downloading' : pkg.status
+          const notNeeded = isMfgNotNeeded(pkg)
+          const status = isDownloading ? 'Downloading' : notNeeded ? 'NotNeeded' : pkg.status
           const installLabel = pkg.status === 'Installed' ? t('Repair') : t('Install')
           const highlight = runtimeHighlights[pkg.id]
           const folderDisp = pkg.folder ? `${pkg.folder}\\` : '.\\'
@@ -2648,8 +2686,8 @@ function renderRuntimes(): string {
                 : status === 'Installed'
                   ? 'warn'
                   : 'hollow'
-          const missingNote = pkg.missing.length ? t('Missing: {0}', pkg.missing.join(', ')) : ''
-          const mismatchNote = pkg.mismatched.length ? t('SHA-256 differs: {0}', pkg.mismatched.join(', ')) : ''
+          const missingNote = notNeeded ? '' : pkg.missing.length ? t('Missing: {0}', pkg.missing.join(', ')) : ''
+          const mismatchNote = notNeeded ? '' : pkg.mismatched.length ? t('SHA-256 differs: {0}', pkg.mismatched.join(', ')) : ''
 
           return `
             ${index === recommended.length ? `<h3 class="adv-section-title">${tx('Other downloads')}</h3>` : ''}
@@ -2668,13 +2706,17 @@ function renderRuntimes(): string {
               <div class="runtime-actions" role="group" aria-labelledby="package-${esc(pkg.id)}">
                 <span class="verify-badge" id="badge-${esc(pkg.id)}" data-status="${esc(status)}">${renderRuntimeBadgeHtml(status)}</span>
                 ${
-                  pkg.status !== 'Verified'
+                  pkg.status !== 'Verified' && !notNeeded
                     ? `<button type="button" class="btn sm primary" data-runtime="${esc(pkg.id)}" data-unavailable="${!config.paths.larpExe}">${icons.download}<span>${installLabel}</span></button>`
                     : ''
                 }
-                <button type="button" class="btn sm" data-runtime="import" data-package="${esc(pkg.id)}" data-unavailable="${!config.paths.larpExe}" title="${tx('Import local verified files')}">
+                ${
+                  !notNeeded
+                    ? `<button type="button" class="btn sm" data-runtime="import" data-package="${esc(pkg.id)}" data-unavailable="${!config.paths.larpExe}" title="${tx('Import local verified files')}">
                   ${icons.upload}<span>${tx('Import')}</span>
-                </button>
+                </button>`
+                    : ''
+                }
                 <button type="button" class="btn sm ghost" id="folder-${esc(pkg.id)}" data-open-runtime-folder="${esc(pkg.id)}" ${!root ? 'disabled' : ''} title="${tx('Open {0}', runtimeFolderFor(pkg) || t('runtime folder'))}">
                   ${icons.folder}<span>${tx('Folder')}</span>
                 </button>
@@ -2763,11 +2805,12 @@ function drawRuntimeProgress(): void {
         fill.style.width = pct != null ? `${pct}%` : '34%'
       }
     } else {
+      const displayStatus = isMfgNotNeeded(pkg) ? 'NotNeeded' : pkg.status
       slot.hidden = true
-      badge.dataset.status = pkg.status
-      badge.innerHTML = renderRuntimeBadgeHtml(pkg.status)
+      badge.dataset.status = displayStatus
+      badge.innerHTML = renderRuntimeBadgeHtml(displayStatus)
       if (dot) {
-        dot.className = 'dot ' + (pkg.status === 'Verified' ? 'ok' : pkg.status === 'Installed' ? 'warn' : 'hollow')
+        dot.className = 'dot ' + (displayStatus === 'Verified' ? 'ok' : displayStatus === 'Installed' ? 'warn' : 'hollow')
       }
     }
   }
@@ -3550,8 +3593,10 @@ function handleLaunchInput(target: HTMLInputElement | HTMLSelectElement, key: ke
 function applyBestPreset(): void {
   const nvidia = isNvidiaGpu()
   if (nvidia) {
-    config.launch.useMfgUnlocker = true
-    void saveConfig(t('MFG-Unlocker: On')).catch(() => undefined)
+    if (!hasNativeMfgGpu()) {
+      config.launch.useMfgUnlocker = true
+      void saveConfig(t('MFG-Unlocker: On')).catch(() => undefined)
+    }
     pendingSettingWrites.upscaler = 'dlss'
     pendingSettingWrites.upscaler_mode = 'quality'
     pendingSettingWrites.frame_generation = '2x'
@@ -4005,7 +4050,8 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
       break
     case 'install-dlss-fg': {
       const stack = dlssFgStackState()
-      const toInstall = stack.missingIds.length ? stack.missingIds : ['streamline', 'mfg']
+      const fallback = stack.nativeMfg ? ['streamline'] : ['streamline', 'mfg']
+      const toInstall = stack.missingIds.length ? stack.missingIds : fallback
       await installRuntimeIds(toInstall)
       if (isNvidiaGpu()) {
         applyBestPreset()

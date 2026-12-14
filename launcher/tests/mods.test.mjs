@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { registerHooks } from 'node:module'
 import test from 'node:test'
+import { runInNewContext } from 'node:vm'
+import ts from 'typescript'
+import { launchFields, runtimeHighlights } from '../src/controls.ts'
 import { LAUNCHER_LANGUAGES, setLanguage, t } from '../src/i18n.ts'
-import { runtimePlan, vendor } from '../src/runtimePlan.ts'
+import { hasNativeDlssMfg, runtimePlan, vendor } from '../src/runtimePlan.ts'
 
 registerHooks({
   resolve(specifier, context, next) {
@@ -77,4 +81,134 @@ test('an installed package with a mismatched hash still needs repair', () => {
   const plan = runtimePlan(altered, { vendorId: 0x1002 }, settings)
   assert.deepEqual(plan.pending.map(p => p.id), ['fsr'])
   assert.equal(plan.verified, 2)
+})
+
+test('hasNativeDlssMfg identifies RTX 50 / Blackwell cards without matching older RTX GPUs', () => {
+  assert.equal(hasNativeDlssMfg({ vendorId: 0x10de, deviceId: 0x2b00, gpu: 'NVIDIA GeForce RTX 5050' }), true)
+  assert.equal(hasNativeDlssMfg({ vendorId: 0x10de, deviceId: 0x2c05, gpu: 'NVIDIA GeForce RTX 5070 Ti' }), true)
+  assert.equal(hasNativeDlssMfg({ vendorId: 0x10de, deviceId: 0x2b85, gpu: 'NVIDIA GeForce RTX 5090' }), true)
+  assert.equal(hasNativeDlssMfg({ vendorId: 0x10de, deviceId: 0, gpu: 'NVIDIA GeForce RTX 5060 Ti' }), true)
+  assert.equal(hasNativeDlssMfg({ vendorId: 0x10de, gpu: 'NVIDIA GeForce RTX 5070 Ti' }), true)
+  assert.equal(hasNativeDlssMfg({ vendorId: 0x10de, gpu: 'NVIDIA RTX PRO 6000 Blackwell' }), true)
+  assert.equal(hasNativeDlssMfg({ vendorId: 0x10de, deviceId: 0x2aff, gpu: 'NVIDIA GeForce RTX 4090' }), false)
+  assert.equal(hasNativeDlssMfg({ vendorId: 0x10de, deviceId: 0x2684, gpu: 'NVIDIA GeForce RTX 4090' }), false)
+  assert.equal(hasNativeDlssMfg({ vendorId: 0x10de, gpu: 'NVIDIA RTX 5000 Ada Generation' }), false)
+  assert.equal(hasNativeDlssMfg({ vendorId: 0x10de, gpu: 'NVIDIA Quadro RTX 5000' }), false)
+  assert.equal(hasNativeDlssMfg({ vendorId: 0x10de, gpu: 'NVIDIA_Blackwell' }), false)
+  assert.equal(hasNativeDlssMfg({ vendorId: 0x1002, deviceId: 0x744c, gpu: 'AMD Radeon RX 7900 XTX' }), false)
+  assert.equal(hasNativeDlssMfg({ vendorId: 0x8086, deviceId: 0x56a0, gpu: 'Intel Arc A770' }), false)
+  assert.equal(hasNativeDlssMfg(undefined), false)
+})
+
+test('RTX 50 omits MFG-Unlocker from recommended runtimes and suppresses combined unlock prompts when Streamline is verified', () => {
+  const rtx50 = { vendorId: 0x10de, deviceId: 0x2c05, gpu: 'NVIDIA GeForce RTX 5070 Ti' }
+  const rtx40 = { vendorId: 0x10de, deviceId: 0x2704, gpu: 'NVIDIA GeForce RTX 4080' }
+  const withMissingMfg = packages.map(p => ({
+    ...p,
+    title: p.id,
+    detail: p.id,
+    folder: '',
+    status: p.id === 'mfg' ? 'Missing' : 'Verified',
+    missing: p.id === 'mfg' ? ['MFGUnlocker.dll'] : [],
+    mismatched: [],
+  }))
+  const dlssFg = { ...settings, upscaler: 'dlss', generator: 'dlss', generation: '2x', unlocker: true }
+
+  const rtx50Plan = runtimePlan(withMissingMfg, rtx50, dlssFg)
+  assert.deepEqual(rtx50Plan.recommended.map(p => p.id), ['agility', 'sdl', 'dlss', 'streamline'])
+  assert.equal(rtx50Plan.pending.length, 0)
+  assert.equal(rtx50Plan.verified, 4)
+
+  const rtx40Plan = runtimePlan(withMissingMfg, rtx40, dlssFg)
+  assert.deepEqual(rtx40Plan.recommended.map(p => p.id), ['agility', 'sdl', 'dlss', 'streamline', 'mfg'])
+  assert.deepEqual(rtx40Plan.pending.map(p => p.id), ['mfg'])
+  assert.equal(rtx40Plan.verified, 4)
+
+  const mainSource = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8')
+  const mainFile = ts.createSourceFile('main.ts', mainSource, ts.ScriptTarget.Latest, true)
+  const names = [
+    'isNvidiaGpu', 'hasNativeMfgGpu', 'selectedRuntimes', 'dlssFgStackState',
+    'getFieldDimState', 'isLaunchModified', 'renderLaunchFieldRow',
+    'renderMfgBannerOnPlay', 'renderUpscalingCallout',
+    'isMfgNotNeeded', 'renderRuntimeBadgeHtml', 'renderRuntimes',
+  ]
+  const snippet = mainFile.statements
+    .filter(node => ts.isFunctionDeclaration(node) && names.includes(node.name?.text))
+    .map(node => node.getText(mainFile))
+    .join('\n')
+  const buildState = (hardware, pkgs) => {
+    const state = {
+      hardware,
+      hardwarePending: false,
+      packages: pkgs,
+      runtimesChecked: true,
+      runtimeLoading: false,
+      runtimeBusy: false,
+      runtimeProgress: null,
+      boot: { defaultLaunch: { dsInput: 'auto', dlssInt8: 'off', useMfgUnlocker: true, mfgUnlocker: '' } },
+      config: { paths: { larpExe: 'C:\\vodka\\vodka.exe' }, launch: { dsInput: 'auto', dlssInt8: 'off', useMfgUnlocker: true, mfgUnlocker: '' } },
+      launchFields,
+      runtimeHighlights,
+      vendor,
+      hasNativeDlssMfg,
+      runtimePlan,
+      t,
+      esc: s => String(s),
+      tx: (...args) => t(...args),
+      icons: { download: '', shieldCheck: '', upload: '', folder: '', refresh: '', copy: '', info: '', spark: '', revert: '', close: '' },
+      renderSwitch: () => '',
+      larpRootDir: () => 'C:\\vodka',
+      runtimeFolderFor: () => 'C:\\vodka',
+      settingValue: key => ({ upscaler: 'dlss', frame_generator: 'dlss', frame_generation: '2x', ray_reconstruction: 'off' }[key] ?? 'default'),
+    }
+    runInNewContext(ts.transpileModule(snippet, {
+      compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
+    }).outputText, state)
+    return state
+  }
+
+  // RTX 50 + Streamline verified + MFG missing: no Play banner, no Install callout, 4/4 Verified, MFG marked Not needed
+  const ok50 = buildState(rtx50, withMissingMfg)
+  assert.equal(ok50.renderMfgBannerOnPlay(), '')
+  assert.ok(!ok50.renderUpscalingCallout().includes('install-dlss-fg'))
+  assert.equal(ok50.getFieldDimState('useMfgUnlocker').disabled, true)
+  assert.equal(ok50.getFieldDimState('mfgUnlocker').disabled, true)
+  const dllField = launchFields.find(f => f.key === 'mfgUnlocker')
+  const dllRow50 = ok50.renderLaunchFieldRow(dllField)
+  assert.ok(dllRow50.includes('is-dimmed'))
+  assert.match(dllRow50, /id="path-mfgUnlocker"[^>]* disabled/)
+  assert.match(dllRow50, /id="browse-mfgUnlocker"[^>]* disabled/)
+  const runtimes50 = ok50.renderRuntimes()
+  assert.ok(runtimes50.includes('4/4 Verified'))
+  assert.ok(runtimes50.includes('Not needed on this GPU'))
+  assert.ok(!runtimes50.includes('Missing: MFGUnlocker.dll'))
+  assert.ok(!runtimes50.includes('data-package="mfg"'))
+
+  // RTX 50 + stale/mismatched MFG DLL on disk: still marked Not needed, no Repair prompt
+  const mismatchedMfg = withMissingMfg.map(p =>
+    p.id === 'mfg' ? { ...p, status: 'Installed', missing: [], mismatched: ['MFGUnlocker.dll'] } : p,
+  )
+  const stale50 = buildState(rtx50, mismatchedMfg).renderRuntimes()
+  assert.ok(stale50.includes('Not needed on this GPU'))
+  assert.ok(!stale50.includes('Hash Mismatch'))
+  assert.ok(!stale50.includes('data-runtime="mfg"'))
+
+  // RTX 50 + Streamline missing: offers Streamline separately, never MFG
+  const missingStreamline = withMissingMfg.map(p =>
+    p.id === 'streamline' ? { ...p, status: 'Missing', missing: ['sl.interposer.dll'] } : p,
+  )
+  const noSl50 = buildState(rtx50, missingStreamline)
+  assert.deepEqual(Array.from(noSl50.dlssFgStackState().missingIds), ['streamline'])
+  assert.ok(noSl50.renderMfgBannerOnPlay().includes('Install Streamline'))
+  assert.ok(!noSl50.renderMfgBannerOnPlay().includes('Unlock Native DLSS Frame Generation'))
+  assert.ok(noSl50.renderUpscalingCallout().includes('Install Streamline'))
+
+  // RTX 40 + Streamline verified + MFG missing: keeps legacy unlock guidance and custom DLL row enabled
+  const ok40 = buildState(rtx40, withMissingMfg)
+  assert.deepEqual(Array.from(ok40.dlssFgStackState().missingIds), ['mfg'])
+  assert.ok(ok40.renderMfgBannerOnPlay().includes('Unlock Native DLSS Frame Generation'))
+  assert.ok(ok40.renderRuntimes().includes('4/5 Verified'))
+  const dllRow40 = ok40.renderLaunchFieldRow(dllField)
+  assert.ok(!dllRow40.includes('is-dimmed'))
+  assert.doesNotMatch(dllRow40, /id="path-mfgUnlocker"[^>]* disabled/)
 })
