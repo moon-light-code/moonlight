@@ -15413,6 +15413,8 @@ struct Presenter {
     height: u32,
     format: DXGI_FORMAT,
     copy: HostList,
+    /// Only returned here after a synchronous frame copy and CPU read.
+    capture_buffer: Option<ID3D12Resource>,
     /// With presents sent ahead ([`late`]): a list for each
     /// present in the air, and the submission it last flew as (it is used
     /// again once that one has finished).
@@ -16165,6 +16167,7 @@ impl Host {
             match resized {
                 Ok(()) => {
                     (p.width, p.height, p.format) = (width, height, format);
+                    p.capture_buffer = None;
                     let was = SWAPCHAIN_SIZE.swap(
                         (u64::from(width) << 32) | u64::from(height),
                         Ordering::AcqRel,
@@ -16302,14 +16305,18 @@ impl Host {
                     crate::planes::record(self, list, &back, size, format, &plane.0.texture, plane.1, true);
                 }
             }
-            let capture = crate::capture::wanted(frame)
+            // With a capture folder, wanted includes every listed frame.
+            // A listed frame without a folder only requests synchronous presentation.
+            // Never re-sample the live capture request after selecting a present slot.
+            let capture = (read_now && crate::capture::folder().is_some())
                 .then(|| {
-                    if drawn && !crate::capture::scene_only() {
+                    let source = if drawn && !crate::capture::scene_only() {
                         to(&mut state, D3D12_RESOURCE_STATE_COPY_SOURCE);
-                        crate::capture::read_back(&self.device, list, &back)
+                        &back
                     } else {
-                        crate::capture::read_back(&self.device, list, texture)
-                    }
+                        texture
+                    };
+                    crate::capture::read_frame(&self.device, list, source, p.capture_buffer.take())
                 })
                 .flatten();
             // The layer's panel over the frame, if one shows (expects and leaves `back` in COPY_DEST).
@@ -16352,7 +16359,9 @@ impl Host {
                 retire(panel);
             }
             if let Some((buffer, footprint)) = capture {
+                debug_assert!(slot.is_none());
                 crate::capture::save_read_back(frame, &buffer, &footprint);
+                p.capture_buffer = Some(buffer);
             }
             {
                 let _zone = larp_tracy::zone!("swap chain Present");
@@ -16517,6 +16526,7 @@ impl Host {
                 height,
                 format,
                 copy,
+                capture_buffer: None,
                 ahead: Vec::new(),
                 hwnd,
                 meter: Meter::new(),

@@ -250,6 +250,9 @@ pub(crate) fn frame_drew(frame: u64, drawn: u64) {
 
 /// Whether frame `n` is saved.
 pub(crate) fn wanted(n: u64) -> bool {
+    if folder().is_none() {
+        return false;
+    }
     // Before the world, with `LARP_CAPTURE_WORLD`: every 16th frame too
     // (small pictures of menus, loading screens and title cards).
     let before_world = world_on() && n.is_multiple_of(16) && WORLD.load(std::sync::atomic::Ordering::Relaxed) == u64::MAX;
@@ -265,7 +268,7 @@ pub(crate) fn wanted(n: u64) -> bool {
     });
     let first = WORLD.load(std::sync::atomic::Ordering::Relaxed);
     let in_world = world_on() && first != u64::MAX && n > first && (n - first).is_multiple_of(every);
-    folder().is_some() && (n.is_power_of_two() || listed(n) || before_world || in_world)
+    n.is_power_of_two() || listed(n) || before_world || in_world
 }
 
 /// Saves 8-bit RGBA or BGRA rows (`pitch` bytes apart) as frame `n`.
@@ -339,22 +342,35 @@ fn crc32(bytes: &[u8]) -> u32 {
 }
 
 /// Records a copy of `texture` (in the copy-source state) into a
-/// readback buffer.
+/// fresh readback buffer for an independent dump or test.
+#[cfg(any(test, feature = "diagnostics"))]
 pub(crate) fn read_back(
     device: &ID3D12Device,
     list: &ID3D12GraphicsCommandList,
     texture: &ID3D12Resource,
 ) -> Option<(ID3D12Resource, D3D12_PLACED_SUBRESOURCE_FOOTPRINT)> {
-    read_back_of(device, list, texture, 0)
+    read_back_of(device, list, texture, 0, None)
 }
 
-/// As [`read_back`], of subresource `sub` (the stencil plane of a
-/// one-level, one-slice depth-stencil texture is subresource 1).
+/// Only the presenter supplies a spare, from its last completed capture
+/// on the same device. The caller owns it until the copy and save finish.
+pub(crate) fn read_frame(
+    device: &ID3D12Device,
+    list: &ID3D12GraphicsCommandList,
+    texture: &ID3D12Resource,
+    spare: Option<ID3D12Resource>,
+) -> Option<(ID3D12Resource, D3D12_PLACED_SUBRESOURCE_FOOTPRINT)> {
+    read_back_of(device, list, texture, 0, spare)
+}
+
+/// Subresource 1 is the stencil plane of a one-level, one-slice
+/// depth-stencil texture. It must not share a buffer with the depth copy.
 fn read_back_of(
     device: &ID3D12Device,
     list: &ID3D12GraphicsCommandList,
     texture: &ID3D12Resource,
     sub: u32,
+    spare: Option<ID3D12Resource>,
 ) -> Option<(ID3D12Resource, D3D12_PLACED_SUBRESOURCE_FOOTPRINT)> {
     let mut footprint = D3D12_PLACED_SUBRESOURCE_FOOTPRINT::default();
     let mut total = 0;
@@ -389,21 +405,20 @@ fn read_back_of(
         Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
         ..Default::default()
     };
-    let mut buffer: Option<ID3D12Resource> = None;
     // SAFETY: plain creation; an open list; locations naming live resources.
     unsafe {
-        device
-            .CreateCommittedResource(
-                &heap,
-                D3D12_HEAP_FLAG_NONE,
-                &desc,
-                D3D12_RESOURCE_STATE_COPY_DEST,
-                None,
-                &mut buffer,
-            )
-            .ok()?;
-        let buffer = buffer?;
-        crate::hostmem::committed(crate::hostmem::Pool::Diagnostics, &heap, &buffer);
+        let buffer = match spare.filter(|b| b.GetDesc().Width == total) {
+            Some(buffer) => buffer,
+            None => {
+                let mut buffer: Option<ID3D12Resource> = None;
+                device.CreateCommittedResource(
+                    &heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COPY_DEST, None, &mut buffer,
+                ).ok()?;
+                let buffer = buffer?;
+                crate::hostmem::committed(crate::hostmem::Pool::Diagnostics, &heap, &buffer);
+                buffer
+            }
+        };
         let to = D3D12_TEXTURE_COPY_LOCATION {
             pResource: std::mem::transmute_copy(&buffer),
             Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
@@ -423,7 +438,16 @@ fn read_back_of(
     }
 }
 
-/// Saves a frame read back by [`read_back`] (8-bit color only).
+/// The last row need not have trailing pitch padding in a D3D12 footprint.
+fn frame_bytes(width: u32, height: u32, pitch: u32) -> Option<usize> {
+    let row = width.checked_mul(4)?;
+    if row == 0 || row > pitch {
+        return None;
+    }
+    (height.checked_sub(1)? as usize).checked_mul(pitch as usize)?.checked_add(row as usize)
+}
+
+/// Saves a frame read back by [`read_frame`] (8-bit color only).
 pub(crate) fn save_read_back(
     frame: u64,
     buffer: &ID3D12Resource,
@@ -438,6 +462,7 @@ pub(crate) fn save_read_back(
             return;
         }
     };
+    let Some(len) = frame_bytes(f.Width, f.Height, f.RowPitch) else { return };
     let mut data = std::ptr::null_mut();
     // SAFETY: the copy finished (every submission is waited for); the
     // mapping spans the footprint's rows.
@@ -445,7 +470,6 @@ pub(crate) fn save_read_back(
         if buffer.Map(0, None, Some(&mut data)).is_err() {
             return;
         }
-        let len = f.RowPitch as usize * f.Height as usize;
         let rows = std::slice::from_raw_parts(data.cast::<u8>(), len);
         save(frame, f.Width, f.Height, f.RowPitch as usize, bgra, rows);
         buffer.Unmap(0, None);
@@ -1169,7 +1193,7 @@ fn dump_one(
         let stencil = (matches!(d.Format.0, 19..=22 | 44..=47)
             && d.MipLevels == 1
             && d.DepthOrArraySize == 1)
-            .then(|| read_back_of(&host.device, &list.list, texture, 1))
+            .then(|| read_back_of(&host.device, &list.list, texture, 1, None))
             .flatten();
         crate::barriers::record_textures(&list.list, &back);
         (read, stencil)
@@ -1190,7 +1214,9 @@ fn dump_one(
             return;
         }
         let pitch = f.RowPitch as usize;
-        let rows = std::slice::from_raw_parts(data.cast::<u8>(), pitch * f.Height as usize);
+        // GetCopyableFootprints can omit the last row's padding. Take only
+        // the bytes actually allocated for this texture subresource.
+        let rows = std::slice::from_raw_parts(data.cast::<u8>(), buffer.GetDesc().Width as usize);
         // A 24-bit depth plane comes back as 32-bit words: which depth values
         // (low 24 bits) and which top bytes it holds, the most common first.
         if matches!(d.Format.0, 44..=47) {
@@ -1643,6 +1669,90 @@ static LEVELS: std::sync::Mutex<std::collections::VecDeque<u8>> =
 pub(crate) fn recent_levels() -> Vec<u8> {
     let levels = LEVELS.lock().unwrap_or_else(|e| e.into_inner());
     levels.iter().copied().collect()
+}
+
+#[cfg(test)]
+mod frame_tests {
+    use super::*;
+
+    #[test]
+    fn last_pixel_ends_the_frame_even_with_padded_rows() {
+        assert_eq!(frame_bytes(13, 1, 256), Some(52));
+        assert_eq!(frame_bytes(13, 3, 256), Some(564));
+        assert_eq!(frame_bytes(1920, 1080, 7680), Some(1920 * 1080 * 4));
+        for (w, h) in [(0, 2), (1, 0), (65, 1), (u32::MAX, 1)] {
+            assert_eq!(frame_bytes(w, h, 256), None);
+        }
+    }
+
+    #[test]
+    #[ignore = "requires D3D12, run in a separate process"]
+    fn saved_frames_reuse_only_completed_matching_buffers() {
+        let host = crate::host::host().expect("D3D12 device");
+        let device = &host.device;
+        // SAFETY: Each list uses a private RTV and live resources. We wait
+        // for its fence before mapping, reusing a descriptor or recycling
+        // a readback buffer. No swap chain or game assets are involved.
+        unsafe {
+            let fence: ID3D12Fence = device.CreateFence(0, D3D12_FENCE_FLAG_NONE).unwrap();
+            let heap: ID3D12DescriptorHeap = device.CreateDescriptorHeap(&D3D12_DESCRIPTOR_HEAP_DESC {
+                Type: D3D12_DESCRIPTOR_HEAP_TYPE_RTV, NumDescriptors: 1, ..Default::default()
+            }).unwrap();
+            let rtv = heap.GetCPUDescriptorHandleForHeapStart();
+            let mut last: Option<ID3D12Resource> = None;
+            for (i, width) in [13u32, 13, 65, 65].into_iter().enumerate() {
+                let mut tex: Option<ID3D12Resource> = None;
+                let rt = D3D12_RESOURCE_STATE_RENDER_TARGET;
+                device.CreateCommittedResource(
+                    &D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() },
+                    D3D12_HEAP_FLAG_NONE,
+                    &D3D12_RESOURCE_DESC {
+                        Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+                        Width: width.into(), Height: 3, DepthOrArraySize: 1, MipLevels: 1,
+                        Format: DXGI_FORMAT_R8G8B8A8_UNORM,
+                        SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                        Flags: D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
+                        ..Default::default()
+                    },
+                    rt, None, &mut tex,
+                ).unwrap();
+                let tex = tex.unwrap();
+                device.CreateRenderTargetView(&tex, None, rtv);
+                let direct = D3D12_COMMAND_LIST_TYPE_DIRECT;
+                let alloc: ID3D12CommandAllocator = device.CreateCommandAllocator(direct).unwrap();
+                let list: ID3D12GraphicsCommandList = device.CreateCommandList(0, direct, &alloc, None).unwrap();
+                let pixel = if i % 2 == 0 { [255u8, 0, 0, 255] } else { [0, 0, 255, 255] };
+                list.ClearRenderTargetView(rtv, &pixel.map(|c| f32::from(c) / 255.0), None);
+                list.ResourceBarrier(&[crate::host::transition(&tex, rt, D3D12_RESOURCE_STATE_COPY_SOURCE)]);
+                let (buffer, footprint) = read_frame(device, &list, &tex, last.clone()).unwrap();
+                if let Some(old) = &last {
+                    assert_eq!(&buffer == old, i != 2);
+                }
+                let (independent, _) = read_back(device, &list, &tex).unwrap();
+                assert_ne!(independent, buffer);
+                list.Close().unwrap();
+                let ticket = i as u64 + 1;
+                host.run_own(&list, &fence, ticket).unwrap();
+                let start = std::time::Instant::now();
+                while fence.GetCompletedValue() < ticket {
+                    assert!(start.elapsed() < std::time::Duration::from_secs(5));
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
+                assert_eq!(fence.GetCompletedValue(), ticket);
+                let pitch = footprint.Footprint.RowPitch;
+                assert_eq!(footprint.Offset, 0);
+                assert!(frame_bytes(width, 3, pitch).unwrap() as u64 <= buffer.GetDesc().Width);
+                let mut ptr = std::ptr::null_mut();
+                buffer.Map(0, None, Some(&mut ptr)).unwrap();
+                for y in 0..3 {
+                    let row = ptr.cast::<u8>().add((pitch * y) as usize).cast::<[u8; 4]>();
+                    assert!(std::slice::from_raw_parts(row, width as usize).iter().all(|p| *p == pixel));
+                }
+                buffer.Unmap(0, None);
+                last = Some(buffer);
+            }
+        }
+    }
 }
 
 #[cfg(test)]
