@@ -111,8 +111,9 @@ use crate::host::{HostList, host, transition};
 use crate::sparse::{Class, Span, Sparse};
 
 /// The pool's size, `LARP_RT_POSITIONS_MB` (MiB, 1 to 4095: a pool offset is a dword),
-/// default [`POOL_MB`]. The triangles alive are not known before a run counts them; the report
-/// says the pool's most used.
+/// default [`POOL_MB`], or [`WHOLE_POOL_MB`] where the pool is made whole (`crate::sparse`: all
+/// its memory is the card's from the start). The triangles alive are not known before a run
+/// counts them; the report says the pool's most used, and the memory line its highest end.
 fn pool_bytes() -> u64 {
     if off() {
         return 1 << 20;
@@ -121,9 +122,13 @@ fn pool_bytes() -> u64 {
         .ok()
         .and_then(|v| v.trim().parse::<u64>().ok())
         .filter(|&mb| (1..4096).contains(&mb))
-        .unwrap_or(POOL_MB);
+        .unwrap_or_else(|| if crate::sparse::reserves(Class::Positions) { POOL_MB } else { WHOLE_POOL_MB });
     mb << 20
 }
+
+/// [`pool_bytes`] where the pool is made whole: the opening of the title's story mode (RTX 3080,
+/// Proton) had its highest range end at 257 MB, 250 MB most in use.
+const WHOLE_POOL_MB: u64 = 384;
 
 /// [`pool_bytes`] by default. Not measured: the triangles alive (a copy is 36 bytes a
 /// triangle). Host structures were 144.1 MB in one run and 229.4 MB in another.
@@ -338,6 +343,17 @@ fn make_copies(device: &ID3D12Device, size: u64) -> Option<Copies> {
     Some(Copies { _pool: pool, gpu, triangles, copy, instances })
 }
 
+/// What the buffers made whole in place of reserved ones hold (`crate::sparse`), for the
+/// release builds' memory line: the positions' pool's size, bytes in use now, most in use and
+/// highest end of a range taken; and the title's structure memory blocks, their bytes. `None`
+/// with no host ray tracing.
+pub(crate) fn whole_use() -> Option<[u64; 5]> {
+    made()?;
+    let (size, used, most, top) = ranges().as_ref().map(|p| (p.size, p.used, p.most, p.top))?;
+    let blocks = blocks().by_gpu.values().map(|b| b.width).sum();
+    Some([size, used, most, top, blocks])
+}
+
 /// The first dwords of the counts buffer: the sites' counters, the instance misses, then the
 /// samples of the committed hits (`larp_shader::emit::sites::SAMPLES_AT`).
 const COUNT_DWORDS: u32 = larp_shader::emit::sites::SAMPLES_AT + larp_shader::emit::sites::SAMPLES;
@@ -435,6 +451,8 @@ struct Pool {
     free: Runs,
     used: u64,
     most: u64,
+    /// The highest end of a range taken, from the pool's start: what a whole pool needs.
+    top: u64,
     copies: u64,
     copy_bytes: u64,
     triangles: u64,
@@ -450,6 +468,7 @@ impl Pool {
             free: Runs::new(size),
             used: 0,
             most: 0,
+            top: 0,
             copies: 0,
             copy_bytes: 0,
             triangles: 0,
@@ -463,6 +482,7 @@ impl Pool {
         let at = self.free.take(len)?;
         self.used += len;
         self.most = self.most.max(self.used);
+        self.top = self.top.max(at + len);
         if array {
             self.arrays += 1;
             self.array_bytes += len;

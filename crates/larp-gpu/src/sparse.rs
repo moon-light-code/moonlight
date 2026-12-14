@@ -256,6 +256,12 @@ fn tier(device: &ID3D12Device) -> i32 {
     tier
 }
 
+/// Whether buffers of `class` are reserved ones on this host (its tiled resources tier and the
+/// switches above); `false` before the host is up.
+pub(crate) fn reserves(class: Class) -> bool {
+    crate::host::host().is_some_and(|h| tier(&h.device) >= class.tier())
+}
+
 /// A buffer of `class` was made whole where a reserved one was asked for (counted).
 pub(crate) fn whole(class: Class) {
     WHOLE[class as usize].fetch_add(1, Ordering::Relaxed);

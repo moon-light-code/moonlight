@@ -15118,6 +15118,48 @@ unsafe extern "system" {
     ) -> i32;
 }
 
+/// The line of what the buffers made whole in place of reserved ones hold (`crate::sparse`,
+/// `LARP_WINE_NO_SPARSE`): the positions' pool, the title's structure memory and streamed
+/// geometry's large buffers. Nothing where they are reserved ones.
+fn whole_use_line() {
+    if crate::sparse::reserves(crate::sparse::Class::Positions)
+        && crate::sparse::reserves(crate::sparse::Class::Geometry)
+    {
+        return;
+    }
+    let mb = |b: u64| b >> 20;
+    let rt = crate::rt::whole_use();
+    let pieces = crate::pieces::whole_use();
+    if rt.is_none() && pieces.is_none() {
+        return;
+    }
+    let rt = rt.map_or_else(
+        || "no host ray tracing".to_owned(),
+        |[size, used, most, top, blocks]| {
+            format!(
+                "positions' pool {} MB, {} MB in use, most {} MB, highest end {} MB; structure memory {} MB",
+                mb(size),
+                mb(used),
+                mb(most),
+                mb(top),
+                mb(blocks)
+            )
+        },
+    );
+    let pieces = pieces.map_or_else(
+        || "no pieces".to_owned(),
+        |[large, bytes, in_large, own, made, ended]| {
+            format!(
+                "{large} large buffers {} MB holding {} MB of pieces ({made} made, {ended} gone empty), own buffers {} MB",
+                mb(bytes),
+                mb(in_large),
+                mb(own)
+            )
+        },
+    );
+    tracing::info!("whole buffers: {rt}; streamed geometry: {pieces}");
+}
+
 /// Whether we run under Wine (ntdll exports `wine_get_version`).
 pub(crate) fn on_wine() -> bool {
     static WINE: OnceLock<bool> = OnceLock::new();
@@ -15907,6 +15949,7 @@ impl Meter {
             self.intervals_line();
             crate::submitahead::line(frames);
             crate::reflex::line();
+            whole_use_line();
             #[cfg(feature = "diagnostics")]
             crate::descriptor::makings_line();
             #[cfg(feature = "diagnostics")]
