@@ -60,6 +60,9 @@ const RECORD: usize = 32;
 /// runtime knobs, logging, UI/presentation toggles, stall and crash
 /// diagnostics, and this switch itself.
 const RUNTIME_ONLY: &[&str] = &[
+    // The first-person field of view (a camera value the title reads) and the VR output
+    // (`crate::stereo`, `LARP_VR*`: present time only) reach no pipeline.
+    "LARP_FIRST_PERSON_FOV",
     // Profile storage is independent of pipeline descriptions. The actual
     // post-processing settings are hashed separately in identity_now.
     "LARP_DATA_DIR",
@@ -200,7 +203,7 @@ const RUNTIME_ONLY: &[&str] = &[
     "LARP_LATEWARP_PATH",
 ];
 /// Nor do those with these prefixes.
-const RUNTIME_ONLY_PREFIXES: [&str; 3] = ["LARP_PRELOAD_", "LARP_LOG_", "LARP_FRAME_WARP"];
+const RUNTIME_ONLY_PREFIXES: [&str; 4] = ["LARP_PRELOAD_", "LARP_LOG_", "LARP_FRAME_WARP", "LARP_VR"];
 
 /// `LARP_WARM_MANIFEST`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

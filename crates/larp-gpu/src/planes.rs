@@ -257,6 +257,24 @@ pub(crate) fn record(
     viewed: DXGI_FORMAT,
     blend: bool,
 ) -> bool {
+    record_in(host, list, back, size, format, plane, viewed, blend, [0.0, 0.0, size[0] as f32, size[1] as f32])
+}
+
+/// [`record`] into the part `viewport` (x, y, width, height) of `back`
+/// only: the plane is squeezed into it (stereo: one eye's half,
+/// `crate::stereo::eye_viewports`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn record_in(
+    host: &crate::host::Host,
+    list: &ID3D12GraphicsCommandList,
+    back: &ID3D12Resource,
+    size: [u32; 2],
+    format: DXGI_FORMAT,
+    plane: &ID3D12Resource,
+    viewed: DXGI_FORMAT,
+    blend: bool,
+    viewport: [f32; 4],
+) -> bool {
     let Some(pass) = pass(&host.device) else { return false };
     let Some(pipeline) = pass.pipeline(&host.device, format, blend) else { return false };
     let slot = pass.next.fetch_add(1, Ordering::Relaxed) % VIEWS;
@@ -286,10 +304,10 @@ pub(crate) fn record(
         list.SetGraphicsRoot32BitConstants(1, constants.len() as u32, constants.as_ptr().cast(), 0);
         list.OMSetRenderTargets(1, Some(&target), false, None);
         list.RSSetViewports(&[D3D12_VIEWPORT {
-            TopLeftX: 0.0,
-            TopLeftY: 0.0,
-            Width: size[0] as f32,
-            Height: size[1] as f32,
+            TopLeftX: viewport[0],
+            TopLeftY: viewport[1],
+            Width: viewport[2],
+            Height: viewport[3],
             MinDepth: 0.0,
             MaxDepth: 1.0,
         }]);

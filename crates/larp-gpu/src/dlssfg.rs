@@ -681,7 +681,11 @@ fn input_copies(depth: &ID3D12Resource, vectors: &ID3D12Resource) -> Option<Arc<
 }
 
 fn wants_inputs() -> bool {
-    generated_each() != 0 || crate::xefg::presents() || crate::framewarp::wants_inputs() || crate::dlss::nr::epoch() != 0
+    generated_each() != 0
+        || crate::xefg::presents()
+        || crate::framewarp::wants_inputs()
+        || crate::dlss::nr::epoch() != 0
+        || crate::stereo::active()
 }
 
 // CopyResource reads every mip, slice and plane. The submitted layout alone

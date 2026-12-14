@@ -36,7 +36,7 @@ fn trace_lens() -> bool {
 /// the actual lens so a zoom, including its easing, keeps the same ratio.
 /// The frame copy at 0x53afaa0 accepts 1..=130 vertical degrees.
 fn adjusted(native: f32, horizontal: f32) -> Option<f32> {
-    if !(70.0..=120.0).contains(&horizontal) || !(1.0..=130.0).contains(&native) {
+    if !(70.0..=150.0).contains(&horizontal) || !(1.0..=130.0).contains(&native) {
         return None;
     }
     let half_tan = |degrees: f32| (f64::from(degrees).to_radians() * 0.5).tan();
@@ -143,21 +143,35 @@ unsafe fn gameplay_lens(base: usize) -> Option<f32> {
     unsafe { selected.lens(base, view_state()) }
 }
 
-fn apply(lens: &mut f32, native: f32, horizontal: f32) {
+fn apply(lens: &mut f32, native: f32, horizontal: Option<f32>, vr: Option<f32>) {
     // A different value is a later override or a reused, already adjusted
     // frame. Never derive a new angle from our previous output.
-    if lens.to_bits() == native.to_bits()
-        && let Some(value) = adjusted(native, horizontal)
-    {
-        *lens = value;
+    if lens.to_bits() != native.to_bits() {
+        return;
     }
+    let mut value = native;
+    let mut widened = false;
+    if let Some(h) = horizontal
+        && let Some(v) = adjusted(native, h)
+    {
+        value = v;
+        widened = true;
+    }
+    // A VR headset (`LARP_VR`): every other gameplay camera wider by the same
+    // magnification change, a zoom keeping its ratio (`larp_gpu::stereo::fov_scale`);
+    // the first-person FOV, when set, is the headset's already.
+    if let Some(k) = vr.filter(|_| !widened) {
+        let half_tan = (f64::from(value).to_radians() * 0.5).tan() * f64::from(k);
+        let wider = (2.0 * half_tan.atan()).to_degrees() as f32;
+        value = wider.clamp(1.0, 130.0);
+    }
+    *lens = value;
 }
 
 unsafe extern "C" fn before_publish(regs: *mut Regs) {
-    let Some(horizontal) = larp_hle::settings::first_person_fov() else {
-        return;
-    };
-    if !larp_hle::firstperson::on() {
+    let horizontal = larp_hle::settings::first_person_fov().filter(|_| larp_hle::firstperson::on());
+    let vr = larp_gpu::stereo::fov_scale();
+    if horizontal.is_none() && vr.is_none() {
         return;
     }
     let base = BASE.load(Ordering::Acquire);
@@ -176,13 +190,13 @@ unsafe extern "C" fn before_publish(regs: *mut Regs) {
         // Only this field changes. The title publishes it at 0xf5202a.
         let lens = unsafe { &mut *((regs.rcx as usize + FOV) as *mut f32) };
         let before = *lens;
-        apply(lens, native, horizontal);
+        apply(lens, native, horizontal, vr);
         if trace_lens() {
             static FRAMES: AtomicUsize = AtomicUsize::new(0);
             let n = FRAMES.fetch_add(1, Ordering::Relaxed);
             if n < 3 || n.is_multiple_of(30) {
                 tracing::info!(
-                    "first-person FOV: frame={n} requested={horizontal} native={native:.3} input={before:.3} output={lens:.3}"
+                    "first-person FOV: frame={n} requested={horizontal:?} vr={vr:?} native={native:.3} input={before:.3} output={lens:.3}"
                 );
             }
         }
@@ -330,11 +344,11 @@ mod tests {
         let mut frame = 54.0;
         let expected = adjusted(54.0, 110.0).unwrap();
         for _ in 0..100 {
-            apply(&mut frame, 54.0, 110.0);
+            apply(&mut frame, 54.0, Some(110.0), None);
             assert_eq!(frame, expected);
         }
         let mut other = 24.0;
-        apply(&mut other, 54.0, 110.0);
+        apply(&mut other, 54.0, Some(110.0), None);
         assert_eq!(other, 24.0);
     }
 

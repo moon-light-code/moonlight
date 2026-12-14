@@ -261,7 +261,9 @@ fn env(s: &Setting) -> Option<(String, f64)> {
             }
             _ => None,
         },
-        Target::FirstPersonFov | Target::NeuralRendering | Target::NeuralRenderingScale => None,
+        // Degrees at 16:9, within the option's range (`LARP_VR` widens it for a headset).
+        Target::FirstPersonFov => text.trim().trim_end_matches("deg").trim().parse::<f64>().ok().filter(|v| (70.0..=150.0).contains(v)).map(f64::round),
+        Target::NeuralRendering | Target::NeuralRenderingScale => None,
         Target::DrawScale => parse_scale_env(&text, 0.20, 1.50),
         Target::CrowdDensity | Target::TrafficDensity => parse_scale_env(&text, 0.0, 1.50),
         Target::PanelScale => parse_panel_scale_env(&text),

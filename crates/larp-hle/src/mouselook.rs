@@ -193,8 +193,13 @@ pub fn installed() -> bool {
 /// `NativeAim` not off and the image (`blake3_hex`) is [`BUILD`]. Call
 /// before the title runs.
 pub fn install_for(blake3_hex: &str, base: usize) {
-    let Some(aim) = crate::modules::gameinput::aim_settings() else { return };
-    if !aim.native {
+    // A VR headset turns the camera through the same hook (`LARP_VR`,
+    // `larp_gpu::stereo::take_head_turn`), with or without mouse aiming.
+    let vr = larp_gpu::stereo::head_tracking();
+    let bound = crate::modules::gameinput::aim_settings();
+    let mnk = bound.is_some();
+    let Some(aim) = bound.or_else(|| vr.then(Default::default)) else { return };
+    if !aim.native && !vr {
         tracing::info!("mouse aiming: through the right stick (NativeAim = 0)");
         return;
     }
@@ -203,7 +208,8 @@ pub fn install_for(blake3_hex: &str, base: usize) {
         return;
     }
     // SAFETY: the image of [`BUILD`] at `base`, before the title runs.
-    unsafe { install(base, aim.sensitivity, aim.invert_y, aim.menus) };
+    // Menu mouse only with mouse and keyboard bound (not for the headset alone).
+    unsafe { install(base, aim.sensitivity, aim.invert_y, aim.menus && mnk) };
 }
 
 /// Installs the look hook: `base` the title's image, of [`BUILD`];
@@ -313,6 +319,7 @@ unsafe extern "C" fn look_returned(_rax: u64, slot: *mut u64) {
     let inv_y = INVERT_Y.load(Ordering::Relaxed);
     let scale = [sens * sx, if inv_y { sens * sy } else { -sens * sy }];
     let (dx, dy) = take_delta(block as usize, now_ms, scale);
+    head_turn(block as usize, now_ms);
     if dx == 0 && dy == 0 {
         return;
     }
@@ -329,6 +336,38 @@ unsafe extern "C" fn look_returned(_rax: u64, slot: *mut u64) {
             heading.write_unaligned(if h.is_finite() { h + dh } else { dh });
             pitch.write_unaligned(if p.is_finite() { p + dp } else { dp });
             // As a pad's look would leave it: the input fresh, now.
+            (block as *mut u8).add(0x8c).cast::<f32>().write_unaligned(1.0);
+            (block as *mut u8).add(0x90).cast::<u32>().write_unaligned(now_ms);
+            (block as *mut u8).add(0x94).write(1);
+        }
+    });
+}
+
+/// The VR headset's turn since the last tick (`larp_gpu::stereo::take_head_turn`),
+/// added to the look's heading and pitch 1:1 in radians: once per engine tick,
+/// every camera block of that tick getting the same turn, as mouse deltas are
+/// shared ([`share_latched`]).
+fn head_turn(block: usize, now_ms: u32) {
+    static TICK: std::sync::Mutex<(u32, f32, f32)> = std::sync::Mutex::new((u32::MAX, 0.0, 0.0));
+    let (dh, dp) = {
+        let mut t = TICK.lock().unwrap_or_else(|e| e.into_inner());
+        if t.0 != now_ms || now_ms == 0 {
+            let (h, p) = larp_gpu::stereo::take_head_turn().unwrap_or((0.0, 0.0));
+            *t = (now_ms, h, p);
+        }
+        (t.1, t.2)
+    };
+    if dh == 0.0 && dp == 0.0 {
+        return;
+    }
+    let _ = std::panic::catch_unwind(|| {
+        // SAFETY: `block` is the live `LookInputBlock` the look just filled.
+        unsafe {
+            let heading = (block as *mut u8).cast::<f32>();
+            let pitch = (block as *mut u8).add(0x04).cast::<f32>();
+            let (h, p) = (heading.read_unaligned(), pitch.read_unaligned());
+            heading.write_unaligned(if h.is_finite() { h + dh } else { dh });
+            pitch.write_unaligned(if p.is_finite() { p + dp } else { dp });
             (block as *mut u8).add(0x8c).cast::<f32>().write_unaligned(1.0);
             (block as *mut u8).add(0x90).cast::<u32>().write_unaligned(now_ms);
             (block as *mut u8).add(0x94).write(1);

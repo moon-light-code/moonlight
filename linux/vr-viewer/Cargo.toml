@@ -1,0 +1,15 @@
+[package]
+name = "vr-viewer"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Shows vodka's LARP_VR side-by-side frames in an OpenXR headset (WiVRn) and writes the head pose back"
+
+[workspace]
+
+[dependencies]
+openxr = { version = "0.19", features = ["loaded"] }
+ash = "0.38"
+
+[profile.release]
+opt-level = 3

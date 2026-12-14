@@ -46,7 +46,11 @@ To watch the opening videos, turn off **Settings → Game & Paths → Skip Intro
 
 ### First-person camera
 
-First-person FOV requires the supported 1.0.2.1 game executable. Open **Settings → Graphics → First-person FOV** or use **F10 → Picture** in the game. Select **Default** to keep the original camera, or choose 70° to 120°. The number is the base horizontal angle on a 16:9 screen. Zoom and camera effects can change the visible angle. **F7** switches camera mode on supported builds.
+First-person FOV requires the supported 1.0.2.1 game executable. Open **Settings → Graphics → First-person FOV** or use **F10 → Picture** in the game. Select **Default** to keep the original camera, or choose 70° to 150°. The number is the base horizontal angle on a 16:9 screen. Zoom and camera effects can change the visible angle. **F7** switches camera mode on supported builds. `LARP_FIRST_PERSON_FOV` sets it from the environment.
+
+### VR headsets (experimental)
+
+`LARP_VR=sbs` makes stereo from the picture's depth: the two eyes side by side, head tracking through the look hook and wider gameplay cameras. A native OpenXR viewer for Linux (WiVRn, Meta Quest) is in [`linux/vr-viewer`](linux/vr-viewer). See [VR headsets](docs/vr.md).
 
 ### Linux launcher
 
