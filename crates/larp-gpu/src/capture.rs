@@ -15,7 +15,14 @@ use windows::Win32::Graphics::Dxgi::Common::*;
 pub(crate) fn folder() -> Option<&'static PathBuf> {
     static FOLDER: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
     FOLDER
-        .get_or_init(|| std::env::var_os("LARP_CAPTURE").map(PathBuf::from))
+        .get_or_init(|| {
+            let folder = std::env::var_os("LARP_CAPTURE").map(PathBuf::from)?;
+            // Made here, so a folder that does not exist yet does not fail every picture.
+            if let Err(e) = std::fs::create_dir_all(&folder) {
+                tracing::warn!(error = %e, path = %folder.display(), "capture: folder not made");
+            }
+            Some(folder)
+        })
         .as_ref()
 }
 

@@ -16636,6 +16636,12 @@ pub fn on_window_gone(end: fn()) {
     let _ = ON_WINDOW_GONE.set(end);
 }
 
+/// Ends the run as closing its window does, where the runtime set that
+/// ending ([`on_window_gone`]): whether it did. Returns at once.
+pub(crate) fn end_as_closed() -> bool {
+    ON_WINDOW_GONE.get().map(|end| end()).is_some()
+}
+
 /// The window the picture is shown in was destroyed under the swap chain
 /// (issue #96: a session change, a close that reached the title's own
 /// procedure): the run ends rather than going on as a headless process.

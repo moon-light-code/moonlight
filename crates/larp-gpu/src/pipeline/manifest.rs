@@ -198,6 +198,10 @@ const RUNTIME_ONLY: &[&str] = &[
     "LARP_ALIAS_WHOLE",
     "LARP_ALIAS_SHARE_MIN",
     "LARP_LATEWARP_PATH",
+    // Scripted runs: when to end, and keys pressed from a file.
+    "LARP_EXIT_AFTER",
+    "LARP_EXIT_FILE",
+    "LARP_KEYS_FILE",
 ];
 /// Nor do those with these prefixes.
 const RUNTIME_ONLY_PREFIXES: [&str; 3] = ["LARP_PRELOAD_", "LARP_LOG_", "LARP_FRAME_WARP"];
