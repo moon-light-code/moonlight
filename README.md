@@ -81,6 +81,8 @@ frame_generation = 2x
 reflex = on
 ```
 
+**NVIDIA Reflex 2 Frame Warp** is a separate, experimental setting. The launcher's Reflex control does not enable it. To try it, follow the [Frame Warp setup guide](docs/frame-warp.md) and add `frame_warp = on` to `settings.ini`.
+
 Game Default (TAAU) uses the game’s own upscaler. At 1920×1080 it renders at 1280×720. Existing `upscaler = off` settings keep this behavior.
 
 `upscaler_mode` takes `native` (DLAA with DLSS), `ultra quality`, `quality`, `balanced`, `performance` or `ultra performance`.

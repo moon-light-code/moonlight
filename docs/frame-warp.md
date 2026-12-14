@@ -2,7 +2,31 @@
 
 VODKA uses NVIDIA NGX directly for Frame Warp. It looks for the optional `nvngx_latewarp.dll` at startup. The Streamline Latewarp bridge is unnecessary. These changes include no runtime binaries or downloader.
 
-The camera controls, mirrored margins and field experiment adapt [tomk134's fw4 patch](https://github.com/tomk134/vodka-fw/tree/02792df2492a711c77b4903384f251dcb30741f6) for VODKA's presentation path. Frame Warp stays off by default. In an isolated test profile, select `frame_warp = on` in `settings.ini`. Set environment overrides before starting the process. Remove them and restart to restore defaults.
+The camera controls, mirrored margins and field experiment adapt [tomk134's fw4 patch](https://github.com/tomk134/vodka-fw/tree/02792df2492a711c77b4903384f251dcb30741f6) for VODKA's presentation path.
+
+## Enable NVIDIA Reflex 2 Frame Warp
+
+Frame Warp defaults to off. The launcher, F10 menu and generated settings file omit this experimental option, so you need to add the key yourself.
+
+1. In the Windows launcher, find **Settings → Folders → Data Directory** (under **Game & Paths** in v0.7.1). Close the game and open `settings.ini` in that directory.
+2. In your test profile, add `frame_warp = on` under `[picture]`. If the key already exists, edit that line. We recommend starting with frame generation off to test Frame Warp on its own. See `LARP_FRAME_WARP_WITH_FG` below for the experimental combination.
+3. Start the game. Look for `frame warp: mode changed` with `Reflex 2` in the log to confirm the setting was read. A separate `frame warp (Reflex 2): NGX feature 15 created` message confirms feature creation.
+
+To turn Frame Warp off, remove the line or set `frame_warp = off` and restart the game.
+
+### Where VODKA looks for the DLL
+
+VODKA uses the first `nvngx_latewarp.dll` it finds. It checks these locations in order.
+
+1. Folders set by `LARP_LATEWARP_PATH`, `LARP_DLSS_PATH` and `LARP_STREAMLINE_DIR`, in that order. Unset or blank values are skipped.
+2. The folder containing `vodka.exe`, then its `dlss/` and `streamline/` subfolders.
+3. NVIDIA's local model cache under `C:\ProgramData\NVIDIA\NGX\models\latewarp`, including a limited search of subfolders.
+
+Restart the game after changing the DLL location. VODKA caches the search result for the process.
+
+## Optional tuning
+
+Set environment overrides before starting the process. Remove them and restart to restore the tuning defaults.
 
 | Variable | Default | Effect |
 | --- | --- | --- |
