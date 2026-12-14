@@ -23,6 +23,8 @@ use crate::host::host;
 
 #[path = "compiler_guard.rs"]
 pub(crate) mod compiler_guard;
+#[path = "mesh_bias.rs"]
+pub(crate) mod mesh_bias;
 
 /// A stream's graphics state, owned (the title's stream lives only for the
 /// creation call). Subobjects the stream leaves out keep D3D12's defaults.
@@ -284,17 +286,17 @@ impl GraphicsState {
     /// its blob on disk and of the key a title pipeline has across runs.
     /// Cached across calls for the current state.
     pub(crate) fn describe(&self) -> &str {
-        self.described.get_or_init(|| self.format_description().into_boxed_str())
+        self.described.get_or_init(|| self.format_description(self.rasterizer).into_boxed_str())
     }
 
-    fn format_description(&self) -> String {
+    fn format_description(&self, rasterizer: D3D12_RASTERIZER_DESC) -> String {
         use std::fmt::Write as _;
         let mut out = String::with_capacity(512);
         let bounds = if self.depth_bounds { " depth-bounds" } else { "" };
         let _ = write!(
             out,
             "{:?} {} {:?} {:?}{bounds} [",
-            self.blend, self.sample_mask, self.rasterizer, self.depth,
+            self.blend, self.sample_mask, rasterizer, self.depth,
         );
         let mut input = String::with_capacity(64);
         for (i, (e, name)) in self.inputs.iter().zip(&self.names).enumerate() {
@@ -872,6 +874,8 @@ pub(crate) struct HostPipeline {
     pub(crate) compute: bool,
     /// A mesh pipeline (graphics without vertex input).
     pub(crate) mesh: bool,
+    /// Logical rasterizer state for a dynamic mesh PSO.
+    pub(crate) mesh_bias: Option<mesh_bias::Bias>,
     pub(crate) pso: ID3D12PipelineState,
     pub(crate) root: ID3D12RootSignature,
     /// Pre-cast `IUnknown` handles so `State::bind` skips COM `QueryInterface` per switch (`larpcity/larp#4234`).
@@ -1047,6 +1051,19 @@ impl HostPipeline {
         if compute.is_none() && g.is_none() {
             return refuse("graphics state not kept (plain description)", shaders);
         }
+        #[cfg(feature = "diagnostics")]
+        let _profile = super::profile::enter(
+            stages[0].0,
+            find("pixel").map(AsRef::as_ref),
+            quad,
+            fallback,
+            g.map(|g| (
+                g.targets.NumRenderTargets,
+                g.rasterizer.DepthBias,
+                g.rasterizer.DepthBiasClamp.to_bits(),
+                g.rasterizer.SlopeScaledDepthBias.to_bits(),
+            )).unwrap_or_default(),
+        );
         let host = host()?;
         let any_stage_stores = stages
             .iter()
@@ -1583,7 +1600,7 @@ impl HostPipeline {
             // Before the host compiles it: a crash in the driver's compiler
             // leaves this line without the "made" line after it.
             tracing::trace!(?shaders, "host pipeline: creating");
-            let made = super::blobs::pipeline(
+            let made = super::blobs::gameplay_pipeline(
                 &name,
                 "compute",
                 // SAFETY: the description points at live data; the cached
@@ -1611,6 +1628,7 @@ impl HostPipeline {
                 bind_trace: BindTrace::new(name),
                 compute: true,
                 mesh: false,
+                mesh_bias: None,
                 pso,
                 root,
                 pso_unk,
@@ -1656,17 +1674,21 @@ impl HostPipeline {
             Cow::Borrowed(g.describe())
         };
         if mesh.is_some() {
-            // "triangles": the stream names its topology (`mesh_pipeline`).
-            let name = super::blobs::name(
-                "mesh triangles",
-                &root_blob,
-                &[code_bytes(&code(0)), code_bytes(&code(1))],
-                &state,
-            );
             // Before the host compiles it: a crash in the driver's compiler
             // leaves this line without the "made" line after it.
             tracing::trace!(?shaders, "host pipeline: creating");
-            let pso = match mesh_pipeline(&host.device, &root, code(0), code(1), g, sample_mask, depth_bounds, &name) {
+            let (name, mesh_bias, made) = mesh_bias::create(
+                host.dynamic_mesh_bias,
+                quad,
+                g,
+                &root_blob,
+                &[code_bytes(&code(0)), code_bytes(&code(1))],
+                &state,
+                |name, raster, dynamic| mesh_pipeline(
+                    &host.device, &root, code(0), code(1), g, sample_mask, depth_bounds, name, raster, dynamic,
+                ),
+            );
+            let pso = match made {
                 Ok(pso) => pso,
                 Err(e) => return rejected("mesh", e),
             };
@@ -1678,6 +1700,7 @@ impl HostPipeline {
                 bind_trace: BindTrace::new(name),
                 compute: false,
                 mesh: true,
+                mesh_bias,
                 pso,
                 root,
                 pso_unk,
@@ -1774,7 +1797,7 @@ impl HostPipeline {
             if depth_bounds {
                 return graphics_depth_bounds_pipeline(&host.device, &root, desc, g.depth1(), name);
             }
-            super::blobs::pipeline(
+            super::blobs::gameplay_pipeline(
                 name,
                 "graphics",
                 // SAFETY: the description points at live data; the cached
@@ -1826,6 +1849,7 @@ impl HostPipeline {
             bind_trace: BindTrace::new(blob),
             compute: false,
             mesh: false,
+            mesh_bias: None,
             pso,
             root,
             pso_unk,
@@ -1925,7 +1949,7 @@ fn stream_pipeline<S>(
         pPipelineStateSubobjectStream: std::ptr::from_mut(stream).cast(),
     };
     let device = device.cast::<ID3D12Device2>()?;
-    super::blobs::pipeline(
+    super::blobs::gameplay_pipeline(
         name,
         kind,
         |attempt| match attempt.cached {
@@ -2028,6 +2052,8 @@ fn mesh_pipeline(
     sample_mask: u32,
     depth_bounds: bool,
     name: &str,
+    raster: D3D12_RASTERIZER_DESC,
+    dynamic: bool,
 ) -> windows::core::Result<ID3D12PipelineState> {
     use windows::core::Interface;
     #[repr(C)]
@@ -2045,13 +2071,13 @@ fn mesh_pipeline(
         topology: Sub<D3D12_PRIMITIVE_TOPOLOGY_TYPE>,
     }
     let build = |depth: Sub<_>| {
-        let mut stream = Stream {
+        let stream = Stream {
             root: Sub(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_ROOT_SIGNATURE, root.as_raw()),
             ms: Sub(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_MS, ms),
             ps: Sub(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_PS, ps),
             blend: Sub(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_BLEND, host_blend(&g.blend, &g.targets)),
             mask: Sub(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_SAMPLE_MASK, sample_mask),
-            raster: Sub(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_RASTERIZER, g.rasterizer),
+            raster: Sub(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_RASTERIZER, raster),
             depth,
             targets: Sub(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_RENDER_TARGET_FORMATS, g.targets),
             dsv: Sub(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_DEPTH_STENCIL_FORMAT, g.depth_format),
@@ -2061,16 +2087,16 @@ fn mesh_pipeline(
                 D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE,
             ),
         };
-        stream_pipeline(device, &mut stream, name, "mesh")
+        mesh_bias::submit(device, stream, name, dynamic)
     };
     if depth_bounds {
-        let mut stream = Stream {
+        let stream = Stream {
             root: Sub(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_ROOT_SIGNATURE, root.as_raw()),
             ms: Sub(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_MS, ms),
             ps: Sub(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_PS, ps),
             blend: Sub(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_BLEND, host_blend(&g.blend, &g.targets)),
             mask: Sub(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_SAMPLE_MASK, sample_mask),
-            raster: Sub(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_RASTERIZER, g.rasterizer),
+            raster: Sub(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_RASTERIZER, raster),
             depth: Sub(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_DEPTH_STENCIL1, g.depth1()),
             targets: Sub(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_RENDER_TARGET_FORMATS, g.targets),
             dsv: Sub(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_DEPTH_STENCIL_FORMAT, g.depth_format),
@@ -2080,7 +2106,7 @@ fn mesh_pipeline(
                 D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE,
             ),
         };
-        stream_pipeline(device, &mut stream, name, "mesh")
+        mesh_bias::submit(device, stream, name, dynamic)
     } else {
         build(Sub(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_DEPTH_STENCIL, g.depth))
     }
@@ -2670,6 +2696,30 @@ mod tests {
         };
         let subobject = InputLayoutSubobject { kind: 12, _pad: 0, layout };
         unsafe { g.read(12, std::ptr::from_ref(&subobject).cast()) }
+    }
+
+    #[test]
+    fn gameplay_names_separate_effective_pipeline_variants() {
+        use super::super::blobs::name;
+
+        let g = GraphicsState::default();
+        let code: &[&[u8]] = &[b"vertex", b"pixel"];
+        let graphics = name("graphics", b"root", code, g.describe());
+        let depth = GraphicsState { depth_bounds: true, ..Default::default() };
+        let mut input = GraphicsState::default();
+        push_input(&mut input, "POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0);
+        for other in [
+            name("graphics", b"root+places", code, g.describe()),
+            name("graphics", b"root", &[b"vertex", b"replacement"], g.describe()),
+            name("graphics", b"root", code, depth.describe()),
+            name("graphics", b"root", code, input.describe()),
+            name("graphics", b"root", code, &format!("{} quad mask", g.describe())),
+            name("graphics rectangles", b"root", &[b"vertex", b"pixel", b"gs"], g.describe()),
+            name("graphics rectangles zero-gs", b"root", code, g.describe()),
+            name("mesh triangles", b"root", code, g.describe()),
+        ] {
+            assert_ne!(graphics, other);
+        }
     }
 
     #[test]

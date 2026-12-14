@@ -104,11 +104,6 @@ pub(super) fn scan(hash: u64, stage: HwStage, p: &Program) {
     if interp_high_half() == InterpHigh::Off {
         return;
     }
-    let mut t = TALLY.lock().unwrap_or_else(|e| e.into_inner());
-    let t = t.get_or_insert_with(|| Tally { by_stage: BTreeMap::new(), seen: HashSet::new() });
-    if !t.seen.insert(hash) {
-        return;
-    }
     let mut c = Counts { programs: 1, ..Counts::default() };
     for inst in p.blocks.iter().flat_map(|b| &b.insts) {
         if inst.name() != "v_interp_p2_f16" {
@@ -122,6 +117,12 @@ pub(super) fn scan(hash: u64, stage: HwStage, p: &Program) {
         c.attr_high += u64::from(matches!(v.src.first(), Some(crate::gfx10::Operand::Attr { high: true, .. })));
     }
     c.programs_high = u64::from(c.dst_high > 0);
+    // Keep the instruction walk off the shared tally's critical path.
+    let mut t = TALLY.lock().unwrap_or_else(|e| e.into_inner());
+    let t = t.get_or_insert_with(|| Tally { by_stage: BTreeMap::new(), seen: HashSet::new() });
+    if !t.seen.insert(hash) {
+        return;
+    }
     let s = t.by_stage.entry(stage).or_default();
     s.p2_f16 += c.p2_f16;
     s.dst_high += c.dst_high;

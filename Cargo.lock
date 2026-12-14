@@ -279,6 +279,7 @@ dependencies = [
  "larp-pipeline",
  "larp-shader",
  "larp-tracy",
+ "memchr",
  "smallvec",
  "tracing",
  "windows",
@@ -354,6 +355,7 @@ version = "0.1.0"
 dependencies = [
  "blake3",
  "larp-tracy",
+ "memchr",
  "thiserror",
  "windows",
  "windows-sys",

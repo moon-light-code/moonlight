@@ -43,6 +43,7 @@ pub unsafe fn create_pipeline(desc: PipelineDesc<'_>) -> windows::core::Result<I
 pub struct Host {
     pub device: ID3D12Device,
     create: unsafe fn(PipelineDesc<'_>) -> windows::core::Result<ID3D12PipelineState>,
+    cached: Vec<u8>,
 }
 
 /// What the stage declares that a pipeline must match.
@@ -98,7 +99,23 @@ impl Host {
         device: ID3D12Device,
         create: unsafe fn(PipelineDesc<'_>) -> windows::core::Result<ID3D12PipelineState>,
     ) -> Self {
-        Self { device, create }
+        Self { device, create, cached: Vec::new() }
+    }
+
+    /// A single offline creation attempt on this device. The driver validates
+    /// the supplied blob against the full descriptor, just as during play.
+    pub fn with_cached_blob(&self, cached: Vec<u8>) -> Self {
+        Self { device: self.device.clone(), create: self.create, cached }
+    }
+
+    fn cached_pso(&self) -> D3D12_CACHED_PIPELINE_STATE {
+        if self.cached.is_empty() {
+            return D3D12_CACHED_PIPELINE_STATE::default();
+        }
+        D3D12_CACHED_PIPELINE_STATE {
+            pCachedBlob: self.cached.as_ptr().cast(),
+            CachedBlobSizeInBytes: self.cached.len(),
+        }
     }
 
     /// The default adapter, or WARP with `LARP_WARP=1`.
@@ -155,7 +172,7 @@ impl Host {
                     sm.HighestShaderModel.0
                 ));
             }
-            Ok(Host { device, create: create_pipeline })
+            Ok(Host { device, create: create_pipeline, cached: Vec::new() })
         }
     }
 
@@ -434,6 +451,7 @@ impl Host {
         cs: &[u8],
     ) -> Result<ID3D12PipelineState, String> {
         let desc = D3D12_COMPUTE_PIPELINE_STATE_DESC {
+            CachedPSO: self.cached_pso(),
             // SAFETY: a borrowed pointer the descriptor never releases.
             pRootSignature: unsafe { std::mem::transmute_copy(root) },
             CS: D3D12_SHADER_BYTECODE {
@@ -516,6 +534,7 @@ impl Host {
             .collect();
         let outputs = sig(ps, FourCC::OSG1)?;
         let mut desc = D3D12_GRAPHICS_PIPELINE_STATE_DESC {
+            CachedPSO: self.cached_pso(),
             // SAFETY: a borrowed pointer the descriptor never releases.
             pRootSignature: unsafe { std::mem::transmute_copy(root) },
             VS: D3D12_SHADER_BYTECODE {
@@ -606,6 +625,8 @@ impl Host {
             targets: Sub<D3D12_RT_FORMAT_ARRAY>,
             dsv: Sub<DXGI_FORMAT>,
             samples: Sub<DXGI_SAMPLE_DESC>,
+            topology: Sub<D3D12_PRIMITIVE_TOPOLOGY_TYPE>,
+            cached: Sub<D3D12_CACHED_PIPELINE_STATE>,
         }
         let outputs = sig(ps, FourCC::OSG1)?;
         let mut blend = D3D12_BLEND_DESC::default();
@@ -668,9 +689,20 @@ impl Host {
                     Quality: 0,
                 },
             ),
+            // Match the translated mesh output and gameplay's explicit
+            // topology for both new and cached stream creation.
+            topology: Sub(
+                D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_PRIMITIVE_TOPOLOGY,
+                D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE,
+            ),
+            cached: Sub(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_CACHED_PSO, self.cached_pso()),
         };
         let desc = D3D12_PIPELINE_STATE_STREAM_DESC {
-            SizeInBytes: size_of::<Stream>(),
+            SizeInBytes: if self.cached.is_empty() {
+                std::mem::offset_of!(Stream, cached)
+            } else {
+                size_of::<Stream>()
+            },
             pPipelineStateSubobjectStream: (&raw mut stream).cast(),
         };
         let device: ID3D12Device2 = self.device.cast().map_err(err)?;

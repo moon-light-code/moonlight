@@ -216,6 +216,8 @@ thread_local! {
 
 pub(crate) struct Host {
     pub(crate) device: ID3D12Device,
+    /// OPTIONS16 and a direct command list supporting RSSetDepthBias.
+    pub(crate) dynamic_mesh_bias: bool,
     /// The host queues, by `crate::queues::GRAPHICS` and `COMPUTE`.
     queues: [ID3D12CommandQueue; 2],
     /// Each queue's fence, signalled behind what goes to it.
@@ -2395,6 +2397,7 @@ fn create(usage: HostUse) -> Result<Host, DeviceFailure> {
         // Before anything else has a static sampler (larpcity/larp #1858 + #3431).
         crate::pipeline::samplers::prime(&device);
         Ok(Host {
+            dynamic_mesh_bias: crate::pipeline::host::mesh_bias::probe(&device),
             device,
             queues: [queue, compute],
             fences: [fence, compute_fence],
@@ -2518,6 +2521,8 @@ pub(crate) struct HostList {
     /// The same list as `ID3D12GraphicsCommandList7`, for its `Barrier`
     /// (`crate::barriers`): cast once when the list is made.
     pub(crate) list7: ID3D12GraphicsCommandList7,
+    /// Cached only for direct lists on a host using dynamic mesh PSOs.
+    pub(crate) list9: Option<ID3D12GraphicsCommandList9>,
     /// True when this host list is backed by a `D3D12_COMMAND_LIST_TYPE_COMPUTE`
     /// allocator (`LARP_ASYNC_COMPUTE=1`).
     pub(crate) compute: bool,
@@ -7994,9 +7999,15 @@ impl Host {
             #[cfg(feature = "diagnostics")]
             crate::passes::watch(&list);
             let list7 = list.cast::<ID3D12GraphicsCommandList7>()?;
+            let list9 = if self.dynamic_mesh_bias && !is_compute {
+                Some(list.cast::<ID3D12GraphicsCommandList9>()?)
+            } else {
+                None
+            };
             Ok(HostList {
                 list,
                 list7,
+                list9,
                 compute: is_compute,
                 deferred: Mutex::default(),
                 held_lately: Default::default(),

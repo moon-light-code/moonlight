@@ -205,9 +205,13 @@ impl RetentionChecks {
     }
 }
 
-fn extra_retention(variant: bool) -> bool {
+fn retention_mode() -> Retention {
     static MODE: OnceLock<Retention> = OnceLock::new();
-    let mode = *MODE.get_or_init(|| retention(&std::env::var("LARP_KEEP_GRAPHICS_PIPELINES").unwrap_or_default()));
+    *MODE.get_or_init(|| retention(&std::env::var("LARP_KEEP_GRAPHICS_PIPELINES").unwrap_or_default()))
+}
+
+fn extra_retention(variant: bool) -> bool {
+    let mode = retention_mode();
     if mode == Retention::Default || (variant && mode != Retention::All) {
         return false;
     }
@@ -1539,6 +1543,30 @@ fn queue(p: &Arc<Pending>) {
     }
 }
 
+/// A listed, nonresident graphics pipeline whose exact blob is already
+/// indexed needs no worker. The listing guard keeps the phase fence closed
+/// while these completions are counted. A later draw still queues REQUESTED.
+fn queue_listed(p: &Arc<Pending>) {
+    if p.warmed.load(Ordering::Relaxed) || p.shaders.is_empty() || super::skipped_shader(&p.shaders).is_some() {
+        return;
+    }
+    if !p.computes() && retention_mode() == Retention::Default
+        && preload_floor_for(preload_no_depth_mode(), p.preload_tier()).is_none()
+        && super::manifest::indexed_hit(p.key())
+    {
+        // Do no file or manifest work under the queue lock. A title
+        // creation or first request may have won while looking up the key.
+        let queue = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
+        if queue.finish_indexed(p, preload_no_depth_mode()) {
+            super::blobs::PASSED_OVER.fetch_add(1, Ordering::Relaxed);
+            super::manifest::SKIPPED.fetch_add(1, Ordering::Relaxed);
+            FINISHED.fetch_add(1, Ordering::Relaxed);
+            return;
+        }
+    }
+    start(p, QUEUED);
+}
+
 /// Lazy mode skips replay of the full creation list. Still prepare the
 /// pipelines a cutscene cannot afford to wait on during its first shots.
 fn lazy_pipelines() -> bool {
@@ -1792,9 +1820,16 @@ fn listed(lazy: bool, replay_drawn: bool, plan: Predictions) {
         let began = Instant::now();
         // Before any listed pipeline is queued: those it names with a blob on
         // disk are passed over undescribed (`Pending::make`).
-        if !lazy {
+        // Container parsing is independent of the manifest and pipeline
+        // descriptions. Lazy replay needs the filtered name set first.
+        let reader = if lazy {
+            None
+        } else {
+            let reader = std::thread::Builder::new().name("larp-listed-shaders".into())
+                .spawn(super::created::containers).ok();
             super::manifest::load();
-        }
+            reader
+        };
         let predict = (plan.cuts || plan.siblings)
             && prediction_room(avail_memory_headroom(), crate::cardmem::fresh_figures());
         if lazy && !replay_drawn && !predict {
@@ -1819,6 +1854,8 @@ fn listed(lazy: bool, replay_drawn: bool, plan: Predictions) {
             select_lazy(&mut list, history, &siblings, predict && plan.cuts);
             let hashes = list.iter().flat_map(|record| record.shaders.iter().map(|(_, h)| h.as_str())).collect();
             super::created::selected_containers(&hashes)
+        } else if let Some(reader) = reader {
+            reader.join().unwrap_or_else(|e| std::panic::resume_unwind(e))
         } else {
             super::created::containers()
         };
@@ -1873,7 +1910,7 @@ fn listed(lazy: bool, replay_drawn: bool, plan: Predictions) {
             if !preload_on_creation(lazy, p.computes(), p.preload_tier()) {
                 return;
             }
-            queue(&p);
+            queue_listed(&p);
             queued += 1;
             if variant {
                 let q = shared(Pending::quad_of(&p));
@@ -1881,7 +1918,7 @@ fn listed(lazy: bool, replay_drawn: bool, plan: Predictions) {
                     q.mark_preload_drawn();
                     drawn_marked += 1;
                 }
-                queue(&q);
+                queue_listed(&q);
                 variants += 1;
             }
         };
@@ -1893,10 +1930,16 @@ fn listed(lazy: bool, replay_drawn: bool, plan: Predictions) {
         } else if with_variant.is_empty() {
             resolved.for_each(|p| enqueue(p, false));
         } else {
-            // A late record can select an earlier pipeline. Consume the list
-            // into shared handles, releasing its shader names as we go, then
-            // queue bases and variants in the original order.
-            let pending: Vec<_> = resolved.collect();
+            // Quad target sets are known only after the final record. Start
+            // compute work immediately while resolving the graphics handles.
+            let mut pending = Vec::with_capacity(selected);
+            for p in resolved {
+                if p.computes() && p.graphics.is_none() {
+                    enqueue(p, false);
+                } else {
+                    pending.push(p);
+                }
+            }
             for p in pending {
                 let variant = !target_sets.is_empty()
                     && p.graphics.as_ref().is_some_and(|g| target_sets.contains(&g.target_set()));
@@ -1922,6 +1965,22 @@ fn listed(lazy: bool, replay_drawn: bool, plan: Predictions) {
         tracing::warn!(error = %e, "pipelines: no thread to queue the listed ones");
     }
     progress();
+}
+
+/// Standalone command, after selecting the hardware device and cache.
+/// Share the normal phase fence, including the asynchronous list reader.
+pub fn prepare_recorded() -> (u64, u64, u64, u64, u64) {
+    use super::blobs;
+    listed(false, false, predictions());
+    wait_until_all_made();
+    super::save_pipeline_cache();
+    (
+        FINISHED.load(Ordering::Relaxed),
+        blobs::LOADED.load(Ordering::Relaxed),
+        blobs::MADE.load(Ordering::Relaxed),
+        blobs::PASSED_OVER.load(Ordering::Relaxed),
+        blobs::SHARED.load(Ordering::Relaxed),
+    )
 }
 
 /// The once-only reader can still be resolving its first job when the
@@ -1955,6 +2014,11 @@ static HOLD: AtomicBool = AtomicBool::new(false);
 
 pub(super) fn startup_active() -> bool {
     HOLD.load(Ordering::Relaxed)
+}
+
+/// The optional first-bind experiment must exercise a private object.
+pub(super) fn share_startup_objects() -> bool {
+    startup_active() && !prebind::enabled()
 }
 
 fn end_startup() {
@@ -2034,6 +2098,7 @@ pub fn wait_until_all_made() {
         queued_at_its_start = waiting,
         ms = held_ms,
         skipped_with_blob = super::blobs::PASSED_OVER.load(Ordering::Relaxed),
+        shared_creations = super::blobs::SHARED.load(Ordering::Relaxed),
         manifest_skipped = super::manifest::SKIPPED.load(Ordering::Relaxed),
         kept_compute = KEPT_COMPUTE.load(Ordering::Relaxed),
         preload_ram_skipped = PRELOAD_RAM_SKIPPED.load(Ordering::Relaxed),
@@ -2209,6 +2274,7 @@ fn progress() {
                     tracing::info!(
                         made,
                         skipped_with_blob = super::blobs::PASSED_OVER.load(Ordering::Relaxed),
+                        shared_creations = super::blobs::SHARED.load(Ordering::Relaxed),
                         manifest_skipped = super::manifest::SKIPPED.load(Ordering::Relaxed),
                         kept_compute = KEPT_COMPUTE.load(Ordering::Relaxed),
                         kept_preloaded = KEPT_PRELOADED.load(Ordering::Relaxed),
@@ -2375,7 +2441,7 @@ struct Queue {
     /// worker, until that worker pops again ([`Queue::done`]).
     compiling: Vec<(usize, usize)>,
     bulk_limit: BulkLimit,
-    // Only opt-in reserves can grow the fitted pool. The first phase to
+    // Only startup reserves can grow the fitted pool. The first phase to
     // finish closes admission permanently, even during worker creation.
     recovery: Option<StartupRecovery>,
     reserves_retired: bool,
@@ -2554,6 +2620,21 @@ impl Queue {
             }
         }
         Some(prev == NOT_QUEUED)
+    }
+
+    /// Called under the same lock as push. An in-flight pipeline remains
+    /// owned by its worker, even when a different job has written its blob.
+    fn finish_indexed(&self, p: &Pending, mode: PreloadNoDepthMode) -> bool {
+        if p.queue_state.load(Ordering::Relaxed) != NOT_QUEUED
+            || p.warmed.load(Ordering::Relaxed)
+            || p.asked.load(Ordering::Relaxed) != u64::MAX
+            || p.computes()
+            || preload_floor_for(mode, p.preload_tier()).is_some()
+        {
+            return false;
+        }
+        p.warmed.store(true, Ordering::Relaxed);
+        true
     }
 
     fn begin(&mut self, worker: usize, p: &Pending) {
@@ -2979,6 +3060,21 @@ fn worker_plan(
     }
 }
 
+// A long driver compile can leave most cores idle after the title has
+// finished loading. Keep the RAM-fitted starting and gameplay counts, but
+// let the existing pressure monitor admit extra workers during startup.
+fn startup_reserves(plan: WorkerPlan, logical: usize, native_nvidia: bool, ram_gib: Option<u64>) -> WorkerPlan {
+    if !native_nvidia || plan.initial < 6 || !matches!(ram_gib, Some(30..)) {
+        return plan;
+    }
+    // Reserve at least four logical CPUs for the title and driver on
+    // larger systems. Smaller systems retain the three-quarter limit.
+    let ordinary = logical * 3 / 4;
+    let spare = logical.div_ceil(8).max(4);
+    let ceiling = ordinary.max(logical.saturating_sub(spare)).min(32);
+    WorkerPlan { spawn: plan.spawn.max(ceiling), ..plan }
+}
+
 /// `LARP_PIPELINE_WORKERS` (or `LARP_PRELOAD_THREADS` / `LARP_PRELOAD_CPU`:
 /// `low`, `medium`, `high`, `max`, or a number) overrides both counts.
 fn worker_count() -> WorkerPlan {
@@ -2999,10 +3095,14 @@ fn worker_count() -> WorkerPlan {
     let avail_phys = memory_status().map(|m| m.ull_avail_phys);
     let in_world = std::env::var("LARP_IN_WORLD_PIPELINE_WORKERS")
         .ok().and_then(|n| n.trim().parse::<usize>().ok());
-    let recover = startup_active()
-        && std::env::var_os("LARP_PIPELINE_RECOVERY").is_some_and(|v| v == "1")
+    let recovery = std::env::var_os("LARP_PIPELINE_RECOVERY");
+    let can_grow = startup_active() && asked.is_none()
         && !QUEUE.lock().unwrap_or_else(|e| e.into_inner()).reserves_retired;
-    let plan = worker_plan(logical, ram_gib, asked, larp_shader::emit::host_is_amd(), avail_phys, in_world, recover);
+    let recover = can_grow && recovery.as_deref().is_some_and(|v| v == "1");
+    let mut plan = worker_plan(logical, ram_gib, asked, larp_shader::emit::host_is_amd(), avail_phys, in_world, recover);
+    if can_grow && recovery.is_none() && avail_phys.is_some() {
+        plan = startup_reserves(plan, logical, larp_shader::emit::host_nvidia() && !crate::host::on_wine(), ram_gib);
+    }
     tracing::info!(
         workers = plan.steady, while_held = plan.initial, logical,
         ram_gib = ?ram_gib, avail_phys_mb = ?avail_phys.map(|b| b >> 20),
@@ -3044,17 +3144,35 @@ impl StartupRecovery {
 
     fn observe(&mut self, headroom: Option<u64>, now: Instant) {
         let Some(bytes) = headroom else {
+            self.slots = self.initial;
             self.healthy = None;
             return;
         };
         // Drop speculative additions in the pressure band. BulkLimit
         // still cuts the fitted pool to two or one immediately.
-        if bytes < RESUME_BYTES {
+        // Both headroom samples already exclude the active workers' allocations.
+        // Keep the 4 GiB preload floor and a full worker in reserve, with
+        // another worker's allowance required before admitting the next one.
+        let large = self.initial >= 6 && self.ceiling > 8;
+        let floor = if large { PRELOAD_UNSEEN_FLOOR_BYTES + PHYS_PER_WORKER } else { RESUME_BYTES };
+        if bytes < floor {
             self.slots = self.initial;
             self.healthy = None;
             return;
         }
-        if self.slots >= self.ceiling || bytes < (self.slots + 1) as u64 * PHYS_PER_WORKER {
+        // Park the last quarter of the burst before dropping back to
+        // the fitted pool. A higher threshold is required to resume.
+        if large && bytes < floor + PRELOAD_RECOVERY_MARGIN {
+            self.slots = self.slots.min(self.initial.max(self.ceiling * 3 / 4));
+            self.healthy = None;
+            return;
+        }
+        let needed = if large {
+            floor + PHYS_PER_WORKER
+        } else {
+            (self.slots + 1) as u64 * PHYS_PER_WORKER
+        };
+        if self.slots >= self.ceiling || bytes < needed {
             self.healthy = None;
             return;
         }
@@ -3063,12 +3181,22 @@ impl StartupRecovery {
             _ => now,
         };
         self.healthy = Some((since, now));
-        if now.duration_since(since) >= Self::INTERVAL {
-            self.slots += 1;
+        // Leave time for the driver's working set to appear in both
+        // readings. A pair is affordable only with three spare allowances.
+        let interval = if large && bytes >= needed + 2 * PHYS_PER_WORKER {
+            Duration::from_millis(500)
+        } else if large && bytes >= needed + PRELOAD_RECOVERY_MARGIN {
+            Duration::from_secs(1)
+        } else {
+            Self::INTERVAL
+        };
+        if now.duration_since(since) >= interval {
+            let step = if large && bytes >= needed + 3 * PHYS_PER_WORKER { 2 } else { 1 };
+            self.slots = (self.slots + step).min(self.ceiling);
             self.healthy = None;
             tracing::info!(
                 workers = self.slots, ceiling = self.ceiling, headroom_mb = bytes >> 20,
-                "host pipeline workers: recovered one startup slot"
+                "host pipeline workers: increased startup slots"
             );
         }
     }
@@ -3444,6 +3572,12 @@ static PEAK: AtomicU64 = AtomicU64::new(0);
 /// a batch of 10 or more.
 fn say_drained() {
     use super::blobs::{LOADED, MADE};
+    // A brief gap while the reader is still feeding the queue is not
+    // the end of warmup. Keep the peak for the final worker. The render
+    // fence and the startup completion path also sweep if no more jobs arrive.
+    if LISTING.load(Ordering::Acquire) {
+        return;
+    }
     let peak = PEAK.swap(0, Ordering::Relaxed);
     if peak >= 10 {
         super::shed_dxil();
@@ -4064,6 +4198,38 @@ mod tests {
     }
 
     #[test]
+    fn indexed_completions_are_once_only_and_draws_still_claim_them() {
+        let mode = PreloadNoDepthMode::Auto;
+        let mut queue = Queue::new();
+        let make = || Arc::new(Pending::new(vec![test_shader("vertex", "vertex")], None));
+        let p = make();
+        assert!(queue.finish_indexed(&p, mode));
+        assert!(!queue.finish_indexed(&p, mode));
+        assert_eq!(queue.push(&p, QUEUED), None);
+        assert_eq!(queue.push(&p, REQUESTED), Some(true));
+        assert!(Arc::ptr_eq(&queue.pop_requested(0).unwrap(), &p));
+
+        let active = make();
+        assert_eq!(queue.push(&active, QUEUED), Some(true));
+        assert!(!queue.finish_indexed(&active, mode));
+        assert!(Arc::ptr_eq(&queue.pop(1).unwrap(), &active));
+        assert!(!queue.finish_indexed(&active, mode));
+
+        let asked = make();
+        asked.asked.store(12, Ordering::Relaxed);
+        assert!(!queue.finish_indexed(&asked, mode));
+        let drawn = make();
+        drawn.mark_preload_drawn();
+        assert!(!queue.finish_indexed(&drawn, mode));
+        let shadow = make();
+        shadow.preload_tier.store(TIER_NO_DEPTH_SHADOW, Ordering::Relaxed);
+        assert!(!queue.finish_indexed(&shadow, mode));
+        let compute = Pending::new(vec![test_shader("compute", "compute")], None);
+        assert!(!queue.finish_indexed(&compute, mode));
+        assert!(!queue.finish_indexed(&make(), PreloadNoDepthMode::All));
+    }
+
+    #[test]
     fn queue_tracks_each_shared_shader_once_and_quad_pixels_separately() {
         let shader = |stage| test_shader(stage, stage);
         let vertex = shader("vertex");
@@ -4140,6 +4306,60 @@ mod tests {
         }
         let amd = worker_plan(32, Some(128), None, true, Some(6 * GIB), None, true);
         assert_eq!(amd, WorkerPlan { steady: 4, initial: 4, spawn: 8 });
+    }
+
+    #[test]
+    fn dynamic_startup_scales_with_available_processors_and_memory() {
+        for logical in [2, 4, 6, 8, 12, 16, 24, 32, 48, 64, 128] {
+            for ram in [8, 16, 24, 31, 48, 64, 96] {
+                for free in [3, 6, 9, 12, 16, 32] {
+                    let plan = worker_plan(logical, Some(ram), None, false, Some(free * GIB), None, false);
+                    let burst = startup_reserves(plan, logical, true, Some(ram));
+                    assert_eq!(burst.steady, plan.steady);
+                    assert_eq!(burst.initial, plan.initial);
+                    assert!(burst.spawn <= logical.min(32));
+                    if burst.spawn > plan.initial {
+                        assert!(logical - burst.spawn >= logical.div_ceil(8));
+                    }
+                    assert!(burst.spawn >= burst.initial);
+                    if ram < 30 || plan.initial < 6 {
+                        assert_eq!(plan, burst);
+                    }
+                    assert_eq!(startup_reserves(plan, logical, false, Some(ram)), plan);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn startup_reserves_preserve_gameplay_and_require_sustained_headroom() {
+        let normal = WorkerPlan { steady: 8, initial: 8, spawn: 8 };
+        let plan = startup_reserves(normal, 32, true, Some(31));
+        assert_eq!(plan, WorkerPlan { spawn: 28, ..normal });
+        assert_eq!(startup_reserves(normal, 32, false, Some(31)), normal);
+        assert_eq!(startup_reserves(normal, 8, true, Some(31)), normal);
+        let small = WorkerPlan { steady: 4, initial: 4, spawn: 4 };
+        assert_eq!(startup_reserves(small, 32, true, Some(31)), small);
+        let fitted = worker_plan(32, Some(31), None, false, Some(10 * GIB), None, false);
+        assert_eq!(fitted.initial, 6);
+        assert_eq!(startup_reserves(fitted, 32, true, Some(31)).spawn, 28);
+        assert_eq!(startup_reserves(fitted, 32, true, Some(23)), fitted);
+        let mut recovery = StartupRecovery::new(plan.initial, plan.spawn);
+        let start = Instant::now();
+        for i in 0..=16 {
+            recovery.observe(Some(7 * GIB), start + Duration::from_millis(250 * i));
+        }
+        assert_eq!(recovery.slots, 9);
+        recovery.observe(Some(5 * GIB), start + Duration::from_secs(5));
+        assert_eq!(recovery.slots, 8);
+        for i in 0..=96 {
+            recovery.observe(Some(12 * GIB), start + Duration::from_millis(6000 + i * 100));
+        }
+        assert_eq!(recovery.slots, 28);
+        recovery.observe(Some(6 * GIB - 1), start + Duration::from_millis(15700));
+        assert_eq!(recovery.slots, 21);
+        recovery.observe(None, start + Duration::from_secs(16));
+        assert_eq!(recovery.slots, 8);
     }
 
     #[test]

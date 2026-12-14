@@ -93,6 +93,9 @@ const RUNTIME_ONLY: &[&str] = &[
     "LARP_PIPELINE_BANNER",
     // Scheduling and input switches do not change a PSO (hodenbaer #1201).
     "LARP_PIPELINE_WORKERS",
+    "LARP_PIPELINE_PROFILE",
+    // The effective mode is keyed separately after the device probe.
+    "LARP_DYNAMIC_MESH_DEPTH_BIAS",
     "LARP_PIPELINE_RECOVERY",
     "LARP_NV_COMPILER_PRIO",
     "LARP_LAZY_PIPELINES",
@@ -368,10 +371,19 @@ pub(crate) fn mode() -> Mode {
 
 /// The blob's name the manifest has for the title pipeline with `key`.
 pub(crate) fn expected(key: &str) -> Option<String> {
+    expected_key(key).map(|name| to_hex(&name))
+}
+
+fn expected_key(key: &str) -> Option<[u8; 16]> {
     let loaded = MANIFEST.get()?;
     let key = hex16(key)?;
-    let name = *state(loaded).entries.get(&key)?;
-    Some(to_hex(&name))
+    state(loaded).entries.get(&key).copied()
+}
+
+/// Restrict the reader's shortcut to the normal skip policy. Verification
+/// runs must describe each pipeline and compare the resulting name.
+pub(super) fn indexed_hit(key: &str) -> bool {
+    mode() == Mode::On && expected_key(key).is_some_and(|name| super::blobs::indexed(&name))
 }
 
 /// The title pipeline with `key` was made, loaded or passed over under the
@@ -613,6 +625,8 @@ struct Parts {
     /// translation of the programs they strip and drop their replacements.
     postfx: Strips,
     diagnostics: bool,
+    /// Effective hardware and runtime support can change independently of the switch.
+    dynamic_mesh_bias: bool,
     /// The shader replacements (`crate::shader_replace::identity`).
     replacements: [u8; 32],
     /// What the static samplers' places in a name are this run
@@ -638,6 +652,9 @@ impl Parts {
         let postfx = self.postfx;
         part(&[postfx.vignette, postfx.gradient, postfx.dof, postfx.heat_haze].map(u8::from));
         part(&[u8::from(self.diagnostics)]);
+        if self.dynamic_mesh_bias {
+            part(b"dynamic mesh depth bias v2: depth only");
+        }
         part(&self.replacements);
         part(self.samplers);
         for module in &self.modules {
@@ -663,7 +680,7 @@ fn identity_now(dir: &Path) -> Option<[u8; IDENTITY]> {
     };
     // Key the same active shadow variant as the pipeline workers. Without a
     // selected adapter there is no reliable replacement identity to reuse.
-    crate::host::host()?;
+    let host = crate::host::host()?;
     let parts = Parts {
         dir: dir.as_os_str().as_encoded_bytes().to_vec(),
         exe,
@@ -672,6 +689,7 @@ fn identity_now(dir: &Path) -> Option<[u8; IDENTITY]> {
         // so before its first pipeline loads the manifest (`make::listed`).
         postfx: crate::shader_cache::postfx_asked(),
         diagnostics: cfg!(feature = "diagnostics"),
+        dynamic_mesh_bias: host.dynamic_mesh_bias,
         replacements: crate::shader_replace::identity(),
         // After the host is made: its device primes the samplers.
         samplers: super::samplers::identity(),
@@ -802,6 +820,7 @@ mod tests {
             translation: [2; 32],
             postfx: Strips::default(),
             diagnostics: false,
+            dynamic_mesh_bias: false,
             replacements: [3; 32],
             samplers: b"title places",
             modules: [b"d3d12.dll: C:/w/d3d12.dll".to_vec(), b"D3D12Core.dll: not loaded".to_vec()],
@@ -819,7 +838,7 @@ mod tests {
     #[test]
     fn every_part_changes_the_identity() {
         type Flip = fn(&mut Parts);
-        let flips: [(&str, Flip); 16] = [
+        let flips: [(&str, Flip); 17] = [
             ("dir", |p| p.dir.push(b'2')),
             ("exe", |p| p.exe[31] ^= 1),
             ("translation settings", |p| p.translation[0] ^= 1),
@@ -828,6 +847,7 @@ mod tests {
             ("dark edges left out", |p| p.postfx.gradient = true),
             ("heat haze left out", |p| p.postfx.heat_haze = true),
             ("diagnostics", |p| p.diagnostics = true),
+            ("dynamic mesh depth bias", |p| p.dynamic_mesh_bias = true),
             ("replacements", |p| p.replacements[5] ^= 1),
             ("samplers refused", |p| p.samplers = b"this run's places"),
             ("samplers unordered", |p| p.samplers = b"unordered"),
@@ -883,6 +903,7 @@ mod tests {
             "LARP_ASYNC_COMPUTE", "LARP_HOST_RAM_FLOOR_MB", "LARP_RECORD_PRIORITY", "LARP_TEXTURE_AT_CACHE",
             "LARP_TITLE_PRIORITY_MAX", "LARP_AUDIO_LOGICAL_CAP", "LARP_AUDIO_TIMING",
             "LARP_MIXER_CADENCE", "LARP_PIPELINE_RECOVERY",
+            "LARP_PIPELINE_PROFILE", "LARP_DYNAMIC_MESH_DEPTH_BIAS",
             "LARP_PIPELINE_WORKERS", "LARP_IN_WORLD_PIPELINE_WORKERS", "LARP_PRELOAD_THREADS", "LARP_PRELOAD_CPU",
             "LARP_CONTROLS", "LARP_NV_COMPILER_PRIO", "LARP_LAZY_PIPELINES", "LARP_LAZY_DRAWN_REPLAY",
             "LARP_CUT_PSO_PRELOAD", "LARP_WARM_SIBLINGS",

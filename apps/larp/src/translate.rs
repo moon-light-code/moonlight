@@ -203,12 +203,29 @@ fn check_pipeline(
     hash: &str,
     shader: &emit::HostShader,
     stubs: &mut VertexStubs,
+    prepared: Option<&larp_gpu::pipeline::PreparedPipelines>,
 ) -> Result<(), String> {
-    larp_gpu::pipeline::with_offline_shader(hash, shader.stage, || match shader.stage {
-        HwStage::Vs => h.pipeline(shader, stub_ps).map(drop),
-        HwStage::Cs => h.compute_pipeline(shader).map(drop),
-        HwStage::Ms => h.mesh_pipeline(shader, stub_ps).map(drop),
-        _ => h.pipeline(stubs.vertex(shader)?.as_ref(), shader).map(drop),
+    let vertex;
+    let partner = match shader.stage {
+        HwStage::Cs => None,
+        HwStage::Vs | HwStage::Ms => Some(stub_ps),
+        _ => {
+            vertex = stubs.vertex(shader)?;
+            Some(vertex.as_ref())
+        }
+    };
+    let create = |device: &Host| {
+        match shader.stage {
+            HwStage::Vs => device.pipeline(shader, stub_ps),
+            HwStage::Cs => device.compute_pipeline(shader),
+            HwStage::Ms => device.mesh_pipeline(shader, stub_ps),
+            _ => device.pipeline(partner.expect("pixel shader has a vertex stub"), shader),
+        }
+        .map(|(_, pso)| pso)
+    };
+    larp_gpu::pipeline::with_offline_shader(hash, shader.stage, || match prepared {
+        Some(checks) => checks.check(h, shader, partner, create),
+        None => create(h).map(drop),
     })
 }
 
@@ -638,7 +655,7 @@ fn check(
     if let Some(device) = checks.host
         && !larp_gpu::pipeline::left_out_on_amd(hash)
     {
-        match check_pipeline(device, hash, &shader, &mut checks.stubs) {
+        match check_pipeline(device, hash, &shader, &mut checks.stubs, None) {
             Ok(()) => {
                 *counter(t, shader.stage, 3) += 1;
                 if t.list {
@@ -931,12 +948,21 @@ fn worker_threads(
 
 mod discovery;
 mod prepare;
-pub use prepare::{PrepareMode, prepare_shaders};
+pub use prepare::{PrepareMode, prepare_pipelines, prepare_shaders};
 
 fn input_files(paths: &[PathBuf]) -> impl Iterator<Item = walkdir::DirEntry> {
-    paths.iter().flat_map(walkdir::WalkDir::new).filter_map(Result::ok).filter(|entry| {
-        entry.file_type().is_file() && entry.metadata().is_ok_and(|m| m.len() <= MAX_FILE)
-    })
+    // Feed workers from the shader archive before walking the much larger
+    // asset trees. Still scan every eligible file, including nested archives.
+    paths.iter()
+        .flat_map(|path| {
+            walkdir::WalkDir::new(path).sort_by_key(|entry| {
+                !entry.file_name().eq_ignore_ascii_case("shaders.rpf")
+            })
+        })
+        .filter_map(Result::ok)
+        .filter(|entry| {
+            entry.file_type().is_file() && entry.metadata().is_ok_and(|m| m.len() <= MAX_FILE)
+        })
 }
 
 #[cfg(test)]

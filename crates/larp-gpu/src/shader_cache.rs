@@ -343,7 +343,7 @@ fn build() -> &'static [u8; 32] {
 /// there is one.
 pub(crate) fn host_shader(container: &[u8]) -> Result<HostShader, String> {
     let translate = |c: &[u8]| larp_shader::emit::translate(c).map_err(|e| e.to_string());
-    translation(container, Variant::Base, translate)
+    translation(container, Variant::Base, || larp_shader::emit::rules_for(container), translate)
 }
 
 /// Stock-interface translation (`LARP_PROMOTE_CBVS`, `LARP_PROMOTE_SRVS`, and
@@ -354,26 +354,49 @@ pub(crate) fn host_shader_unpromoted(container: &[u8]) -> Result<HostShader, Str
         larp_shader::emit::with_promote_cbvs_disabled(|| larp_shader::emit::translate(c))
             .map_err(|e| e.to_string())
     };
-    translation(container, Variant::BaseUnpromoted, translate)
+    translation(container, Variant::BaseUnpromoted, || larp_shader::emit::rules_for(container), translate)
 }
 
 /// The quad mask variant of a pixel program's translation
 /// (`larp_shader::emit::translate_quad_masked`), from the cache when there
 /// is one: an entry of its own, beside the program's translation.
 pub(crate) fn host_shader_quad_masked(container: &[u8]) -> Result<HostShader, String> {
-    let translate = |c: &[u8]| larp_shader::emit::translate_quad_masked(c).map_err(|e| e.to_string());
-    translation(container, Variant::Quad, translate)
+    // The paired pixel shader used on masked mesh draws still needs the
+    // original rules. Inflate once for both that digest and a cache miss.
+    let c = larp_shader::Container::parse(container).map_err(|e| e.to_string())?;
+    let programs = match c.part(larp_shader::FourCC::DXIL) {
+        Some(part) => larp_shader::native_programs(part.data).map_err(|e| e.to_string())?,
+        None => Vec::new(),
+    };
+    host_shader_decoded(&c, &programs, true, false)
 }
 
-/// Retain the per-pixel coverage test even when promotions were the
-/// reason the masked graphics pipeline exceeded the device root limit.
-/// Never share cache entries with the normal or promoted mask variants.
-pub(crate) fn host_shader_quad_unpromoted(container: &[u8]) -> Result<HostShader, String> {
-    let translate = |c: &[u8]| {
-        larp_shader::emit::with_promote_cbvs_disabled(|| larp_shader::emit::translate_quad_masked(c))
-            .map_err(|e| e.to_string())
+/// Derive the cache key and translation from the same native programs.
+/// Replacement shaders and fallback root signatures need the original ABI,
+/// including when the pixel shader uses the quad mask.
+pub(crate) fn host_shader_decoded(
+    c: &larp_shader::Container,
+    programs: &[larp_shader::NativeProgram],
+    quad: bool,
+    unpromoted: bool,
+) -> Result<HostShader, String> {
+    use larp_shader::emit;
+    let translate = || {
+        if quad {
+            emit::translate_quad_masked_decoded(c, programs)
+        } else {
+            emit::translate_decoded(c, programs)
+        }
     };
-    translation(container, Variant::QuadUnpromoted, translate)
+    translation(
+        c.raw,
+        variant(quad, unpromoted),
+        || emit::rules_for_decoded(c, programs),
+        |_| {
+            let result = if unpromoted { emit::with_promote_cbvs_disabled(translate) } else { translate() };
+            result.map_err(|e| e.to_string())
+        },
+    )
 }
 
 #[derive(Clone, Copy)]
@@ -382,6 +405,15 @@ enum Variant {
     Quad,
     BaseUnpromoted,
     QuadUnpromoted,
+}
+
+fn variant(quad: bool, unpromoted: bool) -> Variant {
+    match (quad, unpromoted) {
+        (false, false) => Variant::Base,
+        (true, false) => Variant::Quad,
+        (false, true) => Variant::BaseUnpromoted,
+        (true, true) => Variant::QuadUnpromoted,
+    }
 }
 
 fn variant_id(variant: Variant) -> &'static str {
@@ -393,13 +425,13 @@ fn variant_id(variant: Variant) -> &'static str {
     }
 }
 
-fn translation_key(container: &[u8], variant: Variant, strips: Strips) -> CacheKey {
+fn translation_key(container: &[u8], variant: Variant, strips: Strips, rules: [u8; 32]) -> CacheKey {
     cache_key(
         variant_id(variant),
         build(),
         larp_shader::emit::host_uses_wave32(),
         larp_shader::emit::differs_by_diagnostics(container),
-        &postfx_key(larp_shader::emit::rules_for(container), strips),
+        &postfx_key(rules, strips),
         container,
     )
 }
@@ -412,18 +444,15 @@ pub(crate) fn cached_dxil(container: &[u8], quad: bool) -> Option<Vec<u8>> {
 
 /// Variant-aware persistence probe (promoted vs unpromoted fallback).
 pub(crate) fn cached_dxil_variant(container: &[u8], quad: bool, unpromoted: bool) -> Option<Vec<u8>> {
-    let variant = match (quad, unpromoted) {
-        (false, false) => Variant::Base,
-        (true, false) => Variant::Quad,
-        (false, true) => Variant::BaseUnpromoted,
-        (true, true) => Variant::QuadUnpromoted,
-    };
-    CACHE.cached_dxil(|| translation_key(container, variant, postfx_strips(container)))
+    CACHE.cached_dxil(|| {
+        translation_key(container, variant(quad, unpromoted), postfx_strips(container), larp_shader::emit::rules_for(container))
+    })
 }
 
 fn translation(
     container: &[u8],
     variant: Variant,
+    rules: impl FnOnce() -> [u8; 32],
     translate: impl Fn(&[u8]) -> Result<HostShader, String> + Send + Sync,
 ) -> Result<HostShader, String> {
     // Use the same strips for the key and for translation on a miss,
@@ -432,7 +461,7 @@ fn translation(
     let translate = |c: &[u8]| larp_shader::emit::with_postfx_strips(strips, || translate(c));
     let out = CACHE.cached(
         container,
-        || translation_key(container, variant, strips),
+        || translation_key(container, variant, strips, rules()),
         translate,
     );
     if strips.any() {
@@ -715,6 +744,14 @@ fn entry_digest(key: &CacheKey, body: &[u8]) -> blake3::Hash {
 
 /// Little-endian words and length-prefixed lists followed by the digest.
 fn encode(key: &CacheKey, s: &HostShader) -> Vec<u8> {
+    let mut out = shader_body(s);
+    let digest = entry_digest(key, &out);
+    out.extend_from_slice(digest.as_bytes());
+    out
+}
+
+/// Complete stage, bytecode and binding metadata after any replacements.
+pub(crate) fn shader_body(s: &HostShader) -> Vec<u8> {
     let mut out = MAGIC.to_vec();
     let word = |out: &mut Vec<u8>, v: u32| out.extend(v.to_le_bytes());
     let stage = STAGES.iter().position(|&x| x == s.stage).unwrap_or(0) as u32;
@@ -825,8 +862,6 @@ fn encode(key: &CacheKey, s: &HostShader) -> Vec<u8> {
     }
     word(&mut out, u32::from(s.packed_shifts));
     word(&mut out, u32::from(s.raw_uav_shift_base));
-    let digest = entry_digest(key, &out);
-    out.extend_from_slice(digest.as_bytes());
     out
 }
 
@@ -996,6 +1031,49 @@ fn decode(key: &CacheKey, bytes: &[u8]) -> Option<HostShader> {
 mod tests {
     use super::*;
 
+    /// Read the results of an isolated Play run. Validate copies of all
+    /// compute programs, including their DXIL metadata, without editing the cache.
+    #[test]
+    #[ignore = "set LARP_TEST_SHADER_CACHE to an isolated shaders directory and install the DXIL validator"]
+    fn recorded_compute_dxil_validates() {
+        use larp_shader::emit::validator::Validator;
+        let mut validator = Validator::load(Validator::default_path().as_deref()).unwrap();
+        let root = std::env::var_os("LARP_TEST_SHADER_CACHE").expect("shaders directory");
+        let compute = STAGES.iter().position(|s| *s == HwStage::Cs).unwrap() as u32;
+        let mut checked = 0;
+        let mut rejected = 0;
+        for subdir in std::fs::read_dir(root).unwrap() {
+            let subdir = subdir.unwrap();
+            if !subdir.file_type().unwrap().is_dir() || subdir.file_name().len() != 2 {
+                continue;
+            }
+            for entry in std::fs::read_dir(subdir.path()).unwrap() {
+                let entry = entry.unwrap();
+                let hex = format!("{}{}", subdir.file_name().to_string_lossy(), entry.file_name().to_string_lossy());
+                let Ok(key) = blake3::Hash::from_hex(&hex) else { continue };
+                let mut bytes = std::fs::read(entry.path()).unwrap();
+                assert!(bytes.starts_with(MAGIC), "{hex}");
+                if bytes[4..8] != compute.to_le_bytes() {
+                    continue;
+                }
+                let (body, digest) = bytes.split_last_chunk_mut::<{ blake3::OUT_LEN }>().unwrap();
+                let actual = blake3::Hasher::new().update(key.as_bytes()).update(body).finalize();
+                assert_eq!(actual.as_bytes(), digest, "{hex}");
+                let len = u32::from_le_bytes(body[8..12].try_into().unwrap()) as usize;
+                if let Err(reason) = validator.validate(&mut body[12..12 + len]) {
+                    rejected += 1;
+                    if rejected <= 5 {
+                        eprintln!("{hex} rejected: {reason}");
+                    }
+                }
+                checked += 1;
+            }
+        }
+        eprintln!("compute validation checked={checked} rejected={rejected}");
+        assert!(checked > 0);
+        assert_eq!(rejected, 0);
+    }
+
     #[test]
     fn preparation_and_live_translation_choose_the_same_binding_abi() {
         for actual in ["vertex", "pixel", "compute", "mesh"] {
@@ -1112,8 +1190,8 @@ mod tests {
         assert!(!fixture.path.exists());
         assert_eq!(fixture.load(|| Ok(shader())).unwrap(), shader());
         assert_eq!(cache.cached_dxil(Fixture::key), Some(shader().dxil));
-        let normal = variant_id(Variant::Base);
-        let quad = variant_id(Variant::Quad);
+        let normal = variant_id(variant(false, false));
+        let quad = variant_id(variant(true, false));
         let stripped = postfx_key([7; 32], Strips { dof: true, ..Strips::default() });
         for (id, wave, diagnostics, rules) in [
             (quad, true, false, [7; 32]),
@@ -1132,6 +1210,14 @@ mod tests {
         let key = quad_key();
         disk.store(&key, &encode(&key, &masked)).unwrap();
         assert_eq!(cache.cached_dxil(quad_key), Some(masked.dxil));
+        // Neither stock-ABI fallback can reload a promoted or differently masked program.
+        for quad_masked in [false, true] {
+            let id = variant_id(variant(quad_masked, true));
+            let key = || cache_key(id, &[3; 32], true, false, &[7; 32], b"container");
+            assert_eq!(cache.cached_dxil(key), None);
+            disk.store(&key(), &encode(&key(), &shader())).unwrap();
+            assert_eq!(cache.cached_dxil(key), Some(shader().dxil));
+        }
         assert_eq!(cache.cached_dxil(Fixture::key), Some(shader().dxil));
         // A valid DXIL prefix with truncated metadata is not a usable entry.
         let mut corrupt = encode(&Fixture::key(), &shader());

@@ -43,7 +43,17 @@ fn cover(spans: &mut Vec<Range<usize>>, bytes: Range<usize>) {
 
 /// Stop reading candidates as soon as the downstream queue declines a record.
 pub(super) fn visit(path: &Path, mut emit: impl FnMut(Cow<'_, [u8]>) -> bool) -> io::Result<()> {
-    let mut file = File::open(path)?;
+    let mut options = File::options();
+    options.read(true);
+    // Most asset archives have no candidates. Let Windows prefetch their
+    // next windows and release pages behind the scanner during compilation.
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_FLAG_SEQUENTIAL_SCAN: u32 = 0x0800_0000;
+        options.custom_flags(FILE_FLAG_SEQUENTIAL_SCAN);
+    }
+    let mut file = options.open(path)?;
     let len = file.metadata()?.len();
     if len > MAX_FILE {
         return Ok(());

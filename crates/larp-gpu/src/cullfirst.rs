@@ -21,7 +21,7 @@ use std::sync::OnceLock;
 /// in `_Wrapped` in the container), as DILIH reads it.
 pub(crate) fn program_name(container: &[u8]) -> Option<&str> {
     const END: &[u8] = b"_Wrapped";
-    let at = container.windows(END.len()).position(|w| w == END)?;
+    let at = memchr::memmem::find(container, END)?;
     let start = container[..at]
         .iter()
         .rposition(|&b| !(b.is_ascii_alphanumeric() || b == b'_' || b == b':'))
@@ -83,6 +83,9 @@ mod tests {
             Some("billboard_nobump:CS_RaytracingResolve_a56bfb9c")
         );
         assert_eq!(program_name(b"nothing here"), None);
+        assert_eq!(program_name(b"foo1_Wrapped\0bar2_Wrapped"), Some("foo1"));
+        assert_eq!(program_name(b"\0group:Name_Wrapped"), Some("group:Name"));
+        assert_eq!(program_name(b"abc_Wrapped"), None);
     }
 
     #[test]

@@ -617,6 +617,8 @@ pub(crate) struct State {
     views: Views,
     /// What the host list has: pipeline, root signature, heaps.
     host_pipeline: usize,
+    /// Two logical mesh pipelines may share a PSO but use different biases.
+    host_mesh_bias: Option<crate::pipeline::host::mesh_bias::Bias>,
     /// Graphics, compute.
     host_roots: [usize; 2],
     /// The root arguments the host list has under those root signatures.
@@ -3699,6 +3701,7 @@ impl State {
             #[cfg(feature = "diagnostics")]
             views,
             host_pipeline,
+            host_mesh_bias,
             host_roots,
             sent: _,
             host_heaps,
@@ -3791,6 +3794,7 @@ impl State {
         #[cfg(feature = "diagnostics")]
         views.reuse();
         *host_pipeline = 0;
+        *host_mesh_bias = None;
         *host_roots = [0; 2];
         *host_heaps = [0; 2];
         *heap_tables = [(0, 0); 2];
@@ -4407,6 +4411,7 @@ impl State {
     /// pipeline (`crate::rt`): the next dispatch sets the title's again.
     pub(crate) fn host_compute_lost(&mut self) {
         self.host_pipeline = 0;
+        self.host_mesh_bias = None;
         self.host_roots[1] = 0;
     }
 
@@ -4440,6 +4445,7 @@ impl State {
     fn mark_replay_needed(&mut self, dirty_targets: bool) {
         self.rect_indirect_cache = None;
         self.host_pipeline = 0;
+        self.host_mesh_bias = None;
         self.host_roots = [0; 2];
         self.host_heaps = [0; 2];
         self.input_vertex = None;
@@ -4924,7 +4930,8 @@ impl State {
         }
         // By host object: a title pipeline released and another made at its
         // address is another host pipeline (the list keeps the old one).
-        if self.host_pipeline != p.pso.as_raw() as usize {
+        let assigned = self.host_pipeline != p.pso.as_raw() as usize;
+        if assigned {
             let list_id = list.id();
             if self.kept_list != list_id {
                 self.kept_list = list_id;
@@ -4962,6 +4969,15 @@ impl State {
             }
             // The title may release the pipeline before it submits the list.
             self.keep_unk(list, self.host_pipeline, p.pso_unk.as_ref());
+        }
+        // Direct draws and ExecuteIndirect both pass here, after any clamp
+        // compute PSO. SetPipelineState restores the PSO's zero bias.
+        if let Some(bias) = p.mesh_bias {
+            let list9 = list.list9.as_ref().expect("a dynamic mesh pipeline requires a direct list9");
+            bias.bind(&mut self.host_mesh_bias, assigned, |constant, clamp, slope| {
+                // SAFETY: an open direct list with a dynamic mesh PSO bound.
+                unsafe { list9.RSSetDepthBias(constant, clamp, slope) };
+            });
         }
         // Hoist per-draw invariant view-heap and live-serial setup once across
         // all stages (VS/MS + PS) instead of repeating it 2–3× per draw.
@@ -10179,8 +10195,7 @@ impl State {
             let checked = false;
             // (A clamp, rect expansion, or check bound its own compute pipeline and root.)
             if ran_compute || checked {
-                self.host_pipeline = 0;
-                self.host_roots[1] = 0;
+                self.host_compute_lost();
             }
             (clamped, at, exec_kind, exec_stride)
         };
@@ -11638,6 +11653,24 @@ mod tests {
         assert!(f32_array_eq(&[0.0, 1.0], &[0.0, 1.0]));
         assert!(!f32_array_eq(&[0.0, 1.0], &[-0.0, 1.0]));
         assert!(f32_array_eq(&[f32::NAN, 1.0], &[f32::NAN, 1.0]));
+    }
+
+    #[test]
+    fn list_reset_foreign_and_indirect_work_invalidate_mesh_bias() {
+        let mut s = State::default();
+        let mark_bound = |s: &mut State| {
+            s.host_pipeline = 0x1234;
+            s.host_mesh_bias = Some(Default::default());
+        };
+        mark_bound(&mut s);
+        s.host_compute_lost();
+        assert_eq!((s.host_pipeline, s.host_mesh_bias), (0, None));
+        mark_bound(&mut s);
+        s.mark_replay_needed(true);
+        assert_eq!((s.host_pipeline, s.host_mesh_bias), (0, None));
+        mark_bound(&mut s);
+        s.clear();
+        assert_eq!((s.host_pipeline, s.host_mesh_bias), (0, None));
     }
 
     #[test]

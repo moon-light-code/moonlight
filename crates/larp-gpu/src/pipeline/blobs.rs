@@ -51,7 +51,7 @@ use std::sync::atomic::{
     Ordering::{AcqRel, Acquire, Relaxed, Release},
 };
 use std::sync::mpsc::{Sender, channel};
-use std::sync::{Arc, Condvar, Mutex, OnceLock, RwLock};
+use std::sync::{Arc, Condvar, LazyLock, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 
 use windows::Win32::Graphics::Direct3D12::*;
@@ -216,6 +216,9 @@ pub(crate) fn prepare_host() {
 /// Host pipelines made, and created from their blobs, since the start.
 pub(crate) static MADE: AtomicU64 = AtomicU64::new(0);
 pub(crate) static LOADED: AtomicU64 = AtomicU64::new(0);
+/// Jobs satisfied by an existing object on this device, including concurrent creations.
+pub(crate) static SHARED: AtomicU64 = AtomicU64::new(0);
+static RESIDENT_HITS: AtomicU64 = AtomicU64::new(0);
 
 /// The pipeline creations running now: thread, what (load, make), the
 /// pipeline, and since when (`crate::host::now_us`).
@@ -454,6 +457,12 @@ fn disk_index(dir: &Path) -> &'static DiskIndex {
     DISK_INDEX.get_or_init(|| DiskIndex::scan(dir))
 }
 
+/// Presence hint for the listing thread. An index miss always goes to the
+/// normal worker path, which also consults pending writes and validates loads.
+pub(super) fn indexed(key: &[u8; 16]) -> bool {
+    entries().is_some_and(|dir| disk_index(dir).contains(key))
+}
+
 fn invalidate_indexed(name: &str) {
     if let (Some(dir), Some(key)) = (entries(), parse_hex(name)) {
         disk_index(dir).remove(&key);
@@ -527,10 +536,26 @@ pub(crate) fn on_disk(name: &str) -> bool {
     std::fs::metadata(path_of(dir, name)).is_ok_and(|m| m.is_file() && m.len() > HEADER as u64)
 }
 
+/// The D3D12 call borrows the payload only until it returns. Keep a file's
+/// allocation intact instead of copying the verified bytes into another Arc.
+enum Payload {
+    Queued(Arc<[u8]>),
+    File(Vec<u8>),
+}
+
+impl Payload {
+    fn bytes(&self) -> &[u8] {
+        match self {
+            Self::Queued(bytes) => bytes,
+            Self::File(bytes) => &bytes[HEADER..],
+        }
+    }
+}
+
 /// What [`read`] found for a pipeline.
 enum Found {
     /// The host's blob.
-    Blob(Arc<[u8]>),
+    Blob(Payload),
     /// No entry.
     Absent,
     /// An entry that is short, of another tag or whose hash does not match.
@@ -540,7 +565,7 @@ enum Found {
 /// The entry named `name`: still in the writer's queue, or on disk.
 fn read(name: &str) -> Found {
     if let Some(blob) = QUEUED.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|q| q.get(name)) {
-        return Found::Blob(blob.clone());
+        return Found::Blob(Payload::Queued(blob.clone()));
     }
     let Some(dir) = entries() else { return Found::Absent };
     let _zone = larp_tracy::zone!("pipeline blob: read");
@@ -549,8 +574,8 @@ fn read(name: &str) -> Found {
     let found = match bytes {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Found::Absent,
         Err(_) => Found::Damaged,
-        Ok(bytes) => validated_payload(&bytes)
-            .map_or(Found::Damaged, |payload| Found::Blob(Arc::from(payload))),
+        Ok(bytes) if validated_payload(&bytes).is_some() => Found::Blob(Payload::File(bytes)),
+        Ok(_) => Found::Damaged,
     };
     COUNTS.read.add(began.elapsed());
     found
@@ -697,6 +722,93 @@ pub(crate) static PASSED_OVER: AtomicU64 = AtomicU64::new(0);
 /// pipeline of the same name meanwhile is given this one.
 static QUEUED: Mutex<Option<HashMap<String, Arc<[u8]>>>> = Mutex::new(None);
 
+// Different title keys can produce exactly the same final host description.
+// Only gameplay on the process's one host device uses this table. A flight
+// lasts through publication to QUEUED, but waiters get the immutable PSO
+// as soon as the driver returns, before GetCachedBlob or writer backpressure.
+struct Flight<T> {
+    owner: std::thread::ThreadId,
+    ready: OnceLock<Option<T>>,
+}
+
+type Flights<T> = Mutex<HashMap<String, Arc<Flight<T>>>>;
+static CREATING: LazyLock<Flights<ID3D12PipelineState>> = LazyLock::new(Default::default);
+
+// Kept graphics and compute PSOs already live in their Pending objects. During startup
+// index just those PSOs by their final host key as well. Never pin a job
+// made solely to populate the disk cache. A late publication after shutdown
+// must not bring the map back to life.
+struct Resident<T>(Mutex<Option<HashMap<String, T>>>);
+
+impl<T: Clone> Resident<T> {
+    fn new() -> Self {
+        Self(Mutex::new(Some(HashMap::new())))
+    }
+
+    fn get(&self, name: &str) -> Option<T> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).as_ref()?.get(name).cloned()
+    }
+
+    fn remember(&self, name: &str, value: &T) {
+        if let Some(entries) = self.0.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+            entries.insert(name.to_owned(), value.clone());
+        }
+    }
+
+    fn finish(&self) {
+        let entries = self.0.lock().unwrap_or_else(|e| e.into_inner()).take();
+        drop(entries);
+    }
+}
+
+static RESIDENT: LazyLock<Resident<ID3D12PipelineState>> = LazyLock::new(Resident::new);
+
+struct Creator<'a, T> {
+    flights: &'a Flights<T>,
+    name: &'a str,
+    flight: Arc<Flight<T>>,
+}
+
+impl<T> Drop for Creator<'_, T> {
+    fn drop(&mut self) {
+        self.flights.lock().unwrap_or_else(|e| e.into_inner()).remove(self.name);
+        // A rejection or unwind wakes all waiters for another attempt.
+        // A published success stays available to anyone already waiting.
+        let _ = self.flight.ready.set(None);
+    }
+}
+
+enum Claim<'a, T> {
+    Create(Creator<'a, T>),
+    Shared(T),
+    Direct,
+}
+
+fn claim<'a, T: Clone>(flights: &'a Flights<T>, name: &'a str, worker: bool) -> Claim<'a, T> {
+    // A title thread making a requested pipeline must never wait for a
+    // speculative worker. Neither may a nested call wait on its own chain.
+    if !worker {
+        return Claim::Direct;
+    }
+    let owner = std::thread::current().id();
+    loop {
+        let mut active = flights.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(flight) = active.get(name) else {
+            let flight = Arc::new(Flight { owner, ready: OnceLock::new() });
+            active.insert(name.to_owned(), flight.clone());
+            return Claim::Create(Creator { flights, name, flight });
+        };
+        if active.values().any(|other| other.owner == owner) {
+            return Claim::Direct;
+        }
+        let flight = flight.clone();
+        drop(active);
+        if let Some(pso) = flight.ready.wait() {
+            return Claim::Shared(pso.clone());
+        }
+    }
+}
+
 /// Both a cached load and a fresh compilation can enter the driver compiler.
 /// Keep the guard inside the attempt so a refused load still takes the usual
 /// fresh path and only a successful creation can replace its blob.
@@ -727,23 +839,85 @@ pub(super) fn pipeline(
     kind: &str,
     create: impl Fn(Attempt<'_>) -> windows::core::Result<ID3D12PipelineState>,
 ) -> windows::core::Result<ID3D12PipelineState> {
+    pipeline_inner(name, kind, false, create)
+}
+
+/// The final gameplay PSO name covers root and sampler places, all shader
+/// bytecode, variants and graphics state. Only the immutable D3D12 object
+/// can be shared. Each caller builds its own bindings and HostPipeline.
+pub(super) fn gameplay_pipeline(
+    name: &str,
+    kind: &str,
+    create: impl Fn(Attempt<'_>) -> windows::core::Result<ID3D12PipelineState>,
+) -> windows::core::Result<ID3D12PipelineState> {
+    pipeline_inner(name, kind, true, create)
+}
+
+fn pipeline_inner(
+    name: &str,
+    kind: &str,
+    gameplay: bool,
+    create: impl Fn(Attempt<'_>) -> windows::core::Result<ID3D12PipelineState>,
+) -> windows::core::Result<ID3D12PipelineState> {
     if pass_over_if_on_disk(kind, name) {
+        #[cfg(feature = "diagnostics")]
+        super::profile::pipeline(name, kind, "skipped", Duration::ZERO);
         return Err(windows::core::Error::from(windows::Win32::Foundation::E_ABORT));
     }
+    // PIX and diagnostic naming require separate objects. Keep direct
+    // calls, offline checks and gameplay outside startup independent.
+    let share = gameplay && WAITS_FOR_ROOM.get() && super::make::share_startup_objects()
+        && !crate::pix::capturing() && !crate::host::names_on();
+    let retain = share && !WARMING.get().0;
+    if retain && let Some(pso) = RESIDENT.get(name) {
+        #[cfg(feature = "diagnostics")]
+        super::profile::pipeline(name, kind, "resident", Duration::ZERO);
+        SHARED.fetch_add(1, Relaxed);
+        RESIDENT_HITS.fetch_add(1, Relaxed);
+        return Ok(pso);
+    }
+    let creator = match claim(&CREATING, name, share) {
+        Claim::Shared(pso) => {
+            #[cfg(feature = "diagnostics")]
+            super::profile::pipeline(name, kind, "shared", Duration::ZERO);
+            SHARED.fetch_add(1, Relaxed);
+            if retain {
+                RESIDENT.remember(name, &pso);
+            }
+            return Ok(pso);
+        }
+        Claim::Create(creator) => Some(creator),
+        Claim::Direct => None,
+    };
+    // Both a load and a fresh creation must succeed in the driver before
+    // they can be shared. No map lock spans I/O, GPU calls or a wait.
+    let publish = |pso: &ID3D12PipelineState| {
+        if let Some(creator) = &creator {
+            if retain {
+                RESIDENT.remember(name, pso);
+            }
+            let _ = creator.flight.ready.set(Some(pso.clone()));
+        }
+    };
     let kind = KINDS.iter().position(|&k| k == kind).unwrap_or(KINDS.len() - 1);
     let began = Instant::now();
     let (found, replace) = match read(name) {
         Found::Blob(blob) => {
+            let blob = blob.bytes();
             let created = Instant::now();
             let made = {
                 let _call = call("load", name);
-                create(Attempt { name, cached: Some(&blob) })
+                create(Attempt { name, cached: Some(blob) })
             };
             match made {
                 Ok(pso) => {
-                    COUNTS.with_blob[kind].add(created.elapsed());
+                    let elapsed = created.elapsed();
+                    COUNTS.with_blob[kind].add(elapsed);
+                    #[cfg(feature = "diagnostics")]
+                    super::profile::pipeline(name, KINDS[kind], "load", elapsed);
                     COUNTS.blob_bytes[kind].fetch_add(blob.len() as u64, Relaxed);
                     LOADED.fetch_add(1, Relaxed);
+                    publish(&pso);
                     crate::host::trail(|| {
                         format!(
                             "pipeline blobs: created {} from its blob in {:.1} ms",
@@ -791,9 +965,13 @@ pub(super) fn pipeline(
         let _call = call("make", name);
         create(Attempt { name, cached: None })?
     };
-    COUNTS.without[kind].add(created.elapsed());
+    let elapsed = created.elapsed();
+    COUNTS.without[kind].add(elapsed);
+    #[cfg(feature = "diagnostics")]
+    super::profile::pipeline(name, KINDS[kind], "make", elapsed);
     MADE.fetch_add(1, Relaxed);
     crate::drivercache::uncached_pipeline_created();
+    publish(&pso);
     crate::host::trail(|| {
         format!(
             "pipeline blobs: made {} in {:.1} ms ({found})",
@@ -1211,6 +1389,8 @@ struct CacheSummary {
 /// The first drain may occur either before or after the render-phase fence.
 /// Report cumulative totals at both, without draining counters or flushing the writer.
 pub(super) fn report_cache_reuse(checkpoint: &'static str) {
+    #[cfg(feature = "diagnostics")]
+    super::profile::flush();
     let (shader_hits, shader_misses) = crate::shader_cache::counts();
     let summary = COUNTS.cache_summary(
         (shader_hits, shader_misses, crate::shader_cache::store_failures()),
@@ -1227,6 +1407,13 @@ pub(super) fn report_cache_reuse(checkpoint: &'static str) {
         shader_store_failures = summary.shader_store_failures,
         loaded_with_blob = summary.loaded_with_blob,
         made_without = summary.made_without,
+        shared_creations = SHARED.load(Relaxed),
+        resident_hits = RESIDENT_HITS.load(Relaxed),
+        translating_ms = super::TRANSLATION_NS[0].load(Relaxed) / 1_000_000,
+        waiting_for_translation_ms = super::TRANSLATION_NS[1].load(Relaxed) / 1_000_000,
+        compute_translation_ms = super::COMPUTE_TRANSLATION_NS.load(Relaxed) / 1_000_000,
+        create_without = %by_kind(&COUNTS.without),
+        create_with_blob = %by_kind(&COUNTS.with_blob),
         no_entry = summary.no_entry,
         damaged = summary.damaged,
         refused = summary.refused,
@@ -1242,6 +1429,7 @@ pub(super) fn report_cache_reuse(checkpoint: &'static str) {
 /// Checkpoint a short startup even if the next sweep or normal exit
 /// never happens. The progress thread never waits for disk I/O.
 pub(super) fn startup_drained() {
+    RESIDENT.finish();
     if metadata_pending() {
         request_save();
     }
@@ -1269,6 +1457,10 @@ pub(crate) fn end() {
     say("the end");
 }
 
+fn by_kind(timed: &[Timed; 3]) -> String {
+    KINDS.iter().zip(timed).map(|(kind, t)| format!("{kind} {}", t.text())).collect::<Vec<_>>().join("; ")
+}
+
 /// The counts' line, said `at` a save of the list, the end, or the
 /// diagnostics report.
 fn say(at: &str) {
@@ -1277,9 +1469,6 @@ fn say(at: &str) {
         let n: u64 = refused.values().sum();
         let codes: Vec<String> = refused.iter().map(|(code, n)| format!("{n} with {:#x}", *code as u32)).collect();
         if codes.is_empty() { "0".to_owned() } else { format!("{n} ({})", codes.join(", ")) }
-    };
-    let by_kind = |timed: &[Timed; 3]| {
-        KINDS.iter().zip(timed).map(|(kind, t)| format!("{kind} {}", t.text())).collect::<Vec<_>>().join("; ")
     };
     let blob_mb = KINDS
         .iter()
@@ -1328,6 +1517,101 @@ pub(crate) fn report() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resident_index_is_exact_and_stays_closed_after_startup() {
+        let index = Resident::new();
+        let pso = Arc::new(23);
+        index.remember("mesh-a", &pso);
+        assert!(index.get("mesh-b").is_none());
+        assert!(Arc::ptr_eq(&index.get("mesh-a").unwrap(), &pso));
+        index.finish();
+        index.remember("mesh-a", &pso);
+        assert!(index.get("mesh-a").is_none());
+        assert_eq!(Arc::strong_count(&pso), 1);
+    }
+
+    #[test]
+    fn only_concurrent_workers_share_a_successful_creation() {
+        let flights: Flights<Arc<u32>> = Default::default();
+        let pso = Arc::new(42);
+        std::thread::scope(|scope| {
+            let Claim::Create(owner) = claim(&flights, "a", true) else { panic!() };
+            // A nested call on the creating thread must never wait on itself.
+            assert!(matches!(claim(&flights, "a", true), Claim::Direct));
+            let workers: Vec<_> = (0..4).map(|_| scope.spawn(|| {
+                let Claim::Shared(shared) = claim(&flights, "a", true) else { panic!() };
+                assert!(Arc::ptr_eq(&shared, &pso));
+            })).collect();
+            // The table and creator own the first two references. At least
+            // one worker should be waiting without holding the table lock.
+            let start = Instant::now();
+            while Arc::strong_count(&owner.flight) == 2 {
+                assert!(start.elapsed() < Duration::from_secs(5));
+                std::thread::yield_now();
+            }
+            scope.spawn(|| {
+                assert!(matches!(claim(&flights, "a", false), Claim::Direct));
+                assert!(matches!(claim(&flights, "b", true), Claim::Create(_)));
+            }).join().unwrap();
+            owner.flight.ready.set(Some(pso.clone())).unwrap();
+            for worker in workers {
+                worker.join().unwrap();
+            }
+        });
+        assert!(flights.lock().unwrap().is_empty());
+        assert_eq!(Arc::strong_count(&pso), 1);
+        assert!(matches!(claim(&flights, "a", true), Claim::Create(_)));
+    }
+
+    #[test]
+    fn rejected_and_panicking_creators_release_the_key_for_retry() {
+        let flights: Flights<u32> = Default::default();
+        for unwind in [false, true] {
+            let Claim::Create(owner) = claim(&flights, "a", true) else { panic!() };
+            let waiter = owner.flight.clone();
+            let result = std::panic::catch_unwind(move || {
+                let _owner = owner;
+                if unwind {
+                    panic!("driver failure");
+                }
+            });
+            assert_eq!(result.is_err(), unwind);
+            assert_eq!(waiter.ready.get(), Some(&None));
+            assert!(flights.lock().unwrap().is_empty());
+        }
+        let Claim::Create(retry) = claim(&flights, "a", true) else { panic!() };
+        retry.flight.ready.set(Some(9)).unwrap();
+    }
+
+    #[test]
+    fn driver_times_are_reported_separately_by_kind() {
+        let counts = Counts::new();
+        counts.without[0].add(Duration::from_micros(1200));
+        counts.without[1].add(Duration::from_micros(2000));
+        counts.without[1].add(Duration::from_micros(3500));
+        counts.with_blob[2].add(Duration::from_micros(7000));
+        assert_eq!(
+            by_kind(&counts.without),
+            "compute 1 in 1.2 ms, longest 1.2 ms; graphics 2 in 5.5 ms, longest 3.5 ms; mesh 0 in 0.0 ms, longest 0.0 ms"
+        );
+        assert!(by_kind(&counts.with_blob).ends_with("mesh 1 in 7.0 ms, longest 7.0 ms"));
+    }
+
+    #[test]
+    fn driver_receives_the_same_bytes_from_disk_and_writer_queue() {
+        let payload = b"cached pipeline";
+        let queued = Payload::Queued(Arc::from(payload.as_slice()));
+        let mut file = [header(payload).as_slice(), payload].concat();
+        assert_eq!(validated_payload(&file), Some(queued.bytes()));
+        file[HEADER] ^= 1;
+        assert!(validated_payload(&file).is_none());
+        file[HEADER] ^= 1;
+        let ptr = file[HEADER..].as_ptr();
+        let disk = Payload::File(file);
+        assert_eq!(disk.bytes(), queued.bytes());
+        assert_eq!(disk.bytes().as_ptr(), ptr);
+    }
 
     #[test]
     fn cache_summary_reads_cumulative_counters_without_resetting() {

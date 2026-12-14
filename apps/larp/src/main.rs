@@ -192,6 +192,9 @@ enum Command {
         #[arg(long)]
         jobs: Option<usize>,
     },
+    /// Warm the actual pipeline combinations recorded by earlier Play sessions.
+    /// Uses LARP_CACHE_DIR and the screen effects for the supplied game folder.
+    PreparePipelines { game: PathBuf },
     /// Prepare, map and bind a title executable; with --execute, run it.
     Run {
         exe: PathBuf,
@@ -326,6 +329,10 @@ fn main() -> Result<()> {
             larp_loader::report_unhandled_crashes();
             let mode = prepare_mode.unwrap_or(if pipelines { PrepareMode::Full } else { PrepareMode::Fast });
             translate::prepare_shaders(paths, mode, jobs)
+        }
+        Command::PreparePipelines { game } => {
+            larp_loader::report_unhandled_crashes();
+            translate::prepare_pipelines(game)
         }
         Command::Run {
             exe,

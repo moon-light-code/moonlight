@@ -200,6 +200,10 @@ To pre-translate shaders into the active `LARP_CACHE_DIR\shaders` cache before l
 
 Choose **Settings → Advanced → Shader preparation**. **Full** is the launcher default. **Balanced** prepares compute shaders and graphics shaders used in previous draws. **Fast** translates shaders without preparing pipelines. On the command line, use `--prepare-mode full`, `--prepare-mode balanced` or `--prepare-mode fast`. The CLI defaults to Fast. The existing `--pipelines` flag selects Full and cannot be combined with `--prepare-mode`.
 
+Full and Balanced check the resolved shaders with D3D12. Identical checks share a successful result within a run. Their driver blobs use separate keys under `pipelines` because the synthetic partner stages differ from Play's actual shader combinations. The driver validates a cached blob on reuse. A missing, damaged or refused blob falls back to normal creation.
+
+After a Play session, `vodka.exe prepare-pipelines 'F:\Games\Xbox Series Title'` replays the recorded graphics, compute and quad-mask combinations on the hardware device without starting the title. Set `LARP_CACHE_DIR`, `LARP_DATA_DIR` and `LARP_SHADER_REPLACE` to the same folders as the launcher. Keep the recorded files in `pipelines`. See [measuring preparation](docs/shader-preparation.md) for an isolated comparison.
+
 ## Diagnosing long frames
 
 For a repeatable GPU crash, enable **Settings → Advanced → GPU crash details** before launching again. This adds diagnostic overhead. Turn it off after collecting the log. Command-line users can set `LARP_D3D12_DRED=hw` for hardware breadcrumbs on supported devices.

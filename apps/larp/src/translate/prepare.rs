@@ -426,6 +426,33 @@ fn preparation_device<H>(
     open_host(pipelines, make_device)
 }
 
+/// Use the gameplay queue, including recorded render states and quad variants,
+/// without loading title code or initializing any game storage.
+pub fn prepare_pipelines(game: PathBuf) -> Result<()> {
+    anyhow::ensure!(game.is_dir(), "expected a game directory");
+    let cfg = larp_core::Config::load()?;
+    let pipelines = cfg.cache_subdir("pipelines")?;
+    for file in ["created-pipelines.bin", "created-shaders.bin"] {
+        anyhow::ensure!(pipelines.join(file).is_file(), "missing {file}. Run Play first to record pipelines.");
+    }
+    larp_hle::settings::prepare_screen_effects(&settings_path(&cfg, &[game]));
+    d3d12x::use_shader_cache(cfg.cache_subdir("shaders")?);
+    d3d12x::shader_replace::open().map_err(anyhow::Error::msg)?;
+    d3d12x::prepare_host_for_cache().map_err(anyhow::Error::msg)?;
+    let start = Instant::now();
+    let (finished, loaded, made, passed, shared) = larp_gpu::pipeline::prepare_recorded();
+    let (hits, misses) = d3d12x::shader_cache_stats();
+    println!(
+        "recorded     wall_ms={} finished={finished} loaded_with_blob={loaded} made_without={made} skipped_with_blob={passed} shared_creations={shared} shader_hits={hits} shader_misses={misses}",
+        start.elapsed().as_millis()
+    );
+    anyhow::ensure!(finished > 0, "no recorded pipelines could be queued");
+    if let Some(missing) = finished.checked_sub(loaded + made + passed + shared).filter(|&n| n > 0) {
+        eprintln!("Recorded pipelines: {missing} jobs did not produce a pipeline or locate a cached blob.");
+    }
+    check_cache_writes(larp_gpu::shader_cache::store_failures())
+}
+
 pub fn prepare_shaders(paths: Vec<PathBuf>, mode: PrepareMode, jobs: Option<usize>) -> Result<()> {
     let failures_before = larp_gpu::shader_cache::store_failures();
     let pipelines = mode != PrepareMode::Fast;
@@ -463,6 +490,7 @@ pub fn prepare_shaders(paths: Vec<PathBuf>, mode: PrepareMode, jobs: Option<usiz
     let slots = || larp_gpu::pipeline::compile_budget(threads);
     let queue = Queue::default();
     let stats = Mutex::new(Stats::default());
+    let checks = larp_gpu::pipeline::PreparedPipelines::default();
     // A failed stub pair does not identify a failing gameplay pipeline.
     // Keep a small sample of actual check errors, even on software devices
     // that bypass the native compiler guard.
@@ -504,7 +532,7 @@ pub fn prepare_shaders(paths: Vec<PathBuf>, mode: PrepareMode, jobs: Option<usiz
                         shader = larp_gpu::pipeline::shader_for_preparation(&bytes, name, shader);
                         if let Ok(s) = &shader {
                             check = mode.check_resolved(s.stage, used, mesh_support, || {
-                                let result = check_pipeline(device, name, s, &mut stubs);
+                                let result = check_pipeline(device, name, s, &mut stubs, Some(&checks));
                                 #[cfg(feature = "diagnostics")]
                                 if let Err(error) = &result
                                     && rejection_samples.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 4
@@ -561,6 +589,10 @@ pub fn prepare_shaders(paths: Vec<PathBuf>, mode: PrepareMode, jobs: Option<usiz
         );
     }
     let (hits, misses) = d3d12x::shader_cache_stats();
+    if pipelines {
+        let (shared, loaded, made) = checks.finish();
+        println!("checks       shared={shared} loaded_with_blob={loaded} made_without={made}");
+    }
     println!(
         "timing       wall_ms={} scan_ms={} dedup_ms={} enqueue_ms={} shader_worker_ms={} pipeline_worker_ms={} workers={threads} mode={mode:?} history_ms={}",
         start.elapsed().as_millis(),
@@ -972,6 +1004,34 @@ mod tests {
             assert_eq!(result.unwrap_err().to_string(), "queue closed");
             assert_eq!(ids, [1]);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn shader_archive_is_scanned_before_assets_without_skipping_other_files() -> Result<()> {
+        let nonce = std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos();
+        let root = std::env::temp_dir().join(format!("vodka-order-{}-{nonce}", std::process::id()));
+        let subdir = root.join("assets");
+        std::fs::create_dir_all(&subdir)?;
+        let other = subdir.join("model.bin");
+        let archive = root.join("SHADERS.RPF");
+        for (id, file) in [(1, &other), (2, &archive)] {
+            let mut shader = [0u8; 32];
+            shader[..4].copy_from_slice(b"DXBC");
+            shader[4] = id;
+            shader[24] = 32;
+            std::fs::write(file, shader)?;
+        }
+        let mut order = Vec::new();
+        scan(std::slice::from_ref(&root), |bytes, _, _| {
+            order.push(bytes[4]);
+            Ok(())
+        }, |_, _| {})?;
+        assert_eq!(order, [2, 1]);
+        std::fs::remove_file(other)?;
+        std::fs::remove_file(archive)?;
+        std::fs::remove_dir(subdir)?;
+        std::fs::remove_dir(root)?;
         Ok(())
     }
 

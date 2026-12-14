@@ -6,6 +6,17 @@ use super::*;
 
 const S_ENDPGM: u32 = 0xBF81_0000;
 
+#[test]
+fn live_register_iteration_keeps_index_order_and_ignores_padding() {
+    let mut set = [0; REGS.div_ceil(64)];
+    let regs = [Reg::S(0), Reg::S(63), Reg::S(255), Reg::Scc, Reg::V(0), Reg::V(255)];
+    for reg in regs.into_iter().rev() {
+        insert(&mut set, reg);
+    }
+    assert!(members(&set).eq(regs));
+    assert!(members(&[u64::MAX; REGS.div_ceil(64)]).eq((0..REGS).map(reg_at)));
+}
+
 /// The IR of `words` (a wave64 program that ends with `s_endpgm`).
 fn built(words: &[u32]) -> Program {
     built_on(words, true)

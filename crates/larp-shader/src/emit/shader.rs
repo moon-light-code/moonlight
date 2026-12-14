@@ -1046,7 +1046,11 @@ impl Shader {
                 }
             }
         }
-        let passes = super::shader_opt() & super::bitcode::opt::MODULE;
+        let options = super::shader_opt();
+        let mut passes = options & super::bitcode::opt::MODULE;
+        if self.threads.is_some() && self.mesh.is_none() && passes & super::bitcode::opt::FOLD != 0 {
+            passes |= options & super::bitcode::opt::COMPUTE_FIELDS;
+        }
         if passes != 0 {
             self.m.optimise(passes);
             if (self.threads.is_some() || self.pixel)

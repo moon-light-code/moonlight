@@ -615,6 +615,33 @@ fn load_containers(needed: Option<&HashSet<&str>>) -> HashMap<String, StoredShad
 mod replay_tests {
     use super::*;
 
+    #[test]
+    #[ignore = "set LARP_TEST_CREATED_SHADERS to an isolated created-shaders.bin"]
+    fn decoded_rules_match_an_independent_scan_of_recorded_shaders() {
+        use larp_shader::{Container, FourCC, emit};
+        let path = std::env::var_os("LARP_TEST_CREATED_SHADERS").expect("created-shaders.bin");
+        let file = std::fs::File::open(path).unwrap();
+        let length = file.metadata().unwrap().len();
+        let (stored, whole) = parse_shaders(BufReader::new(file), None).unwrap();
+        assert_eq!(whole, length);
+        let mut checked = 0;
+        for (key, shader) in stored {
+            let StoredShader::Bytes(_, bytes) = shader else { unreachable!() };
+            let Ok(c) = Container::parse(&bytes) else { continue };
+            let programs = match c.part(FourCC::DXIL) {
+                Some(part) => match larp_shader::native_programs(part.data) {
+                    Ok(programs) => programs,
+                    Err(_) => continue,
+                },
+                None => Vec::new(),
+            };
+            assert_eq!(emit::rules_for_decoded(&c, &programs), emit::rules_for(&bytes), "{key}");
+            checked += 1;
+        }
+        assert!(checked > 0);
+        eprintln!("checked {checked} decoded shader rule digests");
+    }
+
     fn push(file: &mut Vec<u8>, bytes: &[u8]) {
         file.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
         file.extend_from_slice(bytes);

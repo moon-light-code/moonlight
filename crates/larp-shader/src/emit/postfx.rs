@@ -505,6 +505,11 @@ fn patches(native: &NativeProgram, strips: Strips) -> Vec<(usize, u32)> {
     out
 }
 
+/// Most translations can use the caller's native program by reference.
+pub(super) fn enabled() -> bool {
+    STRIPS.get().any()
+}
+
 /// Patches `native` with what [`with_postfx_strips`] asks.
 pub(super) fn apply(native: &mut NativeProgram) {
     let found = patches(native, STRIPS.get());
@@ -519,28 +524,26 @@ pub(super) fn apply(native: &mut NativeProgram) {
 pub fn postfx_strips_for(container: &[u8], asked: Strips) -> Strips {
     const GRID: &[u8] = b"ComputeLuminanceBilateralGrid";
     let none = Strips::default();
+    if !asked.any() {
+        return none;
+    }
     // (cheap tests first: this is asked of every shader while an effect is left out)
-    let composite = container.len() <= 16_384 && container.windows(9).any(|w| w == b"Composite");
+    let contains = |s: &[u8]| memchr::memmem::find(container, s).is_some();
+    let small = container.len() <= 16_384;
+    let composite = small && contains(b"Composite");
     let grid = asked.gradient
         && container.len() <= 65_536
-        && container.windows(GRID.len()).any(|w| w == GRID);
+        && contains(GRID);
     // (the names of the programs that work out a circle of confusion)
-    const DOF: [&[u8]; 5] = [
+    const DOF: [&[u8]; 4] = [
         b"CoC",
         b"DOF",
-        b"Composite",
         b"TileDownsample",
         b"Downsample8x8",
     ];
-    let dof = asked.dof
-        && container.len() <= 16_384
-        && DOF
-            .iter()
-            .any(|n| container.windows(n.len()).any(|w| w == *n));
-    let heat_haze = asked.heat_haze
-        && container.len() <= 16_384
-        && container.windows(8).any(|w| w == b"HeatHaze");
-    if !asked.any() || !composite && !grid && !dof && !heat_haze {
+    let dof = asked.dof && small && (composite || DOF.into_iter().any(contains));
+    let heat_haze = asked.heat_haze && small && contains(b"HeatHaze");
+    if !composite && !grid && !dof && !heat_haze {
         return none;
     }
     let Ok(c) = Container::parse(container) else {

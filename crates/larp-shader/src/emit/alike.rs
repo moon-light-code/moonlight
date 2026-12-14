@@ -259,7 +259,11 @@ impl Alike {
 /// from lane to lane. `None` with an indirect exit.
 pub(super) fn find(p: &Program, st: &Structured, own_reads: &[Value]) -> Option<Alike> {
     let n = p.blocks.len();
-    let regions = super::lower::branch_regions(st, true)?;
+    let mut region_for = super::lower::branch_walker(st)?;
+    let branches: Vec<_> = st.exits.iter().enumerate().filter_map(|(d, e)| match *e {
+        LaneExit::Branch { when, .. } if !st.wide.contains(&d) => Some((d, when)),
+        _ => None,
+    }).collect();
     let order = crate::ir::reverse_postorder(&p.blocks);
     let mut index = vec![usize::MAX; n];
     for (k, &b) in order.iter().enumerate() {
@@ -313,15 +317,10 @@ pub(super) fn find(p: &Program, st: &Structured, own_reads: &[Value]) -> Option<
         if d == usize::MAX || d == b {
             return Vec::new();
         }
-        let mut fwd = vec![false; n];
-        let mut work = vec![d];
-        while let Some(x) = work.pop() {
-            if fwd[x] || x == b {
-                continue;
-            }
-            fwd[x] = true;
-            work.extend(succ(x));
-        }
+        // A path from d to a member of the intersection can stay in
+        // the backward set. After its last visit to d, every intermediate
+        // block has the same suffix to the join without revisiting d.
+        // Find that set first, so local joins skip the rest of the shader.
         let mut back = vec![false; n];
         let mut work: Vec<usize> = p.blocks[b].preds.clone();
         while let Some(x) = work.pop() {
@@ -333,7 +332,20 @@ pub(super) fn find(p: &Program, st: &Structured, own_reads: &[Value]) -> Option<
                 work.extend(p.blocks[x].preds.iter().copied());
             }
         }
-        (0..n).filter(|&x| fwd[x] && back[x]).collect()
+        work.push(d);
+        let mut between = Vec::new();
+        while let Some(x) = work.pop() {
+            if x == b || !std::mem::take(&mut back[x]) {
+                continue;
+            }
+            between.push(x);
+            match st.exits[x] {
+                LaneExit::Jump(t) => work.push(t),
+                LaneExit::Branch { taken, not_taken, .. } => work.extend([taken, not_taken]),
+                LaneExit::End | LaneExit::Indirect => {}
+            }
+        }
+        between
     };
     let joins: HashMap<usize, Vec<usize>> =
         (0..n).filter(|&b| reached(b) && !p.blocks[b].phis.is_empty()).map(|b| (b, between(b))).collect();
@@ -374,36 +386,41 @@ pub(super) fn find(p: &Program, st: &Structured, own_reads: &[Value]) -> Option<
         loops,
         inside,
         together: vec![true; n],
-        regions,
+        regions: Vec::new(),
         all: vec![true; n],
         own: own_reads.to_vec(),
     };
+    // Control predicates depend on the fixed input graph. Cache just their
+    // support, never the answer, which depends on the current set of values.
+    let support = std::cell::RefCell::new(HashMap::new());
     loop {
-        // the branches the whole wave takes one way, and where it stands together
+        // All facts start true and can only be removed. A branch that has
+        // already split the wave cannot rejoin on a subsequent analysis pass.
         let bool_alike = |a: &Alike, b: Bool, at: usize| {
-            st.bools.support(b).iter().all(|atom| match *atom {
+            let mut support = support.borrow_mut();
+            let atoms = support.entry(b).or_insert_with(|| st.bools.support(b));
+            atoms.iter().all(|atom| match *atom {
                 Atom::Uniform(v) | Atom::Lane(v) => a.holds(v, at),
                 _ => false,
             })
         };
-        let together: Vec<bool> = (0..n)
-            .map(|b| match st.exits[b] {
-                LaneExit::Branch { when, .. } => st.wide.contains(&b) || bool_alike(&a, when, b),
-                _ => true,
-            })
-            .collect();
-        a.together = together;
-        a.left_together = a.loops.iter().map(|l| l.exits.iter().all(|&e| a.together[e])).collect();
-        let mut all = vec![true; n];
-        for (d, region) in &a.regions {
-            if !a.together[*d] {
-                for b in (0..n).filter(|&b| region[b]) {
-                    all[b] = false;
+        for &(d, when) in &branches {
+            if a.together[d] && !bool_alike(&a, when, d) {
+                a.together[d] = false;
+                let region = region_for(d);
+                for (all, &inside) in a.all.iter_mut().zip(&region) {
+                    *all &= !inside;
                 }
+                a.regions.push((d, region));
             }
         }
-        a.all = all;
-        let mut struck: Vec<Value> = Vec::new();
+        for (together, l) in a.left_together.iter_mut().zip(&a.loops) {
+            *together &= l.exits.iter().all(|&e| a.together[e]);
+        }
+        // Every rule is monotone in the remaining facts. Propagate removal
+        // along a straight-line chain immediately. Keep iterating for joins,
+        // back edges and changes to a branch's inputs.
+        let before = a.same.len();
         for &b in &order {
             let block = &p.blocks[b];
             // joins: every lane arrives by the same edge, with a value alike on it
@@ -428,7 +445,7 @@ pub(super) fn find(p: &Program, st: &Structured, own_reads: &[Value]) -> Option<
                     let ok = arrive
                         && block.preds.iter().zip(&phi.args).all(|(&q, &arg)| !reached(q) || a.holds(arg, q));
                     if !ok {
-                        struck.push(phi.value);
+                        a.same.remove(&phi.value);
                     }
                 }
             }
@@ -446,8 +463,8 @@ pub(super) fn find(p: &Program, st: &Structured, own_reads: &[Value]) -> Option<
                             Some(&Shape::Active(..) | &Shape::ActiveF64(..)) => a.all[b],
                             _ => false,
                         };
-                        if !ok && a.same.contains(&w) {
-                            struck.push(w);
+                        if !ok {
+                            a.same.remove(&w);
                         }
                     }
                     continue;
@@ -456,17 +473,16 @@ pub(super) fn find(p: &Program, st: &Structured, own_reads: &[Value]) -> Option<
                 for &(reg, w) in &inst.writes {
                     let compare = matches!(inst.fields, Fields::Valu(_)) && matches!(reg, Reg::S(_)) && is_mask(w);
                     let ok = if compare { bits } else { numbers };
-                    if !ok && a.same.contains(&w) {
-                        struck.push(w);
+                    if !ok {
+                        a.same.remove(&w);
                     }
                 }
             }
         }
-        if struck.is_empty() {
+        if a.same.len() == before {
+            // The retry path visits divergent branches in original block order.
+            a.regions.sort_unstable_by_key(|&(d, _)| d);
             return Some(a);
-        }
-        for v in struck {
-            a.same.remove(&v);
         }
     }
 }

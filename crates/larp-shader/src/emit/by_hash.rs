@@ -901,13 +901,22 @@ pub fn rules_for(container: &[u8]) -> [u8; 32] {
     let Ok(c) = Container::parse(container) else {
         return NO_RULES;
     };
-    let h = hash(&c);
+    rule_digest(&c, super::translated_program(&c).ok().as_ref())
+}
+
+/// Same digest as [`rules_for`] when the caller has already decoded this
+/// container. Supply its original native programs, before any patches.
+pub fn rules_for_decoded(c: &Container, programs: &[crate::NativeProgram]) -> [u8; 32] {
+    rule_digest(c, programs.iter().find(|p| super::translated_stage(p)))
+}
+
+fn rule_digest(c: &Container, program: Option<&crate::NativeProgram>) -> [u8; 32] {
+    let h = hash(c);
     let mut f = Feed(blake3::Hasher::new());
     // Hash the stored code once for both the replacements and their LDS allocation.
-    let mut any = super::translated_program(&c)
-        .is_ok_and(|p| feed_code(&mut f, p.code.len(), code_key(&p.code)));
+    let mut any = program.is_some_and(|p| feed_code(&mut f, p.code.len(), code_key(&p.code)));
     // [`TABLE`], by the code's key
-    let r = rules(&c);
+    let r = rules(c);
     if r != Rules::default() {
         let Rules { swizzle_exec, unread } = r;
         f.u64(2);
