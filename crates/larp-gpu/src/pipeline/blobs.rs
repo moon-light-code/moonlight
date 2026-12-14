@@ -595,6 +595,11 @@ impl Timed {
         self.0[0].load(Relaxed)
     }
 
+    // Elapsed time summed across workers, not time on the startup critical path.
+    fn worker_us(&self) -> u64 {
+        self.0[1].load(Relaxed)
+    }
+
     /// "<n> in <total> ms, longest <longest> ms".
     fn text(&self) -> String {
         let ms = |i: usize| self.0[i].load(Relaxed) as f64 / 1e3;
@@ -672,6 +677,9 @@ impl Counts {
             shader_misses: shader.1,
             shader_store_failures: shader.2,
             loaded_with_blob,
+            blob_read_worker_us: self.read.worker_us(),
+            cached_create_worker_us: self.with_blob.iter().map(Timed::worker_us).sum(),
+            uncached_create_worker_us: self.without.iter().map(Timed::worker_us).sum(),
             made_without,
             no_entry: self.absent.load(Relaxed),
             damaged: self.damaged.load(Relaxed),
@@ -1197,6 +1205,9 @@ struct CacheSummary {
     shader_misses: u64,
     shader_store_failures: u64,
     loaded_with_blob: u64,
+    blob_read_worker_us: u64,
+    cached_create_worker_us: u64,
+    uncached_create_worker_us: u64,
     made_without: u64,
     no_entry: u64,
     damaged: u64,
@@ -1226,6 +1237,9 @@ pub(super) fn report_cache_reuse(checkpoint: &'static str) {
         shader_misses = summary.shader_misses,
         shader_store_failures = summary.shader_store_failures,
         loaded_with_blob = summary.loaded_with_blob,
+        blob_read_worker_us = summary.blob_read_worker_us,
+        cached_create_worker_us = summary.cached_create_worker_us,
+        uncached_create_worker_us = summary.uncached_create_worker_us,
         made_without = summary.made_without,
         no_entry = summary.no_entry,
         damaged = summary.damaged,
@@ -1332,6 +1346,11 @@ mod tests {
     #[test]
     fn cache_summary_reads_cumulative_counters_without_resetting() {
         let counts = Counts::new();
+        counts.read.add(Duration::from_micros(450));
+        counts.with_blob[0].add(Duration::from_micros(150));
+        counts.with_blob[1].add(Duration::from_micros(20));
+        counts.with_blob[2].add(Duration::from_micros(900));
+        counts.without[1].add(Duration::from_micros(8000));
         counts.absent.store(2, Relaxed);
         counts.damaged.store(1, Relaxed);
         counts.written.store(3, Relaxed);
@@ -1351,6 +1370,9 @@ mod tests {
                 shader_misses: 3,
                 shader_store_failures: 1,
                 loaded_with_blob: 3806,
+                blob_read_worker_us: 450,
+                cached_create_worker_us: 1070,
+                uncached_create_worker_us: 8000,
                 made_without: 4,
                 no_entry: 2,
                 damaged: 1,
@@ -1364,11 +1386,13 @@ mod tests {
         );
         assert_eq!(refused.lock().unwrap().len(), 2);
 
+        counts.with_blob[0].add(Duration::from_micros(100));
         counts.written.store(4, Relaxed);
         counts.queue.store(0, Relaxed);
         *refused.lock().unwrap().entry(0x887A_0020_u32 as i32).or_default() += 1;
         let after_second_batch = counts.cache_summary((1850, 5, 2), 6035, 6, &refused);
         assert_eq!(after_second_batch.loaded_with_blob, 6035);
+        assert_eq!(after_second_batch.cached_create_worker_us, 1170);
         assert_eq!(after_second_batch.made_without, 6);
         assert_eq!(after_second_batch.shader_hits, 1850);
         assert_eq!(after_second_batch.shader_misses, 5);
