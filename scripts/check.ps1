@@ -8,7 +8,7 @@ Runtime and Full check v0.7.2 cache compatibility after the CLI build. Source
 checks always run. Use the release DXC for the 182-file shader comparison.
 VODKA_SHADER_REPLACE_DIR selects a staged package instead of the default paths.
 .PARAMETER Scope
-Runtime runs the core library and CLI tests. Launcher builds the UI and tests
+Runtime runs the library, CLI and integration tests. Launcher builds the UI and tests
 the Tauri workspace. Full (the default) runs both.
 .EXAMPLE
 .\scripts\check.ps1 -Scope Runtime
@@ -41,22 +41,27 @@ $cargo = (Get-Command cargo -CommandType Application | Select-Object -First 1).S
 Push-Location -LiteralPath $repo
 try {
     if ($Scope -ne 'Launcher') {
-        Invoke-Check $cargo @(
-            'test', '--locked', '--lib',
+        # Share the host shader build across the CLI and libraries. Include
+        # the shader cache key and CLI output integration tests in this run.
+        $runtime = @(
+            'test', '--locked', '--tests', '--no-fail-fast', '-p', 'larp',
             '-p', 'larp-core', '-p', 'larp-loader', '-p', 'larp-pipeline', '-p', 'larp-formats',
             '-p', 'larp-deflate', '-p', 'larp-opus',
             '-p', 'larp-gpu', '-p', 'larp-shader', '-p', 'larp-hle', '-p', 'larp-game', '-p', 'larp-ultrawide'
         )
-        Invoke-Check $cargo @('test', '--locked', '-p', 'larp')
+        $tree = Join-Path $repo 'target\shader-replace'
+        $checkLater = -not $env:VODKA_SHADER_REPLACE_DIR -and -not (Test-Path -LiteralPath $tree)
+        if ($checkLater) { $runtime += @('--', '--skip', 'shipped_replacements') }
+        Invoke-Check $cargo $runtime
 
-        # The CLI build normally populates target/shader-replace. Skip only
-        # absent outputs, never a partial tree or an explicit package path.
+        # A first CLI build can create the tree. Never skip a partial tree.
         $compat = @('test', '--locked', '-p', 'larp-gpu', '--test', 'v072_cache_compat')
-        if ($env:VODKA_SHADER_REPLACE_DIR -or (Test-Path -LiteralPath 'target\shader-replace')) {
-            Invoke-Check $cargo $compat
-        } else {
-            Write-Host 'No target/shader-replace directory. Skipping build tree hashes.'
-            Invoke-Check $cargo ($compat + @('--', '--skip', 'shipped_replacements'))
+        if ($checkLater) {
+            if (Test-Path -LiteralPath $tree) {
+                Invoke-Check $cargo ($compat + @('--', '--exact', 'shipped_replacements'))
+            } else {
+                Write-Host 'No target/shader-replace directory. Skipping build tree hashes.'
+            }
         }
 
         # Packages exclude retired shaders, so check the staged tree strictly.
