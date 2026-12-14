@@ -1,6 +1,7 @@
 //! The title scales its own effects. At zero it can still submit nonzero
 //! GameInput levels, trigger effects and PadHaptics audio. Mute all three,
 //! without applying a second gain curve at any other slider position.
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use super::{haptics, playstation};
@@ -86,6 +87,89 @@ impl Motors {
     }
 }
 
+/// Optional DualSense motor rumble tuning (`LARP_DS_RUMBLE_GAIN`,
+/// `LARP_DS_MIRROR_MOTORS`).
+///
+/// Light surface effects such as walking through grass leave the heavy
+/// (low-frequency) motor at 0 (e.g. `(0, 2559)`), which feels faint on
+/// DualSense. `LARP_DS_RUMBLE_GAIN` (clamped to `1..=8`, default `1`) scales
+/// both motors, and `LARP_DS_MIRROR_MOTORS=1` (default `0`) mirrors the light
+/// motor onto the heavy motor (`low = low.max(high)`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct DualSenseRumbleTuning {
+    pub(super) gain: f32,
+    pub(super) mirror_motors: bool,
+}
+
+impl Default for DualSenseRumbleTuning {
+    fn default() -> Self {
+        Self {
+            gain: 1.0,
+            mirror_motors: false,
+        }
+    }
+}
+
+impl DualSenseRumbleTuning {
+    pub(super) fn parse_gain(raw: Option<&str>) -> f32 {
+        raw.and_then(|s| s.trim().parse::<f32>().ok())
+            .filter(|v| v.is_finite() && *v > 0.0)
+            .map_or(1.0, |v| v.clamp(1.0, 8.0))
+    }
+
+    pub(super) fn parse_mirror_motors(raw: Option<&str>) -> bool {
+        raw.is_some_and(|s| {
+            let trimmed = s.trim();
+            trimmed == "1"
+                || trimmed.eq_ignore_ascii_case("on")
+                || trimmed.eq_ignore_ascii_case("true")
+                || trimmed.eq_ignore_ascii_case("yes")
+        })
+    }
+
+    #[cfg(windows)]
+    pub(super) fn current() -> Self {
+        static TUNING: OnceLock<DualSenseRumbleTuning> = OnceLock::new();
+        *TUNING.get_or_init(|| {
+            let tuning = Self {
+                gain: Self::parse_gain(std::env::var("LARP_DS_RUMBLE_GAIN").ok().as_deref()),
+                mirror_motors: Self::parse_mirror_motors(
+                    std::env::var("LARP_DS_MIRROR_MOTORS").ok().as_deref(),
+                ),
+            };
+            if tuning != Self::default() {
+                tracing::info!(
+                    gain = tuning.gain,
+                    mirror_motors = tuning.mirror_motors,
+                    "dualsense rumble: applying motor tuning (LARP_DS_RUMBLE_GAIN / LARP_DS_MIRROR_MOTORS)"
+                );
+            }
+            tuning
+        })
+    }
+
+    pub(super) fn apply(self, low: u16, high: u16) -> (u16, u16) {
+        if low == 0 && high == 0 {
+            return (0, 0);
+        }
+        let scale = |v: u16| -> u16 {
+            if v == 0 {
+                0
+            } else {
+                (f32::from(v) * self.gain)
+                    .round()
+                    .clamp(0.0, f32::from(u16::MAX)) as u16
+            }
+        };
+        let mut low = scale(low);
+        let high = scale(high);
+        if self.mirror_motors {
+            low = low.max(high);
+        }
+        (low, high)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -129,5 +213,48 @@ mod tests {
         let resumed = muted.with_strength(10);
         assert!(empty.needs_send(&mut seen, resumed));
         assert!(resumed.motors(0, 0).needs_send(&mut seen, resumed));
+    }
+
+    #[test]
+    fn dualsense_rumble_tuning_scales_clamps_and_mirrors_motors() {
+        let default = DualSenseRumbleTuning::default();
+        assert_eq!(default.apply(0, 2559), (0, 2559));
+        assert_eq!(default.apply(0, 0), (0, 0));
+
+        // Issue #1087 grass case: (heavy=0, light=2559) with gain=5.
+        let gain_only = DualSenseRumbleTuning { gain: 5.0, mirror_motors: false };
+        assert_eq!(gain_only.apply(0, 2559), (0, 12795));
+
+        let mirrored = DualSenseRumbleTuning { gain: 5.0, mirror_motors: true };
+        assert_eq!(mirrored.apply(0, 2559), (12795, 12795));
+        // Mirroring never weakens a stronger heavy motor and clamps cleanly to u16::MAX.
+        assert_eq!(mirrored.apply(20000, 1000), (u16::MAX, 5000));
+        assert_eq!(mirrored.apply(0, 0), (0, 0));
+
+        // Mirror-only (gain = 1.0) and fractional gain rounding.
+        let mirror_only = DualSenseRumbleTuning { gain: 1.0, mirror_motors: true };
+        assert_eq!(mirror_only.apply(0, 2559), (2559, 2559));
+        let fractional = DualSenseRumbleTuning { gain: 1.5, mirror_motors: false };
+        assert_eq!(fractional.apply(3, 2559), (5, 3839));
+
+        assert_eq!(DualSenseRumbleTuning::parse_gain(None), 1.0);
+        assert_eq!(DualSenseRumbleTuning::parse_gain(Some("5")), 5.0);
+        assert_eq!(DualSenseRumbleTuning::parse_gain(Some(" 2.5 ")), 2.5);
+        assert_eq!(DualSenseRumbleTuning::parse_gain(Some("0.5")), 1.0);
+        assert_eq!(DualSenseRumbleTuning::parse_gain(Some("12")), 8.0);
+        assert_eq!(DualSenseRumbleTuning::parse_gain(Some("0")), 1.0);
+        assert_eq!(DualSenseRumbleTuning::parse_gain(Some("-5")), 1.0);
+        assert_eq!(DualSenseRumbleTuning::parse_gain(Some("NaN")), 1.0);
+        assert_eq!(DualSenseRumbleTuning::parse_gain(Some("inf")), 1.0);
+        assert_eq!(DualSenseRumbleTuning::parse_gain(Some("-inf")), 1.0);
+        assert_eq!(DualSenseRumbleTuning::parse_gain(Some("invalid")), 1.0);
+        assert!(!DualSenseRumbleTuning::parse_mirror_motors(None));
+        assert!(!DualSenseRumbleTuning::parse_mirror_motors(Some("0")));
+        assert!(!DualSenseRumbleTuning::parse_mirror_motors(Some("off")));
+        assert!(!DualSenseRumbleTuning::parse_mirror_motors(Some("false")));
+        assert!(DualSenseRumbleTuning::parse_mirror_motors(Some("1")));
+        assert!(DualSenseRumbleTuning::parse_mirror_motors(Some("on")));
+        assert!(DualSenseRumbleTuning::parse_mirror_motors(Some("YES")));
+        assert!(DualSenseRumbleTuning::parse_mirror_motors(Some(" true ")));
     }
 }

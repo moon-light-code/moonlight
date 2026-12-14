@@ -952,6 +952,18 @@ pub(super) fn rumble_report(
     rumble_report_with_lightbar(pad, bluetooth, length, low, high, triggers, None)
 }
 
+pub(super) fn rumble_speeds_for_pad(
+    kind: Sony,
+    raw: (u16, u16),
+    tuning: impl FnOnce() -> super::feedback::DualSenseRumbleTuning,
+) -> (u16, u16) {
+    if kind == Sony::DualSense {
+        tuning().apply(raw.0, raw.1)
+    } else {
+        raw
+    }
+}
+
 pub(super) fn rumble_report_with_lightbar(
     pad: Sony,
     bluetooth: bool,
@@ -1756,7 +1768,12 @@ mod host {
             if event.is_null() {
                 break 'pad "no event";
             }
-            let wanted = request.speeds();
+            let raw_wanted = request.speeds();
+            let wanted = super::rumble_speeds_for_pad(
+                kind,
+                raw_wanted,
+                super::super::feedback::DualSenseRumbleTuning::current,
+            );
             let wanted_triggers = triggers();
             let lightbar = lightbar();
             let need_lightbar = lightbar.is_some() && lightbar != sent_lightbar;
@@ -2813,6 +2830,27 @@ mod tests {
         // Late `set_levels` during shutdown must not repopulate trigger state.
         set_levels(super::super::Feedback::current(), 1.0, 1.0);
         assert_eq!(triggers(), Triggers::default());
+    }
+
+    #[test]
+    fn hid_rumble_dispatch_tunes_only_dualsense_pads() {
+        let tuning = super::super::feedback::DualSenseRumbleTuning {
+            gain: 5.0,
+            mirror_motors: true,
+        };
+        assert_eq!(
+            rumble_speeds_for_pad(Sony::DualSense, (0, 2559), || tuning),
+            (12795, 12795)
+        );
+        assert_eq!(
+            rumble_speeds_for_pad(Sony::DualSense, (0, 0), || tuning),
+            (0, 0)
+        );
+        // DualShock 4 must not even evaluate the DualSense tuning loader.
+        assert_eq!(
+            rumble_speeds_for_pad(Sony::DualShock4, (0, 2559), || panic!("tuning should not be loaded for DualShock 4")),
+            (0, 2559)
+        );
     }
 
     /// With a pad connected: rumbles each PlayStation pad for a second, then
