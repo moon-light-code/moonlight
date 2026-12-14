@@ -163,6 +163,28 @@ pub(crate) fn shed_dxil() {
         tracing::info!(count, freed_mb = format_args!("{:.1}", freed as f64 / (1024.0 * 1024.0)), "shader translations: shed DXIL blobs after warmup (reloaded from shader cache on demand)");
     }
 }
+/// `LARP_CONTAINER_DUMP=<dir>`: every program container seen, as
+/// `<dir>/<stage>/<hash>.bin`, for translating them again offline (the
+/// larp-shader `translate` example).
+fn dump_container(stage: &str, hash: &str, bytes: &[u8]) {
+    static DIR: OnceLock<Option<std::path::PathBuf>> = OnceLock::new();
+    let Some(dir) = DIR.get_or_init(|| std::env::var_os("LARP_CONTAINER_DUMP").map(Into::into))
+    else {
+        return;
+    };
+    let dir = dir.join(stage);
+    let path = dir.join(format!("{hash}.bin"));
+    if !path.exists() {
+        // Written aside and renamed, so a run that ends mid-write leaves no
+        // short file under the name that later runs skip.
+        let part = dir.join(format!("{hash}.part"));
+        let _ = std::fs::create_dir_all(&dir);
+        if std::fs::write(&part, bytes).is_ok() {
+            let _ = std::fs::rename(&part, &path);
+        }
+    }
+}
+
 /// The shared container for `bytes`.
 fn shader(stage: &'static str, bytes: &[u8]) -> Arc<Shader> {
     shared_shader(stage, blake3::hash(bytes), Cow::Borrowed(bytes))
@@ -177,6 +199,7 @@ fn shared_shader(stage: &'static str, full: blake3::Hash, bytes: Cow<'_, [u8]>) 
         Entry::Vacant(entry) => {
             KEPT[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             KEPT[1].fetch_add(bytes.len() as u64, std::sync::atomic::Ordering::Relaxed);
+            dump_container(stage, &full.to_hex()[..16], &bytes);
             let shader = Arc::new(Shader {
                 stage,
                 hash: full.to_hex()[..16].to_owned(),
