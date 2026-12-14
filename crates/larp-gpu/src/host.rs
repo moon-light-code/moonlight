@@ -7053,7 +7053,7 @@ fn boost_mmcss_games() -> MmcssGuard {
         _ => false,
     });
     use windows::Win32::System::Threading::{
-        GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL,
+        GetCurrentThread, GetThreadPriority, SetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL,
     };
     if use_mmcss
         && !on_wine()
@@ -7068,9 +7068,16 @@ fn boost_mmcss_games() -> MmcssGuard {
             };
         }
     }
+    // Raise to ABOVE_NORMAL when below it (e.g. NORMAL under LARP_RECORD_PRIORITY=off),
+    // without downgrading a thread already raised to HIGHEST by `frame_thread()`
+    // (`LARP_RECORD_PRIORITY=on`). `GetThreadPriority` returns `i32::MAX` on error,
+    // which fails `< THREAD_PRIORITY_ABOVE_NORMAL.0` and safely skips the call.
     // SAFETY: valid pseudo-handle to the current thread.
     unsafe {
-        let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
+        let cur = GetCurrentThread();
+        if GetThreadPriority(cur) < THREAD_PRIORITY_ABOVE_NORMAL.0 {
+            let _ = SetThreadPriority(cur, THREAD_PRIORITY_ABOVE_NORMAL);
+        }
     }
     MmcssGuard { task_handle: None }
 }
