@@ -863,6 +863,26 @@ mod tests {
         };
         use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject, INFINITE};
 
+        // Enabling the debug layer after another test created the shared
+        // D3D12 host removes its device. Enable it in a fresh process.
+        const CHILD: &str = "LARP_TEST_DETILE_GPU";
+        if std::env::var_os(CHILD).is_none() {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--ignored", "--exact", std::thread::current().name().unwrap(), "--nocapture"])
+                .env(CHILD, "1")
+                .output()
+                .expect("start the isolated D3D12 detile test");
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            // A filter matching no tests also exits successfully.
+            assert!(
+                output.status.success() && stdout.contains("1 passed;"),
+                "isolated detile test ({}):\n{stdout}{}",
+                output.status,
+                String::from_utf8_lossy(&output.stderr)
+            );
+            return;
+        }
+
         // SAFETY: the device, queue, buffers and list live until the fence completes.
         unsafe {
             let mut debug = None;
