@@ -12,7 +12,6 @@ import {
   advancedEngineFields,
   allowsNative,
   renderDimensions,
-  advancedGroup,
   advancedGroups,
   advancedOverrideFields,
   autoCenterOptions,
@@ -187,6 +186,7 @@ let autoScroll = true
 let search = ''
 let settingsTab: SettingsTab = 'graphics'
 let untestedOpen = false
+let searchAdvancedOpen = false
 let paletteOpen = false
 let tokensOpen = false
 let colorSaveTimer: number | undefined
@@ -681,7 +681,7 @@ function flushSettingWrites(flashLabel?: string): Promise<void> {
   pendingSettingWrites = {}
 
   if (!config.paths.dataDir) {
-    reportSaveFailure(t('Configure Data Directory in Settings → Game & Paths to save settings.ini.'))
+    reportSaveFailure(t('Configure Data Directory in Settings → Folders & Saves to save settings.ini.'))
     return Promise.resolve()
   }
 
@@ -714,6 +714,15 @@ function saveTitleSetting(key: string, nextValue: string, label?: string, deboun
   if (nextValue === 'default') delete values[key]
   else values[key] = nextValue
   pendingSettingWrites[key] = nextValue
+
+  if (key.startsWith('preset_')) {
+    for (const def of definitions.values()) {
+      if (def.preset !== key) continue
+      delete values[def.key]
+      pendingSettingWrites[def.key] = 'default'
+    }
+    refreshSettingsViewPreservingFocus()
+  }
 
   // An unidentified GPU may still support DLSS. Preserve its multiplier on Auto.
   if (key === 'frame_generator' && (nextValue !== 'default' || vendor(hardware) !== 'unknown')) {
@@ -1229,7 +1238,7 @@ function renderFirstRunSetup(): string {
               <span class="dot warn"></span>
               <span>${esc(extraIssue)}</span>
               <button type="button" class="link-btn" data-jump-settings="game"
-                data-focus-path="${pathStates.dataDir.state !== 'ok' ? 'dataDir' : 'cacheDir'}">${tx('Fix in Game & Paths')}</button>
+                data-focus-path="${pathStates.dataDir.state !== 'ok' ? 'dataDir' : 'cacheDir'}">${tx('Fix in Folders & Saves')}</button>
             </div>`
           : ''
       }
@@ -2376,11 +2385,21 @@ function drawSettingsTabContent(): void {
     if (active) host.setAttribute('aria-labelledby', btn.id)
   }
 
+  const words = search.toLowerCase().trim().split(/\s+/).filter(Boolean)
+  const clear = el('search-clear')
+  if (clear) clear.hidden = !search
+
   // Update Reset Tab button label/visibility
   const resetBtn = el<HTMLButtonElement>('reset-tab-btn')
   if (resetBtn) {
-    resetBtn.hidden = settingsTab === 'game'
+    resetBtn.hidden = words.length > 0 || settingsTab === 'game' || settingsTab === 'app'
     resetBtn.disabled = settingsTab === 'keybinds' && (!bindingsSource || bindingsLoading)
+  }
+
+  if (words.length) {
+    replaceContent(host, renderSearchResults(words))
+    updateChrome()
+    return
   }
 
   if (settingsTab === 'graphics') {
@@ -2413,92 +2432,110 @@ function drawSettingsTabContent(): void {
     return
   }
 
-  if (settingsTab === 'game') {
+  if (settingsTab === 'app') {
     replaceContent(host, `
       ${renderAppearanceSection()}
-      <div class="flat-rows">
-        <div class="setting-row">
-          <div class="setting-info">
-            <span class="setting-label">${tx('VODKA version')}</span>
-            <p class="setting-desc"><bdi dir="ltr">v${esc(boot.appVersion)}</bdi></p>
-          </div>
-          <div class="setting-control-cell">
-            <button type="button" class="btn sm" data-action="previous-versions">
-              ${icons.revert}<span>${tx('Previous versions')}</span>
-            </button>
-          </div>
-        </div>
-        ${gameTabLaunchFields.map(renderFieldByKey).join('')}
-      </div>
       <div class="adv-section">
-        <h3 class="adv-section-title">${esc(t('Paths & Driver Profile'))}</h3>
+        <h3 class="adv-section-title">${tx('Game')}</h3>
         <div class="flat-rows">
-          ${gameTabPathKeys.map(renderPathSettingRow).join('')}
-          <div class="setting-row">
-            <div class="setting-info">
-              <span class="setting-label">${tx('Coming from LarpCity?')}</span>
-              <p class="setting-desc">${tx('Bring your story saves over. Your current VODKA saves are backed up first, never deleted.')}</p>
-            </div>
-            <div class="setting-control-cell">
-              <button type="button" class="btn sm" data-action="show-saves">
-                ${icons.folder}<span>${tx('Import saves')}</span>
-              </button>
-            </div>
-          </div>
-          ${isNvidiaGpu() ? `<div class="setting-row">
-            <div class="setting-info">
-              <div class="setting-label-row">
-                <span class="setting-label">${tx('NVIDIA Driver Shader Profile')}</span>
-              </div>
-              <p class="setting-desc">${tx('Changes NVIDIA driver settings. May ask for administrator approval.')}</p>
-            </div>
-            <div class="setting-control-cell">
-              <button type="button" class="btn sm" data-process="profile">${icons.spark}<span>${tx('Apply NV Profile')}</span></button>
-            </div>
-          </div>` : ''}
+          ${renderVersionRow()}
+          ${gameTabLaunchFields.map(renderFieldByKey).join('')}
         </div>
       </div>`)
     updateChrome()
     return
   }
 
-  // Advanced tab: search bar + Engine Tuning + Overrides + Untested 65 engine fields
-  const words = search.toLowerCase().trim().split(/\s+/).filter(Boolean)
-  const matches = (...parts: string[]): boolean => {
-    if (!words.length) return true
-    const hay = parts.map(part => `${part} ${t(part)}`).join(' ').toLowerCase()
-    return words.every(w => hay.includes(w))
+  if (settingsTab === 'game') {
+    replaceContent(host, `
+      <div class="flat-rows">
+        ${gameTabPathKeys.map(renderPathSettingRow).join('')}
+        ${renderImportSavesRow()}
+      </div>`)
+    updateChrome()
+    return
   }
 
-  const filterKeys = (keys: string[], groupLabel: string, searchAliases: string): string =>
-    keys
-      .map(key => {
-        const def = definitions.get(key)
-        if (def && matches(groupLabel, searchAliases, key, def.label, def.description, friendlyDescriptions[key] ?? '', ...(segmentedTitleControls[key] ?? []).map(item => item.label), ...def.choices, ...def.choices.map(formatChoiceLabel))) {
-          return renderTitleSettingRow(def)
-        }
-        const lf = launchFields.find(f => f.key === key)
-        const choices = lf?.choices?.map(c => c[1]) ?? []
-        if (lf && matches(groupLabel, searchAliases, key, lf.label, lf.description, ...choices)) {
-          return renderLaunchFieldRow(lf)
-        }
-        return ''
-      })
-      .join('')
+  const { engine, overrides, untested, untestedCount } = renderAdvancedParts([])
+  replaceContent(host, `
+    <div class="adv-search-row">
+      <button type="button" class="btn sm ghost" data-action="reload-settings" title="${tx('Reload settings.ini from disk')}">
+        ${icons.refresh}<span>${tx('Reload INI')}</span>
+      </button>
+    </div>
+    ${advancedSection('DLSS and performance', engine)}
+    ${advancedSection('Overrides & Entitlements', overrides)}
+    ${untestedCard(untested, untestedCount, untestedOpen)}`)
+}
 
-  const engineHtml = filterKeys(advancedEngineFields, 'Engine & Performance Tuning', 'engine performance tuning')
-  const overridesHtml =
-    filterKeys(advancedOverrideFields, 'Overrides & Entitlements', 'overrides entitlements mfg unlocker') +
-    (matches('shader replacements folder override', 'shaderReplace', t('Shader Replacements Folder')) ? renderPathSettingRow('shaderReplace') : '')
+function renderVersionRow(): string {
+  return `
+    <div class="setting-row">
+      <div class="setting-info">
+        <span class="setting-label">${tx('VODKA version')}</span>
+        <p class="setting-desc"><bdi dir="ltr">v${esc(boot.appVersion)}</bdi></p>
+      </div>
+      <div class="setting-control-cell">
+        <button type="button" class="btn sm" data-action="previous-versions">
+          ${icons.revert}<span>${tx('Previous versions')}</span>
+        </button>
+      </div>
+    </div>`
+}
+
+function renderImportSavesRow(): string {
+  return `
+    <div class="setting-row">
+      <div class="setting-info">
+        <span class="setting-label">${tx('Coming from LarpCity?')}</span>
+        <p class="setting-desc">${tx('Bring your story saves over. Your current VODKA saves are backed up first, never deleted.')}</p>
+      </div>
+      <div class="setting-control-cell">
+        <button type="button" class="btn sm" data-action="show-saves">
+          ${icons.folder}<span>${tx('Import saves')}</span>
+        </button>
+      </div>
+    </div>`
+}
+
+/** Every word is in the English or the translated text. No words: everything. */
+function searchMatches(words: string[], ...parts: string[]): boolean {
+  if (!words.length) return true
+  const hay = parts.map(part => `${part} ${t(part)}`).join(' ').toLowerCase()
+  return words.every(w => hay.includes(w))
+}
+
+function filterKeys(words: string[], keys: string[], groupLabel: string, searchAliases = ''): string {
+  return keys
+    .map(key => {
+      const def = definitions.get(key)
+      if (def && searchMatches(words, groupLabel, searchAliases, key, def.label, def.description, friendlyDescriptions[key] ?? '', ...(segmentedTitleControls[key] ?? []).map(item => item.label), ...def.choices, ...def.choices.map(formatChoiceLabel))) {
+        return renderTitleSettingRow(def)
+      }
+      const lf = launchFields.find(f => f.key === key)
+      const choices = lf?.choices?.map(c => c[1]) ?? []
+      if (lf && searchMatches(words, groupLabel, searchAliases, key, lf.label, lf.description, ...choices)) {
+        return renderLaunchFieldRow(lf)
+      }
+      return ''
+    })
+    .join('')
+}
+
+function renderAdvancedParts(words: string[]): { engine: string; overrides: string; untested: string; untestedCount: number } {
+  const engine = filterKeys(words, advancedEngineFields, 'Engine & Performance Tuning', 'engine performance tuning')
+  const overrides =
+    filterKeys(words, advancedOverrideFields, 'Overrides & Entitlements', 'overrides entitlements mfg unlocker') +
+    (searchMatches(words, 'shader replacements folder override', 'shaderReplace', t('Shader Replacements Folder')) ? renderPathSettingRow('shaderReplace') : '')
 
   const advancedDefs = [...definitions.values()].filter(def => def.advanced)
   let untestedCount = 0
-  const untestedGroupsHtml = advancedGroups
+  const untested = advancedGroups
     .map(group => {
       const defs = advancedDefs.filter(
         def =>
-          advancedGroup(def) === group &&
-          matches('Untested Title Graphics', 'untested engine graphics', group, def.key, def.label, def.description, ...def.choices, ...def.choices.map(formatChoiceLabel)),
+          def.group === group &&
+          searchMatches(words, 'Untested Title Graphics', 'untested engine graphics', group, def.key, def.label, def.description, ...def.choices, ...def.choices.map(formatChoiceLabel)),
       )
       if (!defs.length) return ''
       untestedCount += defs.length
@@ -2506,64 +2543,100 @@ function drawSettingsTabContent(): void {
         <div class="flat-rows inset">${defs.map(renderTitleSettingRow).join('')}</div>`
     })
     .join('')
+  return { engine, overrides, untested, untestedCount }
+}
 
-  let sections = ''
-  if (engineHtml) {
-    sections += `
-      <div class="adv-section">
-        <h3 class="adv-section-title">${tx('DLSS and performance')}</h3>
-        <div class="flat-rows">${engineHtml}</div>
-      </div>`
-  }
-  if (overridesHtml) {
-    sections += `
-      <div class="adv-section">
-        <h3 class="adv-section-title">${tx('Overrides & Entitlements')}</h3>
-        <div class="flat-rows">${overridesHtml}</div>
-      </div>`
-  }
-  if (untestedGroupsHtml) {
-    const isOpen = words.length > 0 || untestedOpen
-    sections += `
-      <details class="card adv-disclosure" id="advanced-disclosure"${isOpen ? ' open' : ''}>
-        <summary>
-          <span class="card-head-left">
-            <span class="card-title">${tx('Experimental graphics')}</span>
-            <span class="card-subtitle">${tx('{0} raw engine settings · host effect untested', untestedCount)}</span>
-          </span>
-          <span class="chevron">${icons.chevron}</span>
-        </summary>
-        ${untestedGroupsHtml}
-      </details>`
-  }
+function advancedSection(title: string, rows: string): string {
+  if (!rows) return ''
+  return `
+    <div class="adv-section">
+      <h3 class="adv-section-title">${tx(title)}</h3>
+      <div class="flat-rows">${rows}</div>
+    </div>`
+}
 
-  // Filtering must not replace the active input (including during IME composition).
-  const results = sections || `<div class="empty-state">${tx('No advanced settings match “{0}”.', search.trim())}</div>`
-  const existing = el('advanced-results')
-  if (existing) {
-    replaceContent(existing, results)
-    const clear = el('search-clear')
-    if (clear) clear.hidden = !search
-    return
-  }
-  host.innerHTML = `
-    <div class="adv-search-row">
-      <div class="search-wrap">
-        <span class="search-icon">${icons.search}</span>
-        <input type="text" class="input" id="setting-search" value="${esc(search)}"
-          placeholder="${tx('Filter advanced & engine settings…')}" autocomplete="off" spellcheck="false" aria-label="${tx('Filter advanced settings')}">
-        <button type="button" class="search-clear" id="search-clear" data-action="clear-search" aria-label="${tx('Clear search')}"${search ? '' : ' hidden'}>${icons.close}</button>
-      </div>
-      <button type="button" class="btn sm ghost" data-action="reload-settings" title="${tx('Reload settings.ini from disk')}">
-        ${icons.refresh}<span>${tx('Reload INI')}</span>
-      </button>
-    </div>
-    <div id="advanced-results" class="settings-content">${results}</div>`
+function untestedCard(groups: string, count: number, open: boolean): string {
+  if (!groups) return ''
+  return `
+    <details class="card adv-disclosure" id="advanced-disclosure"${open ? ' open' : ''}>
+      <summary>
+        <span class="card-head-left">
+          <span class="card-title">${tx('Experimental graphics')}</span>
+          <span class="card-subtitle">${tx('{0} raw engine settings · host effect untested', count)}</span>
+        </span>
+        <span class="chevron">${icons.chevron}</span>
+      </summary>
+      ${groups}
+    </details>`
+}
+
+/** A search's hits on the Advanced tab, closed until asked for. */
+function searchAdvanced({ engine, overrides, untested }: { engine: string; overrides: string; untested: string }): string {
+  if (!engine && !overrides && !untested) return ''
+  return `
+    <details class="search-advanced" id="search-advanced"${searchAdvancedOpen ? ' open' : ''}>
+      <summary><span>${tx('Show advanced')}</span><span class="chevron">${icons.chevron}</span></summary>
+      ${advancedSection('DLSS and performance', engine)}
+      ${advancedSection('Overrides & Entitlements', overrides)}
+      ${untested ? `<div class="adv-section"><h3 class="adv-section-title">${tx('Experimental graphics')}</h3>${untested}</div>` : ''}
+    </details>`
+}
+
+/** Matching rows of every tab, under the tab's name. */
+function renderSearchResults(words: string[]): string {
+  const appearance = searchMatches(words, 'Launcher', 'Appearance & Language', 'Launcher Language', 'Interface size', 'Color Theme', 'Palette Studio')
+  const version = searchMatches(words, 'Launcher', 'VODKA version', 'Previous versions') ? renderVersionRow() : ''
+  const appRows = version + filterKeys(words, gameTabLaunchFields, 'Launcher')
+  const paths =
+    gameTabPathKeys
+      .filter(key => {
+        const field = pathFields.find(f => f.key === key)!
+        return searchMatches(words, 'Folders & Saves', key, field.label, field.help)
+      })
+      .map(renderPathSettingRow)
+      .join('') +
+    (searchMatches(words, 'Folders & Saves', 'Coming from LarpCity?', 'Import saves') ? renderImportSavesRow() : '')
+  const actions = keybindGroups
+    .flatMap(group => group.actions.filter(action => searchMatches(words, 'Controls', group.title, action.key, action.label)))
+    .map(action => `
+      <div class="setting-row">
+        <div class="setting-info"><span class="setting-label">${tx(action.label)}</span></div>
+        <div class="setting-control-cell">
+          <button type="button" class="btn sm" data-jump-settings="keybinds"><span>${tx('Controls')}</span></button>
+        </div>
+      </div>`)
+    .join('')
+  const advanced = renderAdvancedParts(words)
+
+  const found =
+    advancedSection('Graphics', filterKeys(words, [...graphicsTabFields, ...postfxFields, ...worldFields], 'Graphics')) +
+    advancedSection('Upscaling & Frame Gen', filterKeys(words, upscalingTabFields, 'Upscaling & Frame Gen')) +
+    advancedSection('Controls', filterKeys(words, dualsenseFields, 'Controls', 'dualsense controller') + actions) +
+    advancedSection('Folders & Saves', paths) +
+    (appearance ? renderAppearanceSection() : '') +
+    advancedSection('Launcher', appRows) +
+    searchAdvanced(advanced)
+  return found || `<div class="empty-state">${tx('No settings match “{0}”.', search.trim())}</div>`
+}
+
+function clearSearch(): void {
+  search = ''
+  searchAdvancedOpen = false
+  const input = el<HTMLInputElement>('setting-search')
+  if (input) input.value = ''
 }
 
 function renderSettings(): string {
   return `
     <div class="settings-shell">
+      <div class="settings-toolbar">
+        <div class="search-wrap">
+          <span class="search-icon">${icons.search}</span>
+          <input type="text" class="input" id="setting-search" value="${esc(search)}"
+            placeholder="${tx('Search all settings…')}" autocomplete="off" spellcheck="false" aria-label="${tx('Search all settings…')}">
+          <button type="button" class="search-clear" id="search-clear" data-action="clear-search" aria-label="${tx('Clear search')}"${search ? '' : ' hidden'}>${icons.close}</button>
+        </div>
+      </div>
       <div class="tabs-row">
         <div class="underline-tabs" role="tablist" aria-label="${tx('Settings categories')}">
           ${settingsTabs
@@ -2571,12 +2644,6 @@ function renderSettings(): string {
               item => `<button type="button" class="underline-tab" role="tab" id="category-${item.id}" aria-controls="settings-content" data-settings-tab="${item.id}" aria-selected="${settingsTab === item.id}">${esc(t(item.label))}</button>`,
             )
             .join('')}
-        </div>
-        <div class="settings-header-right">
-          <span class="sync-pill" id="settings-sync-pill" role="status"><span class="dot ok"></span><span>${esc(t('Auto-saved'))}</span></span>
-          <button type="button" class="link-btn quiet" id="reset-tab-btn" data-action="reset-tab">
-            ${icons.revert}<span>${esc(t('Reset tab'))}</span>
-          </button>
         </div>
       </div>
       <div class="settings-content" id="settings-content" role="tabpanel"></div>
@@ -3048,6 +3115,8 @@ function renderPane(): void {
 
   canvas.classList.toggle('is-console', tab === 'Console')
   pane.setAttribute('aria-labelledby', 'tab-' + tab)
+  const actions = el('page-actions')
+  if (actions) actions.hidden = tab !== 'Settings'
 
   switch (tab) {
     case 'Play':
@@ -3176,7 +3245,7 @@ async function refreshSettings(report = false): Promise<void> {
     values = snapshot
     if (changed) {
       if (tab === 'Play') updateQuickGraphics()
-      else if (tab === 'Settings' && settingsTab !== 'keybinds' && settingsTab !== 'game') refreshSettingsViewPreservingFocus()
+      else if (tab === 'Settings' && settingsTab !== 'keybinds' && (settingsTab !== 'game' || search.trim())) refreshSettingsViewPreservingFocus()
     }
     if (report) setNotice(t('Reloaded settings.ini from disk.'))
   } catch (error) {
@@ -3861,6 +3930,17 @@ function renderSetup(): string {
         </div>
       </section>
       <section class="card" aria-label="${tx('PC checks')}">${list}</section>
+      ${isNvidiaGpu() ? `<section class="card driver-profile">
+        <div class="setting-row">
+          <div class="setting-info">
+            <span class="setting-label">${tx('NVIDIA Driver Shader Profile')}</span>
+            <p class="setting-desc">${tx('Changes NVIDIA driver settings. May ask for administrator approval.')}</p>
+          </div>
+          <div class="setting-control-cell">
+            <button type="button" class="btn sm" data-process="profile">${icons.spark}<span>${tx('Apply NV Profile')}</span></button>
+          </div>
+        </div>
+      </section>` : ''}
       ${renderSaves()}
     </div>`
 }
@@ -4431,6 +4511,7 @@ function wireEvents(): void {
       } else if (button.dataset.jumpSettings) {
         capturingBind = null
         settingsTab = button.dataset.jumpSettings as SettingsTab
+        clearSearch()
         selectTab('Settings')
         if (button.dataset.focusPath) focusPath(button.dataset.focusPath)
         else el('category-' + settingsTab)?.focus()
@@ -4440,6 +4521,7 @@ function wireEvents(): void {
       } else if (button.dataset.settingsTab) {
         capturingBind = null
         settingsTab = button.dataset.settingsTab as SettingsTab
+        clearSearch()
         drawSettingsTabContent()
         const canvas = el('canvas')
         if (canvas) canvas.scrollTop = 0
@@ -4625,6 +4707,8 @@ function wireEvents(): void {
       const target = event.target as HTMLElement
       if (target.id === 'palette-tokens-disclosure') {
         tokensOpen = (target as HTMLDetailsElement).open
+      } else if (target.id === 'search-advanced') {
+        searchAdvancedOpen = (target as HTMLDetailsElement).open
       } else if (target.id === 'advanced-disclosure') {
         untestedOpen = (target as HTMLDetailsElement).open
       } else if (target.id === 'kb-look-disclosure') {
@@ -4662,7 +4746,6 @@ function wireEvents(): void {
 
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault()
-        settingsTab = 'advanced'
         if (tab !== 'Settings') selectTab('Settings')
         else drawSettingsTabContent()
         el<HTMLInputElement>('setting-search')?.focus()
@@ -4890,6 +4973,12 @@ function mountShell(): void {
               <header class="page-head">
                 <h1 class="page-title" id="topbar-title">${tx('Play')}</h1>
                 <p class="page-meta" id="topbar-meta"></p>
+                <div class="settings-header-right" id="page-actions" hidden>
+                  <button type="button" class="link-btn quiet" id="reset-tab-btn" data-action="reset-tab">
+                    ${icons.revert}<span>${esc(t('Reset tab'))}</span>
+                  </button>
+                  <span class="sync-pill" id="settings-sync-pill" role="status"><span class="dot ok"></span><span>${esc(t('Auto-saved'))}</span></span>
+                </div>
               </header>
               <div class="update-banner" id="update-banner" role="region" aria-label="${tx('VODKA update')}" hidden></div>
               <div class="notice" id="notice" role="status" hidden></div>

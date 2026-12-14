@@ -591,7 +591,7 @@ fn check_game_files(game_dir: &Path) -> Check {
 
     let title = "Game files";
     if game_dir.as_os_str().is_empty() {
-        return Check::new("gamefiles", title, Status::Info, "Choose the game folder in Settings → Game & Paths first.");
+        return Check::new("gamefiles", title, Status::Info, "Choose the game folder in Settings → Folders & Saves first.");
     }
     // Basic DOS header sanity check only. It does not identify supported builds.
     let mut header = [0; 64];

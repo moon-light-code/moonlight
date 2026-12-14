@@ -30,7 +30,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 use larp_game::hooks::SettingsManager;
-use larp_game::settings::{BLOCK_SIZE, Kind, SETTINGS, ScreenEffect, Setting, Target, When, size, size_of};
+use larp_game::settings::{GROUPS, preset_choice, BLOCK_SIZE, Kind, SETTINGS, ScreenEffect, Setting, Target, When, size, size_of};
 
 pub(crate) use menu::{BACK_PADS, BackPads, PAD_BACK, SCRIPT_BACK, input_with_pad_ids};
 pub use menu::{
@@ -112,6 +112,33 @@ impl Opt {
         let t = format!("{v:.3}");
         t.trim_end_matches('0').trim_end_matches('.').to_owned()
     }
+}
+
+/// Each group's preset level (0 low to 3 ultra), by the group's index.
+type Levels = [Pick; GROUPS.len()];
+
+fn levels(opts: &[Opt], pick_of: impl Fn(&Opt) -> Pick) -> Levels {
+    let mut out = [None; GROUPS.len()];
+    for o in opts {
+        if let Target::Preset(g) = o.def.target {
+            out[usize::from(g)] = pick_of(o);
+        }
+    }
+    out
+}
+
+/// The choice a row at default takes from its group's preset.
+fn following(def: &Setting, levels: &Levels) -> Option<usize> {
+    levels
+        .iter()
+        .enumerate()
+        .find_map(|(g, level)| preset_choice(g, def.key, (*level)?))
+}
+
+/// The number this run writes: the row's own, else its group preset's.
+fn effective(o: &Opt, levels: &Levels) -> Option<f64> {
+    o.written()
+        .or_else(|| following(o.def, levels).map(|i| o.def.choices[i].value))
 }
 
 struct State {
@@ -261,7 +288,7 @@ fn env(s: &Setting) -> Option<(String, f64)> {
             }
             _ => None,
         },
-        Target::FirstPersonFov => None,
+        Target::FirstPersonFov | Target::Preset(_) => None,
         Target::DrawScale => parse_scale_env(&text, 0.20, 1.50),
         Target::CrowdDensity | Target::TrafficDensity => parse_scale_env(&text, 0.0, 1.50),
         Target::PanelScale => parse_panel_scale_env(&text),
@@ -318,7 +345,7 @@ fn ours(target: Target, value: Option<f64>) {
         Target::CrowdDensity => crate::population::set_crowd(value.map(|v| v as f32)),
         Target::TrafficDensity => crate::population::set_traffic(value.map(|v| v as f32)),
         Target::PanelScale => larp_gpu::overlay::ask_panel_scale((value.unwrap_or(1.0) * 100.0).round() as u32),
-        Target::Field { .. } | Target::OutputSize { .. } | Target::DrawScale => {}
+        Target::Field { .. } | Target::OutputSize { .. } | Target::DrawScale | Target::Preset(_) => {}
     }
 }
 
@@ -344,7 +371,8 @@ fn ours_status(target: Target) -> String {
         | Target::DrawScale
         | Target::PanelScale
         | Target::Field { .. }
-        | Target::OutputSize { .. } => String::new(),
+        | Target::OutputSize { .. }
+        | Target::Preset(_) => String::new(),
     }
 }
 
@@ -754,7 +782,8 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             | Target::DrawScale
             | Target::CrowdDensity
             | Target::TrafficDensity
-            | Target::PanelScale => None,
+            | Target::PanelScale
+            | Target::Preset(_) => None,
         }
     }
 }
@@ -792,7 +821,8 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             | Target::DrawScale
             | Target::CrowdDensity
             | Target::TrafficDensity
-            | Target::PanelScale => {}
+            | Target::PanelScale
+            | Target::Preset(_) => {}
         }
     }
 }
@@ -876,13 +906,14 @@ pub unsafe fn applying(block: *mut u8) {
     let first = !s.applied;
     s.applied = true;
     let draw_scale = draw_scale_value(&s.opts);
+    let levels = levels(&s.opts, |o| o.running);
     let mut ours = Vec::new();
     for o in &mut s.opts {
         // SAFETY: the caller's block.
         let Some(was) = (unsafe { get(block, o.def.target) }) else {
             continue;
         };
-        match o.written() {
+        match effective(o, &levels) {
             None => {
                 if first
                     || o.title.is_none()
@@ -1147,6 +1178,8 @@ pub unsafe fn asking(manager: usize) {
     let mut given = Vec::new();
     let mut live_frame_rate = None;
     let mut recalc_draw_scale = false;
+    let levels = levels(&s.opts, |o| o.queued.unwrap_or(o.running));
+    let mut changed_groups = [false; GROUPS.len()];
     for o in &mut s.opts {
         let Some(pick) = o.queued.take() else {
             continue;
@@ -1155,14 +1188,20 @@ pub unsafe fn asking(manager: usize) {
         if o.def.key == "frame_rate" {
             live_frame_rate = Some((o.written(), o.title));
         }
-        if o.def.target == Target::DrawScale {
+        if let Target::Preset(g) = o.def.target {
+            changed_groups[usize::from(g)] = true;
+            given.push(format!("{}={}", o.def.key, o.text(pick)));
+        } else if o.def.target == Target::DrawScale {
             recalc_draw_scale = true;
             given.push(format!(
                 "draw_scale={}",
                 pick.map_or("default", |i| o.def.choices[i].text)
             ));
         } else if o.def.target.in_block()
-            && let Some(v) = pick.map(|i| o.def.choices[i].value).or(o.title)
+            && let Some(v) = pick
+                .or_else(|| following(o.def, &levels))
+                .map(|i| o.def.choices[i].value)
+                .or(o.title)
         {
             // SAFETY: our copy, BLOCK_SIZE bytes.
             unsafe { put(block, o.def.target, v) };
@@ -1170,6 +1209,21 @@ pub unsafe fn asking(manager: usize) {
             if is_draw_scale_controlled(o.def.key) && pick.is_none() {
                 recalc_draw_scale = true;
             }
+        }
+    }
+    // A changed preset: its rows at default take the new level, or go back to
+    // the title's own.
+    for (g, _) in changed_groups.iter().enumerate().filter(|(_, c)| **c) {
+        for o in s.opts.iter().filter(|o| o.running.is_none()) {
+            if !GROUPS[g].rows.iter().any(|r| r.0 == o.def.key && r.1.is_some()) {
+                continue;
+            }
+            let Some(v) = effective(o, &levels).or(o.title) else {
+                continue;
+            };
+            // SAFETY: our copy, BLOCK_SIZE bytes.
+            unsafe { put(block, o.def.target, v) };
+            given.push(format!("{}={}", o.def.key, o.number(v)));
         }
     }
     if recalc_draw_scale {
@@ -1258,6 +1312,75 @@ mod tests {
         let haze = opts.iter_mut().find(|o| o.def.key == "heat_haze").unwrap();
         haze.env = None;
         assert_eq!(haze.written(), None);
+    }
+
+    #[test]
+    fn a_group_preset_fills_rows_at_default_and_a_row_set_by_hand_wins() {
+        let opt = |key: &str, running: Pick| Opt {
+            def: SETTINGS.iter().find(|s| s.key == key).unwrap(),
+            wanted: running,
+            running,
+            queued: None,
+            title: None,
+            env: None,
+        };
+        let opts = [
+            opt("preset_water", Some(3)),
+            opt("water_quality", None),
+            opt("water_reflection_res_x", Some(0)),
+            opt("lighting_quality", None),
+        ];
+        let at = levels(&opts, |o| o.running);
+        assert_eq!(effective(&opts[1], &at), Some(3.0));
+        assert_eq!(effective(&opts[2], &at), Some(256.0));
+        assert_eq!(effective(&opts[3], &at), None);
+    }
+
+    #[test]
+    fn the_untested_page_starts_at_the_shadows_heading_and_saves_its_preset() {
+        use std::fs;
+        // The menu's state is the process's: run in a child of its own.
+        const CHILD: &str = "LARP_TEST_GROUPS";
+        if std::env::var_os(CHILD).is_none() {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", std::thread::current().name().unwrap(), "--nocapture"])
+                .env(CHILD, "1")
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(output.status.success() && stdout.contains("1 passed;"), "{stdout}");
+            return;
+        }
+        let path = std::env::temp_dir().join(format!("larp-groups-{}.ini", std::process::id()));
+        let _ = fs::remove_file(&path);
+        load(path.clone());
+        let press = |action| {
+            assert!(input(action, true));
+            input(0, false);
+        };
+        press(TOGGLE);
+        press(NEXT_PAGE);
+        press(CONFIRM);
+        for _ in 0..4 {
+            press(RIGHT);
+        }
+        press(CONFIRM);
+        assert!(fs::read_to_string(&path).unwrap().contains("preset_shadows = ultra"));
+        press(DOWN);
+        press(CONFIRM);
+        press(RIGHT);
+        press(CONFIRM);
+        assert!(fs::read_to_string(&path).unwrap().contains("directional_shadow_quality = low"));
+        // Picking a level at the heading again takes the row back to it.
+        press(UP);
+        press(CONFIRM);
+        press(CONFIRM);
+        assert!(fs::read_to_string(&path).unwrap().contains("directional_shadow_quality = default"));
+        // Up past the top wraps to the last row; every row draws.
+        for _ in 0..100 {
+            press(UP);
+        }
+        fs::remove_file(path).unwrap();
     }
 
     #[test]

@@ -10,6 +10,7 @@ use serde::Serialize;
 #[allow(dead_code)]
 #[path = "../../../crates/larp-game/src/settings.rs"]
 mod title;
+use title::GROUPS;
 pub use title::{Page, SETTINGS};
 
 pub type Values = BTreeMap<String, String>;
@@ -24,13 +25,27 @@ pub struct Definition {
     choices: Vec<&'static str>,
     default_detail: Option<&'static str>,
     advanced: bool,
+    group: Option<&'static str>,
+    preset: Option<&'static str>,
     launch_only: bool,
+}
+
+/// The heading of the F10 menu's group a setting is in, for its preset row too.
+fn group_of(key: &str) -> Option<&'static str> {
+    let group = GROUPS.iter().find(|g| g.preset == key || g.rows.iter().any(|r| r.0 == key))?;
+    SETTINGS.iter().find(|s| s.key == group.preset).map(|s| s.label)
+}
+
+/// The preset row whose level fills this setting.
+fn preset_of(key: &str) -> Option<&'static str> {
+    let covers = |g: &&title::Group| g.rows.iter().any(|r| r.0 == key && r.1.is_some());
+    GROUPS.iter().find(covers).map(|g| g.preset)
 }
 
 pub fn definitions() -> Vec<Definition> {
     SETTINGS
         .iter()
-        .filter(|def| !def.ini_only())
+        .filter(|def| !def.ini_only() && !def.choices.is_empty())
         .map(|def| Definition {
             key: def.key,
             label: def.label,
@@ -38,6 +53,8 @@ pub fn definitions() -> Vec<Definition> {
             choices: def.choices.iter().map(|choice| choice.text).collect(),
             default_detail: def.target.layer_default(),
             advanced: def.page == Page::Untested,
+            group: group_of(def.key),
+            preset: preset_of(def.key),
             launch_only: def.at_launch(),
         })
         .collect()

@@ -80,6 +80,9 @@ pub enum Target {
     TrafficDensity,
     /// F9 performance overlay size relative to the monitor's text scale.
     PanelScale,
+    /// The heading row of a group of the Untested page ([`GROUPS`], by index):
+    /// its level applies to the group's rows that are at default.
+    Preset(u8),
 }
 
 impl Target {
@@ -105,6 +108,7 @@ impl Target {
             Target::DisplayMode => Some("borderless"),
             Target::Hdr => Some("off"),
             Target::DrawScale | Target::CrowdDensity | Target::TrafficDensity | Target::PanelScale => Some("100%"),
+            Target::Preset(_) => Some("off"),
         }
     }
 
@@ -112,7 +116,7 @@ impl Target {
     /// of the layer's own options).
     pub const fn in_block(self) -> bool {
         match self {
-            Target::Field { .. } | Target::OutputSize { .. } | Target::DrawScale => true,
+            Target::Field { .. } | Target::OutputSize { .. } | Target::DrawScale | Target::Preset(_) => true,
             Target::UpscalerScale
             | Target::Reflex
             | Target::FrameWarp
@@ -351,6 +355,166 @@ const DENSITY_SCALE: &[Choice] = &[
     c("125%", 1.25),
     c("150%", 1.50),
 ];
+
+/// A group of the Untested page: the key of its heading row, and its rows,
+/// each with the choice it takes at the group's low, medium, high and ultra
+/// (`None`: the preset leaves it alone). The levels are a first guess by
+/// name, not checked against the picture.
+pub struct Group {
+    pub preset: &'static str,
+    pub rows: &'static [(&'static str, Option<[u8; 4]>)],
+}
+
+const LEVELS: Option<[u8; 4]> = Some([0, 1, 2, 3]);
+/// Ultra draws black shade on global illumination (seen on 0.7.0): stay at high.
+const NO_ULTRA: Option<[u8; 4]> = Some([0, 1, 2, 2]);
+const ON_FROM_MEDIUM: Option<[u8; 4]> = Some([0, 1, 1, 1]);
+const ON_FROM_HIGH: Option<[u8; 4]> = Some([0, 0, 1, 1]);
+const ON_AT_ULTRA: Option<[u8; 4]> = Some([0, 0, 0, 1]);
+/// Resolution shifts: a larger number is a smaller picture.
+const SHIFT_DOWN: Option<[u8; 4]> = Some([3, 2, 1, 0]);
+const SHIFT_DECOR: Option<[u8; 4]> = Some([2, 1, 0, 0]);
+/// Of 1, 2, 5, 10, 20, 40 upgrades a frame.
+const UPGRADES: Option<[u8; 4]> = Some([2, 3, 4, 5]);
+
+pub const GROUPS: &[Group] = &[
+    Group {
+        preset: "preset_shadows",
+        rows: &[
+            ("directional_shadow_quality", LEVELS),
+            ("local_shadow_quality", LEVELS),
+            ("directional_screen_space_shadow_quality", LEVELS),
+            ("shadow_soft_shadows", LEVELS),
+            ("shadow_long_shadows", ON_FROM_MEDIUM),
+            ("shadow_grass_shadows", LEVELS),
+            ("shadow_particle_shadows", ON_FROM_MEDIUM),
+            ("shadow_alpha_shadow_quality", LEVELS),
+            ("shadow_alpha_tinted_shadows", ON_FROM_HIGH),
+            ("world_height_shadow_quality", LEVELS),
+        ],
+    },
+    Group {
+        preset: "preset_ray_tracing",
+        rows: &[
+            ("bvh_quality", LEVELS),
+            ("rt_directional_shadows", LEVELS),
+            ("rt_local_shadows", LEVELS),
+            ("rt_lod_light_shadows", ON_FROM_HIGH),
+            ("rt_dynamic_shadows", ON_FROM_HIGH),
+        ],
+    },
+    Group {
+        preset: "preset_lighting",
+        rows: &[
+            ("lighting_quality", LEVELS),
+            ("global_illumination_quality", NO_ULTRA),
+            ("reflection_quality", None),
+            ("mirror_quality", LEVELS),
+            ("ssro_sample_count", LEVELS),
+            ("alpha_transmission", LEVELS),
+            ("subsurface_scatter_quality", LEVELS),
+            ("lens_flares_screen_res_div_exponent", SHIFT_DOWN),
+        ],
+    },
+    Group {
+        preset: "preset_water",
+        rows: &[
+            ("water_quality", LEVELS),
+            ("water_lighting_quality", LEVELS),
+            ("water_reflection_res_x", LEVELS),
+            ("water_reflection_res_y", LEVELS),
+            ("water_reflection_ssr", ON_FROM_MEDIUM),
+            ("water_simulation_quality", LEVELS),
+            ("water_surface_wave_sim_quality", LEVELS),
+            ("water_tessellation_quality", LEVELS),
+        ],
+    },
+    Group {
+        preset: "preset_volumetrics",
+        rows: &[
+            ("volumetrics_quality", LEVELS),
+            ("volumetrics_lighting_quality", LEVELS),
+            ("volumetrics_raymarch_resolution_unclamped", ON_AT_ULTRA),
+            ("timecycle_quality", LEVELS),
+        ],
+    },
+    Group {
+        preset: "preset_textures",
+        rows: &[
+            ("texture_quality", None),
+            ("texture_streaming_quality", LEVELS),
+            ("max_tex_upgrades_per_frame", UPGRADES),
+            ("manual_mip_bias", None),
+            ("pom_quality", LEVELS),
+            ("decoration_resolution_shift", SHIFT_DECOR),
+            ("ped_max_texture_quality", LEVELS),
+            ("ped_prop_max_texture_quality", LEVELS),
+            ("vehicle_max_texture_quality", LEVELS),
+            ("weapon_max_texture_quality", LEVELS),
+        ],
+    },
+    Group {
+        preset: "preset_lod",
+        rows: &[
+            ("lod_scale", None),
+            ("grass_lod", None),
+            ("small_cull_threshold", None),
+            ("imposter_quality", None),
+            ("vehicle_lod_bias", None),
+            ("vehicle_hd_count", None),
+            ("tex_lod_scale_global", None),
+            ("tex_lod_scale_mat_high", None),
+            ("tex_lod_scale_mat_med", None),
+            ("tex_lod_scale_mat_low", None),
+            ("tex_lod_scale_buildings", None),
+            ("tex_lod_scale_objects", None),
+            ("tex_lod_scale_hd", None),
+            ("tex_lod_scale_orphan_hd", None),
+            ("tex_lod_scale_lod", None),
+            ("tex_lod_scale_slod1", None),
+            ("tex_lod_scale_slod2", None),
+            ("tex_lod_scale_slod3", None),
+            ("tex_lod_scale_slod4", None),
+        ],
+    },
+    Group {
+        preset: "preset_world",
+        rows: &[
+            ("tessellation", LEVELS),
+            ("tree_quality", LEVELS),
+            ("tree_tessellation_enabled", ON_FROM_MEDIUM),
+            ("deepsurface_quality", LEVELS),
+            ("damage_models_enabled", None),
+            ("decal_quality", LEVELS),
+            ("particle_quality", LEVELS),
+            ("fur_display_quality", LEVELS),
+            ("hair_simulation_quality", LEVELS),
+            ("hair_gpu_memory_budget", LEVELS),
+        ],
+    },
+    Group {
+        preset: "preset_system",
+        rows: &[
+            ("desired_fps", None),
+            ("graphics_quality_preset", None),
+            ("async_compute_enabled", None),
+            ("transfer_queues_enabled", None),
+            ("vrs_enabled", None),
+            ("sharpen_intensity", None),
+            ("map_msaa", None),
+        ],
+    },
+];
+
+/// The choice row `key` takes when its group is at `level` (0 low to 3 ultra).
+pub fn preset_choice(group: usize, key: &str, level: usize) -> Option<usize> {
+    let (_, map) = GROUPS.get(group)?.rows.iter().find(|r| r.0 == key)?;
+    map.map(|m| usize::from(m[level]))
+}
+
+const fn group(key: &'static str, label: &'static str, about: &'static str, at: u8, choices: &'static [Choice]) -> Setting {
+    Setting { key, page: Page::Untested, label, about, target: Target::Preset(at), choices, when: When::Reset, env: None }
+}
 
 const fn field(at: usize, kind: Kind) -> Target {
     Target::Field { at, kind }
@@ -772,6 +936,15 @@ pub const SETTINGS: &[Setting] = &[
         when: When::Now,
         env: Some("LARP_PANEL_SCALE"),
     },
+    group("preset_shadows", "Shadows", "Picking a level sets every shadow row to it; a row you change afterwards keeps your value.", 0, QUALITY),
+    group("preset_ray_tracing", "Ray tracing", "Picking a level sets every ray-tracing row to it; a row you change afterwards keeps your value.", 1, QUALITY),
+    group("preset_lighting", "Lighting and reflections", "Picking a level sets every lighting and reflection row to it; a row you change afterwards keeps your value.", 2, QUALITY),
+    group("preset_water", "Water", "Picking a level sets every water row to it; a row you change afterwards keeps your value.", 3, QUALITY),
+    group("preset_volumetrics", "Volumetrics and sky", "Picking a level sets every fog, light shaft and sky row to it; a row you change afterwards keeps your value.", 4, QUALITY),
+    group("preset_textures", "Textures", "Picking a level sets every texture row to it; a row you change afterwards keeps your value.", 5, QUALITY),
+    group("preset_lod", "LOD and draw distance", "No preset: use Draw distance scale on the Picture page.", 6, &[]),
+    group("preset_world", "World and characters", "Picking a level sets every world and character row to it; a row you change afterwards keeps your value.", 7, QUALITY),
+    group("preset_system", "Performance and system", "Switches and rows that are not quality levels: no preset.", 8, &[]),
     untested("desired_fps", "Desired frame rate", "A frame rate the title keeps beside the cap; no reader of it was found.", 0x49c, Kind::U32, &[c("30", 30.0), c("40", 40.0), c("60", 60.0)], When::Now),
     untested("directional_shadow_quality", "Sun shadow quality", "Quality of the sun's shadows.", 0x4a0, Kind::I32, QUALITY, When::Reset),
     untested("global_illumination_quality", "Global illumination quality", "Quality of the global illumination.", 0x4a8, Kind::I32, QUALITY, When::Reset),
@@ -943,6 +1116,28 @@ mod tests {
             assert_eq!(choice.text, format!("{percent}%"));
             assert_eq!(choice.value, f64::from(percent) / 100.0);
         }
+    }
+
+    #[test]
+    fn every_untested_row_is_in_one_group_and_its_levels_are_choices() {
+        let find = |key: &str| SETTINGS.iter().find(|s| s.key == key).expect(key);
+        let mut grouped = 0;
+        for (i, g) in GROUPS.iter().enumerate() {
+            let head = find(g.preset);
+            assert_eq!(head.target, Target::Preset(i as u8));
+            assert_eq!(!head.choices.is_empty(), g.rows.iter().any(|r| r.1.is_some()), "{}", g.preset);
+            assert!(head.label.len() < 26 && lines(head.about, 74) <= 2, "{}", g.preset);
+            for (key, map) in g.rows {
+                let s = find(key);
+                assert_eq!(s.page, Page::Untested, "{key}");
+                assert!(map.iter().flatten().all(|&c| usize::from(c) < s.choices.len()), "{key}");
+                assert!(map.is_none() || !matches!(s.when, When::Start(_)), "{key}");
+                assert!(GROUPS.iter().flat_map(|g| g.rows).filter(|r| r.0 == *key).count() == 1, "{key}");
+                grouped += 1;
+            }
+        }
+        let untested = SETTINGS.iter().filter(|s| s.page == Page::Untested && !matches!(s.target, Target::Preset(_)));
+        assert_eq!(grouped, untested.count());
     }
 
     #[test]

@@ -948,7 +948,7 @@ html[dir="rtl"] .select-native[data-option="resolution"]:has(option:checked:not(
 
 .quick-copy {
   overflow-wrap: anywhere;
-  flex: 1 1 180px;
+  flex: 999 1 180px;
   min-width: 0;
   display: flex;
   flex-direction: column;
@@ -970,7 +970,7 @@ html[dir="rtl"] .select-native[data-option="resolution"]:has(option:checked:not(
 }
 
 .quick-pair {
-  flex: 0 1 auto;
+  flex: 1 1 max-content;
   min-width: 0;
   margin-inline-start: auto;
   max-width: 100%;
@@ -979,11 +979,18 @@ html[dir="rtl"] .select-native[data-option="resolution"]:has(option:checked:not(
   gap: 8px;
 }
 
+.quick-pair > * {
+  flex: 1 1 auto;
+}
+
+.quick-pair > * > button {
+  flex: 1 1 auto;
+}
+
 .quick-pair .select-wrap {
   width: 260px;
   max-width: 100%;
   min-width: 0;
-  flex: none;
 }
 
 .mfg-inline-bar {
@@ -1227,10 +1234,63 @@ html[dir="rtl"] .select-native[data-option="resolution"]:has(option:checked:not(
   border-radius: var(--r-in);
 }
 
+.settings-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-bottom: 6px;
+}
+
+.page-head {
+  position: relative;
+}
+
 .settings-header-right {
-  max-width: 100%;
-  margin-inline-start: auto;
-  padding-bottom: 6px;
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-end: 0;
+}
+
+.settings-header-right[hidden] {
+  display: none;
+}
+
+.settings-header-right .sync-pill {
+  justify-content: flex-end;
+  padding-inline-end: 0;
+}
+
+.search-advanced > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 14px 0;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+  list-style: none;
+}
+
+.search-advanced > summary::-webkit-details-marker {
+  display: none;
+}
+
+.search-advanced > summary .chevron {
+  display: inline-flex;
+  width: 14px;
+}
+
+.search-advanced[open] > summary .chevron {
+  transform: rotate(180deg);
+}
+
+.card.driver-profile {
+  padding-inline: 16px;
+}
+
+.driver-profile .setting-row {
+  border-bottom: 0;
 }
 
 .sync-pill > span:not(.dot) {
@@ -1588,7 +1648,7 @@ html[dir="rtl"] .select-native[data-option="resolution"]:has(option:checked:not(
   }
 
   .quick-copy {
-    flex: 1 1 220px;
+    flex-basis: 220px;
   }
 }
 

@@ -9,7 +9,7 @@ mod fov;
 
 use std::time::{Duration, Instant};
 
-use larp_game::settings::{Page, Target, When};
+use larp_game::settings::{GROUPS, Page, Target, When};
 use larp_gpu::overlay::{self, Band, Panel, Row, Span, Tone};
 
 use crate::modules::gameinput::mnk;
@@ -165,6 +165,14 @@ pub(super) struct Menu {
 /// The options of settings page `page`, by index into the state's: not one given
 /// at the launch alone.
 fn on_page(s: &State, page: usize) -> Vec<usize> {
+    if PAGES[page] == Page::Untested {
+        // By group: each heading, then its rows.
+        return GROUPS
+            .iter()
+            .flat_map(|g| std::iter::once(g.preset).chain(g.rows.iter().map(|r| r.0)))
+            .filter_map(|key| s.opts.iter().position(|o| o.def.key == key))
+            .collect();
+    }
     (0..s.opts.len())
         .filter(|&i| s.opts[i].def.page == PAGES[page] && !s.opts[i].def.at_launch() && !s.opts[i].def.ini_only())
         .collect()
@@ -623,6 +631,7 @@ fn act_on(s: &mut State, act: u32) {
             s.menu.edit = None;
             if !hidden(def, e) {
                 change(s, o, pick(e));
+                reset_rows(s, o);
             }
         } else if act & BACK != 0 {
             s.menu.edit = None;
@@ -637,6 +646,8 @@ fn act_on(s: &mut State, act: u32) {
         s.menu.page = (page + PAGE_COUNT - 1) % PAGE_COUNT;
     } else if act & (RIGHT | NEXT_PAGE) != 0 {
         s.menu.page = (page + 1) % PAGE_COUNT;
+    } else if act & CONFIRM != 0 && s.opts[o].def.choices.is_empty() {
+        s.menu.note = Some("This group has no preset.".to_owned());
     } else if act & CONFIRM != 0 {
         match s.opts[o].def.env.filter(|_| s.opts[o].env.is_some()) {
             Some(var) => {
@@ -667,6 +678,24 @@ fn act_on(s: &mut State, act: u32) {
         *top = at;
     } else if at >= *top + VISIBLE {
         *top = at + 1 - VISIBLE;
+    }
+}
+
+/// A preset picked at a heading: the rows it covers go back to default, so
+/// they show the preset's values (or the title's own, with the preset off).
+fn reset_rows(s: &mut State, o: usize) {
+    let Target::Preset(g) = s.opts[o].def.target else {
+        return;
+    };
+    for i in 0..s.opts.len() {
+        let row = &s.opts[i];
+        let covered = GROUPS[usize::from(g)]
+            .rows
+            .iter()
+            .any(|r| r.0 == row.def.key && r.1.is_some());
+        if covered && row.env.is_none() {
+            change(s, i, None);
+        }
     }
 }
 
@@ -968,6 +997,7 @@ fn show(s: &mut State) {
         ],
     ));
     rows.push(rule());
+    let presets = super::levels(&s.opts, |o| o.wanted);
     for slot in 0..VISIBLE {
         let Some(&o) = list.get(top + slot) else {
             rows.push(row(Band::Plain, Vec::new()));
@@ -983,9 +1013,31 @@ fn show(s: &mut State) {
             }
             continue;
         }
-        let label_tone = if selected { Tone::Heading } else { Tone::Text };
-        let mut spans = vec![span(LABEL_AT, opt.def.label, label_tone)];
-        match (&opt.env, s.menu.edit.filter(|_| selected)) {
+        let heading = matches!(opt.def.target, Target::Preset(_));
+        let label_tone = if selected || heading { Tone::Heading } else { Tone::Text };
+        let indent = if PAGES[page] == Page::Untested && !heading { 2 } else { 0 };
+        let mut spans = vec![span(LABEL_AT + indent, opt.def.label, label_tone)];
+        let edit = s.menu.edit.filter(|_| selected);
+        if heading && edit.is_none() {
+            if let Some(level) = opt.wanted {
+                spans.push(span(VALUE_AT, opt.text(Some(level)), Tone::Value));
+            } else if !opt.def.choices.is_empty() {
+                spans.push(span(VALUE_AT, "preset off", Tone::Dim));
+            }
+            rows.push(row(if selected { Band::Selected } else { Band::Plain }, spans));
+            continue;
+        }
+        if opt.wanted.is_none()
+            && edit.is_none()
+            && let Some(i) = super::following(opt.def, &presets)
+        {
+            spans.push(span(VALUE_AT, format!("{} (preset)", opt.def.choices[i].text), Tone::Dim));
+            let (w, t) = when_text(opt.when(s.live));
+            spans.push(span(WHEN_AT, w, t));
+            rows.push(row(if selected { Band::Selected } else { Band::Plain }, spans));
+            continue;
+        }
+        match (&opt.env, edit) {
             (Some((text, _)), _) => {
                 spans.push(span(VALUE_AT, text.clone(), Tone::Fixed));
                 spans.push(span(WHEN_AT, "environment", Tone::Fixed));
@@ -1000,7 +1052,13 @@ fn show(s: &mut State) {
                 spans.push(span(WHEN_AT, w, t));
             }
             (None, None) => {
-                spans.push(span(VALUE_AT, opt.text(opt.wanted), Tone::Value));
+                // On the Untested page orange marks only a row set by hand.
+                let tone = if PAGES[page] == Page::Untested && opt.wanted.is_none() {
+                    Tone::Dim
+                } else {
+                    Tone::Value
+                };
+                spans.push(span(VALUE_AT, opt.text(opt.wanted), tone));
                 let (w, t) = when_text(opt.when(s.live));
                 spans.push(span(WHEN_AT, w, t));
             }

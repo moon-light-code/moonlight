@@ -338,8 +338,9 @@ export const settingsTabs: { id: SettingsTab; label: string }[] = [
   { id: 'graphics', label: 'Graphics' },
   { id: 'upscaling', label: 'Upscaling & Frame Gen' },
   { id: 'keybinds', label: 'Controls' },
-  { id: 'game', label: 'Game & Paths' },
   { id: 'advanced', label: 'Advanced' },
+  { id: 'game', label: 'Folders & Saves' },
+  { id: 'app', label: 'Launcher' },
 ]
 
 export interface KeybindActionMeta {
@@ -644,26 +645,17 @@ export function isBinarySwitchDef(def: Definition): boolean {
   return def.choices.length === 2 && def.choices[0] === 'off' && def.choices[1] === 'on'
 }
 
-export function advancedGroup({ key }: Definition): string {
-  if (key.includes('shadow') || key.startsWith('rt_') || key === 'bvh_quality') return 'Shadows & Ray Tracing'
-  if (
-    /(lighting|illumination|transmission|subsurface|volumetrics|lens_flares|timecycle)/.test(key) &&
-    !key.startsWith('water_')
-  ) {
-    return 'Lighting & Global Illumination'
-  }
-  if (/(water|mirror|reflection|ssro)/.test(key)) return 'Water & Reflections'
-  if (key.startsWith('vehicle_') || key.startsWith('ped_')) return 'World, Vehicles & Peds'
-  if (/(lod|texture|tex_|mip|cull|imposter)/.test(key) && !key.startsWith('weapon_')) return 'LOD & Streaming'
-  return 'World, Vehicles & Peds'
-}
-
+// The F10 menu's groups (GROUPS in larp-game settings.rs), in its order.
 export const advancedGroups = [
-  'Shadows & Ray Tracing',
-  'Lighting & Global Illumination',
-  'Water & Reflections',
-  'LOD & Streaming',
-  'World, Vehicles & Peds',
+  'Shadows',
+  'Ray tracing',
+  'Lighting and reflections',
+  'Water',
+  'Volumetrics and sky',
+  'Textures',
+  'LOD and draw distance',
+  'World and characters',
+  'Performance and system',
 ]
 
 export const runtimeHighlights: Record<string, string> = {
