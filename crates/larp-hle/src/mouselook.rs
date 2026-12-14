@@ -838,7 +838,7 @@ fn raw_input(lparam: isize) {
             STICK_DELTA.add(mouse.lLastX, mouse.lLastY);
         } else {
             // Serialize the pair of writes with the drain in take_delta.
-            let _guard = larp_gpu::framewarp::active()
+            let _guard = larp_gpu::framewarp::tracking_mouse()
                 .then(|| LATCH.lock().unwrap_or_else(|e| e.into_inner()));
             RAW_DELTA.add(mouse.lLastX, mouse.lLastY, now_us());
             larp_gpu::framewarp::record_mouse_counts(mouse.lLastX, mouse.lLastY);

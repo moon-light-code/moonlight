@@ -11,6 +11,7 @@ The camera controls, mirrored margins and field experiment adapt [tomk134's fw4 
 | `LARP_FRAME_WARP_EDGE_PAD` | 0 | Mirrors color and depth at each edge before warping and crops afterward. Values are output pixels per edge, rounded down to multiples of 8 and capped at 256. Try 96 in isolation. Mirrored edges can duplicate objects. |
 | `LARP_FRAME_WARP_WITH_FG` | 0 | Allows the existing experimental combination with DLSS Frame Generation. |
 | `LARP_FRAME_WARP_FG_FIELD` | 0 | Set to 1 with the preceding switch and DLSS-G active to test a bidirectional distortion field. Forces rotation only. |
+| `LARP_LATENCY` | 0 | Set to 1 to show opt-in mouse turn latency (mouse report to DXGI refresh, or `turn to GPU` fallback) on the F9 overlay and in the log. |
 
 The mirrored path tracks at most two padded sizes and eight in-flight descriptor ranges. An unsupported layout or busy range falls back to the original warp. A failed evaluation leaves the picture unwarped.
 
@@ -27,4 +28,4 @@ cargo test --locked --offline -p larp-gpu --lib framewarp::field::tests::gpu_rot
 
 The second command requires an NVIDIA D3D12 adapter. It checks both directions at every texel and checks for stale offsets on the next frame. It runs independently of the game and DLSS-G.
 
-For live checks, use the same camera turns, input device and resolution with one change per run. Inspect HUD stability, screen edges, near characters, rapid direction reversals and stops. Test resizing, Alt-Tab, toggling generation and repeated changes in render size. Record allocation pressure and verify that generation resumes after a rejected frame. Check generation on a supported RTX 40 or newer card. Measure input-to-display latency independently. The F9 GPU timer covers the warp and any padding, excludes the subsequent field pass and cannot measure end-to-end latency.
+For live checks, use the same camera turns, input device and resolution with one change per run. Inspect HUD stability, screen edges, near characters, rapid direction reversals and stops. Test resizing, Alt-Tab, toggling generation and repeated changes in render size. Record allocation pressure and verify that generation resumes after a rejected frame. Check generation on a supported RTX 40 or newer card. To measure software mouse-to-display turn latency alongside the F9 warp GPU timer, set `LARP_LATENCY=1` and move the mouse continuously (mouse hardware and display response remain outside software measurement). The F9 GPU timer covers the warp and any padding, excludes the subsequent field pass and cannot measure end-to-end latency.

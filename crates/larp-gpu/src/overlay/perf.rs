@@ -755,6 +755,10 @@ mod sampler {
                 } else {
                     rows.push(line("1% low", "-", Tone::Dim));
                 }
+                if crate::latency::enabled() {
+                    let (label, value, tone) = latency_row(crate::latency::overlay_reading());
+                    rows.push(line(label, value, tone));
+                }
                 return Panel { columns: COLUMNS, rows };
             }
             // The frames' times, a bar each, the top of the graph the
@@ -827,6 +831,10 @@ mod sampler {
                     rows.push(line(label, value, tone));
                 }
             }
+            if crate::latency::enabled() {
+                let (label, value, tone) = latency_row(crate::latency::overlay_reading());
+                rows.push(line(label, value, tone));
+            }
             // Host pipelines made and loaded so far; and, while any is being
             // made, those being made now and those queued behind them (the
             // queue's count holds both).
@@ -836,6 +844,24 @@ mod sampler {
                 rows.push(line("compiling", format!("{making} now, {} queued", waiting.saturating_sub(making)), Tone::Fixed));
             }
             Panel { columns: COLUMNS, rows }
+        }
+    }
+
+    fn latency_row(reading: Option<crate::latency::Reading>) -> (&'static str, String, Tone) {
+        match reading {
+            Some(r) if r.us > 0 => {
+                let label = if r.flip {
+                    "turn latency"
+                } else {
+                    "turn to GPU"
+                };
+                (
+                    label,
+                    format!("{:.1} ms", f64::from(r.us) / 1000.0),
+                    Tone::Value,
+                )
+            }
+            _ => ("turn latency", "--".into(), Tone::Dim),
         }
     }
 
@@ -906,6 +932,29 @@ mod sampler {
             s.times.clone_from(&s.minute);
             let panel = s.panel();
             assert_eq!(panel.rows[0].spans[0].text, "40");
+        }
+
+        #[test]
+        fn latency_overlay_row_fits_columns() {
+            let cases = [
+                None,
+                Some(crate::latency::Reading { us: 0, flip: false }),
+                Some(crate::latency::Reading {
+                    us: 24_350,
+                    flip: true,
+                }),
+                Some(crate::latency::Reading {
+                    us: 18_700,
+                    flip: false,
+                }),
+            ];
+            for reading in cases {
+                let (label, value, _) = latency_row(reading);
+                assert!(
+                    label.len() + 1 + value.len() <= COLUMNS as usize,
+                    "row too wide: '{label}' + '{value}' > {COLUMNS}"
+                );
+            }
         }
 
         #[test]

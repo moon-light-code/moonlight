@@ -10403,6 +10403,7 @@ impl Host {
         if last > 0 {
             FINISHED.store(last, Ordering::Release);
             presents_landed(last);
+            crate::latency::submissions_completed(last);
         }
         self.log_messages();
         {
@@ -16154,6 +16155,7 @@ impl Host {
             invalidate_target_views();
             crate::dlssfg::before_resize();
             crate::framewarp::before_resize();
+            crate::latency::reset();
             // SAFETY: no back buffer is held; every submission was waited for.
             let resized = unsafe {
                 p.swap_chain
@@ -16255,7 +16257,12 @@ impl Host {
             // Experimental native Frame Warp: runs strictly on the HUDless 3D
             // scene before `planes::record` and `overlay::record` composite the
             // HUD/UI unwarped on top.
-            let sl_warped = crate::dlssfg::take_streamline_warped();
+            let lat = crate::latency::enabled();
+            let (sl_warped, sl_warp_report) = match crate::dlssfg::take_streamline_warped() {
+                Some((res, report)) => (Some(res), report),
+                None => (None, 0),
+            };
+            let mut direct_warp_report = 0u64;
             let direct_warped = if sl_warped.is_none() && !xefg && crate::framewarp::active() {
                 crate::dlssfg::take_for_framewarp().and_then(|fw_in| {
                     let mut work = crate::framewarp::WarpWork::default();
@@ -16269,12 +16276,20 @@ impl Host {
                         crate::framewarp::WarpPath::Direct,
                         &mut work,
                     );
-                    let res = target.and_then(|_| work.output.clone());
+                    let res = target.and_then(|_| {
+                        direct_warp_report = work.report;
+                        work.output.clone()
+                    });
                     copy.hold(Box::new((fw_in.depth, work)));
                     res
                 })
             } else {
                 None
+            };
+            let warp_report = if sl_warped.is_some() {
+                sl_warp_report
+            } else {
+                direct_warp_report
             };
             let copy_src = sl_warped.as_ref().or(direct_warped.as_ref()).unwrap_or(texture);
             let (mut read, mut unread) = crate::barriers::bracket(shown, crate::barriers::ACCESS_COPY_SOURCE);
@@ -16331,6 +16346,7 @@ impl Host {
             }
             crate::cardzones::layer_close(list);
             copy.close();
+            let submitted_us = if lat { crate::latency::now_us() } else { 0 };
             let flown = match slot {
                 Some(i) => {
                     let flown = self.execute_own(copy);
@@ -16341,6 +16357,11 @@ impl Host {
                     self.execute(&[copy]);
                     0
                 }
+            };
+            let immediate_done_us = if lat && flown == 0 {
+                crate::latency::now_us()
+            } else {
+                0
             };
             #[cfg(feature = "diagnostics")]
             crate::passrec::rows_sent(rows, flown);
@@ -16359,8 +16380,22 @@ impl Host {
                 }
                 let (sync_interval, flags) = present_params();
                 let present_t0 = std::time::Instant::now();
-                presented(p.swap_chain.Present(sync_interval, flags));
+                let hr = p.swap_chain.Present(sync_interval, flags);
+                presented(hr);
                 note_hitch_us(HITCH_PRESENT, present_t0.elapsed().as_micros() as u64);
+                if lat {
+                    let game_report = crate::latency::take_submitted_report();
+                    crate::latency::on_present(
+                        &p.swap_chain,
+                        hr.0 == 0,
+                        true,
+                        game_report,
+                        warp_report,
+                        submitted_us,
+                        flown,
+                        immediate_done_us,
+                    );
+                }
                 if xefg {
                     crate::xefg::after_present();
                 }

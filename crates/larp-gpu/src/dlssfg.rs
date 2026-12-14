@@ -704,6 +704,7 @@ fn guide_transitions(
 /// `title_list`: the frame's depth and motion vectors are copied where the
 /// dispatch stands, and its camera is read.
 pub(crate) fn dispatched(list: &HostList, title_list: This, d: &Dispatched) {
+    crate::latency::dispatched(title_list);
     if !wants_inputs() {
         return;
     }
@@ -824,6 +825,7 @@ fn discard_pending<T>(pending: &mut Vec<(usize, Option<T>)>, key: usize) {
 /// A discarded recording never reaches submitted(). Its pointer can be
 /// reused for a list with no upscale at all, including a recycled back list.
 pub(crate) fn discard_recording(list: This) {
+    crate::latency::discard_recording(list);
     if PENDING_ANY.load(Relaxed) {
         let mut pending = held(&PENDING);
         let before = pending.len();
@@ -847,6 +849,7 @@ fn record_pending<T>(pending: &mut Vec<(usize, Option<T>)>, key: usize, inputs: 
 /// on the card's queue now, or held by their queue and run by the next
 /// present at the latest (`crate::queue::release_held`).
 pub(crate) fn submitted(lists: &[This]) {
+    crate::latency::submitted(lists);
     if !PENDING_ANY.load(Relaxed) {
         return;
     }
@@ -988,9 +991,9 @@ pub(crate) fn take_for_framewarp() -> Option<crate::framewarp::WarpFrameInputs> 
 /// Warped HUDless texture produced inside `streamline_frame` when Frame Warp is
 /// active alongside DLSS FG / MFG-Unlocker, consumed immediately by `host::present`
 /// so Streamline's `HUDLessColor` tag and the swapchain backbuffer stay identical.
-static SL_WARPED: Mutex<Option<ID3D12Resource>> = Mutex::new(None);
+static SL_WARPED: Mutex<Option<(ID3D12Resource, u64)>> = Mutex::new(None);
 
-pub(crate) fn take_streamline_warped() -> Option<ID3D12Resource> {
+pub(crate) fn take_streamline_warped() -> Option<(ID3D12Resource, u64)> {
     held(&SL_WARPED).take()
 }
 
@@ -1187,6 +1190,8 @@ struct Presenting {
     /// The time between the title's last two presents.
     step: Duration,
     failures: u32,
+    /// Mouse report sequence pending for the next `Shown::Kept` present.
+    pending_report: u64,
 }
 
 // SAFETY: host objects that are free-threaded (a swap chain, a fence, lists
@@ -1221,6 +1226,7 @@ impl Presenting {
             anew: true,
             step: Duration::from_micros(33_333),
             failures: 0,
+            pending_report: 0,
         })
     }
 
@@ -1310,6 +1316,8 @@ impl Presenting {
         let whole = [pictures.made_for.0, pictures.made_for.1] == size;
         // The layer's panel over the picture, if one shows: its buffer.
         let mut panel = None;
+        let lat = crate::latency::enabled();
+        let submitted_us = if lat { crate::latency::now_us() } else { 0 };
         let ran = self.run(host, |list| {
             let mut state = D3D12_RESOURCE_STATE_PRESENT;
             let to = |state: &mut D3D12_RESOURCE_STATES, next: D3D12_RESOURCE_STATES| {
@@ -1348,16 +1356,36 @@ impl Presenting {
             self.retire(Box::new(panel));
         }
         if ran {
-            self.present();
+            let hr = self.present();
+            if lat {
+                let first = matches!(shown, Shown::Kept);
+                let game_report = if first {
+                    std::mem::take(&mut self.pending_report)
+                } else {
+                    0
+                };
+                crate::latency::on_present(
+                    &self.swap_chain,
+                    hr.0 == 0,
+                    first,
+                    game_report,
+                    0,
+                    submitted_us,
+                    0,
+                    0,
+                );
+            }
         }
     }
 
-    fn present(&self) {
+    fn present(&self) -> windows::core::HRESULT {
         let _zone = larp_tracy::zone!("frame generation: swap chain Present");
         let (sync_interval, flags) = crate::host::present_params();
         // SAFETY: our swap chain, whose current buffer a list on the queue writes.
-        crate::host::presented(unsafe { self.swap_chain.Present(sync_interval, flags) });
+        let hr = unsafe { self.swap_chain.Present(sync_interval, flags) };
+        crate::host::presented(hr);
         PRESENTED.fetch_add(1, Relaxed);
+        hr
     }
 
     /// The title's next frame is here: of what still waits, the generated
@@ -1804,12 +1832,22 @@ pub(crate) fn present(
         // The title's picture is in ours: shown from there, once.
         p.anew = true;
         p.earlier = None;
+        p.pending_report = if crate::latency::enabled() {
+            crate::latency::take_submitted_report()
+        } else {
+            0
+        };
         p.show(host, Shown::Kept);
         return true;
     }
     p.failures = 0;
     p.anew = false;
     p.earlier = Some(view);
+    p.pending_report = if crate::latency::enabled() {
+        crate::latency::take_submitted_report()
+    } else {
+        0
+    };
     RESETS.fetch_add(u64::from(reset), Relaxed);
     GENERATED[generator.index()].fetch_add(u64::from(each), Relaxed);
     // The first generated frame now; the others and the title's own at
@@ -2062,7 +2100,7 @@ fn streamline_frame(
     };
     let stretch = size != window;
     let mut tagged = false;
-    let mut warped_for_present: Option<ID3D12Resource> = None;
+    let mut warped_for_present: Option<(ID3D12Resource, u64)> = None;
     let path = crate::framewarp::generation_path(p.field_refused);
     let mut work = crate::framewarp::WarpWork::default();
     let mut field = p.warp_field.take();
@@ -2130,7 +2168,7 @@ fn streamline_frame(
                     list.ResourceBarrier(&[transition(kept, D3D12_RESOURCE_STATE_COPY_DEST, PICTURE_REST)]);
                     crate::barriers::record_textures(list, &unread);
                     if fw_src.is_some() {
-                        warped_for_present = Some(kept.clone());
+                        warped_for_present = Some((kept.clone(), work.report));
                     }
                 }
             }

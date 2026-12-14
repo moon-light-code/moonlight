@@ -111,7 +111,7 @@ fn pitch_off_keeps_newer_view_pitch_and_mouse_priority() {
             tracker.stick_last_ts_ns = 0;
             tracker.consumed = c;
         }
-        tracker.push_mouse(NOW, 1, -1);
+        tracker.push_mouse(NOW, 1, -1, 1);
         tracker.predict(&view, c, NOW, 0, false)
     };
     let pure = mouse(None, false);

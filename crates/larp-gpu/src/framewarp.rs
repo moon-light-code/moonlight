@@ -160,6 +160,7 @@ pub fn set_mode(mode: Mode) {
             ACTIVE_BACKEND.store(0, Ordering::Relaxed);
             TRUSTED_NOW.store(false, Ordering::Relaxed);
         }
+        crate::latency::reset();
     }
 }
 
@@ -174,6 +175,12 @@ pub fn mode() -> Mode {
 #[inline]
 pub fn active() -> bool {
     MODE.load(Ordering::Relaxed) != Mode::Off as u8
+}
+
+/// True when mouse packets must be timestamped and serialized under the look latch.
+#[inline]
+pub fn tracking_mouse() -> bool {
+    active() || crate::latency::enabled()
 }
 
 /// Whether `dlssfg::dispatched` should capture depth + camera inputs for Frame Warp.
@@ -306,6 +313,7 @@ fn now_ns() -> u64 {
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct ConsumedInput {
     mouse_ts: u64,
+    mouse_report: u64,
     stick_ts: u64,
     scale: [f64; 2],
     generation: u64,
@@ -337,27 +345,47 @@ pub(crate) fn snapshot_consumed() -> ConsumedInput {
 /// mouse motion event while the mouse is captured and look is unlocked.
 #[inline]
 pub fn record_mouse_counts(dx: i32, dy: i32) {
-    if !active() || (dx == 0 && dy == 0) || look_locked() {
+    if (dx == 0 && dy == 0) || look_locked() {
         return;
     }
-    let mut tracker = POSE.lock().unwrap_or_else(|e| e.into_inner());
-    let (x, y) = tracker.live_mouse;
-    tracker.push_mouse(now_ns(), x + i64::from(dx), y + i64::from(dy));
+    let warp = active();
+    let lat = crate::latency::enabled();
+    if !warp && !lat {
+        return;
+    }
+    let report = if lat {
+        crate::latency::record_mouse()
+    } else {
+        0
+    };
+    if warp {
+        let mut tracker = POSE.lock().unwrap_or_else(|e| e.into_inner());
+        let (x, y) = tracker.live_mouse;
+        tracker.push_mouse(now_ns(), x + i64::from(dx), y + i64::from(dy), report);
+    }
 }
 
 pub fn mark_input_consumed(scale: [f32; 2]) {
+    let report = if crate::latency::enabled() {
+        crate::latency::consume_mouse()
+    } else {
+        0
+    };
     if active() {
         let mut tracker = POSE.lock().unwrap_or_else(|e| e.into_inner());
         tracker.consumed.scale = scale.map(f64::from);
-        tracker.consume_mouse(now_ns());
+        tracker.consume_mouse(now_ns(), report);
     }
 }
 
 pub fn discard_mouse() {
+    if crate::latency::enabled() {
+        crate::latency::discard_mouse();
+    }
     if active() {
         let mut tracker = POSE.lock().unwrap_or_else(|e| e.into_inner());
         if tracker.live_mouse != (tracker.consumed.mouse_x, tracker.consumed.mouse_y) {
-            tracker.consume_mouse(now_ns());
+            tracker.consume_mouse(now_ns(), crate::latency::consumed_report());
             GENERATION.fetch_add(1, Ordering::AcqRel);
         }
     }
@@ -368,6 +396,7 @@ pub fn discard_mouse() {
 pub fn set_look_locked(locked: bool) {
     if BLOCK_LOCKED.swap(locked, Ordering::AcqRel) != locked {
         GENERATION.fetch_add(1, Ordering::AcqRel);
+        crate::latency::reset();
     }
 }
 
@@ -376,6 +405,7 @@ pub fn set_look_locked(locked: bool) {
 pub fn set_menu_locked(locked: bool) {
     if MENU_LOCKED.swap(locked, Ordering::AcqRel) != locked {
         GENERATION.fetch_add(1, Ordering::AcqRel);
+        crate::latency::reset();
     }
 }
 
@@ -541,12 +571,14 @@ struct MouseSample {
     ts_ns: u64,
     x: i64,
     y: i64,
+    report: u64,
 }
 
 struct PoseTracker {
     tuning: CameraTuning,
     consumed: ConsumedInput,
     live_mouse: (i64, i64),
+    live_mouse_report: u64,
     correction: [f64; 2],
     orbit: Orbit,
     latest: Option<(View, ConsumedInput)>,
@@ -572,6 +604,7 @@ impl PoseTracker {
             tuning,
             consumed: ConsumedInput::default(),
             live_mouse: (0, 0),
+            live_mouse_report: 0,
             correction: [0.0; 2],
             orbit: Orbit::default(),
             latest: None,
@@ -589,23 +622,30 @@ impl PoseTracker {
         }
     }
 
-    fn consume_mouse(&mut self, ts: u64) {
+    fn consume_mouse(&mut self, ts: u64, report: u64) {
         (self.consumed.mouse_x, self.consumed.mouse_y) = self.live_mouse;
         self.consumed.mouse_ts = ts;
+        self.consumed.mouse_report = report;
     }
 
-    fn push_mouse(&mut self, ts_ns: u64, x: i64, y: i64) {
+    fn push_mouse(&mut self, ts_ns: u64, x: i64, y: i64, report: u64) {
         self.live_mouse = (x, y);
+        self.live_mouse_report = report;
         if self.mouse_history.len() >= 512 {
             self.mouse_history.pop_front();
         }
-        self.mouse_history.push_back(MouseSample { ts_ns, x, y });
+        self.mouse_history.push_back(MouseSample {
+            ts_ns,
+            x,
+            y,
+            report,
+        });
     }
 
-    fn live_mouse_at(&self, target: u64, base: ConsumedInput) -> (i64, i64) {
+    fn live_mouse_at(&self, target: u64, base: ConsumedInput) -> (i64, i64, u64) {
         self.mouse_history.iter().rev()
             .find(|s| s.ts_ns <= target && s.ts_ns > base.mouse_ts)
-            .map_or((base.mouse_x, base.mouse_y), |s| (s.x, s.y))
+            .map_or((base.mouse_x, base.mouse_y, base.mouse_report), |s| (s.x, s.y, s.report))
     }
 
     fn integrate_stick(&mut self, ts_ns: u64, rx: f32, ry: f32) -> (i64, i64) {
@@ -694,7 +734,11 @@ impl PoseTracker {
         });
         let (base, b) = newer.unwrap_or((*view, c));
         let (lx, ly, _) = observed_camera_delta(view, &base);
-        let (mx, my) = if delay == 0 { self.live_mouse } else { self.live_mouse_at(now.saturating_sub(delay), b) };
+        let (mx, my, m_report) = if delay == 0 {
+            (self.live_mouse.0, self.live_mouse.1, self.live_mouse_report)
+        } else {
+            self.live_mouse_at(now.saturating_sub(delay), b)
+        };
         let remaining = [(mx - b.mouse_x) as f64, (my - b.mouse_y) as f64];
         let mut pad = [(self.consumed.stick_x - b.stick_x) as f64 / STICK_SCALE,
                        (self.consumed.stick_y - b.stick_y) as f64 / STICK_SCALE];
@@ -742,12 +786,22 @@ impl PoseTracker {
         if mag > limit {
             self.correction = self.correction.map(|x| x * limit / mag);
         }
+        let mouse_warped = use_mouse
+            && ts > 0
+            && now.saturating_sub(ts) < 100_000_000
+            && (self.mouse_yaw.weighted_scale() != 0.0 || self.mouse_pitch.weighted_scale() != 0.0);
+        let mouse_report = if mouse_warped && remaining != [0.0; 2] {
+            m_report
+        } else {
+            b.mouse_report
+        };
         let trusted = newer.is_some()
             || [&self.mouse_yaw, &self.mouse_pitch, &self.stick_yaw].iter().any(|a| a.weighted_scale() != 0.0)
             || (self.tuning.stick_pitch > 0.0 && self.stick_pitch.weighted_scale() != 0.0);
         // At zero, rotate in place. orbit_view still limits the resulting shift to 5 cm.
         Prediction { turn: self.correction, radius: self.orbit.effective() * self.tuning.orbit, trusted,
             age_ms: if ts == 0 { 0.0 } else { (now.saturating_sub(ts) as f64 * 1e-6).min(100.0) },
+            mouse_report,
             observed, error, raw, newer: newer.is_some() }
     }
 }
@@ -774,6 +828,7 @@ struct Prediction {
     turn: [f64; 2],
     radius: f64,
     age_ms: f64,
+    mouse_report: u64,
     trusted: bool,
     observed: [f64; 2],
     error: [f64; 2],
@@ -1391,6 +1446,7 @@ pub(crate) struct WarpFrameInputs {
 pub(crate) struct WarpWork {
     pub(crate) output: Option<ID3D12Resource>,
     margin: Option<margin::Hold>,
+    pub(crate) report: u64,
 }
 
 struct FrameWarpEngine {
@@ -1656,6 +1712,7 @@ pub(crate) fn record_warp(
     }
 
     ACTIVE_BACKEND.store(1, Ordering::Relaxed);
+    work.report = pred.mouse_report;
     let warped = WARPED_FRAMES.fetch_add(1, Ordering::Relaxed) + 1;
     let should_log = eng
         .last_log
@@ -1820,15 +1877,65 @@ mod tests {
     #[test]
     fn delayed_input_never_rewinds_past_the_consumed_packet() {
         let mut t = PoseTracker::new(CameraTuning::parse(None, None));
-        t.push_mouse(10, 3, 5);
-        t.consume_mouse(11);
+        t.push_mouse(10, 3, 5, 1);
+        t.consume_mouse(11, 1);
         let base = t.consumed;
-        t.push_mouse(12, 10, 20);
-        t.push_mouse(13, 20, 30);
-        assert_eq!(t.live_mouse_at(5, base), (3, 5));
-        assert_eq!(t.live_mouse_at(12, base), (10, 20));
-        assert_eq!(t.live_mouse_at(14, base), (20, 30));
-        assert_eq!((t.consumed.mouse_x, t.consumed.mouse_y), (3, 5));
+        t.push_mouse(12, 10, 20, 2);
+        t.push_mouse(13, 20, 30, 3);
+        assert_eq!(t.live_mouse_at(5, base), (3, 5, 1));
+        assert_eq!(t.live_mouse_at(12, base), (10, 20, 2));
+        assert_eq!(t.live_mouse_at(14, base), (20, 30, 3));
+        assert_eq!(
+            (
+                t.consumed.mouse_x,
+                t.consumed.mouse_y,
+                t.consumed.mouse_report
+            ),
+            (3, 5, 1)
+        );
+    }
+
+    #[test]
+    fn predict_reports_live_or_delayed_mouse_report() {
+        let mut tracker = PoseTracker::new(CameraTuning::parse(None, None));
+        let v0 = test_view([0.0; 3], 0.0, 0.0);
+        let v1 = build_target_view(&v0, 0.01, 0.0);
+        let c0 = ConsumedInput {
+            first: true,
+            frame_ns: 10_000_000,
+            mouse_ts: 9_000_000,
+            mouse_report: 1,
+            scale: [0.001, -0.001],
+            ..Default::default()
+        };
+        tracker.predict(&v0, c0, c0.frame_ns, 0, false);
+
+        tracker.push_mouse(15_000_000, 10, 0, 2);
+        tracker.consume_mouse(16_000_000, 2);
+        let c1 = ConsumedInput {
+            frame_ns: 20_000_000,
+            mouse_ts: 16_000_000,
+            mouse_report: 2,
+            mouse_x: 10,
+            ..c0
+        };
+        tracker.push_mouse(22_000_000, 18, 0, 3);
+        tracker.push_mouse(26_000_000, 24, 0, 4);
+
+        let delayed = tracker.predict(&v1, c1, 28_000_000, 5_000_000, false);
+        assert_eq!(delayed.mouse_report, 3);
+
+        let v2 = build_target_view(&v1, 0.014, 0.0);
+        let c2 = ConsumedInput {
+            frame_ns: 36_000_000,
+            mouse_ts: 26_000_000,
+            mouse_report: 4,
+            mouse_x: 24,
+            ..c1
+        };
+        tracker.push_mouse(37_000_000, 30, 0, 5);
+        let live = tracker.predict(&v2, c2, 38_000_000, 0, false);
+        assert_eq!(live.mouse_report, 5);
     }
 
     #[test]
@@ -1859,7 +1966,7 @@ mod tests {
         let c2 = ConsumedInput { frame_ns: 30_000_000, mouse_ts: 29_000_000, mouse_x: 10, ..c };
         let c3 = ConsumedInput { frame_ns: 50_000_000, mouse_ts: 49_000_000, mouse_x: 20, ..c };
         tracker.latest = Some((build_target_view(&v, 0.02, 0.0), c3));
-        tracker.push_mouse(48_000_000, 20, 0);
+        tracker.push_mouse(48_000_000, 20, 0, 3);
         let pred = tracker.predict(&build_target_view(&v, 0.01, 0.0), c2, 51_000_000, 0, false);
         assert!(pred.newer && (pred.raw[0] - 0.01).abs() < 1e-8);
         assert!(pred.turn[0] > 0.0 && pred.radius == 0.0);
