@@ -31,13 +31,14 @@ pub(crate) fn host_facts(
     c: &Config,
     mut f: super::Capabilities,
 ) -> super::Capabilities {
-    f.update_mode = "manual";
+    f.update_mode = "automatic";
     f.archive = "vodka-linux-x86_64.tar.gz";
     f.profile = false;
     f.agility = false;
     f.actions = vec![
         "play",
         "shaders",
+        "update",
         "checkSetup",
         "installCompiler",
         "releases",

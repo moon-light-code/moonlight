@@ -253,7 +253,7 @@ fn migration_is_explicit_once_and_preserves_the_source() {
 
 #[test]
 fn unsupported_actions_fail_closed() {
-    assert!(platform::authorize_update().is_err());
+    assert!(platform::authorize_update().is_ok());
     assert!(platform::install_compiler(false).is_err());
     assert!(LaunchContext::new(&mut Config::default(), Kind::Profile).is_err());
     assert!(!platform::runtime_allowed("agility"));

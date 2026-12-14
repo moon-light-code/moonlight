@@ -70,7 +70,10 @@ impl Source {
         }
     }
 }
+#[cfg(windows)]
 pub const ASSET_NAME: &str = "vodka-win64.zip";
+#[cfg(not(windows))]
+pub const ASSET_NAME: &str = "vodka-linux-x86_64.tar.gz";
 pub const CHECKSUMS_NAME: &str = "SHA256SUMS.txt";
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -337,7 +340,7 @@ fn download_verified_zip(
     let asset_url = info
         .asset_url
         .as_deref()
-        .context("Release is missing vodka-win64.zip")?;
+        .with_context(|| format!("Release is missing {ASSET_NAME}"))?;
     ensure!(
         allowed_update_url(asset_url),
         "Refusing download from an unknown host"
@@ -382,7 +385,7 @@ fn download_verified_zip(
     let mut response = client
         .get(asset_url)
         .send()
-        .context("Downloading vodka-win64.zip")?;
+        .with_context(|| format!("Downloading {ASSET_NAME}"))?;
     ensure!(
         response.status().is_success(),
         "Update download returned HTTP {}",
@@ -480,15 +483,29 @@ fn update_shader_name(name: &str) -> bool {
         )
 }
 
+pub(super) fn is_gzip(file: &mut File) -> Result<bool> {
+    let mut magic = [0u8; 2];
+    let n = file.read(&mut magic)?;
+    file.seek(SeekFrom::Start(0))?;
+    Ok(n == 2 && magic == [0x1f, 0x8b])
+}
+
+fn normalize_archive_path(raw: &str) -> String {
+    let normalized = raw.replace('\\', "/");
+    let trimmed = normalized.trim_start_matches("./");
+    #[cfg(not(windows))]
+    let trimmed = trimmed.strip_prefix("vodka/").unwrap_or(trimmed);
+    trimmed.to_owned()
+}
+
 /// Relative path allowed to be extracted from a VODKA release archive.
 /// Never touches `data/`, `cache/`, runtime DLL folders, `launcher-config.json`, or game files.
 fn allowed_release_entry(raw: &str) -> Option<PathBuf> {
-    let normalized = raw.replace('\\', "/");
-    let trimmed = normalized.trim_start_matches("./");
+    let trimmed = normalize_archive_path(raw);
     if trimmed.is_empty() || trimmed.ends_with('/') {
         return None;
     }
-    let path = Path::new(trimmed);
+    let path = Path::new(&trimmed);
     let mut clean = PathBuf::new();
     for comp in path.components() {
         match comp {
@@ -505,6 +522,8 @@ fn allowed_release_entry(raw: &str) -> Option<PathBuf> {
             | "CHANGELOG.md",
             None,
         ) => Some(clean),
+        #[cfg(not(windows))]
+        ("vodka-launcher", None) => Some(clean),
         ("linux", Some(file))
             if iter.next().is_none()
                 && matches!(file.as_os_str().to_str()?, "setup.sh" | "run.sh" | "common.sh" | "README.md") =>
@@ -534,9 +553,37 @@ fn allowed_release_entry(raw: &str) -> Option<PathBuf> {
 // Inspect the incoming release, never the running launcher's list: rollback
 // and forward updates legitimately have different shader sets. Do not let
 // the extraction allowlist silently discard a new kind of declaration.
-fn shader_inventory(file: File) -> Result<BTreeSet<PathBuf>> {
-    let mut archive = ZipArchive::new(file)?;
+fn shader_inventory(mut file: File) -> Result<BTreeSet<PathBuf>> {
     let mut names = BTreeSet::new();
+    #[cfg(target_os = "linux")]
+    if is_gzip(&mut file)? {
+        let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(file));
+        for entry in archive.entries()? {
+            let entry = entry?;
+            let entry_type = entry.header().entry_type();
+            if entry_type.is_dir() {
+                continue;
+            }
+            let raw = entry.path()?.to_string_lossy().into_owned();
+            let name = normalize_archive_path(&raw);
+            if !name.starts_with("shader-replace/") {
+                continue;
+            }
+            ensure!(
+                entry_type.is_file(),
+                "Unsupported shader file {name}. Extract the complete release manually."
+            );
+            let path = allowed_release_entry(&name).with_context(|| {
+                format!("Unsupported shader file {name}. Extract the complete release manually.")
+            })?;
+            let rel = path.strip_prefix("shader-replace")?;
+            let size = entry.header().size()?;
+            ensure!(size != 0 && name == name.to_ascii_lowercase(), "Invalid shader file {name}");
+            names.insert(rel.to_owned());
+        }
+        return validate_shader_inventory(names);
+    }
+    let mut archive = ZipArchive::new(file)?;
     for i in 0..archive.len() {
         let member = archive.by_index_raw(i)?;
         let name = member.name().replace('\\', "/");
@@ -550,6 +597,10 @@ fn shader_inventory(file: File) -> Result<BTreeSet<PathBuf>> {
         ensure!(member.size() != 0 && name == name.to_ascii_lowercase(), "Invalid shader file {name}");
         names.insert(rel.to_owned());
     }
+    validate_shader_inventory(names)
+}
+
+fn validate_shader_inventory(names: BTreeSet<PathBuf>) -> Result<BTreeSet<PathBuf>> {
     ensure!(!names.is_empty(), "Release is missing shader-replace");
     for name in &names {
         let dxil = Path::new(name.file_name().context("Missing shader name")?).with_extension("dxil");
@@ -767,6 +818,10 @@ pub fn install_and_restart(app: &AppHandle, base: &Path, core_exe: &Path, versio
     let client = http_client(Duration::from_secs(300))?;
     let download = |info: &UpdateInfo| -> Result<(install::Package, BTreeSet<PathBuf>)> {
         let temp = download_verified_zip(app, &client, info, &install_dir)?;
+        if cfg!(target_os = "linux") {
+            let mut probe = temp.reopen().context("Reopening downloaded update archive")?;
+            ensure!(is_gzip(&mut probe)?, "Expected a gzip archive for {ASSET_NAME}");
+        }
         let shaders = shader_inventory(temp.reopen()?)?;
         let archive = temp.reopen().context("Reopening downloaded update archive")?;
         Ok((install::unpack(archive, version)?, shaders))
@@ -1115,11 +1170,11 @@ mod tests {
     #[test]
     fn parses_sha256sums_lines() {
         let hash = "6d8e088e9e26c112fccf49f4655b974637f537947412da59fe8942ec71a720ae";
-        let text = format!("# release sums\n{hash}  vodka-win64.zip\n");
+        let text = format!("# release sums\n{hash}  {ASSET_NAME}\n");
         assert_eq!(parse_checksum(&text, ASSET_NAME).as_deref(), Some(hash));
-        let star = format!("{} *dist/vodka-win64.zip\n", hash.to_uppercase());
+        let star = format!("{} *dist/{ASSET_NAME}\n", hash.to_uppercase());
         assert_eq!(parse_checksum(&star, ASSET_NAME).as_deref(), Some(hash));
-        assert_eq!(parse_checksum("badhash  vodka-win64.zip", ASSET_NAME), None);
+        assert_eq!(parse_checksum(&format!("badhash  {ASSET_NAME}"), ASSET_NAME), None);
     }
 
     #[test]
@@ -1443,6 +1498,112 @@ mod tests {
         ));
         assert!(!allowed_update_url("https://git.gtahub.st.evil.example/x.zip"));
         assert!(!allowed_update_url("https://evil.example.com/vodka-win64.zip"));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_tar_gz_allowlist_unpack_permissions_and_cleanup() {
+        use flate2::{Compression, write::GzEncoder};
+        use std::os::unix::fs::PermissionsExt;
+
+        for path in [
+            "vodka/vodka-launcher",
+            "vodka/vodka.exe",
+            "vodka/linux/run.sh",
+            "vodka/shader-replace/0123456789abcdef.compute.dxil",
+            "vodka/shader-replace/0123456789abcdef.compute.cbvs",
+        ] {
+            assert!(allowed_release_entry(path).is_some(), "{path}");
+        }
+        assert!(allowed_release_entry("vodka/../evil").is_none());
+        assert!(allowed_release_entry("vodka/vodka/vodka.exe").is_none());
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let current = root.join("vodka-launcher");
+        let core = root.join("vodka.exe");
+        let old_launcher = [
+            b"\x7fELF...VODKA-BUILD-ID:123456789abc-20261212000000;".as_slice(),
+            b"launcher-config.json",
+        ]
+        .concat();
+        fs::write(&current, &old_launcher).unwrap();
+        fs::write(&core, b"old core").unwrap();
+
+        let new_launcher = [
+            b"\x7fELF...VODKA-BUILD-ID:abcdef012345-20261214171456;".as_slice(),
+            b"VODKA-SOURCE:",
+            b"a".repeat(40).as_slice(),
+            b":0.7.4;launcher-config.json",
+        ]
+        .concat();
+        let new_core = b"MZ...VODKA-BUILD-ID:abcdef012345-20261214171456;";
+        let run_sh = b"#!/usr/bin/env bash\necho ok\n";
+        let shader = b"DXBC";
+        let cbvs = b"cbv0";
+
+        let tgz_path = root.join("vodka-linux-x86_64.tar.gz");
+        {
+            let file = File::create(&tgz_path).unwrap();
+            let enc = GzEncoder::new(file, Compression::default());
+            let mut tar = tar::Builder::new(enc);
+            let mut append = |name: &str, data: &[u8]| {
+                let mut hdr = tar::Header::new_gnu();
+                hdr.set_size(data.len() as u64);
+                hdr.set_mode(0o644);
+                hdr.set_cksum();
+                tar.append_data(&mut hdr, name, data).unwrap();
+            };
+            append("vodka/vodka-launcher", &new_launcher);
+            append("vodka/vodka.exe", new_core);
+            append("vodka/linux/run.sh", run_sh);
+            append("vodka/shader-replace/0123456789abcdef.compute.dxil", shader);
+            append("vodka/shader-replace/0123456789abcdef.compute.cbvs", cbvs);
+            append("vodka/data/user.sav", b"ignore me");
+            tar.into_inner().unwrap().finish().unwrap();
+        }
+
+        let inv = shader_inventory(File::open(&tgz_path).unwrap()).unwrap();
+        assert!(inv.contains(&PathBuf::from("0123456789abcdef.compute.dxil")));
+        assert!(inv.contains(&PathBuf::from("0123456789abcdef.compute.cbvs")));
+
+        let pkg = install::unpack(File::open(&tgz_path).unwrap(), None).unwrap();
+        let target = UpdateTarget {
+            base: root,
+            current: &current,
+            selected: Path::new(""),
+            rollback: false,
+        };
+        let canonical_root = target.root().unwrap();
+        target
+            .apply(&canonical_root, pkg, |exe| {
+                assert_eq!(exe, current);
+                let backup = append_suffix(exe, ".old");
+                assert_eq!(fs::read(&backup).unwrap(), old_launcher);
+                assert_eq!(fs::read(exe).unwrap(), new_launcher);
+                assert_eq!(fs::metadata(exe).unwrap().permissions().mode() & 0o777, 0o755);
+                assert_eq!(
+                    fs::metadata(root.join("linux/run.sh"))
+                        .unwrap()
+                        .permissions()
+                        .mode()
+                        & 0o777,
+                    0o755
+                );
+                assert_eq!(
+                    fs::metadata(root.join("vodka.exe"))
+                        .unwrap()
+                        .permissions()
+                        .mode()
+                        & 0o777,
+                    0o644
+                );
+                cleanup_backup(&backup);
+                assert!(!backup.exists());
+                Ok(())
+            })
+            .unwrap();
+        assert!(!root.join("data/user.sav").exists());
     }
 
     /// Network: `cargo test -- --ignored mirror_release_is_usable`.

@@ -22,12 +22,12 @@ use tauri::{State, async_runtime};
 
 /// The Linux shell owns the guest lifecycle, paths and preparation output.
 pub(crate) const WRAPPED: bool = cfg!(target_os = "linux");
-pub(crate) const UPDATES: bool = cfg!(windows);
+pub(crate) const UPDATES: bool = true;
 pub(crate) fn authorize_update() -> Reply<()> {
     if UPDATES {
         Ok(())
     } else {
-        Err("Use the manual Linux release archive".into())
+        Err("Updates are not supported on this platform".into())
     }
 }
 pub(crate) fn runtime_allowed(id: &str) -> bool {

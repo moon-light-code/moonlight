@@ -5,10 +5,123 @@ use super::*;
 pub(super) struct Package {
     entries: Vec<(PathBuf, Vec<u8>)>,
     launcher: Option<Vec<u8>>,
+    launcher_name: &'static str,
     vodka: bool,
 }
 
-pub(super) fn unpack(archive_file: File, rollback: Option<&str>) -> Result<Package> {
+#[cfg(target_os = "linux")]
+fn unpack_tar_gz(archive_file: File, rollback: Option<&str>) -> Result<Package> {
+    let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(archive_file));
+    let mut entries: Vec<(PathBuf, Vec<u8>)> = Vec::new();
+    let mut launcher_bytes: Option<Vec<u8>> = None;
+    let mut installed_vodka_exe = false;
+    let mut paths = std::collections::HashSet::new();
+    let mut remaining = MAX_RELEASE_ZIP;
+
+    for entry in archive.entries().context("Reading TAR archive")? {
+        let mut entry = entry.context("Reading TAR entry")?;
+        let entry_type = entry.header().entry_type();
+        if entry_type.is_dir() {
+            continue;
+        }
+        let raw = entry.path()?.to_string_lossy().into_owned();
+        let Some(rel) = allowed_release_entry(&raw) else {
+            continue;
+        };
+        ensure!(
+            entry_type.is_file(),
+            "Refusing non-regular release entry {}",
+            rel.display()
+        );
+        ensure!(
+            paths.insert(rel.to_string_lossy().to_ascii_lowercase()),
+            "Duplicate release entry {}",
+            rel.display()
+        );
+        let size = entry.header().size()?;
+        ensure!(
+            size <= MAX_RELEASE_MEMBER.min(remaining),
+            "Archive member {} exceeds size limit",
+            rel.display()
+        );
+        let mut bytes = Vec::with_capacity(size.min(MAX_RELEASE_MEMBER) as usize);
+        entry
+            .by_ref()
+            .take(MAX_RELEASE_MEMBER.min(remaining) + 1)
+            .read_to_end(&mut bytes)
+            .with_context(|| format!("Extracting {}", rel.display()))?;
+        ensure!(
+            bytes.len() as u64 == size,
+            "Archive member {} exceeded size limit",
+            rel.display()
+        );
+        remaining -= bytes.len() as u64;
+        if rel == Path::new("vodka.exe")
+            || rel == Path::new("larp.exe")
+            || rel == Path::new("vodka-launcher")
+        {
+            ensure!(
+                !bytes.is_empty(),
+                "Empty executable in update: {}",
+                rel.display()
+            );
+        }
+        if rel == Path::new("vodka-launcher") {
+            ensure!(
+                bytes.starts_with(b"\x7fELF"),
+                "Invalid Linux launcher binary in update"
+            );
+            launcher_bytes = Some(bytes);
+        } else {
+            if rel == Path::new("vodka.exe") {
+                installed_vodka_exe = true;
+            }
+            entries.push((rel, bytes));
+        }
+    }
+
+    ensure!(
+        installed_vodka_exe
+            || entries
+                .iter()
+                .any(|(path, _)| path == Path::new("larp.exe")),
+        "Downloaded release archive is missing the core executable"
+    );
+    ensure!(
+        !installed_vodka_exe || launcher_bytes.is_some(),
+        "Downloaded VODKA release is missing vodka-launcher"
+    );
+
+    let core = if installed_vodka_exe {
+        "vodka.exe"
+    } else {
+        "larp.exe"
+    };
+    entries.sort_by_key(|(rel, _)| rel != Path::new(core));
+
+    if let Some(tag) = rollback {
+        ensure!(
+            installed_vodka_exe && !paths.contains("larp.exe"),
+            "This release predates paired VODKA builds"
+        );
+        let launcher = launcher_bytes
+            .as_deref()
+            .context("Rollback requires a launcher")?;
+        history::verify_pair(tag, &entries[0].1, launcher)?;
+    }
+    Ok(Package {
+        entries,
+        launcher: launcher_bytes,
+        launcher_name: "vodka-launcher",
+        vodka: installed_vodka_exe,
+    })
+}
+
+pub(super) fn unpack(mut archive_file: File, rollback: Option<&str>) -> Result<Package> {
+    #[cfg(target_os = "linux")]
+    if is_gzip(&mut archive_file)? {
+        return unpack_tar_gz(archive_file, rollback);
+    }
     let mut archive = ZipArchive::new(archive_file).context("Opening downloaded ZIP archive")?;
     let mut entries: Vec<(PathBuf, Vec<u8>)> = Vec::new();
     let mut launcher_bytes: Option<Vec<u8>> = None;
@@ -100,6 +213,7 @@ pub(super) fn unpack(archive_file: File, rollback: Option<&str>) -> Result<Packa
     Ok(Package {
         entries,
         launcher: launcher_bytes,
+        launcher_name: "vodka-launcher.exe",
         vodka: installed_vodka_exe,
     })
 }
@@ -238,6 +352,15 @@ fn stage(dest: &Path, bytes: &[u8]) -> Result<NamedTempFile> {
         .and_then(|()| file.flush())
         .and_then(|()| file.as_file().sync_all())
         .with_context(|| format!("Writing {}", dest.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let is_exec = dest.file_name() == Some(std::ffi::OsStr::new("vodka-launcher"))
+            || dest.extension().is_some_and(|ext| ext == "sh");
+        let mode = if is_exec { 0o755 } else { 0o644 };
+        fs::set_permissions(file.path(), fs::Permissions::from_mode(mode))
+            .with_context(|| format!("Setting permissions on {}", dest.display()))?;
+    }
     Ok(file)
 }
 
@@ -472,7 +595,7 @@ pub(super) fn apply(
             let dest = root.join(rel);
             staged.push((stage(&dest, bytes)?, dest, bytes));
         }
-        let canonical = root.join("vodka-launcher.exe");
+        let canonical = root.join(package.launcher_name);
         let mut launchers = Vec::new();
         let mut target = current;
         if let (Some(current), Some(bytes)) = (current, &package.launcher) {
@@ -518,6 +641,7 @@ mod tests {
                 ),
             ],
             launcher: Some(b"new launcher".to_vec()),
+            launcher_name: "vodka-launcher.exe",
             vodka: true,
         }
     }

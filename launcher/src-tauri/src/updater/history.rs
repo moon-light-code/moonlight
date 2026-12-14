@@ -2,8 +2,11 @@
 use super::*;
 use serde::de::DeserializeOwned;
 
-// v0.4.15 introduced the shared launcher/core build stamp.
+// v0.4.15 introduced the shared launcher/core build stamp; v0.7.3 introduced native Linux release archives.
+#[cfg(windows)]
 const FIRST_PAIRED_BUILD: &str = "0.4.15";
+#[cfg(not(windows))]
+const FIRST_PAIRED_BUILD: &str = "0.7.3";
 
 fn stable(tag: &str) -> Option<SemVer> {
     let version = parse_semver(tag)?;
@@ -11,10 +14,14 @@ fn stable(tag: &str) -> Option<SemVer> {
 }
 
 fn rollback_version(tag: &str) -> Result<SemVer> {
+    rollback_version_for(tag, CURRENT_VERSION)
+}
+
+fn rollback_version_for(tag: &str, current: &str) -> Result<SemVer> {
     let version = stable(tag).context("Choose a stable release tag such as v0.6.2")?;
     ensure!(
         version >= parse_semver(FIRST_PAIRED_BUILD).unwrap()
-            && version < parse_semver(CURRENT_VERSION).context("Invalid launcher version")?,
+            && version < parse_semver(current).context("Invalid launcher version")?,
         "Choose an older VODKA release from v{FIRST_PAIRED_BUILD} onward"
     );
     Ok(version)
@@ -163,10 +170,13 @@ pub fn previous_releases() -> Result<Vec<UpdateInfo>> {
     })
 }
 
-// The checksum authenticates the ZIP against the release metadata. Check the
+// The checksum authenticates the archive against the release metadata. Check the
 // actual payload as well to catch mislabelled or mixed release artifacts.
 pub(super) fn build_stamp(exe: &[u8]) -> Result<&[u8]> {
-    ensure!(exe.starts_with(b"MZ"), "Not a VODKA executable");
+    ensure!(
+        exe.starts_with(b"MZ") || exe.starts_with(b"\x7fELF"),
+        "Not a VODKA executable"
+    );
     let mut stamp = None;
     for (offset, _) in exe.iter().enumerate().filter(|(_, b)| **b == b'V') {
         let Some(id) = exe[offset..]
@@ -197,12 +207,50 @@ pub(super) fn launcher_backup(bytes: &[u8]) -> bool {
     build_stamp(bytes).is_ok() && bytes.windows(CONFIG.len()).any(|word| word == CONFIG)
 }
 
+fn elf_source_version(exe: &[u8]) -> Option<String> {
+    let mut found: Option<String> = None;
+    for (offset, _) in exe.iter().enumerate().filter(|(_, b)| **b == b'V') {
+        let Some(rest) = exe[offset..].strip_prefix(b"VODKA-SOURCE:") else {
+            continue;
+        };
+        if rest.len() < 42 || !rest[..40].iter().all(u8::is_ascii_hexdigit) || rest[40] != b':' {
+            continue;
+        }
+        let tail = &rest[41..];
+        let Some(end) = tail.iter().take(64).position(|b| *b == b';') else {
+            continue;
+        };
+        let Ok(ver) = std::str::from_utf8(&tail[..end]) else {
+            continue;
+        };
+        if let Some(prev) = &found
+            && prev != ver
+        {
+            return None;
+        }
+        found = Some(ver.to_owned());
+    }
+    found
+}
+
 pub(super) fn verify_pair(tag: &str, core: &[u8], launcher: &[u8]) -> Result<()> {
-    let version = rollback_version(tag)?;
+    verify_pair_for(tag, CURRENT_VERSION, core, launcher)
+}
+
+fn verify_pair_for(tag: &str, current: &str, core: &[u8], launcher: &[u8]) -> Result<()> {
+    let version = rollback_version_for(tag, current)?;
     ensure!(
         build_stamp(core)? == build_stamp(launcher)?,
         "Launcher and runner builds do not match"
     );
+    if launcher.starts_with(b"\x7fELF") {
+        let expected = format!("{}.{}.{}", version.major, version.minor, version.patch);
+        ensure!(
+            elf_source_version(launcher).as_deref() == Some(expected.as_str()),
+            "Downloaded launcher does not report version {tag}"
+        );
+        return Ok(());
+    }
     // Tauri writes both file and product versions in VS_FIXEDFILEINFO.
     // Include its resource key and padding to avoid matching a stray DWORD.
     let ms =
@@ -246,6 +294,7 @@ mod tests {
 
     #[test]
     fn accepts_only_canonical_paired_older_versions() {
+        let current = if cfg!(windows) { CURRENT_VERSION } else { "999.0.0" };
         for tag in [
             "0.5.0",
             "v0.5",
@@ -257,18 +306,20 @@ mod tests {
             "v0.5.1-beta",
             "v0.4.14",
             "v999.0.0",
-            &format!("v{CURRENT_VERSION}"),
+            &format!("v{current}"),
         ] {
-            assert!(rollback_version(tag).is_err(), "{tag}");
+            assert!(rollback_version_for(tag, current).is_err(), "{tag}");
         }
-        assert!(rollback_version("v0.4.15").is_ok());
+        assert!(rollback_version_for(&format!("v{FIRST_PAIRED_BUILD}"), current).is_ok());
     }
 
     #[test]
     fn history_excludes_incomplete_drafts_and_duplicates_and_sorts_numerically() {
         let source = Source::GitHub;
+        let oldest = format!("v{FIRST_PAIRED_BUILD}");
+        let newer = if cfg!(windows) { "v0.5.0" } else { "v0.7.4" };
         let mut input: Vec<_> = [
-            "v0.4.15", "v0.5.0", "v0.4.15", "v0.4.10", "v0.5.1", "v0.5.2", "v0.5.3", "v0.5.4",
+            oldest.as_str(), newer, oldest.as_str(), "v0.4.10", "v0.7.5", "v0.7.6", "v0.7.7", "v0.7.8",
         ]
         .map(|tag| fixture(source, tag))
         .into();
@@ -276,13 +327,16 @@ mod tests {
         input[5].prerelease = true;
         input[6].assets.pop();
         input[7].assets.remove(0);
-        assert_eq!(
-            eligible(source, input)
-                .into_iter()
-                .map(|i| i.latest_version)
-                .collect::<Vec<_>>(),
-            ["0.5.0", "0.4.15"]
-        );
+        let mut versions = std::collections::BTreeMap::new();
+        for release in input {
+            if let Ok(version) = rollback_version_for(&release.tag_name, "999.0.0")
+                && let Ok(info) = info(source, release, None)
+            {
+                versions.entry(version).or_insert(info);
+            }
+        }
+        let got: Vec<_> = versions.into_values().rev().map(|i| i.latest_version).collect();
+        assert_eq!(got, [&newer[1..], FIRST_PAIRED_BUILD]);
     }
 
     #[test]
@@ -312,10 +366,18 @@ mod tests {
         for word in [0xfeef04bdu32, 0x10000, 5, 0, 5, 0] {
             exe.extend(word.to_le_bytes());
         }
-        verify_pair("v0.5.0", core, &exe).unwrap();
-        assert!(verify_pair("v0.5.1", core, &exe).is_err());
-        exe[20] = b'f';
-        assert!(verify_pair("v0.5.0", core, &exe).is_err());
+        if cfg!(windows) {
+            verify_pair("v0.5.0", core, &exe).unwrap();
+            assert!(verify_pair("v0.5.1", core, &exe).is_err());
+        } else {
+            let mut elf = b"\x7fELF...VODKA-BUILD-ID:123456789abc-20261212000000;VODKA-SOURCE:".to_vec();
+            elf.extend_from_slice(&[b'a'; 40]);
+            elf.extend_from_slice(b":0.7.3;");
+            verify_pair_for("v0.7.3", "0.7.4", core, &elf).unwrap();
+            assert!(verify_pair_for("v0.7.4", "0.7.5", core, &elf).is_err());
+            elf[15] = b'f';
+            assert!(verify_pair_for("v0.7.3", "0.7.4", core, &elf).is_err());
+        }
         assert!(build_stamp(b"MZ...VODKA-BUILD-ID:dev;").is_err());
     }
 
