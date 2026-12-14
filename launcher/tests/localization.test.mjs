@@ -834,3 +834,24 @@ test('updater lines without a version are translated whole, never as a file name
   }
   await setLanguage('en', null)
 })
+
+test('ultrawide preview follows the runtime title sizes', () => {
+  const settings = read('../../crates/larp-game/src/settings.rs')
+  const table = settings.match(/pub const TITLE_SIZES:[^=]+=[^[]*\[([^\]]+)\]/)?.[1]
+  assert.ok(table)
+  const sizes = [...table.matchAll(/\((\d+),\s*(\d+)\)/g)].map(([, w, h]) => w + 'x' + h)
+  const preview = read('../src/controls.ts').match(/const titleSizes = new Set\(\[([^\]]+)\]/)?.[1]
+  assert.ok(preview && sizes.length)
+  assert.deepEqual(preview.match(/\d+x\d+/g).sort(), sizes.sort())
+})
+
+test('ultrawide hides estimates only when the runtime selects the output', () => {
+  for (const profile of ['series-s', 'series-x']) {
+    for (const size of ['default', '1280x720', '1664x936', '1920x1080', '2560x1440', '3840x2160']) {
+      assert.equal(renderDimensions(profile, size, 'quality', 'dlss', true, true), '')
+      assert.ok(renderDimensions(profile, size, 'quality', 'dlss', true, false))
+    }
+    assert.equal(renderDimensions(profile, '3440x1440', 'balanced', 'dlss', true, true), '2000×832')
+    assert.equal(renderDimensions(profile, '2560x1080', 'ultra quality', 'dlss', true, true), '1968×832')
+  }
+})

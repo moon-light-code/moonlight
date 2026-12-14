@@ -747,9 +747,15 @@ const renderScales = new Map([
   ['balanced', 0.58], ['performance', 0.5], ['ultra performance', 1 / 3],
 ])
 
+// These are the game's fixed modes (larp_game::settings::TITLE_SIZES).
+// With Ultrawide enabled they defer to the monitor or uw-options.ini.
+// Other explicit sizes use the requested output even with Ultrawide on.
+const titleSizes = new Set(['1280x720', '1664x936', '1920x1080', '2560x1440', '3840x2160'])
+
 // Preview the requested size. F9 reports the actual dispatch after any backend fallback.
-export function renderDimensions(profile: string, resolution: string, mode: string, upscaler: string, nvidia: boolean): string {
+export function renderDimensions(profile: string, resolution: string, mode: string, upscaler: string, nvidia: boolean, ultrawide = false): string {
   const output = outputSize(profile, resolution)
+  if (ultrawide && titleSizes.has(output)) return ''
   const backend = upscaler === 'default' ? (nvidia ? 'dlss' : 'fsr') : upscaler
   const effective = mode === 'native' && !allowsNative(profile, resolution, upscaler, nvidia) ? 'quality' : mode
   const scale = renderScales.get(effective)
