@@ -2388,7 +2388,7 @@ fn create(usage: HostUse) -> Result<Host, DeviceFailure> {
         if !unread.is_empty() {
             tracing::warn!(
                 ?unread,
-                "LARP_KILLS_GO_ON: entries that are no 16-digit shader hash (nor all, nor 0); the value is read as unset unless all is in it"
+                "LARP_KILLS_GO_ON: entries that are no 16-digit shader hash (nor all, 0, glass-exclusions or rdna-exclusions, which only work alone); the value is read as unset unless all is in it"
             );
         }
         tracing::info!("host device: D3D12 device made");

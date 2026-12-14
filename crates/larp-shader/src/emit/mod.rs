@@ -828,7 +828,7 @@ pub fn no_live_quads() -> bool {
 /// [from larp #3535] `LARP_KILLS_GO_ON`: of the pixel programs [`no_live_quads`] takes, those
 /// translated with every lane going on past the kill, the killed ones until the export
 /// ([`lower::with_kills_going_on`]), instead of with the killed lanes leaving at the kill.
-/// `0`, `all`, `rdna-exclusions` or a list of program hashes ([`read_kills_go_on`]). Unset, it takes every such
+/// `0`, `all`, `glass-exclusions`, `rdna-exclusions` or a list of program hashes ([`read_kills_go_on`]). Unset, it takes every such
 /// program on an AMD card but an RX 6000 one ([`kills_go_on_default`]); on another card it
 /// takes none, whatever it says ([`kills_go_on_takes`]). `0` gives the translations from
 /// before this form: the switch to set where the form removes the device.
@@ -845,6 +845,11 @@ enum KillsGoOn {
     ByHost,
     /// Keep the host policy except on five reported AMD driver hangs.
     RdnaExclusions,
+    /// Keep the host policy except for the two glass programs in [`GLASS_DISCARD_PROGRAMS`]
+    /// (breakable windows and tinted car glass, #1926), which leave at the kill. The window
+    /// program is also one of [`RDNA_DISCARD_PROGRAMS`], so this mode is a narrower test of
+    /// the glass part of `rdna-exclusions`, not a separate fix.
+    GlassExclusions,
     /// `0`, `off`, `none`, `false`, `no`.
     None,
     /// `1`, `on`, `all`, `true`, `yes`, also as one entry of a list (`all,<hash>`).
@@ -867,6 +872,10 @@ const RDNA_DISCARD_PROGRAMS: [u64; 5] = [
     0xc10e_7d95_d826_6d2a,
 ];
 
+/// The glass programs `glass-exclusions` keeps leaving at the kill: breakable windows (also in
+/// [`RDNA_DISCARD_PROGRAMS`]) and tinted car glass (#1926).
+const GLASS_DISCARD_PROGRAMS: [u64; 2] = [0xb375_6505_5f2f_7d3b, 0xc5d4_ff74_b695_d1f2];
+
 /// [`KillsGoOn`] of a `LARP_KILLS_GO_ON` value, and the entries of a list that are no program
 /// hash and no word for every program, as written (for the log, [`kills_go_on_unread`]).
 fn read_kills_go_on(value: Option<&str>) -> (KillsGoOn, Vec<String>) {
@@ -874,6 +883,9 @@ fn read_kills_go_on(value: Option<&str>) -> (KillsGoOn, Vec<String>) {
     let word = v.to_ascii_lowercase();
     if word.is_empty() {
         return (KillsGoOn::ByHost, Vec::new());
+    }
+    if word == "glass-exclusions" {
+        return (KillsGoOn::GlassExclusions, Vec::new());
     }
     if word == "rdna-exclusions" {
         return (KillsGoOn::RdnaExclusions, Vec::new());
@@ -918,6 +930,7 @@ impl KillsGoOn {
     fn takes(&self, default: bool, hash: u64) -> bool {
         match self {
             KillsGoOn::ByHost => default,
+            KillsGoOn::GlassExclusions => default && !GLASS_DISCARD_PROGRAMS.contains(&hash),
             KillsGoOn::RdnaExclusions => default && !RDNA_DISCARD_PROGRAMS.contains(&hash),
             KillsGoOn::None => false,
             KillsGoOn::All => true,
@@ -928,6 +941,7 @@ impl KillsGoOn {
     /// What the translation cache keys: nothing when no program is taken.
     fn key(&self, default: bool) -> Option<String> {
         match self {
+            KillsGoOn::GlassExclusions => default.then(|| "glass-exclusions".to_owned()),
             KillsGoOn::ByHost => default.then(|| "all".to_owned()),
             KillsGoOn::RdnaExclusions => default.then(|| "rdna-exclusions".to_owned()),
             KillsGoOn::None => None,
@@ -2086,6 +2100,23 @@ mod kills_go_on_tests {
 
     const A: u64 = 0xc10e_7d95_d826_6d2a;
     const B: u64 = 0x43fc_2af1_f709_20f1;
+
+    #[test]
+    fn glass_exclusions_are_scoped_and_have_a_distinct_cache_key() {
+        let (policy, unread) = read_kills_go_on(Some(" Glass-Exclusions "));
+        assert!(unread.is_empty());
+        for hash in [0xb375_6505_5f2f_7d3b, 0xc5d4_ff74_b695_d1f2] {
+            assert!(!kills_go_on_takes(&policy, true, true, hash));
+            assert!(kills_go_on_takes(&KillsGoOn::All, true, true, hash));
+        }
+        assert!(kills_go_on_takes(&policy, true, true, A));
+        assert!(!kills_go_on_takes(&policy, true, false, A));
+        assert!(!kills_go_on_takes(&policy, false, true, A));
+        assert_eq!(kills_go_on_key_of(true, &policy, true, true).as_deref(), Some("glass-exclusions"));
+        assert_eq!(kills_go_on_key_of(false, &policy, true, true), None);
+        assert_eq!(kills_go_on_key_of(true, &policy, true, false), None);
+        assert_eq!(kills_go_on_key_of(true, &policy, false, true), None);
+    }
 
     #[test]
     fn rdna_exclusions_only_change_the_five_programs_on_an_enabled_amd_host() {
