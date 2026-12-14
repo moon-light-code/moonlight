@@ -476,6 +476,28 @@ fn coalesce_spans_into<W: SmallEntry>(
     max_total_gap: u64,
     out: &mut Vec<CoalescedBlock>,
 ) {
+    coalesce_spans_into_with(
+        writes,
+        heap_start,
+        cards_own,
+        max_gap,
+        max_span,
+        max_total_gap,
+        |_, _| false,
+        out,
+    );
+}
+
+fn coalesce_spans_into_with<W: SmallEntry>(
+    writes: &mut [W],
+    heap_start: usize,
+    cards_own: &[(usize, usize)],
+    max_gap: u64,
+    max_span: u64,
+    max_total_gap: u64,
+    gap_blocked: impl Fn(u64, u64) -> bool,
+    out: &mut Vec<CoalescedBlock>,
+) {
     out.clear();
     if writes.is_empty() {
         return;
@@ -512,7 +534,7 @@ fn coalesce_spans_into<W: SmallEntry>(
                 {
                     let gap_from = heap_start.saturating_add(last.end as usize);
                     let gap_to = heap_start.saturating_add(w_at as usize);
-                    if !intersects_sorted(gap_from, gap_to, cards_own) {
+                    if !intersects_sorted(gap_from, gap_to, cards_own) && !gap_blocked(last.end, w_at) {
                         bridged_gap_total += gap;
                         last.end = w_end;
                         last.count += 1;
@@ -979,13 +1001,15 @@ impl Feed {
         let max_gap = if self.cards_own.is_empty() || check_active { 0 } else { coalesce_gap() };
         let mut writes = std::mem::take(&mut self.pending_small);
         let mut blocks = std::mem::take(&mut self.coalesced_blocks);
-        coalesce_spans_into(
+        let direct_on = self.direct != 0;
+        coalesce_spans_into_with(
             &mut writes,
             heap_start,
             &self.cards_own,
             max_gap,
             MAX_SPAN_BYTES,
             MAX_BRIDGED_GAP_BYTES,
+            |gap_lo, gap_hi| direct_on && direct::has_pending_direct(gap_lo as usize, gap_hi as usize),
             &mut blocks,
         );
         for block in &blocks {
@@ -1122,6 +1146,12 @@ impl Feed {
                 scratch_off: scratch_off as u32,
                 len: byte_len as u32,
             });
+            // Mark stripes pending immediately so `put_direct` sees buffered
+            // older writes via `direct::may` without scanning `pending_small`
+            // or flushing prematurely.
+            if self.direct != 0 {
+                direct::queued(at as usize, (at + byte_len as u64) as usize);
+            }
             if self.pending_small.len() == 1 {
                 QUEUED.store(true, Ordering::Release);
             }
@@ -1187,17 +1217,17 @@ impl Feed {
         start: usize,
         from: usize,
         to: usize,
-        made: &mut Option<Made>,
         later: &mut Vec<(usize, *mut u8, usize)>,
-    ) -> Result<bool, Want> {
+    ) -> bool {
         if self.direct == 0 {
-            return Ok(false);
+            return false;
         }
-        // Buffered small writes hold older bytes: queue them first (marked
-        // pending, so `may` below holds the stripe if they overlap).
-        self.flush_pending(made)?;
+        // Every buffered `SmallWrite` already marks its stripes `COPY = PENDING`
+        // in `Feed::queue`, so `direct::may` checks the overlapping stripes
+        // without scanning `pending_small` or forcing a premature flush;
+        // and `flush_pending` never bridges across stripes stamped `direct > cut`.
         if !direct::may(from - start, to - start) {
-            return Ok(false);
+            return false;
         }
         let dst = (self.direct + (from - start)) as *mut u8;
         direct::wrote(from - start, to - start);
@@ -1210,10 +1240,10 @@ impl Feed {
             // SAFETY: `dst` maps `to - from` bytes of the card buffer (the
             // heap's range lies in it), apart from the model.
             unsafe { std::ptr::copy_nonoverlapping(beside.as_ptr(), dst, to - from) };
-            return Ok(true);
+            return true;
         }
         later.push((from, dst, to - from));
-        Ok(true)
+        true
     }
 }
 
@@ -2318,14 +2348,7 @@ pub fn written(address: usize, len: usize, event: Event) {
             let pieces = outside(from, to, &feed.cards_own);
             let mut kept = 0;
             for (a, b) in pieces {
-                let direct = match feed.put_direct(start, a, b, &mut made, &mut in_place) {
-                    Ok(direct) => direct,
-                    Err(want) => {
-                        wanted = Some((want, a));
-                        break;
-                    }
-                };
-                if !direct {
+                if !feed.put_direct(start, a, b, &mut in_place) {
                     match feed.queue(start, a, b, &mut made) {
                         Ok(()) => {}
                         Err(want) => {
@@ -5038,5 +5061,34 @@ mod tests {
         let mut multi = vec![(10, 1), (30, 3)];
         merge_in_seq(&mut multi, [vec![(20, 2)], vec![(5, 0), (25, 4)]], |x| x.0);
         assert_eq!(multi, [(5, 0), (10, 1), (20, 2), (25, 4), (30, 3)]);
+    }
+
+    #[test]
+    fn coalesce_spans_into_with_splits_across_blocked_gap() {
+        let mut writes = vec![
+            SmallWrite { at: 0, scratch_off: 0, len: 64 },
+            SmallWrite { at: 256, scratch_off: 64, len: 64 },
+        ];
+        let mut blocks = Vec::new();
+        // Without gap_blocked, the 192-byte gap is bridged into one block.
+        coalesce_spans_into_with(&mut writes, 0x10_0000, &[], 512, 4096, 2048, |_, _| false, &mut blocks);
+        assert_eq!(blocks.len(), 1);
+        assert_eq!((blocks[0].start, blocks[0].end), (0, 320));
+
+        // When a newer unsubmitted direct write sits inside [64, 256), bridging
+        // must be blocked so the older coalesced copy never overwrites it.
+        coalesce_spans_into_with(
+            &mut writes,
+            0x10_0000,
+            &[],
+            512,
+            4096,
+            2048,
+            |lo, hi| lo < 160 && hi > 128,
+            &mut blocks,
+        );
+        assert_eq!(blocks.len(), 2);
+        assert_eq!((blocks[0].start, blocks[0].end), (0, 64));
+        assert_eq!((blocks[1].start, blocks[1].end), (256, 320));
     }
 }

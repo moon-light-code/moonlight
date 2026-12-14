@@ -147,6 +147,21 @@ impl Marks {
         }
     }
 
+    /// Whether any stripe overlapping `[from, to)` received a write in place
+    /// after `cut` (not yet submitted), so a coalesced copy must not bridge a
+    /// gap across it.
+    fn has_pending_direct(&self, from: usize, to: usize, cut: u64) -> bool {
+        if from >= to {
+            return false;
+        }
+        for s in stripes_of(from, to) {
+            if self.direct.get(s).is_none_or(|d| d.load(Relaxed) > cut) {
+                return true;
+            }
+        }
+        false
+    }
+
     /// `[from, to)` queued for a copy: pending until a cut takes it.
     fn queued(&self, from: usize, to: usize) {
         for s in stripes_of(from, to) {
@@ -255,6 +270,13 @@ pub(super) fn wrote(from: usize, to: usize) {
     if let Some(m) = MARKS.get() {
         m.wrote(from, to, CUT.load(Relaxed));
     }
+}
+
+/// Whether any stripe in heap-relative `[from, to)` has an unsubmitted direct
+/// write since the last cut. Under the feed's lock.
+pub(super) fn has_pending_direct(from: usize, to: usize) -> bool {
+    let Some(m) = MARKS.get() else { return false };
+    m.has_pending_direct(from, to, CUT.load(Relaxed))
 }
 
 /// Heap offsets `[from, to)` were queued for a copy. Under the feed's lock.
@@ -544,5 +566,39 @@ mod tests {
         // Leave no trace: close the second cut's window again.
         super::executed(super::CUT.load(Relaxed));
         assert!(!super::post_cut());
+    }
+
+    #[test]
+    fn has_pending_direct_tracks_unsubmitted_writes_only() {
+        let m = Marks::new(4 * SPAN);
+        assert!(!m.has_pending_direct(0, 4 * SPAN, 5));
+        m.wrote(SPAN + 16, SPAN + 64, 5);
+        assert!(!m.has_pending_direct(0, SPAN, 5));
+        assert!(m.has_pending_direct(SPAN, 2 * SPAN, 5));
+        assert!(m.has_pending_direct(0, 3 * SPAN, 5));
+        assert!(!m.has_pending_direct(2 * SPAN, 4 * SPAN, 5));
+        assert!(!m.has_pending_direct(0, 4 * SPAN, 6));
+    }
+
+    #[test]
+    fn queued_marks_overlap_pending_until_cut_executes() {
+        let m = Marks::new(4 * SPAN);
+        // Complete initial fill so stripes start clean.
+        m.sent(std::iter::once((0, (4 * SPAN) as u64)), 1);
+        assert_eq!(m.check(0, 4 * SPAN, 1, 1), Verdict::InPlace);
+
+        // Buffering a SmallWrite marks its stripes pending immediately, blocking
+        // `put_direct` without forcing `flush_pending`.
+        m.queued(SPAN + 32, 2 * SPAN + 16);
+        assert_eq!(m.check(0, SPAN, 1, 1), Verdict::InPlace);
+        assert_eq!(m.check(SPAN, 2 * SPAN, 1, 1), Verdict::CopyPending);
+        assert_eq!(m.check(2 * SPAN, 3 * SPAN, 1, 1), Verdict::CopyPending);
+        assert_eq!(m.check(3 * SPAN, 4 * SPAN, 1, 1), Verdict::InPlace);
+
+        // Stays blocked after cut 2 takes the copy until cut 2 finishes.
+        m.sent(std::iter::once(((SPAN + 32) as u64, (SPAN - 16) as u64)), 2);
+        assert_eq!(m.check(SPAN, 2 * SPAN, 1, 2), Verdict::CopyPending);
+        assert_eq!(m.check(SPAN, 2 * SPAN, 2, 2), Verdict::InPlace);
+        assert_eq!(m.check(2 * SPAN, 3 * SPAN, 2, 2), Verdict::InPlace);
     }
 }
