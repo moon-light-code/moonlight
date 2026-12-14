@@ -582,16 +582,45 @@ pub fn output_size() -> Option<(u32, u32)> {
 }
 
 /// Whether this run keeps one of the title's screen effects (the variable's value, else the
-/// file's at the start; kept at default and before the settings are loaded): for
-/// `apps/larp`'s patch before the title runs.
+/// file's at the start; kept at default except `AimVignette`, which defaults to off unless
+/// `aim_vignette=on`, `LARP_AIM_VIGNETTE=1`, or `LARP_NO_AIM_VIGNETTE=0`): for `apps/larp`'s
+/// patch before the title runs. The option's own variable is read here too, so it holds
+/// before the settings are loaded.
 pub fn screen_effect_kept(effect: ScreenEffect) -> bool {
-    let guard = state();
-    let Some(s) = guard.as_ref() else { return true };
-    s.opts
-        .iter()
-        .find(|o| o.def.target == Target::ScreenEffect(effect))
-        .and_then(Opt::written)
-        .is_none_or(|v| v >= 0.5)
+    let no_aim = matches!(effect, ScreenEffect::AimVignette)
+        .then(|| std::env::var("LARP_NO_AIM_VIGNETTE").ok())
+        .flatten();
+    let written = {
+        let guard = state();
+        match guard.as_ref() {
+            Some(s) => s
+                .opts
+                .iter()
+                .find(|o| o.def.target == Target::ScreenEffect(effect))
+                .and_then(Opt::written),
+            None => SETTINGS
+                .iter()
+                .find(|d| d.target == Target::ScreenEffect(effect))
+                .and_then(env)
+                .map(|e| e.1),
+        }
+    };
+    effect_kept(effect, no_aim.as_deref(), written)
+}
+
+/// [`screen_effect_kept`] from `LARP_NO_AIM_VIGNETTE`'s text and the value this run writes
+/// (the option's variable, else the file's).
+fn effect_kept(effect: ScreenEffect, no_aim: Option<&str>, written: Option<f64>) -> bool {
+    let aim = matches!(effect, ScreenEffect::AimVignette);
+    if aim && let Some(v) = no_aim.map(str::trim) {
+        if v == "0" || v.eq_ignore_ascii_case("off") || v.eq_ignore_ascii_case("false") {
+            return true;
+        }
+        if v == "1" || v.eq_ignore_ascii_case("on") || v.eq_ignore_ascii_case("true") {
+            return false;
+        }
+    }
+    written.map_or(!aim, |v| v >= 0.5)
 }
 
 /// The title's settings manager is hooked: its apply always, its update's
@@ -1265,6 +1294,41 @@ mod tests {
         let haze = opts.iter_mut().find(|o| o.def.key == "heat_haze").unwrap();
         haze.env = None;
         assert_eq!(haze.written(), None);
+    }
+
+    #[test]
+    fn aim_vignette_is_off_by_default_and_follows_its_variables() {
+        let aim = ScreenEffect::AimVignette;
+        assert!(!effect_kept(aim, None, None));
+        // LARP_AIM_VIGNETTE or the file.
+        assert!(effect_kept(aim, None, Some(1.0)));
+        assert!(!effect_kept(aim, None, Some(0.0)));
+        // LARP_NO_AIM_VIGNETTE wins over both.
+        for v in ["0", "off", "FALSE", " 0 "] {
+            assert!(effect_kept(aim, Some(v), None), "{v}");
+            assert!(effect_kept(aim, Some(v), Some(0.0)), "{v}");
+        }
+        for v in ["1", "on", "True"] {
+            assert!(!effect_kept(aim, Some(v), Some(1.0)), "{v}");
+        }
+        // Anything else is ignored.
+        assert!(effect_kept(aim, Some("maybe"), Some(1.0)));
+        assert!(!effect_kept(aim, Some(""), None));
+    }
+
+    #[test]
+    fn other_screen_effects_stay_kept_by_default_and_ignore_the_aim_variable() {
+        for effect in [ScreenEffect::Vignette, ScreenEffect::DarkEdges] {
+            assert!(effect_kept(effect, None, None));
+            assert!(effect_kept(effect, Some("1"), None));
+            assert!(!effect_kept(effect, None, Some(0.0)));
+        }
+    }
+
+    #[test]
+    fn aim_vignette_variable_is_read_before_the_settings_load() {
+        let def = SETTINGS.iter().find(|d| d.target == Target::ScreenEffect(ScreenEffect::AimVignette)).unwrap();
+        assert_eq!(def.env, Some("LARP_AIM_VIGNETTE"));
     }
 
     #[test]
