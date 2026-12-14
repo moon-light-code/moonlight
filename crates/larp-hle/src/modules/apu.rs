@@ -23,8 +23,17 @@ use super::xasync::E_INVALIDARG;
 use super::xgameruntime::{HRESULT, S_OK};
 use crate::{HleModule, hle_export};
 
+mod voice;
 pub(super) mod workers;
 use workers::{Pool, Workers};
+
+/// Read the optional local dialogue catalogue before the title starts.
+/// A bad package must leave the normal Opus decoder available.
+pub fn prepare_voice() {
+    if let Err(error) = voice::prepare() {
+        tracing::warn!(%error, "local voice replacements disabled");
+    }
+}
 
 const E_FAIL: HRESULT = 0x8000_4005_u32 as i32;
 const E_NOTIMPL: HRESULT = 0x8000_4001_u32 as i32;
@@ -200,11 +209,25 @@ impl Decoder {
     }
 }
 
+/// The decoder can return to the spare pool. Dialogue progress belongs to
+/// this activation only, even when two streams reuse the same decoder.
+struct Active {
+    decoder: Decoder,
+    cursor: voice::Cursor,
+}
+
+impl Active {
+    fn new(decoder: Decoder) -> Self {
+        Self { decoder, cursor: voice::Cursor::default() }
+    }
+}
+
 struct Shared {
     event: usize,
     options: u32,
-    streams: Vec<Mutex<Option<Decoder>>>,
+    streams: Vec<Mutex<Option<Active>>>,
     spare: Mutex<Vec<Decoder>>,
+    voice: Option<Arc<voice::Bridge>>,
     /// Commands queued and not yet run: disconnecting waits for them.
     in_flight: AtomicU32,
     /// Signalled results done and not yet dequeued (LarpCity `#3858`).
@@ -313,12 +336,12 @@ fn execute(shared: &Shared, stream: usize, command: Command, before: ApuResult) 
                 };
                 if let Some(mut d) = reused {
                     d.reset_state();
-                    *decoder = Some(d);
+                    *decoder = Some(Active::new(d));
                     S_OK
                 } else {
                     match Decoder::new(48_000, channels as usize) {
                         Ok(d) if (1..=2).contains(&channels) => {
-                            *decoder = Some(d);
+                            *decoder = Some(Active::new(d));
                             S_OK
                         }
                         _ => {
@@ -331,18 +354,19 @@ fn execute(shared: &Shared, stream: usize, command: Command, before: ApuResult) 
         }
         Command::Deactivate => {
             if let Some(d) = decoder.take() {
-                shared.spare.lock().unwrap_or_else(|e| e.into_inner()).push(d);
+                shared.spare.lock().unwrap_or_else(|e| e.into_inner()).push(d.decoder);
             }
         }
         Command::Reset => {
             if let Some(d) = decoder.as_mut() {
-                d.reset_state();
+                d.decoder.reset_state();
+                d.cursor.reset();
             }
         }
         Command::Notify => {}
         Command::Process(command) => {
             PCM.with_borrow_mut(|pcm| match decoder.as_mut() {
-                Some(d) => process(d, shared.options, &command, pcm, &mut result),
+                Some(d) => process(d, shared, &command, pcm, &mut result),
                 None => {
                     odd("Opus stream: packet for a stream not active", stream, format_args!(""));
                     result.error = INVALID_STREAM;
@@ -416,6 +440,7 @@ pub extern "system" fn XApuConnect(
             options: input.options,
             streams: (0..streams).map(|_| Mutex::new(None)).collect(),
             spare: Mutex::new(Vec::with_capacity(streams * 2)),
+            voice: voice::connect(),
             in_flight: AtomicU32::new(0),
             owed: AtomicU32::new(0),
         }),
@@ -550,19 +575,22 @@ fn enqueue(
 /// Decodes one packet into the command's output buffer, keeping the frames
 /// from `first_frame` on, at most `frame_count` of them.
 fn process(
-    decoder: &mut Decoder,
-    options: u32,
+    active: &mut Active,
+    shared: &Shared,
     command: &Process,
     pcm: &mut Vec<f32>,
     result: &mut ApuResult,
 ) {
+    let Active { decoder, cursor } = active;
     let channels = decoder.channels();
+    let options = shared.options;
     let (input, input_length) = (command.input, command.input_length);
     let (output, output_length) = (command.output, command.output_length);
     result.input = input;
     result.input_length = input_length;
     result.output = output;
     if input.is_null() || output.is_null() || input_length == 0 {
+        cursor.reset();
         result.error = E_INVALIDARG;
         return;
     }
@@ -576,10 +604,16 @@ fn process(
         Ok(n) => n,
         Err(e) => {
             odd("Opus stream: packet did not decode", command.id.stream as usize, format_args!("bytes={input_length} {e:?}"));
+            cursor.reset();
             result.error = BAD_PACKET;
             return;
         }
     };
+    // Keep decoding the original even during replacement. Match complete
+    // packets before applying the title's trim and output buffer limit.
+    if let Some(bridge) = &shared.voice {
+        cursor.apply(bridge, packet, &mut pcm[..decoded * channels], channels);
+    }
     let first = (command.first_frame as usize).min(decoded);
     let frames = (decoded - first)
         .min(command.frame_count as usize)
