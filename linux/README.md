@@ -28,6 +28,8 @@ cd vodka
 
 The launcher saves choices in `$XDG_CONFIG_HOME/vodka/launcher.json` (usually `~/.config/vodka/launcher.json`). **Inherit** preserves environment variables and in-game settings. Explicit graphics overrides pin the corresponding F10 settings until you switch back to **Inherit**. Use separate prefix directories for each runner. Blank paths use the defaults below. An exported `WINEPREFIX` applies only to the runner selected by `VODKA_RUNNER` in the shell (Proton by default).
 
+In the Tk launcher's **Launch options**, set `PROTON_ENABLE_WAYLAND`, `PROTON_ENABLE_HDR`, `DXVK_HDR` or `MANGOHUD` for **Play**. **On** sets the variable to `1`, **Off** removes it from the child environment and **Inherit** leaves it alone. Proton options are skipped for Wine. On KDE, enable the optional sleep and screensaver inhibitor if `kde-inhibit` is installed. These options leave setup and shader preparation unchanged.
+
 **Compatibility** remains experimental. For example, [#1107](https://github.com/skuza-oss/vodka/issues/1107) reported gameplay on a Radeon RX 6700 XT with GE-Proton 11-17 on v0.7.0, along with facial animation problems and a later crash. The Linux launcher does not include the Windows launcher's updater, mod manager or optional runtime downloads. To update, extract the new package separately, retain your prefix, saves and cache, then repeat the checks.
 
 ## Terminal quick start with Proton

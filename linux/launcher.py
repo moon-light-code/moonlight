@@ -16,7 +16,10 @@ SCALES = {
     "Native": "1.0", "Ultra quality": "0.77", "Quality": "0.6666666666666666",
     "Balanced": "0.58", "Performance": "0.5", "Ultra performance": "0.3333333333333333",
 }
+PLAY_FLAGS = ("PROTON_ENABLE_WAYLAND", "PROTON_ENABLE_HDR", "DXVK_HDR", "MANGOHUD")
 OPTIONS = {
+    **{key: (DEFAULT, "On", "Off") for key in PLAY_FLAGS},
+    "kde_inhibit": ("Off", "On"),
     "runner": ("Proton", "Wine"),
     "console": ("Series S", "Series X"),
     "mode": ("Full", "Balanced", "Fast"),
@@ -115,7 +118,17 @@ def commands(action, values):
     if action == "prepare":
         return [[*run, "--prepare", values["mode"].lower(), game]], env
     if action == "play":
-        return [[*run, *options]], env
+        for key in PLAY_FLAGS:
+            if key.startswith("PROTON_") and runner != "proton":
+                continue
+            choice = values.get(key, DEFAULT)
+            if choice == "On":
+                env[key] = "1"
+            elif choice == "Off":
+                # Some tools test presence rather than the string value.
+                env.pop(key, None)
+        wrapper = ["kde-inhibit", "--power", "--screenSaver"] if values.get("kde_inhibit") == "On" else []
+        return [[*wrapper, *run, *options]], env
     raise ValueError("Unknown action")
 
 
@@ -238,8 +251,8 @@ class Launcher:
         ttk.Label(heading, text="LINUX", foreground=orange).pack(side="left", padx=12)
         self.tabs = ttk.Notebook(page)
         self.tabs.pack(fill="both", expand=True)
-        game, paths, self.logtab = (ttk.Frame(self.tabs, padding=(4, 12)) for _ in range(3))
-        for tab, title in [(game, "Game"), (paths, "Setup"), (self.logtab, "Log")]:
+        game, paths, launch, self.logtab = (ttk.Frame(self.tabs, padding=(4, 12)) for _ in range(4))
+        for tab, title in [(game, "Game"), (paths, "Setup"), (launch, "Launch options"), (self.logtab, "Log")]:
             self.tabs.add(tab, text=title)
 
         def browse(key):
@@ -267,6 +280,14 @@ class Launcher:
         for col in (1, 3):
             game.columnconfigure(col, weight=1)
         paths.columnconfigure(1, weight=1)
+        launch.columnconfigure(1, weight=1)
+        for row, key in enumerate(PLAY_FLAGS):
+            choice(launch, row, 0, key, key)
+        choice(launch, len(PLAY_FLAGS), 0, "Inhibit sleep and screensaver (KDE)", "kde_inhibit")
+        ttk.Label(launch, foreground=muted, wraplength=560,
+                  text="Only applies to Play. Inherit keeps the existing value, On sets 1, Off removes it. "
+                       "PROTON_ options only apply to Proton. KDE requires kde-inhibit on PATH.").grid(
+                           row=len(PLAY_FLAGS) + 1, columnspan=2, sticky="w", pady=10)
         entry(game, 0, "game")
         for i, (name, label) in enumerate([
                 ("runner", "Runner"), ("console", "Console"), ("resolution", "Resolution"),

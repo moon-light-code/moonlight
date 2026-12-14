@@ -50,6 +50,29 @@ class SettingsTests(unittest.TestCase):
             launcher.commands("play", self.values)
         self.assertEqual(launcher.commands("compiler", self.values)[0][0][-1], "--install-compiler")
 
+    def test_play_options_are_scoped_and_persisted(self):
+        self.values.update(PROTON_ENABLE_HDR="On", PROTON_ENABLE_WAYLAND="On",
+                           MANGOHUD="Off", kde_inhibit="On")
+        launcher.save(self.path, self.values)
+        values = launcher.settings(self.path)
+        with patch.dict(os.environ, {"MANGOHUD": "1", "DXVK_HDR": "inherited"}, clear=True):
+            steps, env = launcher.commands("play", values)
+            self.assertEqual(steps[0][:4], ["kde-inhibit", "--power", "--screenSaver", "bash"])
+            self.assertIn(values["game"], steps[0])
+            self.assertEqual(env["PROTON_ENABLE_HDR"], "1")
+            self.assertEqual(env["PROTON_ENABLE_WAYLAND"], "1")
+            self.assertEqual(env["DXVK_HDR"], "inherited")
+            self.assertNotIn("MANGOHUD", env)
+            self.assertEqual(os.environ["MANGOHUD"], "1")
+            for action in ("compiler", "check", "prepare"):
+                steps, env = launcher.commands(action, values)
+                self.assertEqual(steps[0][0], "bash")
+                self.assertNotIn("PROTON_ENABLE_HDR", env)
+                self.assertEqual(env["MANGOHUD"], "1")
+            _, env = launcher.commands("play", dict(values, runner="Wine", DXVK_HDR="On"))
+            self.assertNotIn("PROTON_ENABLE_WAYLAND", env)
+            self.assertEqual(env["DXVK_HDR"], "1")
+
     def test_prefix_is_scoped_to_original_runner(self):
         for current, other in (("wine", "Proton"), ("proton", "Wine")):
             with patch.dict(os.environ, {"VODKA_RUNNER": current, "WINEPREFIX": "/prefix"}):
