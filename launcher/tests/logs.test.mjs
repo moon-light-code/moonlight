@@ -20,10 +20,27 @@ const game = { source: 'stderr', category: 'game', level: 'info', text: 'Pipelin
 const shader = { source: 'stdout', category: 'shaders', level: 'warn', text: 'Skipped [foo.*] [FOO.*]' }
 const launcher = { source: 'launcher', category: 'launcher', level: 'error', text: 'Exit 1' }
 
+test('settings.ini isolates ignored entries and evicts them with the history', () => {
+  const buffer = new LogBuffer()
+  const messages = [
+    '[warn] settings: C:/My Game/settings.ini line 9: unknown key `old`, ignored',
+    'settings: settings.ini line 10: option is given at the launch (x), not in this file; ignored',
+    'settings: settings.ini: 68 of 112 options set',
+    'game: input line 3: unknown key, ignored',
+  ]
+  buffer.append(messages.map(text => ({ ...game, text })), '11:30')
+  assert.equal(buffer.counts.settings, 2)
+  const select = query => buffer.lines.filter(line => matchesLog(line, 'settings', logSearch(query)))
+  assert.deepEqual(select('').map(line => line.text), messages.slice(0, 2))
+  assert.equal(select('OLD').length, 1)
+  buffer.append(Array(MAX_LOG_LINES).fill(game), '11:31')
+  assert.equal(buffer.counts.settings, 0)
+})
+
 test('log counts and Problems follow backend severity, including rollover and oversized batches', () => {
   const buffer = new LogBuffer()
   buffer.append([game, shader, launcher], '11:30')
-  assert.deepEqual(buffer.counts, { all: 3, game: 1, shaders: 1, launcher: 1, problems: 2 })
+  assert.deepEqual(buffer.counts, { all: 3, game: 1, shaders: 1, launcher: 1, problems: 2, settings: 0 })
   const select = filter => buffer.lines.filter(line => matchesLog(line, filter)).map(line => line.text)
   assert.deepEqual(select('problems'), [shader.text, launcher.text])
   assert.deepEqual(select('launcher'), [launcher.text])
@@ -37,7 +54,7 @@ test('log counts and Problems follow backend severity, including rollover and ov
   assert.equal(buffer.lines.length, MAX_LOG_LINES)
   assert.equal(buffer.lines[0].timestamp, '11:32')
   assert.equal(buffer.lines[0].index, MAX_LOG_LINES + 3)
-  assert.deepEqual(buffer.counts, { all: MAX_LOG_LINES, game: MAX_LOG_LINES, shaders: 0, launcher: 0, problems: 0 })
+  assert.deepEqual(buffer.counts, { all: MAX_LOG_LINES, game: MAX_LOG_LINES, shaders: 0, launcher: 0, problems: 0, settings: 0 })
 })
 
 test('search is literal, case-insensitive and combines with the source and Problems filters', () => {

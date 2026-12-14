@@ -12,17 +12,22 @@ function problem(line: DiagnosticLogLine): boolean {
   return line.level === 'warn' || line.level === 'error'
 }
 
+function ignoredSetting(line: DiagnosticLogLine): boolean {
+  return /settings: .+ line \d+: .+[,;] ignored\s*$/.test(line.text)
+}
+
 // Count the retained history independently of the current search. Absolute
 // indices let a filtered view evict rows even when no new lines match.
 export class LogBuffer {
   readonly lines: StoredLogLine[] = []
-  readonly counts: Record<LogFilter, number> = { all: 0, game: 0, shaders: 0, launcher: 0, problems: 0 }
+  readonly counts: Record<LogFilter, number> = { all: 0, game: 0, shaders: 0, launcher: 0, problems: 0, settings: 0 }
   nextIndex = 0
 
   private count(line: DiagnosticLogLine, delta: number): void {
     this.counts.all += delta
     this.counts[line.category] += delta
     if (problem(line)) this.counts.problems += delta
+    if (ignoredSetting(line)) this.counts.settings += delta
   }
 
   append(batch: DiagnosticLogLine[], timestamp: string): void {
@@ -47,6 +52,8 @@ export function logSearch(query: string): RegExp | undefined {
 }
 
 export function matchesLog(line: StoredLogLine, filter: LogFilter, search?: RegExp): boolean {
-  const included = filter === 'problems' ? problem(line) : filter === 'all' || filter === line.category
+  const included = filter === 'problems' ? problem(line)
+    : filter === 'settings' ? ignoredSetting(line)
+    : filter === 'all' || filter === line.category
   return included && (!search || search.test(line.text))
 }

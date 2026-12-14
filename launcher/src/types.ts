@@ -20,7 +20,7 @@ export type SettingsTab = 'graphics' | 'upscaling' | 'quality' | 'effects' | 'ke
 export type SprintMode = 'click' | 'hold' | 'tap' | 'holda'
 export type PromptStyle = 'auto' | 'keys' | 'xbox' | 'playstation'
 export type AutoCenterMode = 'auto' | 'off' | 'on'
-export type LogFilter = 'all' | 'game' | 'shaders' | 'launcher' | 'problems'
+export type LogFilter = 'all' | 'game' | 'shaders' | 'launcher' | 'problems' | 'settings'
 export type PresetId = 'ember' | 'obsidian' | 'paper' | 'zinc' | 'chalk' | 'ink'
 export type BackendPresetId = 'ember' | 'obsidian' | 'paper' | 'zinc' | 'chalk'
 

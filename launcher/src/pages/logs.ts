@@ -168,6 +168,7 @@ const filters = [
   { value: 'shaders', label: 'Shaders' },
   { value: 'launcher', label: 'Launcher' },
   { value: 'problems', label: 'Problems' },
+  { value: 'settings', label: 'settings.ini' },
 ] as const
 
 let logBuffer = new LogBuffer()
