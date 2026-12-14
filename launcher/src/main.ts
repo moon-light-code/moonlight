@@ -2304,10 +2304,10 @@ function renderKeybindsTab(): string {
         ${renderBindingSwitch('menuMouse', 'Menu & Map Mouse Cursor',
           'Enables hover selection, left/right click, wheel scroll, and map dragging with the mouse.')}
 
-        <div class="setting-row">
+        <div class="setting-row prompt-style-row">
           <div class="setting-info">
             <div class="setting-label-row"><span class="setting-label">${tx('On-Screen Button Prompts')}</span></div>
-            <p class="setting-desc">${tx('Shows PC keyboard key caps matching your bindings.ini, PlayStation symbols, or Xbox icons (applies on next launch).')}</p>
+            <p class="setting-desc">${tx('Choose the icons shown in game. Nintendo Switch follows button positions. Applies on next launch.')}</p>
           </div>
           <div class="setting-control-cell">
             ${renderChoices('kb-prompts', 'prompts', 'On-Screen Button Prompts', b.prompts, promptStyleOptions)}

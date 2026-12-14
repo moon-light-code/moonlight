@@ -2,6 +2,8 @@
 // English source text is the fallback and the lookup key. Keep numbered placeholders ({0}, {1}, ...) intact.
 export default {
   "Automatic controller layout": "컨트롤러 레이아웃 자동 적용",
+  "Choose the icons shown in game. Nintendo Switch follows button positions. Applies on next launch.": "게임 내 아이콘을 선택합니다. Nintendo Switch는 버튼 위치를 따릅니다. 다음 실행 시 적용됩니다.",
+  "Nintendo Switch": "Nintendo Switch",
   "Match on-foot keyboard controls to the in-game controller layout. Turn off to use your button bindings directly.": "도보 이동 시 키보드 조작을 게임 내 컨트롤러 레이아웃에 맞춥니다. 끄면 지정한 키를 그대로 사용합니다.",
   "Bindings changed on disk. Your edit was not saved. Reload and try again.": "디스크의 키 설정이 변경되어 수정 사항을 저장하지 못했습니다. 키 설정을 다시 불러온 후 다시 시도하세요.",
   "Aircraft Pitch Forward": "기수 내리기",

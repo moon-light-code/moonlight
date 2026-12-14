@@ -182,10 +182,12 @@ pub fn run(
         let selected = match env_style.as_deref() {
             Some("0" | "off" | "xbox" | "none") => SelectedPrompts::Off,
             Some("playstation" | "ps" | "dualsense") => SelectedPrompts::Fixed(Style::PlayStation),
+            Some("switch") => SelectedPrompts::Fixed(Style::Switch),
             Some("keys" | "keycaps" | "keyboard" | "kb") => SelectedPrompts::Fixed(Style::KeyCaps),
             Some("auto") => SelectedPrompts::Auto,
             _ => match mnk::prompt_mode() {
                 PromptMode::Auto => SelectedPrompts::Auto,
+                PromptMode::Switch => SelectedPrompts::Fixed(Style::Switch),
                 PromptMode::Keys => SelectedPrompts::Fixed(Style::KeyCaps),
                 PromptMode::PlayStation => SelectedPrompts::Fixed(Style::PlayStation),
                 PromptMode::Xbox => SelectedPrompts::Off,
@@ -232,6 +234,7 @@ pub fn run(
                     let label = match style {
                         Style::PlayStation => "PlayStation symbols",
                         Style::KeyCaps => "Keyboard key caps",
+                        Style::Switch => "Nintendo Switch",
                     };
                     let pick: larp_game::prompts::hook::Pick = Box::new(move || Some(style));
                     // SAFETY: image is mapped and no title threads run yet.

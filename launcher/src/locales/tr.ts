@@ -1,5 +1,7 @@
 export default {
   "Automatic controller layout": "Otomatik kontrolcü düzeni",
+  "Choose the icons shown in game. Nintendo Switch follows button positions. Applies on next launch.": "Oyun simgelerini seçin. Nintendo Switch düğme konumlarını izler. Sonraki başlatmada uygulanır.",
+  "Nintendo Switch": "Nintendo Switch",
   "Match on-foot keyboard controls to the in-game controller layout. Turn off to use your button bindings directly.": "Yaya klavye kontrollerini oyundaki kontrolcü düzenine uyarlar. Kendi tuş atamalarınızı doğrudan kullanmak için kapatın.",
   "Bindings changed on disk. Your edit was not saved. Reload and try again.": "Diskteki tuş atamaları değişti. Düzenlemeniz kaydedilmedi. Atamaları yeniden yükleyip tekrar deneyin.",
   "Aircraft Pitch Forward": "Burnu aşağı indir",

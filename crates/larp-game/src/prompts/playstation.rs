@@ -780,6 +780,54 @@ pub(crate) fn playstation(
     movie.replace_shapes(&bodies).ok_or(Refusal::Unreadable)
 }
 
+// Use the same disc and shoulder drawing primitives as the PlayStation
+// renderer. Map physical positions only. No controller input is rewritten.
+fn switch_label(buttons: &[PadControl]) -> Option<Redraw> {
+    use PadControl as C;
+    Some(match buttons {
+        [C::A] => Redraw::Stick("B"),
+        [C::B] => Redraw::Stick("A"),
+        [C::X] => Redraw::Stick("Y"),
+        [C::Y] => Redraw::Stick("X"),
+        [C::LeftShoulder] => Redraw::Bumper("L"),
+        [C::RightShoulder] => Redraw::Bumper("R"),
+        [C::LeftTrigger] => Redraw::Trigger("ZL"),
+        [C::RightTrigger] => Redraw::Trigger("ZR"),
+        [C::View] => Redraw::Stick("-"),
+        [C::Menu] => Redraw::Stick("+"),
+        _ => return None,
+    })
+}
+
+/// A fixed Switch layout. If a face button cannot be drawn, leave the
+/// whole movie alone rather than showing a mixture of ABXY layouts.
+pub(crate) fn switch_prompts(
+    original: &[u8],
+    glyph: &dyn Fn(char) -> Option<Glyph>,
+) -> Result<Vec<u8>, Refusal> {
+    let Icons { movie, icons } = read_icons(original)?;
+    let glyphs: HashMap<_, _> = "ABXYLRZ-+"
+        .chars()
+        .filter_map(|c| Some((c, glyph(c)?)))
+        .collect();
+    let mut bodies = Vec::new();
+    let mut faces = [false; 4];
+    for (number, shapes) in icons {
+        let Some(buttons) = controls(number) else { continue };
+        let Some(label) = switch_label(buttons) else { continue };
+        let drawn = redrawn(&movie, label, &shapes, &glyphs, None)
+            .ok_or(Refusal::NothingDrawn)?;
+        bodies.extend(drawn);
+        if let Some(i) = super::FACE_BUTTONS.iter().position(|b| buttons == [*b]) {
+            faces[i] = true;
+        }
+    }
+    if !faces.into_iter().all(|drawn| drawn) {
+        return Err(Refusal::NothingDrawn);
+    }
+    movie.replace_shapes(&bodies).ok_or(Refusal::Unreadable)
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use larp_core::pad::PadControl;
@@ -883,6 +931,45 @@ pub(crate) mod tests {
 
     fn look(movie: &[u8], id: u16) -> Option<ShapeLook> {
         Movie::parse(movie).unwrap().shape_look(id)
+    }
+
+    #[test]
+    fn switch_labels_follow_button_positions() {
+        use PadControl as C;
+        use super::switch_label;
+        for (button, expected) in [
+            (C::A, Redraw::Stick("B")),
+            (C::B, Redraw::Stick("A")),
+            (C::X, Redraw::Stick("Y")),
+            (C::Y, Redraw::Stick("X")),
+            (C::LeftShoulder, Redraw::Bumper("L")),
+            (C::RightShoulder, Redraw::Bumper("R")),
+            (C::LeftTrigger, Redraw::Trigger("ZL")),
+            (C::RightTrigger, Redraw::Trigger("ZR")),
+            (C::View, Redraw::Stick("-")),
+            (C::Menu, Redraw::Stick("+")),
+        ] {
+            assert_eq!(switch_label(&[button]), Some(expected));
+        }
+        assert_eq!(switch_label(&[C::Up]), None);
+        assert_eq!(switch_label(&[C::LeftStick]), None);
+    }
+
+    #[test]
+    fn switch_redraws_the_ten_labels_and_refuses_incomplete_artwork() {
+        let original = title_like();
+        let drawn = super::switch_prompts(&original, &square).unwrap();
+        let before = Movie::parse(&original).unwrap();
+        let after = Movie::parse(&drawn).unwrap();
+        let mut count = 0;
+        for (number, shapes) in known_icons() {
+            let changed = shapes.iter().any(|&id| before.shape_look(id) != after.shape_look(id));
+            assert_eq!(changed, super::switch_label(controls(number).unwrap()).is_some());
+            count += usize::from(changed);
+        }
+        assert_eq!(count, 10);
+        assert!(super::switch_prompts(&original, &|c| if c == 'A' { None } else { square(c) }).is_err());
+        assert!(super::switch_prompts(b"not a movie", &square).is_err());
     }
 
     #[test]

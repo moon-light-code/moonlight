@@ -1,5 +1,7 @@
 export default {
   "Automatic controller layout": "Distribución automática del mando",
+  "Choose the icons shown in game. Nintendo Switch follows button positions. Applies on next launch.": "Elige los iconos del juego. Nintendo Switch sigue la posición de los botones. Se aplica al reiniciar.",
+  "Nintendo Switch": "Nintendo Switch",
   "Match on-foot keyboard controls to the in-game controller layout. Turn off to use your button bindings directly.": "Adapta los controles del teclado a pie a la distribución del mando en el juego. Desactiva esta opción para usar directamente tus asignaciones.",
   "Bindings changed on disk. Your edit was not saved. Reload and try again.": "Las asignaciones de teclas han cambiado en el disco. No se ha guardado tu cambio. Vuelve a cargarlas e inténtalo de nuevo.",
   "Aircraft Pitch Forward": "Bajar el morro",

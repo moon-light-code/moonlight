@@ -122,6 +122,7 @@ static LOGGED: AtomicU8 = AtomicU8::new(u8::MAX);
 
 fn choice_code(style: Option<Style>) -> u8 {
     match style {
+        Some(Style::Switch) => 4,
         None => 0,
         Some(Style::KeyCaps) => 1,
         Some(Style::PlayStation) => 2,
@@ -135,6 +136,7 @@ fn log_choice(style: Option<Style>) {
     }
     match style {
         None => tracing::info!("prompts: the title loads the icon movie with its Xbox pictures"),
+        Some(Style::Switch) => tracing::info!("prompts: the title loads Nintendo Switch symbols"),
         Some(Style::KeyCaps) => tracing::info!("prompts: the title loads the icon movie with key caps"),
         Some(Style::PlayStation) => {
             tracing::info!("prompts: the title loads the icon movie with PlayStation symbols");
@@ -441,6 +443,7 @@ fn redrawn(
             });
             drop(kept);
             match style {
+                Style::Switch => tracing::info!("prompts: Nintendo Switch labels drawn"),
                 Style::KeyCaps => tracing::info!(
                     bytes = redrawn.len(),
                     "prompts: key caps drawn into the icon movie"
@@ -546,6 +549,8 @@ unsafe fn keep(memory: &InMemory) {
         let mut redrawn: Vec<(Style, &'static [u8])> = Vec::new();
         for &style in styles() {
             match self::redrawn(original, style, &fonts) {
+                // A fixed Switch layout needs no live alternate classes.
+                Ok(Some(copy)) if style == Style::Switch => served.push((Some(style), copy)),
                 Ok(Some(copy)) => redrawn.push((style, copy)),
                 Ok(None) => {}
                 // No other style makes it the icon movie.
@@ -674,6 +679,7 @@ static EXPORTED: [AtomicU64; 3] = [AtomicU64::new(0), AtomicU64::new(0), AtomicU
 
 fn look_index(style: Option<Style>) -> usize {
     match style {
+        Some(Style::Switch) => 0,
         None => 0,
         Some(Style::KeyCaps) => 1,
         Some(Style::PlayStation) => 2,
@@ -944,6 +950,7 @@ mod tests {
 
     fn want(style: Option<Style>) {
         let code = match style {
+            Some(Style::Switch) => 4,
             None => 0,
             Some(Style::KeyCaps) => 1,
             Some(Style::PlayStation) => 2,
@@ -968,6 +975,7 @@ mod tests {
                     pick: Box::new(|| match WANTED.load(Ordering::Relaxed) {
                         1 => Some(Style::KeyCaps),
                         2 => Some(Style::PlayStation),
+                        4 => Some(Style::Switch),
                         _ => None,
                     }),
                 })

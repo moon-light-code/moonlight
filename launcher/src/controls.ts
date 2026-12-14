@@ -367,6 +367,7 @@ export const promptStyleOptions: SegmentedOption[] = [
   { value: 'keys', label: 'PC Keys' },
   { value: 'xbox', label: 'Xbox' },
   { value: 'playstation', label: 'PlayStation' },
+  { value: 'switch', label: 'Nintendo Switch' },
 ]
 
 export const autoCenterOptions: SegmentedOption[] = [

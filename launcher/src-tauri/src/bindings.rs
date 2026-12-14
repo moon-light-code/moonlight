@@ -292,6 +292,7 @@ fn normalize_prompts(input: &str) -> Option<&'static str> {
         "keys" | "keycaps" | "keyboard" | "kb" => Some("keys"),
         "xbox" => Some("xbox"),
         "playstation" | "ps" | "dualsense" => Some("playstation"),
+        "switch" => Some("switch"),
         _ => None,
     }
 }
@@ -624,7 +625,7 @@ pub fn validate_and_normalize(mut b: Bindings) -> Result<Bindings> {
         .context("Sprint mode must be click, hold, tap, or holda")?
         .to_owned();
     b.prompts = normalize_prompts(&b.prompts)
-        .context("Prompts must be auto, keys, xbox, or playstation")?
+        .context("Unknown prompt style. Choose a layout under Controls > On-Screen Button Prompts")?
         .to_owned();
     b.vehicle_auto_center = normalize_auto_center(&b.vehicle_auto_center)
         .context("Vehicle auto-center must be auto, off, or on")?
@@ -898,6 +899,14 @@ mod tests {
         assert_eq!(parse(&text).unwrap(), original);
         assert!(parse("AutoPadLayout = invalid").is_err());
         assert!(reset(&path).unwrap().bindings.unwrap().auto_pad_layout);
+    }
+
+    #[test]
+    fn switch_prompts_roundtrip_without_rebinding_input() {
+        let original = Bindings { prompts: "switch".into(), ..Bindings::default() };
+        let text = format_ini(&original);
+        assert!(text.contains("Prompts = switch"));
+        assert_eq!(parse(&text).unwrap(), original);
     }
 
     #[test]

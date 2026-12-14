@@ -1,5 +1,7 @@
 export default {
   "Automatic controller layout": "تخطيط وحدة التحكم التلقائي",
+  "Choose the icons shown in game. Nintendo Switch follows button positions. Applies on next launch.": "اختر الرموز داخل اللعبة. تتبع رموز Nintendo Switch مواضع الأزرار. يسري التغيير عند التشغيل التالي.",
+  "Nintendo Switch": "Nintendo Switch",
   "Match on-foot keyboard controls to the in-game controller layout. Turn off to use your button bindings directly.": "يطابق مفاتيح التحكم أثناء السير مع تخطيط وحدة التحكم في اللعبة. عطّل هذا الخيار لاستخدام تعيينات الأزرار مباشرةً.",
   "Bindings changed on disk. Your edit was not saved. Reload and try again.": "تغيّرت تعيينات الأزرار على القرص. لم يُحفظ تعديلك. أعد تحميل التعيينات وحاول مجددًا.",
   "Aircraft Pitch Forward": "خفض مقدمة الطائرة",

@@ -35,6 +35,8 @@ mod playstation;
 pub enum Style {
     /// Key caps of the keys the keyboard's stand-in gamepad binds.
     KeyCaps,
+    /// Fixed Nintendo Switch labels, mapped by position.
+    Switch,
     /// A PlayStation pad's symbols, in the title's own button frames.
     PlayStation,
 }
@@ -51,6 +53,7 @@ impl Style {
         glyph: &dyn Fn(char) -> Option<Glyph>,
     ) -> Result<Vec<u8>, Refusal> {
         match self {
+            Self::Switch => playstation::switch_prompts(movie, glyph),
             Self::KeyCaps => key_caps(movie, glyph),
             Self::PlayStation => playstation::playstation(movie, glyph),
         }
@@ -735,6 +738,7 @@ pub(crate) fn alternate_platform(style: Option<Style>) -> &'static [u8] {
         None => b"platform_xbox",
         Some(Style::KeyCaps) => b"platform_keys",
         Some(Style::PlayStation) => b"platform_ps5x",
+        Some(Style::Switch) => b"platform_nxsw",
     }
 }
 

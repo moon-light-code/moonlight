@@ -1,5 +1,7 @@
 export default {
   "Automatic controller layout": "Automatische Controller-Belegung",
+  "Choose the icons shown in game. Nintendo Switch follows button positions. Applies on next launch.": "Wähle die Symbole im Spiel. Nintendo Switch folgt den Tastenpositionen. Gilt ab dem nächsten Start.",
+  "Nintendo Switch": "Nintendo Switch",
   "Match on-foot keyboard controls to the in-game controller layout. Turn off to use your button bindings directly.": "Passt die Tastatursteuerung zu Fuß an die Controller-Belegung im Spiel an. Ausschalten, um die zugewiesenen Tasten direkt zu verwenden.",
   "Bindings changed on disk. Your edit was not saved. Reload and try again.": "Die Tastenbelegung auf dem Datenträger hat sich geändert. Deine Änderung wurde nicht gespeichert. Lade die Belegung neu und versuche es erneut.",
   "Aircraft Pitch Forward": "Flugzeugnase senken",

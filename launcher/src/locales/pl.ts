@@ -1,5 +1,7 @@
 export default {
   "Automatic controller layout": "Automatyczny układ kontrolera",
+  "Choose the icons shown in game. Nintendo Switch follows button positions. Applies on next launch.": "Wybierz ikony w grze. Nintendo Switch odwzorowuje położenie przycisków. Zmiana po ponownym uruchomieniu.",
+  "Nintendo Switch": "Nintendo Switch",
   "Match on-foot keyboard controls to the in-game controller layout. Turn off to use your button bindings directly.": "Dopasowuje sterowanie klawiaturą podczas chodzenia do układu kontrolera w grze. Wyłącz, aby używać przypisanych klawiszy bez zmian.",
   "Bindings changed on disk. Your edit was not saved. Reload and try again.": "Przypisania klawiszy na dysku uległy zmianie. Nie zapisano Twojej zmiany. Wczytaj przypisania ponownie i spróbuj jeszcze raz.",
   "Aircraft Pitch Forward": "Opuść dziób",
