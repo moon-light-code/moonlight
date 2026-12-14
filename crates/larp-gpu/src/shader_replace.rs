@@ -5,7 +5,7 @@
 //! set, else the first that exists of `shader-replace` in the executable's
 //! folder (a distribution's layout) and `..\..\shader-replace` from it (the
 //! build tree: the executable is `target\<target>\<profile>\vodka.exe`,
-//! and the build compiles the replacements into `target\shader-replace`).
+//! WaveMatch builds use `target\shader-replace-wave` in the build tree).
 //! `larp run` and `translate` stop at their start, with the folders
 //! they looked for, when none is found or it cannot be read ([`open`]):
 //! the programs the layer runs are those with their replacements.
@@ -382,9 +382,24 @@ impl Replacements {
     }
 }
 
-/// The replacements' folder: `LARP_SHADER_REPLACE` when set, else the
-/// first that exists of `<executable's folder>\shader-replace` and
-/// `<executable's folder>\..\..\shader-replace`.
+fn replacement_folders(at: &Path, wave: bool) -> Vec<PathBuf> {
+    // Both release variants package their selected shaders next to the executable.
+    let mut folders = vec![at.join("shader-replace")];
+    let name = if wave {
+        "shader-replace-wave"
+    } else {
+        "shader-replace"
+    };
+    if let Some(parent) = at.parent() {
+        if parent.ends_with("target") {
+            folders.push(parent.join(name));
+        } else if let Some(target) = parent.parent() {
+            folders.push(target.join(name));
+        }
+    }
+    folders
+}
+
 fn folder() -> Result<PathBuf, String> {
     if let Some(dir) = std::env::var_os("LARP_SHADER_REPLACE") {
         return Ok(PathBuf::from(dir));
@@ -392,8 +407,8 @@ fn folder() -> Result<PathBuf, String> {
     let exe = std::env::current_exe()
         .map_err(|e| format!("no replacement shaders: the executable's folder is not known ({e})"))?;
     let at = exe.parent().unwrap_or(Path::new("."));
-    let looked: Vec<PathBuf> =
-        [Some(at), at.parent().and_then(Path::parent)].into_iter().flatten().map(|d| d.join("shader-replace")).collect();
+    let wave = option_env!("VODKA_WAVE_MATCH") == Some("1");
+    let looked = replacement_folders(at, wave);
     looked.iter().find(|d| d.is_dir()).cloned().ok_or_else(|| {
         let looked: Vec<String> = looked.iter().map(|d| d.display().to_string()).collect();
         format!(
@@ -1223,6 +1238,21 @@ mod tests {
         assert_ne!(missing.identity(true), missing.identity(false));
         assert_eq!(ready.identity(true), folder(5, Some(2)).identity(true));
         assert_ne!(ready.identity(true), folder(1, Some(5)).identity(true));
+    }
+
+    #[test]
+    fn wave_builds_do_not_fall_back_to_the_default_build_cache() {
+        use std::path::Path;
+        for dir in ["target/release", "target/x86_64-pc-windows-msvc/release"] {
+            let at = Path::new(dir);
+            let packaged = at.join("shader-replace");
+            let cache = Path::new("target/shader-replace-wave").to_owned();
+            assert_eq!(super::replacement_folders(at, true), [packaged, cache]);
+            assert_eq!(
+                super::replacement_folders(at, false)[1],
+                Path::new("target/shader-replace")
+            );
+        }
     }
 
     #[test]

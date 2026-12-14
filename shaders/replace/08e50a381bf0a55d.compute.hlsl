@@ -83,6 +83,8 @@
 // - the candidates come in another order than the console's walk visits them: the records the bodies keep
 //   and site 3's nearest front t depend on that order as the console's own do.
 
+#include "wave_bin.hlsli"
+
 static uint _591;
 static bool _19957;
 
@@ -6040,6 +6042,20 @@ void comp_main()
         _18490 = 65535u;
     }
     uint _18494 = min((((_169 + 352u) >> 5u) << 2u), 2147483584u);
+#if defined(LARP_WAVE_MATCH)
+    {
+        uint bin_count = wave_bin_count(_18490);
+        if (bin_count != 0u)
+        {
+            uint _18519 = _18490 * 4u;
+            uint _18524 = asuint(asfloat(table_lists.Load<uint>((_18494 >> 2u) * 4 + 0)));
+            uint _18532 = asuint(asfloat(view_shifts.Load<uint>((min((min(_18524, 2097151u) << 2u), 2147483584u) >> 2u) * 4 + 0)));
+            uint _18533 = _18519 + _18532;
+            uint _18541;
+            heap_RWByteAddressBuffer(min(_18524, 999999u)).InterlockedAdd((min(((_18533 < _18532) ? _18519 : _18533), 2147483584u) >> 2u) * 4 + 0, bin_count, _18541);
+        }
+    }
+#else
     // Each pass retires the first pending lane's bin, including the no-bin sentinel.
     // A 32-lane wave therefore needs at most 32 passes.
     bool pending_bin = true;
@@ -6065,7 +6081,22 @@ void comp_main()
             pending_bin = !matches;
         }
     } while (WaveActiveAnyTrue(pending_bin));
+#endif
     uint _18555 = min((((_169 + 480u) >> 5u) << 2u), 2147483584u);
+#if defined(LARP_WAVE_MATCH)
+    {
+        uint bin_count = wave_bin_count(_18489);
+        if (bin_count != 0u)
+        {
+            uint _18580 = _18489 * 4u;
+            uint _18585 = asuint(asfloat(table_lists.Load<uint>((_18555 >> 2u) * 4 + 0)));
+            uint _18593 = asuint(asfloat(view_shifts.Load<uint>((min((min(_18585, 2097151u) << 2u), 2147483584u) >> 2u) * 4 + 0)));
+            uint _18594 = _18580 + _18593;
+            uint _18602;
+            heap_RWByteAddressBuffer(min(_18585, 999999u)).InterlockedAdd((min(((_18594 < _18593) ? _18580 : _18594), 2147483584u) >> 2u) * 4 + 0, bin_count, _18602);
+        }
+    }
+#else
     // Each pass retires the first pending lane's bin, including the no-bin sentinel.
     // A 32-lane wave therefore needs at most 32 passes.
     bool pending_second_bin = true;
@@ -6091,6 +6122,7 @@ void comp_main()
             pending_second_bin = !matches;
         }
     } while (WaveActiveAnyTrue(pending_second_bin));
+#endif
 }
 
 [WaveSize(32)]

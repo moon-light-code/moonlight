@@ -246,6 +246,7 @@ pub extern "system" fn OutputDebugStringW(text: *const u16) {
 pub extern "C" fn exit(code: i32) -> ! {
     tracing::info!(code, from = %host::callers(), "title: exits");
     super::lifecycle::drain_saves();
+    super::waits::report();
     super::gameinput::shutdown();
     larp_gpu::pipeline::save_pipeline_cache();
     host::exit(code)
@@ -351,7 +352,12 @@ pub extern "system" fn TerminateProcess(process: *mut c_void, code: u32) -> i32 
     if process as isize == -1 {
         tracing::info!(code, from = %host::callers(), "title: terminates the process");
         super::lifecycle::drain_saves();
+        super::waits::report();
         super::gameinput::shutdown();
+        #[cfg(vodka_pgo_generate)]
+        if code == 0 {
+            super::lifecycle::flush_training_profile();
+        }
     }
     host::terminate_process(process, code)
 }

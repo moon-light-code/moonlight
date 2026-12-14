@@ -21,8 +21,31 @@ Also package vodka-linux-x86_64.tar.gz for Wine or Proton using Python 3.10+ on 
 Omitting this switch removes any previous Linux archive from dist.
 .PARAMETER AllowDirty
 Packages a checkout with uncommitted changes, including untracked files (test builds only).
+.PARAMETER WaveMatch
+Compile the experimental 32-lane ray tracing bins into a separate shader folder
+and package that set instead of the default shaders.
+.PARAMETER PgoGenerate
+Build only the instrumented Windows runtime into a new training folder outside dist.
+Use the checkout's Rust toolchain with the llvm-tools-preview component for all PGO steps.
+The run folder contains vodka.exe and its replacement shaders. Set up runtimes there as
+described in README.md. Clear LLVM_PROFILE_FILE so LLVM writes into the raw folder.
+.PARAMETER PgoMerge
+Merge the training folder's raw profiles with the Rust toolchain's llvm-profdata.
+Finish all training runs first. The script prints the resulting .profdata path.
+.PARAMETER PgoUse
+Build and package a release using the merged .profdata file. Train on the same sources
+and toolchain. Only vodka.exe uses the profile. Omit all PGO options for a normal release.
 .EXAMPLE
 .\scripts\build-release.ps1 -TargetDir F:\DevCaches\vodka-fat
+.EXAMPLE
+$training = 'F:\PGO runs\session1'
+.\scripts\build-release.ps1 -PgoGenerate $training
+.\scripts\get-runtimes.ps1 -Destination "$training\run" -Components D3D12
+Remove-Item Env:LLVM_PROFILE_FILE -ErrorAction SilentlyContinue
+& "$training\run\vodka.exe" run 'F:\Games\Title\game_scarlett_master.exe' --execute --console series-s
+.\scripts\build-release.ps1 -PgoMerge $training
+.\scripts\build-release.ps1 -PgoUse "$training\vodka.profdata"
+Run representative scenes and exit normally before merging. Repeat the run command as needed.
 #>
 [CmdletBinding()]
 param(
@@ -31,7 +54,11 @@ param(
     [switch]$SkipInstaller,
     [switch]$WithLinux,
     [switch]$AllowDirty,
-    [switch]$Help
+    [switch]$Help,
+    [switch]$WaveMatch,
+    [ValidateNotNullOrEmpty()][string]$PgoGenerate,
+    [ValidateNotNullOrEmpty()][string]$PgoMerge,
+    [ValidateNotNullOrEmpty()][string]$PgoUse
 )
 
 $ErrorActionPreference = 'Stop'
@@ -96,10 +123,10 @@ function Find-Makensis {
     throw 'NSIS makensis.exe could not be found. Install NSIS, set MAKENSIS, or pass -SkipInstaller.'
 }
 
-# The build IDs (`VODKA-BUILD-ID:<commit12>-<yyyyMMddHHmmss>;`) found in an executable's bytes.
+# Training IDs have a prefix so -SkipBuild rejects them even if someone copies the executable.
 function Get-BuildIds([byte[]]$Bytes) {
     $text = [Text.Encoding]::GetEncoding(28591).GetString($Bytes)
-    @([regex]::Matches($text, 'VODKA-BUILD-ID:([0-9a-f]{12}-\d{14});') | ForEach-Object { $_.Groups[1].Value } |
+    @([regex]::Matches($text, 'VODKA-BUILD-ID:((?:pgo-)?[0-9a-f]{12}-\d{14}(?:-wave)?);') | ForEach-Object { $_.Groups[1].Value } |
         Select-Object -Unique)
 }
 
@@ -150,6 +177,71 @@ $TargetDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPS
 $launcherTargetDir = Join-Path $TargetDir 'launcher'
 $targetTriple = 'x86_64-pc-windows-msvc'
 $launcherDir = Join-Path $repo 'launcher'
+$dist = Join-Path $repo 'dist'
+
+$pgoPaths = @(@($PgoGenerate, $PgoMerge, $PgoUse) | Where-Object { $_ })
+if ($pgoPaths.Count) {
+    if ($pgoPaths.Count -ne 1 -or $SkipBuild) {
+        throw 'Use one of -PgoGenerate, -PgoMerge or -PgoUse, without -SkipBuild.'
+    }
+    if ($WithLinux -and ($PgoGenerate -or $PgoMerge)) {
+        throw '-WithLinux requires a release build. Use -PgoUse or omit the PGO options.'
+    }
+    if ([string]::IsNullOrWhiteSpace($pgoPaths[0])) { throw 'Specify a PGO path.' }
+    $pgoPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($pgoPaths[0])
+    foreach ($path in @($pgoPath, $TargetDir)) {
+        if ($path -eq $dist -or $path.StartsWith("$dist\", [StringComparison]::OrdinalIgnoreCase)) {
+            throw "Keep PGO files and build outputs outside '$dist'."
+        }
+    }
+    Push-Location -LiteralPath $repo
+    try {
+        $rustc = if ($env:RUSTC) { $env:RUSTC } elseif ($env:CARGO_BUILD_RUSTC) {
+            $env:CARGO_BUILD_RUSTC
+        } else { 'rustc' }
+        $libDir = & $rustc --print target-libdir
+        if ($LASTEXITCODE -ne 0 -or -not $libDir) { throw 'Could not locate the Rust host toolchain.' }
+        $profdata = Join-Path (Split-Path -Parent $libDir) 'bin\llvm-profdata.exe'
+        if (-not (Test-Path -LiteralPath $profdata -PathType Leaf)) {
+            throw "Missing '$profdata'. Run 'rustup component add llvm-tools-preview' in '$repo'."
+        }
+    } finally {
+        Pop-Location
+    }
+    if ($PgoGenerate -or $PgoMerge) { $rawDir = Join-Path $pgoPath 'raw' }
+    if ($PgoMerge) {
+        if (-not (Test-Path -LiteralPath $rawDir -PathType Container)) { throw "Missing '$rawDir'." }
+        $profiles = @(Get-ChildItem -LiteralPath $rawDir -Force)
+        if (-not $profiles.Count -or @($profiles | Where-Object {
+            $_.PSIsContainer -or $_.Extension -ne '.profraw' -or -not $_.Length
+        }).Count) { throw "Expected only nonempty .profraw files in '$rawDir'." }
+        $merged = Join-Path $pgoPath 'vodka.profdata'
+        $part = "$merged.$([guid]::NewGuid()).part"
+        try {
+            & $profdata merge --failure-mode=any -o $part $rawDir
+            if ($LASTEXITCODE -ne 0 -or -not (Get-Item -LiteralPath $part).Length) { throw 'PGO merge failed.' }
+            Move-Item -LiteralPath $part -Destination $merged -Force
+        } finally {
+            if (Test-Path -LiteralPath $part) { Remove-Item -LiteralPath $part }
+        }
+        Write-Host "Merged $($profiles.Count) profiles into '$merged'."
+        return
+    }
+    if ($PgoGenerate) {
+        if ($rawDir.Contains('%')) { throw 'LLVM reserves % in profile output paths.' }
+        if (Test-Path -LiteralPath $pgoPath) { throw "Choose a new training folder. '$pgoPath' already exists." }
+        $TargetDir = Join-Path $TargetDir 'pgo-generate'
+    } else {
+        if ([IO.Path]::GetExtension($pgoPath) -ne '.profdata' -or
+            -not (Test-Path -LiteralPath $pgoPath -PathType Leaf) -or -not (Get-Item -LiteralPath $pgoPath).Length) {
+            throw "Expected a nonempty .profdata file at '$pgoPath'."
+        }
+        $summary = & $profdata show $pgoPath
+        if ($LASTEXITCODE -ne 0 -or -not ($summary -match '^Maximum function count:\s*[1-9]')) {
+            throw "Invalid profile or no recorded calls in '$pgoPath'."
+        }
+    }
+}
 
 # The commit being released, and a clean checkout so the build matches it.
 $commit = (& git -C $repo rev-parse HEAD).Trim()
@@ -180,7 +272,7 @@ if ($version -notmatch '^\d+\.\d+\.\d+$' -or $mismatches.Count) {
 
 # Resolve the installer tool before the long build: a missing NSIS should fail now,
 # not after the fat-LTO link and shader pass (the pnpm check below does the same).
-$makensis = if (-not $SkipInstaller) { Find-Makensis } else { $null }
+$makensis = if (-not $SkipInstaller -and -not $PgoGenerate) { Find-Makensis } else { $null }
 if ($WithLinux) {
     $python = Get-Command python -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     if (-not $python) { throw 'Packaging with -WithLinux requires Python 3.10+ on PATH.' }
@@ -206,63 +298,94 @@ if ($SkipBuild) {
         throw "'$exe' was not built by this script from commit $($commit.Substring(0, 12)). Run without -SkipBuild."
     }
     $buildId = $ids[0]
+    if ($buildId.EndsWith('-wave') -ne [bool]$WaveMatch) {
+        throw 'WaveMatch selection differs from the executable. Rebuild without -SkipBuild.'
+    }
 } else {
     $buildId = $commit.Substring(0, 12) + '-' + (Get-Date).ToUniversalTime().ToString('yyyyMMddHHmmss')
+    if ($WaveMatch) { $buildId += '-wave' }
     $dxc = Find-Dxc
     & $dxc -help | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "DXC failed to start at '$dxc'." }
 
-    # pnpm builds the launcher's web UI: check for it (or corepack's) before the long fat-LTO
-    # build rather than failing after it (#128).
-    $pnpm = @(if (Get-Command pnpm -ErrorAction SilentlyContinue) {
-        'pnpm'
-    } elseif (Get-Command corepack -ErrorAction SilentlyContinue) {
-        'corepack', 'pnpm'
+    $rustFlags = '-C target-cpu=x86-64-v3'
+    $encodedFlags = $null
+    if ($PgoGenerate) {
+        $buildId = "pgo-$buildId"
+        $rustFlags += ' --cfg vodka_pgo_generate'
+        $profileFlag = "-Cprofile-generate=$rawDir"
     } else {
-        throw "pnpm not found on PATH, and corepack is unavailable. Install pnpm or run 'corepack enable' before building a release."
-    })
-    $pnpmArgs = @($pnpm | Select-Object -Skip 1)
-    # (judged by the exit code alone, as Invoke-Build does: corepack's pnpm writes a download
-    # notice to stderr on first use)
-    $preference = $ErrorActionPreference
-    $ErrorActionPreference = 'Continue'
-    try {
-        & $pnpm[0] @pnpmArgs --version | Out-Null
-    } finally {
-        $ErrorActionPreference = $preference
+        # Check pnpm before the long fat-LTO build (#128).
+        $pnpm = @(if (Get-Command pnpm -ErrorAction SilentlyContinue) {
+            'pnpm'
+        } elseif (Get-Command corepack -ErrorAction SilentlyContinue) {
+            'corepack', 'pnpm'
+        } else {
+            throw "pnpm not found on PATH, and corepack is unavailable. Install pnpm or run 'corepack enable' before building a release."
+        })
+        $pnpmArgs = @($pnpm | Select-Object -Skip 1)
+        $preference = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try {
+            & $pnpm[0] @pnpmArgs --version | Out-Null
+        } finally {
+            $ErrorActionPreference = $preference
+        }
+        if ($LASTEXITCODE -ne 0) { throw "pnpm failed to start ('$($pnpm -join ' ') --version')." }
     }
-    if ($LASTEXITCODE -ne 0) { throw "pnpm failed to start ('$($pnpm -join ' ') --version')." }
+    if ($PgoUse) {
+        # Cargo fingerprints the path in rustflags, not changes to the profile's contents.
+        $profileCache = Join-Path $TargetDir 'pgo-profiles'
+        [void][IO.Directory]::CreateDirectory($profileCache)
+        $digest = (Get-FileHash -LiteralPath $pgoPath -Algorithm SHA256).Hash
+        $profileFile = Join-Path $profileCache "$digest.profdata"
+        if ($profileFile -ne $pgoPath) { Copy-Item -LiteralPath $pgoPath -Destination $profileFile -Force }
+        $profileFlag = "-Cprofile-use=$profileFile"
+    }
+    if ($PgoGenerate -or $PgoUse) {
+        # Cargo splits RUSTFLAGS on spaces even inside quotes. Encoded flags preserve paths.
+        $encodedFlags = (($rustFlags.Split(' ') + $profileFlag) -join [char]31)
+    }
 
     # Fail on dependency or UI errors before spending minutes linking the runtime.
-    Invoke-Build $launcherDir @{ COREPACK_ENABLE_AUTO_PIN = '0' } { & $pnpm[0] @pnpmArgs install --frozen-lockfile }
-    Invoke-Build $launcherDir @{ COREPACK_ENABLE_AUTO_PIN = '0' } { & $pnpm[0] @pnpmArgs run build }
+    if (-not $PgoGenerate) {
+        Invoke-Build $launcherDir @{ COREPACK_ENABLE_AUTO_PIN = '0' } { & $pnpm[0] @pnpmArgs install --frozen-lockfile }
+        Invoke-Build $launcherDir @{ COREPACK_ENABLE_AUTO_PIN = '0' } { & $pnpm[0] @pnpmArgs run build }
+    }
 
     # vodka.exe: fat LTO and one codegen unit, as the published builds are.
     Invoke-Build $repo @{
         DXC = $dxc
-        RUSTFLAGS = '-C target-cpu=x86-64-v3'
-        CARGO_ENCODED_RUSTFLAGS = $null
+        VODKA_WAVE_MATCH = $(if ($WaveMatch) { '1' } else { '0' })
+        RUSTFLAGS = $rustFlags
+        CARGO_ENCODED_RUSTFLAGS = $encodedFlags
         CARGO_TARGET_DIR = $TargetDir
         CARGO_PROFILE_RELEASE_LTO = 'fat'
         CARGO_PROFILE_RELEASE_CODEGEN_UNITS = '1'
         VODKA_BUILD_ID = $buildId
     } { cargo build --release --locked -p larp --target $targetTriple }
 
-    # Embed the web UI built above.
-    Invoke-Build (Join-Path $launcherDir 'src-tauri') @{
-        RUSTFLAGS = $null
-        CARGO_ENCODED_RUSTFLAGS = $null
-        CARGO_TARGET_DIR = $launcherTargetDir
-        VODKA_BUILD_ID = $buildId
-    } { cargo build --release --locked }
+    if (-not $PgoGenerate) {
+        # Embed the web UI built above.
+        Invoke-Build (Join-Path $launcherDir 'src-tauri') @{
+            RUSTFLAGS = $null
+            CARGO_ENCODED_RUSTFLAGS = $null
+            CARGO_TARGET_DIR = $launcherTargetDir
+            VODKA_BUILD_ID = $buildId
+        } { cargo build --release --locked }
+    }
 }
 
 Assert-BuildId 'vodka.exe' ([IO.File]::ReadAllBytes($exe)) $buildId
-Assert-BuildId 'vodka-launcher.exe' ([IO.File]::ReadAllBytes($launcherExe)) $buildId
+if (-not $PgoGenerate) { Assert-BuildId 'vodka-launcher.exe' ([IO.File]::ReadAllBytes($launcherExe)) $buildId }
 
 # build.rs writes shader output below the checkout, independent of CARGO_TARGET_DIR.
 $shaderSource = Join-Path $repo 'shaders\replace'
-$shaderOutput = Join-Path $repo 'target\shader-replace'
+$shaderOutput = if ($WaveMatch) {
+    Join-Path $repo 'target\shader-replace-wave'
+} else {
+    Join-Path $repo 'target\shader-replace'
+}
 # Exclude shaders listed in RETIRED (crates/larp-gpu/src/retired_shaders.rs) so clean installs
 # do not ship retired replacements or log "is retired" lines on boot (#227).
 $shaderReplaceRs = Get-Content -Raw -LiteralPath (Join-Path $repo 'crates\larp-gpu\src\retired_shaders.rs')
@@ -325,11 +448,25 @@ foreach ($source in $sources) {
     }
 }
 
+if ($PgoGenerate) {
+    $runDir = Join-Path $pgoPath 'run'
+    $trainingShaders = Join-Path $runDir 'shader-replace'
+    [void][IO.Directory]::CreateDirectory($rawDir)
+    [void][IO.Directory]::CreateDirectory($trainingShaders)
+    Copy-Item -LiteralPath $exe -Destination (Join-Path $runDir 'vodka.exe')
+    foreach ($name in $shaderFiles.Keys) {
+        $destination = Join-Path $trainingShaders $name
+        [void][IO.Directory]::CreateDirectory((Split-Path -Parent $destination))
+        Copy-Item -LiteralPath $shaderFiles[$name].FullName -Destination $destination
+    }
+    Write-Host "Training runtime in '$runDir'. Clear LLVM_PROFILE_FILE before running it to write profiles to '$rawDir'."
+    return
+}
+
 $package = 'vodka-win64'
 $zipName = "$package.zip"
 $setupName = 'VODKA-Setup.exe'
 $linuxName = 'vodka-linux-x86_64.tar.gz'
-$dist = Join-Path $repo 'dist'
 $release = Join-Path $dist $package
 $stage = Join-Path $dist ('.release-' + [guid]::NewGuid().ToString('N') + '.part')
 $payload = Join-Path $stage $package

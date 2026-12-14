@@ -317,11 +317,33 @@ pub fn wait_for_previous() {
     }
 }
 
+#[cfg(vodka_pgo_generate)]
+pub(super) fn flush_training_profile() {
+    unsafe extern "C" {
+        fn __llvm_profile_write_file() -> std::ffi::c_int;
+    }
+    // TerminateProcess skips atexit. Bound the wait if the profile drive stalls.
+    static FLUSH: std::sync::Once = std::sync::Once::new();
+    FLUSH.call_once(|| {
+        let (send, receive) = std::sync::mpsc::channel();
+        let writer = std::thread::Builder::new().spawn(move || {
+            // SAFETY: Only the instrumented build links LLVM's profile runtime.
+            let _ = send.send(unsafe { __llvm_profile_write_file() });
+        });
+        if writer.is_err() || receive.recv_timeout(Duration::from_secs(5)) != Ok(0) {
+            tracing::warn!("title: failed to write the LLVM training profile");
+        }
+    });
+}
+
 fn end() {
     // Release stiff DualSense triggers and stop pad rumble before ending.
     super::gameinput::shutdown();
     // Compiled host pipelines kept for the next run.
     larp_gpu::pipeline::save_pipeline_cache();
+    super::waits::report();
+    #[cfg(vodka_pgo_generate)]
+    flush_training_profile();
     // SAFETY: ends this process, as the console ends a suspended title.
     unsafe { TerminateProcess(GetCurrentProcess(), 0) };
 }

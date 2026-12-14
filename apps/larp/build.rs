@@ -104,9 +104,20 @@ fn dxc() -> PathBuf {
 
 /// One file compiled; written beside the output and renamed, so a reader
 /// never sees half a file, and on failure the old output stays.
-fn compile(dxc: &Path, from: &Path, to: &Path, profile: &str, opt: &str) -> Result<(), String> {
+fn compile(
+    dxc: &Path,
+    from: &Path,
+    to: &Path,
+    profile: &str,
+    opt: &str,
+    wave_match: bool,
+) -> Result<(), String> {
     let part = to.with_extension("dxil.part");
-    let run = Command::new(dxc)
+    let mut command = Command::new(dxc);
+    if wave_match && profile == "cs_6_6" {
+        command.arg("-DLARP_WAVE_MATCH=1");
+    }
+    let run = command
         .args(["-nologo", "-T", profile, "-E", "main", "-HV", "2021", opt, "-Qstrip_reflect"])
         .arg(from)
         .arg("-Fo")
@@ -153,7 +164,7 @@ fn stage_replacements(out: &Path, built: &[PathBuf]) {
 // The output directory is locked across builds. Within a build every job
 // owns a distinct destination (and staging file). Limit parallel DXC memory
 // use even on large machines, and keep cargo -j1 serial.
-fn compile_pending(jobs: Vec<(&Path, PathBuf, &str, &str)>, failed: &mut Vec<String>) {
+fn compile_pending(jobs: Vec<(&Path, PathBuf, &str, &str)>, failed: &mut Vec<String>, wave_match: bool) {
     if jobs.is_empty() {
         return;
     }
@@ -167,7 +178,7 @@ fn compile_pending(jobs: Vec<(&Path, PathBuf, &str, &str)>, failed: &mut Vec<Str
     let queue = std::sync::Mutex::new(jobs.into_iter());
     let worker = || {
         std::iter::from_fn(|| queue.lock().unwrap().next())
-            .filter_map(|(from, to, profile, opt)| compile(&compiler, from, &to, profile, opt).err())
+            .filter_map(|(from, to, profile, opt)| compile(&compiler, from, &to, profile, opt, wave_match).err())
             .collect::<Vec<_>>()
     };
     std::thread::scope(|scope| {
@@ -184,7 +195,15 @@ fn replacements() {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap();
     let shaders = repo.join("shaders");
     let sources = shaders.join("replace");
-    let out = repo.join("target").join("shader-replace");
+    println!("cargo:rerun-if-env-changed=VODKA_WAVE_MATCH");
+    let wave_match = std::env::var("VODKA_WAVE_MATCH").as_deref() == Ok("1");
+    // Keep the two DXIL sets separate so a flag change cannot reuse stale binaries.
+    let folder = if wave_match {
+        "shader-replace-wave"
+    } else {
+        "shader-replace"
+    };
+    let out = repo.join("target").join(folder);
     println!("cargo:rerun-if-changed={}", shaders.display());
     println!("cargo:rerun-if-changed={}", out.display());
     println!("cargo:rerun-if-env-changed=DXC");
@@ -201,7 +220,7 @@ fn replacements() {
         .open(repo.join("target").join("shader-replace.lock"))
         .expect("open shader replacement build lock");
     guard.lock().expect("lock shader replacement outputs");
-    let mut include = None;
+    let mut include = modified(&Path::new(env!("CARGO_MANIFEST_DIR")).join("build.rs"));
     newest_include(&shaders, &mut include);
     let mut jobs = Vec::new();
     let mut failed: Vec<String> = Vec::new();
@@ -245,7 +264,7 @@ fn replacements() {
             }
         }
     }
-    compile_pending(jobs, &mut failed);
+    compile_pending(jobs, &mut failed, wave_match);
     assert!(failed.is_empty(), "replacement shaders:\n{}", failed.join("\n"));
     stage_replacements(&out, &built);
 }

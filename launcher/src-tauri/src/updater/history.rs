@@ -171,14 +171,18 @@ fn build_stamp(exe: &[u8]) -> Result<&[u8]> {
     for (offset, _) in exe.iter().enumerate().filter(|(_, b)| **b == b'V') {
         let Some(id) = exe[offset..]
             .strip_prefix(b"VODKA-BUILD-ID:")
-            .and_then(|tail| tail.get(..28))
+            .and_then(|tail| {
+                let suffix = tail.get(27..)?;
+                let len = if suffix.starts_with(b"-wave;") { 33 } else { 28 };
+                tail.get(..len)
+            })
         else {
             continue;
         };
         if id[..12].iter().all(u8::is_ascii_hexdigit)
             && id[12] == b'-'
             && id[13..27].iter().all(u8::is_ascii_digit)
-            && id[27] == b';'
+            && id.last() == Some(&b';')
         {
             ensure!(
                 stamp.is_none_or(|prev| prev == id),
@@ -303,6 +307,16 @@ mod tests {
     }
 
     #[test]
+    fn wave_stamps_distinguish_variants_and_reject_partial_suffixes() {
+        let standard = b"MZ...VODKA-BUILD-ID:123456789abc-20261212000000;";
+        let wave = b"MZ...VODKA-BUILD-ID:123456789abc-20261212000000-wave;";
+        assert_ne!(build_stamp(standard).unwrap(), build_stamp(wave).unwrap());
+        assert!(build_stamp(&[standard.as_slice(), wave].concat()).is_err());
+        assert!(build_stamp(&wave[..wave.len() - 1]).is_err());
+        assert!(launcher_backup(&[wave.as_slice(), b"launcher-config.json"].concat()));
+    }
+
+    #[test]
     fn launcher_must_match_tag_and_core_stamp() {
         let core = b"MZ...VODKA-BUILD-ID:123456789abc-20261212000000;";
         let mut exe = core.to_vec();
@@ -313,6 +327,11 @@ mod tests {
             exe.extend(word.to_le_bytes());
         }
         verify_pair("v0.5.0", core, &exe).unwrap();
+        let wave = b"MZ...VODKA-BUILD-ID:123456789abc-20261212000000-wave;";
+        let wave_exe = [wave.as_slice(), &exe[core.len()..]].concat();
+        verify_pair("v0.5.0", wave, &wave_exe).unwrap();
+        assert!(verify_pair("v0.5.0", core, &wave_exe).is_err());
+        assert!(verify_pair("v0.5.0", wave, &exe).is_err());
         assert!(verify_pair("v0.5.1", core, &exe).is_err());
         exe[20] = b'f';
         assert!(verify_pair("v0.5.0", core, &exe).is_err());

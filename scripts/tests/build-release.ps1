@@ -42,6 +42,16 @@ function Assert-PackageFailure([string]$Pattern) {
 try {
     [void][IO.Directory]::CreateDirectory((Split-Path -Parent $packager))
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..\build-release.ps1') -Destination $packager
+    foreach ($stage in 'PgoGenerate', 'PgoMerge') {
+        $training = @{}
+        $training[$stage] = Join-Path $fixture 'training'
+        try {
+            & $packager -TargetDir $target -WithLinux @training
+            throw "Expected -WithLinux to reject -$stage."
+        } catch {
+            if ($_.Exception.Message -notmatch '^-WithLinux requires a release build') { throw }
+        }
+    }
     foreach ($file in @('LICENSE', 'README.md', 'scripts/get-runtimes.ps1', 'crates/larp-ultrawide/CREDITS.txt',
         'crates/larp-gpu/d3d12ma/LICENSE.txt', 'crates/larp-gpu/d3d12ma/NOTICES.txt')) {
         Set-FixtureFile $file 'fixture'

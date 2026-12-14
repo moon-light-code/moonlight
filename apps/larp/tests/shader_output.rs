@@ -45,7 +45,11 @@ fn cargo_binary_finds_compiled_replacements_without_an_override() {
     );
 
     let repo = root.ancestors().nth(2).unwrap();
-    let compiled = repo.join("target/shader-replace");
+    let compiled = repo.join(if option_env!("VODKA_WAVE_MATCH") == Some("1") {
+        "target/shader-replace-wave"
+    } else {
+        "target/shader-replace"
+    });
     let bin = exe.parent().unwrap();
     let staged = bin.join("shader-replace");
     if !staged.join(".vodka-build").is_dir() {
