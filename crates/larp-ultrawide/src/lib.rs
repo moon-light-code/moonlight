@@ -162,3 +162,13 @@ mod tests {
         assert_eq!(patches::ui_size(&resolved), Some((3840, 2400)));
     }
 }
+
+/// Opt in only for the tested output and the exact double-density UI budget.
+pub fn dedicated_map_plane(output: (u32, u32), ui: (u32, u32)) -> bool {
+    patches::use_map_plane(output, ui, plane_mode())
+}
+
+fn plane_mode() -> &'static str {
+    static MODE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    MODE.get_or_init(options::plane_setting).as_str()
+}

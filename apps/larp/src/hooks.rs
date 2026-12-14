@@ -591,6 +591,12 @@ fn backbuffer_budget(
         if enlarged && ready {
             larp_hle::dlss::render_pools_ready(w, h);
         }
+        // Return the size synchronously, only after both budget sites succeeded.
+        ui.filter(|&size| ready && larp_ultrawide::dedicated_map_plane((w, h), size))
+            .map(|size| larp_hle::settings::MapPlane {
+                output: (w, h),
+                size,
+            })
     });
 }
 

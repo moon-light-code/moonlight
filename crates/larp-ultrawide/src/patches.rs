@@ -538,6 +538,15 @@ impl Asm {
     fn cmp0(&mut self, rva: usize) -> &mut Self { self.cmp_b(rva, 0) }
     /// cmp byte [rip+rva], imm8
     fn cmp_b(&mut self, rva: usize, imm: u8) -> &mut Self { self.b("803d"); let n = self.at + self.c.len() + 5; self.c.extend(rel(rva, n)); self.c.push(imm); self }
+    // Called only on the separate-plane branch. VODKA still detours
+    // SETTINGS_APPLY in plane mode but now sets the real UI extent.
+    fn keep_ui_size(&mut self, plane: bool, target: &'static str) -> &mut Self {
+        if plane {
+            self.j("e9", target)
+        } else {
+            self.cmp_b(SETTINGS_APPLY, 0x41).j("0f84", target)
+        }
+    }
     fn rva(&self, l: &str) -> usize { self.at + self.labels.iter().find(|x| x.0 == l).unwrap().1 }
     fn resolve(&mut self) {
         for (p, l) in std::mem::take(&mut self.fix) {
@@ -563,6 +572,14 @@ impl Asm {
 /// every movie's render target and viewport for it and draws it back over the screen. 1: everything native.
 /// 2: like 0, but only threads inside a hud/minimap update.
 fn hud_stubs(w: u32, h: u32, k: f64, at: usize) -> (Vec<u8>, Vec<Patch>) {
+    hud_stubs_mode(w, h, k, at, crate::plane_mode())
+}
+
+pub(crate) fn use_map_plane(output: (u32, u32), ui: (u32, u32), mode: &str) -> bool {
+    mode == "plane" && output == (2560, 1080) && ui == (5120, 2160)
+}
+
+fn hud_stubs_mode(w: u32, h: u32, k: f64, at: usize, map_test: &str) -> (Vec<u8>, Vec<Patch>) {
     let (tids, gs, off) = (at, at + 0x20, at + 0x28);
     let r = |v: f64| v.round() as u32;
     let mut a = Asm { at, c: vec![0; 0x20], labels: vec![], fix: vec![] };
@@ -578,9 +595,10 @@ fn hud_stubs(w: u32, h: u32, k: f64, at: usize) -> (Vec<u8>, Vec<Patch>) {
     // flag the viewport for re-apply (+0xcc |= 0x40).
     let (sw, sh) = (r(w as f64 * k), r(h as f64 * k));
     let pair = |x: u32, y: u32| (x as f32).to_bits() as u64 | ((y as f32).to_bits() as u64) << 32;
+    let plane = use_map_plane((w, h), (sw, sh), map_test);
     a.l("upd").b("4c8b91a0000000").b("49bb").c.extend(pair(w, h).to_le_bytes());
     a.cmp0(SERIES_S_UI).j("0f84", "upd_chk")
-        .cmp_b(SETTINGS_APPLY, 0x41).j("0f84", "upd_hash")
+        .keep_ui_size(plane, "upd_hash")
         .b("49bb").c.extend(pair(3840, 2160).to_le_bytes());
     a.l("upd_chk").b("4d39da").j("0f85", "upd_hash") // mov r10, [rcx+0xa0]; cmp r10, r11; jne
         .b("4c8b91c0000000").b("4d85d2").j("0f84", "upd_hash").b("49bb").c.extend((sw as u64 | (sh as u64) << 32).to_le_bytes());
@@ -630,7 +648,7 @@ fn hud_stubs(w: u32, h: u32, k: f64, at: usize) -> (Vec<u8>, Vec<Patch>) {
         j.resize(n, 0x90);
         p.push((site, ins, j));
     }
-    pause_map(&mut a, &mut p, (w, h), (r(w as f64 * k), r(h as f64 * k)));
+    pause_map(&mut a, &mut p, (w, h), (sw, sh), plane);
     p.extend(HUD_DEPTH.map(|(at, old)| (at, hex(old), vec![0x90; 6])));
     a.resolve();
     assert!(a.c.len() <= HUD_MEM);
@@ -686,7 +704,13 @@ const MAP_CAM_SIZE: [(usize, &str, &str); 5] = [
     (0x22C76D2, "488b80449a0100", "488b8000ac0100"),     // visible area 0x22c76a0: unprojects (0, 0) and (w, h)
 ];
 
-fn pause_map(a: &mut Asm, p: &mut Vec<Patch>, (w, h): (u32, u32), (sw, sh): (u32, u32)) {
+fn pause_map(
+    a: &mut Asm,
+    p: &mut Vec<Patch>,
+    (w, h): (u32, u32),
+    (sw, sh): (u32, u32),
+    plane: bool,
+) {
     let pair = |x: u32, y: u32| (x as f32).to_bits() as u64 | ((y as f32).to_bits() as u64) << 32;
     let mut hook = |a: &mut Asm, (site, bytes): (usize, &str)| {
         let mut j = vec![0xe9];
@@ -701,14 +725,35 @@ fn pause_map(a: &mut Asm, p: &mut Vec<Patch>, (w, h): (u32, u32), (sw, sh): (u32
         (MAP_OVERLAYS, 6, "ovl_s", "ovl_set", "ovl_done"),
     ] {
         hook(a, site);
-        a.b(site.1).b("9c5051").b(if x == 0 { "c4e1f97ec0" } else { "c4e1f97ef0" }) // pushfq; push rax; push rcx; vmovq rax, xmm
-            .b("48b9").c.extend(pair(sw, sh).to_le_bytes());
-        a.b("4839c8").j("0f85", done) // cmp rax, rcx; jne done
-            .cmp0(SERIES_S_UI).j("0f85", sx)
-            .b("48b8").c.extend(pair(w, h).to_le_bytes());
-        a.j("e9", set).l(sx).cmp_b(SETTINGS_APPLY, 0x41).j("0f84", done)
-            .b("48b8").c.extend(pair(3840, 2160).to_le_bytes());
-        a.l(set).b(if x == 0 { "c4e3f922c000" } else { "c4e3c922f000" }).l(done).b("59589d").b("e9").to(site.0 + site.1.len() / 2);
+        a.b(site.1)
+            .b("9c5051")
+            .b(if x == 0 { "c4e1f97ec0" } else { "c4e1f97ef0" }) // pushfq; push rax; push rcx; vmovq rax, xmm
+            .b("48b9")
+            .c
+            .extend(pair(sw, sh).to_le_bytes());
+        a.b("4839c8")
+            .j("0f85", done) // cmp rax, rcx; jne done
+            .cmp0(SERIES_S_UI)
+            .j("0f85", sx)
+            .b("48b8")
+            .c
+            .extend(pair(w, h).to_le_bytes());
+        a.j("e9", set)
+            .l(sx)
+            .keep_ui_size(plane, done)
+            .b("48b8")
+            .c
+            .extend(pair(3840, 2160).to_le_bytes());
+        a.l(set)
+            .b(if x == 0 {
+                "c4e3f922c000"
+            } else {
+                "c4e3c922f000"
+            })
+            .l(done)
+            .b("59589d")
+            .b("e9")
+            .to(site.0 + site.1.len() / 2);
     }
     // Store: UI px -> 16:9-stage px (3840x2160, shown at scale s and offset o). Map renderer and readers: stage px -> camera px.
     hook(a, CURSOR_X);
@@ -717,10 +762,22 @@ fn pause_map(a: &mut Asm, p: &mut Vec<Patch>, (w, h): (u32, u32), (sw, sh): (u32
     a.b("c5fa104b04").j("c5f25c0d", "map_oy").j("c5f2590d", "map_is").b("e9").to(CURSOR_Y.0 + 5);
     hook(a, CURSOR_DRAW);
     // Camera px = stage px + offset, times (w/sw, h/sh) on Series X; on Series S keep UI px unless CNF forced 3840x2160.
-    a.b("c5fb1006").j("c5f85905", "map_s").j("c5f85805", "map_o").b("9c").cmp0(SERIES_S_UI).j("0f85", "draw_s")
-        .j("c5f85905", "map_f").j("e9", "draw_done")
-        .l("draw_s").cmp_b(SETTINGS_APPLY, 0x41).j("0f84", "draw_done").j("c5f85905", "map_fs")
-        .l("draw_done").b("9d").b("488d542440c5f82902").b("e9").to(CURSOR_DRAW.0 + 13);
+    a.b("c5fb1006")
+        .j("c5f85905", "map_s")
+        .j("c5f85805", "map_o")
+        .b("9c")
+        .cmp0(SERIES_S_UI)
+        .j("0f85", "draw_s")
+        .j("c5f85905", "map_f")
+        .j("e9", "draw_done")
+        .l("draw_s")
+        .keep_ui_size(plane, "draw_done")
+        .j("c5f85905", "map_fs")
+        .l("draw_done")
+        .b("9d")
+        .b("488d542440c5f82902")
+        .b("e9")
+        .to(CURSOR_DRAW.0 + 13);
     const READ_S: [(&str, &str); 5] = [
         ("rd_s0", "rd_d0"), ("rd_s1", "rd_d1"), ("rd_s2", "rd_d2"), ("rd_s3", "rd_d3"), ("rd_s4", "rd_d4"),
     ];
@@ -729,10 +786,16 @@ fn pause_map(a: &mut Asm, p: &mut Vec<Patch>, (w, h): (u32, u32), (sw, sh): (u32
         a.b(bytes).j(if x == 0 { "c5f85905" } else { "c5c85935" }, "map_s").j(if x == 0 { "c5f85805" } else { "c5c85835" }, "map_o");
         if cam {
             let mul = if x == 0 { "c5f85905" } else { "c5c85935" };
-            a.b("9c").cmp0(SERIES_S_UI).j("0f85", READ_S[i].0)
-                .j(mul, "map_f").j("e9", READ_S[i].1)
-                .l(READ_S[i].0).cmp_b(SETTINGS_APPLY, 0x41).j("0f84", READ_S[i].1).j(mul, "map_fs")
-                .l(READ_S[i].1).b("9d");
+            a.b("9c")
+                .cmp0(SERIES_S_UI)
+                .j("0f85", READ_S[i].0)
+                .j(mul, "map_f")
+                .j("e9", READ_S[i].1)
+                .l(READ_S[i].0)
+                .keep_ui_size(plane, READ_S[i].1)
+                .j(mul, "map_fs")
+                .l(READ_S[i].1)
+                .b("9d");
         }
         a.b("e9").to(site + 8);
     }
@@ -745,7 +808,7 @@ fn pause_map(a: &mut Asm, p: &mut Vec<Patch>, (w, h): (u32, u32), (sw, sh): (u32
     a.b("4d39da").j("0f85", "mw_done") // cmp r10, r11; jne done
         .b("48ba").c.extend(pair(w, h).to_le_bytes());
     a.cmp0(SERIES_S_UI).j("0f84", "mw_set")
-        .cmp_b(SETTINGS_APPLY, 0x41).j("0f84", "mw_done")
+        .keep_ui_size(plane, "mw_done")
         .b("48ba").c.extend(pair(3840, 2160).to_le_bytes());
     a.l("mw_set");
     for (off, next) in [("28990100", "mw_n1"), ("80990100", "mw_done")] {
@@ -1324,6 +1387,41 @@ mod tests {
         assert_eq!(&c[0x20..0x28], &[0x28, 0x14, 0, 0, 0x70, 0x08, 0, 0]); // 5160 x 2160
         let cam = |a: &usize| super::MAP_CAM_SIZE.iter().any(|m| m.0 == *a) || super::HUD_DEPTH.iter().any(|d| d.0 == *a); // in-place edits, not hooks
         assert!(p.iter().all(|(a, old, new)| old.len() == new.len() && *a < at && (cam(a) || new[0] == 0xe9)));
+    }
+
+    #[test]
+    fn plane_uses_scaled_ui_and_stock_zoom() {
+        let at = 0xb100000;
+        let (code, p) = super::hud_stubs_mode(2560, 1080, 2.0, at, "plane");
+        let (base, stock) = super::hud_stubs_mode(2560, 1080, 2.0, at, "");
+        assert_eq!(p.len(), stock.len());
+        // Count actual comparisons, including loop iterations. The final
+        // constant area is aligned, so byte-length deltas are not exact.
+        let checks = |bytes: &[u8]| {
+            bytes
+                .windows(7)
+                .enumerate()
+                .filter(|(i, b)| {
+                    b.starts_with(&[0x80, 0x3d])
+                        && b[6] == 0x41
+                        && (at + *i + 7).wrapping_add_signed(i32::from_le_bytes(
+                            b[2..6].try_into().unwrap(),
+                        ) as isize)
+                            == super::SETTINGS_APPLY
+                })
+                .count()
+        };
+        assert_eq!(checks(&base), 9);
+        assert_eq!(checks(&code), 0);
+        for site in [super::CURSOR_X.0, super::MAP_OVERLAYS.0, super::MAP_CAM.0] {
+            assert!(p.iter().any(|v| v.0 == site));
+        }
+        assert!(!super::use_map_plane((2560, 1080), (3840, 2160), "plane"));
+        assert!(!super::use_map_plane((2560, 1080), (5120, 2160), ""));
+        assert_eq!(
+            super::hud_stubs_mode(1920, 1080, 2.0, at, "plane"),
+            super::hud_stubs_mode(1920, 1080, 2.0, at, "")
+        );
     }
 
     #[test]

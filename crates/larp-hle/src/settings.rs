@@ -948,11 +948,14 @@ struct RunOutput {
     /// Whether that is the listed size put in place of one the title does
     /// not list ([`settle_output`]): kept so at every apply.
     fell_back: bool,
+    /// Only valid for the title size that triggered this run's budget callback.
+    map_plane: Option<MapPlane>,
 }
 
 static RUN_OUTPUT: std::sync::Mutex<RunOutput> = std::sync::Mutex::new(RunOutput {
     size: (0, 0),
     fell_back: false,
+    map_plane: None,
 });
 
 /// The run's output size in `block` (its width and height at `at`): read at
@@ -977,6 +980,7 @@ unsafe fn settle_output(
     // SAFETY: inside the block (the table), by the caller.
     unsafe {
         if first {
+            run.fell_back = false;
             run.size = (
                 read(block, width_at, Kind::U32) as u32,
                 read(block, height_at, Kind::U32) as u32,
@@ -998,16 +1002,50 @@ unsafe fn settle_output(
     }
 }
 
+/// A dedicated UI allocation and the resolved output it was sized for.
+#[derive(Clone, Copy)]
+pub struct MapPlane {
+    pub output: (u32, u32),
+    pub size: (u32, u32),
+}
+
 /// Called once with the run's output size at the first settings apply,
 /// before the title makes its back buffers ([`on_output`]).
-static ON_OUTPUT: std::sync::OnceLock<Box<dyn Fn(u32, u32) + Send + Sync>> = std::sync::OnceLock::new();
+type OutputCallback = dyn Fn(u32, u32) -> Option<MapPlane> + Send + Sync;
+static ON_OUTPUT: std::sync::OnceLock<Box<OutputCallback>> = std::sync::OnceLock::new();
+
+impl RunOutput {
+    /// The title can report 4K while the host actually budgets for ultrawide.
+    /// Allow the initial size to settle to the actual ultrawide output once.
+    /// A later size change invalidates it until a new first apply.
+    fn request_plane(
+        &mut self,
+        first: bool,
+        current: (u32, u32),
+        budget: impl FnOnce(u32, u32) -> Option<MapPlane>,
+    ) -> Option<(u32, u32)> {
+        if first {
+            self.map_plane = budget(self.size.0, self.size.1);
+        }
+        let plane = self.map_plane?;
+        if current == plane.output && current.0 != 0 && current.1 != 0 {
+            // The ultrawide output setter wrote the resolved size back.
+            self.size = current;
+        } else if current != self.size || current.0 == 0 || current.1 == 0 {
+            self.map_plane = None;
+            return None;
+        }
+        Some(plane.size)
+    }
+}
 
 /// `f` is called once with the run's output size, at the title's first
 /// settings apply: the size whichever way it was chosen (the environment,
 /// or the title's own saved one), for what must be sized from it
 /// before the title makes its back buffers (`apps/larp` hooks'
 /// `backbuffer_budget`).
-pub fn on_output(f: impl Fn(u32, u32) + Send + Sync + 'static) {
+/// Return the optional UI extent approved for this first apply.
+pub fn on_output(f: impl Fn(u32, u32) -> Option<MapPlane> + Send + Sync + 'static) {
     let _ = ON_OUTPUT.set(Box::new(f));
 }
 
@@ -1066,7 +1104,7 @@ unsafe fn ui_layout(block: *mut u8, first: bool) {
     // SAFETY: inside the block (the table), by the caller.
     unsafe {
         settle_output(block, (width_at, height_at), first, &mut guard, any_size);
-        let run = &guard.size;
+        let run = guard.size;
         if first {
             println!(
                 "ui layout      output {}x{}; the title's UI plane as it came: on {}, {}x{}",
@@ -1076,11 +1114,23 @@ unsafe fn ui_layout(block: *mut u8, first: bool) {
                 read(block, 0x63C, Kind::U32),
                 read(block, 0x640, Kind::U32)
             );
-            if let Some(f) = ON_OUTPUT.get() {
-                f(run.0, run.1);
-            }
         }
-        match *run {
+        let current = (
+            read(block, width_at, Kind::U32) as u32,
+            read(block, height_at, Kind::U32) as u32,
+        );
+        if let Some((w, h)) = guard.request_plane(first, current, |w, h| {
+            ON_OUTPUT.get().and_then(|callback| callback(w, h))
+        }) {
+            write(block, 0x638, Kind::Bool, 1.0);
+            write(block, 0x63C, Kind::U32, f64::from(w));
+            write(block, 0x640, Kind::U32, f64::from(h));
+            if first {
+                println!("ui layout      dedicated map plane requested {w}x{h}, stock zoom");
+            }
+            return;
+        }
+        match run {
             (0, _) | (_, 0) => {}
             (3840, 2160) => write(block, 0x638, Kind::Bool, 0.0),
             _ => {
@@ -1382,6 +1432,37 @@ mod tests {
     }
 
     #[test]
+    fn map_plane_requires_synchronous_approval_for_the_current_run() {
+        let title = (3840, 2160);
+        let ui = (5120, 2160);
+        let mut run = RunOutput {
+            size: title,
+            fell_back: false,
+            map_plane: None,
+        };
+        let approved = |w, h| {
+            assert_eq!((w, h), title);
+            Some(MapPlane {
+                output: (2560, 1080),
+                size: ui,
+            })
+        };
+        let later = |_, _| panic!("must not patch the budget twice");
+        assert_eq!(run.request_plane(true, title, approved), Some(ui));
+        assert_eq!(run.request_plane(false, title, later), Some(ui));
+        assert_eq!(run.request_plane(false, (2560, 1080), later), Some(ui));
+        assert_eq!(run.request_plane(false, title, later), None);
+        assert_eq!(run.request_plane(false, (2560, 1080), later), None);
+        run.size = title;
+        assert_eq!(run.request_plane(true, title, approved), Some(ui));
+        assert_eq!(run.request_plane(false, (1920, 1080), later), None);
+        assert_eq!(run.request_plane(false, title, later), None);
+        assert_eq!(run.request_plane(true, title, approved), Some(ui));
+        assert_eq!(run.request_plane(true, title, |_, _| None), None);
+        assert_eq!(run.request_plane(false, title, later), None);
+    }
+
+    #[test]
     fn the_output_settles_once_and_a_fallback_holds_at_later_applies() {
         let (width_at, height_at) = SETTINGS
             .iter()
@@ -1411,6 +1492,7 @@ mod tests {
         let mut run = RunOutput {
             size: (0, 0),
             fell_back: false,
+            map_plane: None,
         };
         put(b, (2560, 1600));
         unsafe { settle_output(b, (width_at, height_at), true, &mut run, || false) };
@@ -1430,6 +1512,7 @@ mod tests {
         let mut run = RunOutput {
             size: (0, 0),
             fell_back: false,
+            map_plane: None,
         };
         put(b, (2560, 1600));
         unsafe { settle_output(b, (width_at, height_at), true, &mut run, || true) };
@@ -1442,6 +1525,7 @@ mod tests {
         let mut run = RunOutput {
             size: (0, 0),
             fell_back: false,
+            map_plane: None,
         };
         put(b, (1920, 1080));
         unsafe {
