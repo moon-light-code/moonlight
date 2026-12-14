@@ -102,6 +102,12 @@ pub fn settle() -> bool {
     patches::GATE.settle()
 }
 
+/// Whether the optional HUD scaling code was actually installed. Query
+/// after settling, since a successful resolution change alone is insufficient.
+pub fn scaled_ui_applied() -> bool {
+    patches::GATE.scaled_ui()
+}
+
 /// The size the UI is laid out at for a `res` output with the default
 /// `hud_scale`, including the pause map adjustment, which the Series S
 /// UI plane's target is sized to:

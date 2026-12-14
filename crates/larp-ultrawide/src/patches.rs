@@ -1036,6 +1036,7 @@ impl Gate {
     const WRITING: u8 = 1;
     const IN: u8 = 2;
     const CLOSED: u8 = 3;
+    const IN_WITH_HUD: u8 = 4;
 
     pub(crate) const fn new() -> Self {
         Self(std::sync::atomic::AtomicU8::new(Self::OPEN))
@@ -1055,8 +1056,13 @@ impl Gate {
     }
 
     /// The patcher, after its last write.
-    pub(crate) fn finish(&self) {
-        self.0.store(Self::IN, std::sync::atomic::Ordering::Release);
+    pub(crate) fn finish(&self, scaled_ui: bool) {
+        let state = if scaled_ui { Self::IN_WITH_HUD } else { Self::IN };
+        self.0.store(state, std::sync::atomic::Ordering::Release);
+    }
+
+    pub(crate) fn scaled_ui(&self) -> bool {
+        self.0.load(std::sync::atomic::Ordering::Acquire) == Self::IN_WITH_HUD
     }
 
     pub(crate) fn closed(&self) -> bool {
@@ -1076,7 +1082,7 @@ impl Gate {
             ) {
                 Ok(_) => return false,
                 Err(Self::WRITING) => std::thread::yield_now(),
-                Err(state) => return state == Self::IN,
+                Err(state) => return matches!(state, Self::IN | Self::IN_WITH_HUD),
             }
         }
     }
@@ -1143,6 +1149,9 @@ pub fn memory_patcher(o: Options) {
                     if o.disable_upscaling == DisableUpscaling::Full && list.iter().any(|(at, _, _)| *at == 0x007e_9421 || *at == 0x028e_f69a) {
                         eprintln!("uw: disable_upscaling = full: disabled active FSR_4K/upscaler patch in memory");
                     }
+                    // A missing HUD allocation or a mismatched optional patch can
+                    // leave the resolution active without the scaled HUD stubs.
+                    let scaled_ui = hud_at.is_some_and(|at| list.iter().any(|(site, _, _)| *site == at));
                     // VODKA: nothing between begin and finish but the writes (a host settling waits for finish).
                     if !GATE.begin() {
                         eprintln!("uw: the host went on without the patches; none made");
@@ -1157,7 +1166,7 @@ pub fn memory_patcher(o: Options) {
                             VirtualProtect((base + at) as *mut c_void, new.len(), old, &mut old);
                         }
                     }
-                    GATE.finish();
+                    GATE.finish(scaled_ui);
                     eprintln!("uw: patched the game in memory at {base:#x} ({} patches)", list.len());
                     return;
                 }
@@ -1184,13 +1193,15 @@ mod tests {
         let g = Gate::new();
         assert!(!g.settle());
         assert!(g.closed());
+        assert!(!g.scaled_ui());
         assert!(!g.begin());
         assert!(!g.settle());
         // Settled after every write: in.
         let g = Gate::new();
         assert!(g.begin());
-        g.finish();
+        g.finish(false);
         assert!(g.settle());
+        assert!(!g.scaled_ui());
         assert!(!g.closed());
         // Settled mid-write: waits for the last write, then in.
         let g = std::sync::Arc::new(Gate::new());
@@ -1201,8 +1212,10 @@ mod tests {
         });
         std::thread::sleep(std::time::Duration::from_millis(20));
         assert!(!host.is_finished());
-        g.finish();
+        assert!(!g.scaled_ui());
+        g.finish(true);
         assert!(host.join().unwrap());
+        assert!(g.scaled_ui() && g.settle());
     }
 
     #[test]

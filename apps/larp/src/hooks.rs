@@ -591,7 +591,23 @@ fn backbuffer_budget(
         if enlarged && ready {
             larp_hle::dlss::render_pools_ready(w, h);
         }
+        let hud = larp_ultrawide::scaled_ui_applied();
+        let separate = scaled_ui_ready((w, h), ui, ready, hud);
+        if let Some((ui_width, ui_height)) = ui {
+            tracing::info!(
+                width = w, height = h, ui_width, ui_height, hud, budget = ready,
+                separate_if_saved_4k = separate,
+                "ultrawide: resolved output and UI targets"
+            );
+        }
+        separate
     });
+}
+
+// Only the hosted path supplies a UI size, and only after the resolution
+// patches settled. An unpatched 4K run has room for the output pair alone.
+fn scaled_ui_ready(output: (u32, u32), ui: Option<(u32, u32)>, budget: bool, hud: bool) -> bool {
+    budget && hud && ui.is_some_and(|size| size != output)
 }
 
 /// Even a listed mode can be superseded by the Ultrawide toggle.
@@ -3262,6 +3278,21 @@ mod backbuffer_budget_tests {
         assert_eq!(backbuffer_target(title, pending, || true), ((3440, 1440), Some((6450, 2700))));
         assert_eq!(backbuffer_target(title, pending, || false), (title, None));
         assert_eq!(backbuffer_target(title, None, || panic!("no patcher")), (title, None));
+    }
+
+    #[test]
+    fn a_saved_4k_mode_needs_a_confirmed_ultrawide_ui_budget() {
+        let saved = (3840, 2160);
+        let target = UltrawideTarget { output: (3440, 1440), ui: (5160, 2160), hosted: true };
+        let (output, ui) = backbuffer_target(saved, Some(target), || true);
+        assert_eq!(backbuffer_budget_for(output.0, output.1, ui), Some(128 << 20));
+        assert!(super::scaled_ui_ready(output, ui, true, true));
+        assert!(!super::scaled_ui_ready(output, ui, false, true));
+        assert!(!super::scaled_ui_ready(output, ui, true, false));
+        assert!(!super::scaled_ui_ready(output, Some(output), true, true));
+        let (output, ui) = backbuffer_target(saved, Some(target), || false);
+        assert_eq!(backbuffer_budget_for(output.0, output.1, ui), Some(64 << 20));
+        assert!(!super::scaled_ui_ready(output, ui, true, true));
     }
 
     #[test]
