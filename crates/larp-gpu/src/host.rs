@@ -15616,10 +15616,12 @@ impl Meter {
             let at = |sorted: &[u32], share: f64| {
                 f64::from(sorted[((sorted.len() - 1) as f64 * share).round() as usize]) / 1e3
             };
+            let total_us = times.iter().map(|&us| u64::from(us)).sum::<u64>();
+            let window_fps = if total_us > 0 { times.len() as f64 * 1e6 / total_us as f64 } else { 0.0 };
             tracing::info!(
                 "times between presents over {} frames: shortest {:.1} ms, median {:.1}, 95th percentile {:.1}, 99th \
                  {:.1}, longest {:.1}; change from one to the next: median {:.1} ms, 95th percentile {:.1}, largest {:.1}; \
-                 total interval {} us",
+                 total interval {total_us} us, base rate over this window {window_fps:.2} Hz",
                 times.len(),
                 at(&times, 0.0),
                 at(&times, 0.5),
@@ -15629,7 +15631,6 @@ impl Meter {
                 at(&steps, 0.5),
                 at(&steps, 0.95),
                 at(&steps, 1.0),
-                times.iter().map(|&us| u64::from(us)).sum::<u64>(),
             );
         }
         times.clear();
@@ -16005,8 +16006,9 @@ impl Meter {
             );
             tracing::info!(
                 "{fps:.1} fps, {ms:.1} ms/frame ({cpu:.1} ms preparing: copies {copy_ms:.1} ms {copy_mb:.1} MB; {gpu:.1} ms \
-                 on the GPU; {back_ms:.1} ms copying back {back_mb:.1} MB), {draws:.0} draws/frame; dropped per frame: \
-                 {dropped:.0} without a host pipeline ({making} being made), {indirect:.0} indirect executions",
+                 CPU time submitting and waiting for GPU work; {back_ms:.1} ms copying back {back_mb:.1} MB), {draws:.0} draws/frame; dropped per frame: \
+                 {dropped:.0} without a host pipeline ({making} being made), {indirect:.0} indirect executions (sample {sample_ms:.0} ms)",
+                sample_ms = elapsed.as_secs_f64() * 1e3,
                 making = crate::pipeline::making(),
             );
             crate::cardzones::report();
