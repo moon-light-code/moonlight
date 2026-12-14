@@ -15564,6 +15564,24 @@ fn hitch_copy_samples_straddle_the_second_counter_reset() {
     assert_eq!(copies.sample([5, 6]), [5, 6]);
 }
 
+/// Each present contributes one interval except the very first one.
+/// The previous timestamp survives the end of each report.
+fn report_frames(intervals: usize, first_report: &mut bool) -> f64 {
+    (intervals + usize::from(std::mem::take(first_report))) as f64
+}
+
+#[test]
+fn allocation_averages_include_all_samples_and_reset_with_the_report() {
+    let mut first = true;
+    let presents = [26_usize, 22, 24, 21, 27].into_iter().sum::<usize>();
+    assert_eq!(360.0 / report_frames(presents - 1, &mut first), 3.0);
+    assert_eq!(report_frames(13, &mut first), 13.0);
+    // Even the first present can trigger a report after a slow start.
+    let mut slow_start = true;
+    assert_eq!(report_frames(0, &mut slow_start), 1.0);
+    assert_eq!(report_frames(1, &mut slow_start), 1.0);
+}
+
 /// The frame rate, shown in the window's caption every second and logged
 /// every few seconds.
 struct Meter {
@@ -15578,6 +15596,7 @@ struct Meter {
     /// ([`Meter::intervals_line`]).
     presented: Option<std::time::Instant>,
     intervals: Vec<u32>,
+    first_report: bool,
     prep_copies: HitchCopies,
     back_copies: HitchCopies,
     /// The caption the window had, once read.
@@ -15597,6 +15616,7 @@ impl Meter {
             logged: now,
             presented: None,
             intervals: Vec::new(),
+            first_report: true,
             prep_copies: HitchCopies::default(),
             back_copies: HitchCopies::default(),
             caption: None,
@@ -15904,6 +15924,11 @@ impl Meter {
         let drops = crate::pipeline::take_drops();
         if self.logged.elapsed() >= std::time::Duration::from_secs(5) {
             self.logged = std::time::Instant::now();
+            // Only counters drained inside this block use the report's
+            // denominator. Values sampled above still cover one second.
+            let report_frames = report_frames(self.intervals.len(), &mut self.first_report);
+            #[cfg(feature = "diagnostics")]
+            debug_assert_eq!(report_frames, self.copy_stats_frames as f64);
             self.intervals_line();
             crate::submitahead::line(frames);
             crate::reflex::line();
@@ -15918,9 +15943,9 @@ impl Meter {
             );
             {
                 use crate::shadow::SMALL;
-                let taken: [f64; 2] = std::array::from_fn(|i| SMALL[1 + i].swap(0, Ordering::Relaxed) as f64 / frames);
+                let taken: [f64; 2] = std::array::from_fn(|i| SMALL[1 + i].swap(0, Ordering::Relaxed) as f64 / report_frames);
                 let merge: [f64; 4] =
-                    std::array::from_fn(|i| crate::shadow::MERGE_SETTLES[i].swap(0, Ordering::Relaxed) as f64 / frames);
+                    std::array::from_fn(|i| crate::shadow::MERGE_SETTLES[i].swap(0, Ordering::Relaxed) as f64 / report_frames);
                 tracing::debug!(
                     "small title buffers' copies (under the least size of a copy in the card's memory) alive: {} in the \
                      PC's memory; per frame: {:.0} asked for in the card's memory, {:.0} in the PC's memory only; \
@@ -15954,11 +15979,11 @@ impl Meter {
                     per_frame(6) / 1e3
                 );
             }
-            crate::made::log(frames);
-            crate::allocators::log(frames);
+            crate::made::log(report_frames);
+            crate::allocators::log(report_frames);
             {
-                let why = [0, 1, 2, 3, 4].map(|i| crate::draw::HEAP_PASS_WHY[i].swap(0, Ordering::Relaxed) as f64 / frames);
-                let freed = [0, 1].map(|i| crate::descriptor::host::FREED_SLOTS[i].swap(0, Ordering::Relaxed) as f64 / frames);
+                let why = [0, 1, 2, 3, 4].map(|i| crate::draw::HEAP_PASS_WHY[i].swap(0, Ordering::Relaxed) as f64 / report_frames);
+                let freed = [0, 1].map(|i| crate::descriptor::host::FREED_SLOTS[i].swap(0, Ordering::Relaxed) as f64 / report_frames);
                 // The sweep is a diagnostics build's (`crate::draw`'s pass).
                 #[cfg(feature = "diagnostics")]
                 let sweep = {
