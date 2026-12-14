@@ -935,17 +935,21 @@ pub unsafe fn applying(block: *mut u8) {
 }
 
 /// The output this run's first settings apply made current.
+#[derive(Default)]
 struct RunOutput {
     /// The size the title makes its targets at, once (`(0, 0)` before it).
     size: (u32, u32),
     /// Whether that is the listed size put in place of one the title does
     /// not list ([`settle_output`]): kept so at every apply.
     fell_back: bool,
+    /// The budget hook confirmed room for a second buffer pair at 4K.
+    ui_reserved: bool,
 }
 
 static RUN_OUTPUT: std::sync::Mutex<RunOutput> = std::sync::Mutex::new(RunOutput {
     size: (0, 0),
     fell_back: false,
+    ui_reserved: false,
 });
 
 /// The run's output size in `block` (its width and height at `at`): read at
@@ -993,14 +997,15 @@ unsafe fn settle_output(
 
 /// Called once with the run's output size at the first settings apply,
 /// before the title makes its back buffers ([`on_output`]).
-static ON_OUTPUT: std::sync::OnceLock<Box<dyn Fn(u32, u32) + Send + Sync>> = std::sync::OnceLock::new();
+type OutputHook = Box<dyn Fn(u32, u32) -> bool + Send + Sync>;
+static ON_OUTPUT: std::sync::OnceLock<OutputHook> = std::sync::OnceLock::new();
 
 /// `f` is called once with the run's output size, at the title's first
 /// settings apply: the size whichever way it was chosen (the environment,
 /// or the title's own saved one), for what must be sized from it
 /// before the title makes its back buffers (`apps/larp` hooks'
-/// `backbuffer_budget`).
-pub fn on_output(f: impl Fn(u32, u32) + Send + Sync + 'static) {
+/// `backbuffer_budget`). Return true only if a separate UI set was reserved at 4K.
+pub fn on_output(f: impl Fn(u32, u32) -> bool + Send + Sync + 'static) {
     let _ = ON_OUTPUT.set(Box::new(f));
 }
 
@@ -1041,9 +1046,8 @@ fn listed_within(w: u32, h: u32) -> (u32, u32) {
 /// that output expects (`apps/larp` hooks' `backbuffer_budget`), also for a
 /// size the title does not list (16:10): `larp-ultrawide` reads this layer's
 /// detour of the settings apply as a fork that forces 3840x2160 here, and
-/// maps its UI from that size; at 4K it is
-/// off, as the stock budget expects (a flag the title saved from a run at
-/// another size would otherwise stay on). The size is the run's, from its
+/// maps its UI from that size. At 4K only enable it when the budget hook
+/// confirmed room for both sets. The size is the run's, from its
 /// first apply: the title makes its back buffers once.
 ///
 /// # Safety
@@ -1059,7 +1063,7 @@ unsafe fn ui_layout(block: *mut u8, first: bool) {
     // SAFETY: inside the block (the table), by the caller.
     unsafe {
         settle_output(block, (width_at, height_at), first, &mut guard, any_size);
-        let run = &guard.size;
+        let run = guard.size;
         if first {
             println!(
                 "ui layout      output {}x{}; the title's UI plane as it came: on {}, {}x{}",
@@ -1069,13 +1073,13 @@ unsafe fn ui_layout(block: *mut u8, first: bool) {
                 read(block, 0x63C, Kind::U32),
                 read(block, 0x640, Kind::U32)
             );
-            if let Some(f) = ON_OUTPUT.get() {
-                f(run.0, run.1);
-            }
+            guard.ui_reserved = ON_OUTPUT.get().is_some_and(|f| f(run.0, run.1));
         }
-        match *run {
+        match run {
             (0, _) | (_, 0) => {}
-            (3840, 2160) => write(block, 0x638, Kind::Bool, 0.0),
+            size if !separate_ui(size, guard.ui_reserved) => {
+                write(block, 0x638, Kind::Bool, 0.0);
+            }
             _ => {
                 write(block, 0x638, Kind::Bool, 1.0);
                 write(block, 0x63C, Kind::U32, 3840.0);
@@ -1083,6 +1087,10 @@ unsafe fn ui_layout(block: *mut u8, first: bool) {
             }
         }
     }
+}
+
+fn separate_ui(size: (u32, u32), reserved: bool) -> bool {
+    size != (3840, 2160) || reserved
 }
 
 /// At the entry of `frame_settings_mgr_update(manager)`, in a diagnostics
@@ -1261,6 +1269,13 @@ mod tests {
     }
 
     #[test]
+    fn separate_ui_requires_a_confirmed_extra_budget_at_4k() {
+        assert!(separate_ui((3840, 2160), true));
+        assert!(!separate_ui((3840, 2160), false));
+        assert!(separate_ui((2560, 1440), false));
+    }
+
+    #[test]
     fn panel_scale_env_takes_a_percent_or_a_factor_within_bounds() {
         let def = SETTINGS.iter().find(|d| d.target == Target::PanelScale).unwrap();
         assert_eq!(parse(def, "50%"), None);
@@ -1401,10 +1416,7 @@ mod tests {
 
         // 16:10 asked for, the patches declined: 2560x1440, and still at a
         // later apply that puts the environment's 2560x1600 back.
-        let mut run = RunOutput {
-            size: (0, 0),
-            fell_back: false,
-        };
+        let mut run = RunOutput::default();
         put(b, (2560, 1600));
         unsafe { settle_output(b, (width_at, height_at), true, &mut run, || false) };
         assert_eq!(
@@ -1420,10 +1432,7 @@ mod tests {
         assert_eq!((run.size, size(b)), ((2560, 1440), (2560, 1440)));
 
         // The patches in: 16:10 stays.
-        let mut run = RunOutput {
-            size: (0, 0),
-            fell_back: false,
-        };
+        let mut run = RunOutput::default();
         put(b, (2560, 1600));
         unsafe { settle_output(b, (width_at, height_at), true, &mut run, || true) };
         assert_eq!(
@@ -1432,10 +1441,7 @@ mod tests {
         );
 
         // A listed size: the patches are not asked about.
-        let mut run = RunOutput {
-            size: (0, 0),
-            fell_back: false,
-        };
+        let mut run = RunOutput::default();
         put(b, (1920, 1080));
         unsafe {
             settle_output(b, (width_at, height_at), true, &mut run, || {
