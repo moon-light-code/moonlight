@@ -374,6 +374,7 @@ export default {
   "Applying NVIDIA shader profile (UAC prompt)…": "正在應用 NVIDIA 著色器配置（可能彈出 UAC 授權視窗）…",
   "Applying…": "正在套用…",
   "Arabic": "阿拉伯文",
+  "Lithuanian": "立陶宛語",
   "Async Compute Queue": "非同步計算佇列",
   "Asynchronous compute": "非同步運算",
   "Auto": "自動",

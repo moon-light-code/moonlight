@@ -365,6 +365,7 @@ export default {
   "Apply recommended settings": "Önerilen ayarları uygula",
   "Applying…": "Uygulanıyor…",
   "Arabic": "Arapça",
+  "Lithuanian": "Litvanyaca",
   "Async Compute Queue": "Eşzamansız hesaplama kuyruğu",
   "Asynchronous compute": "Eşzamansız hesaplama",
   "Auto": "Otomatik",

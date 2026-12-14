@@ -365,6 +365,7 @@ export default {
   "Apply recommended settings": "Aplicar ajustes recomendados",
   "Applying…": "Aplicando…",
   "Arabic": "Árabe",
+  "Lithuanian": "Lituano",
   "Async Compute Queue": "Cola de cómputo asíncrono",
   "Asynchronous compute": "Cómputo asíncrono",
   "Auto": "Auto",

@@ -365,6 +365,7 @@ export default {
   "Apply recommended settings": "تطبيق الإعدادات الموصى بها",
   "Applying…": "جارٍ التطبيق…",
   "Arabic": "العربية",
+  "Lithuanian": "الليتوانية",
   "Async Compute Queue": "قائمة انتظار الحوسبة غير المتزامنة",
   "Asynchronous compute": "الحوسبة غير المتزامنة",
   "Auto": "تلقائي",

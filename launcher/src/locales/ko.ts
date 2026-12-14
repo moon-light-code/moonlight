@@ -369,6 +369,7 @@ export default {
   "Applying NVIDIA shader profile (UAC prompt)…": "NVIDIA 셰이더 프로필 적용 중 (UAC 승인 필요)…",
   "Applying…": "적용 중…",
   "Arabic": "아랍어",
+  "Lithuanian": "리투아니아어",
   "Async Compute Queue": "비동기 컴퓨트 큐 (Async Compute)",
   "Asynchronous compute": "비동기 연산",
   "Auto": "자동",

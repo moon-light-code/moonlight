@@ -13,6 +13,7 @@ export const LAUNCHER_LANGUAGES: readonly [Language, string][] = [
   ['ru', 'Русский'],
   ['it', 'Italiano'],
   ['pl', 'Polski'],
+  ['lt', 'Lietuvių'],
   ['tr', 'Türkçe'],
   ['ko', '한국어'],
 ]
@@ -33,6 +34,7 @@ const catalogs: Record<Locale, () => Promise<Messages>> = {
   'ru': async () => (await import('./locales/ru')).default,
   'it': async () => (await import('./locales/it')).default,
   'pl': async () => (await import('./locales/pl')).default,
+  'lt': async () => (await import('./locales/lt')).default,
   'tr': async () => (await import('./locales/tr')).default,
   'ko': async () => (await import('./locales/ko')).default,
 }

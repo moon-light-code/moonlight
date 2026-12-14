@@ -12,6 +12,7 @@ export type Language =
   | 'ru'
   | 'it'
   | 'pl'
+  | 'lt'
   | 'tr'
   | 'ko'
 export type Tab = 'Play' | 'Settings' | 'Saves' | 'Mods' | 'System' | 'Logs'
