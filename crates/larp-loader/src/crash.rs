@@ -131,6 +131,34 @@ pub fn report_crashes() {
     crate::tls_watch::install();
 }
 
+/// Puts the emulation of the console's instructions at the front of
+/// the vectored handlers' chain again, ahead of handlers a DLL loaded later
+/// put first: ANR FG's crash reporter takes the instructions the layer
+/// emulates for crashes, writes a dump and stops logging. Only the
+/// emulation goes first; reporting stays where [`report_crashes`] put it.
+pub fn emulation_first() {
+    unsafe extern "system" fn first(info: *mut EXCEPTION_POINTERS) -> i32 {
+        // SAFETY: the system passes valid exception pointers.
+        if unsafe { (*(*info).ExceptionRecord).ExceptionCode } != EXCEPTION_ILLEGAL_INSTRUCTION {
+            return EXCEPTION_CONTINUE_SEARCH;
+        }
+        // SAFETY: the faulting thread's context, for the exception being dispatched.
+        let r = unsafe { crate::console_insn::emulate(&mut *(*info).ContextRecord) };
+        if r != 0 {
+            return r;
+        }
+        // SAFETY: as above.
+        if unsafe { emulate_amd_only(info) } {
+            return -1; // EXCEPTION_CONTINUE_EXECUTION
+        }
+        EXCEPTION_CONTINUE_SEARCH
+    }
+    // SAFETY: registers a handler that only emulates what `handler` emulates.
+    unsafe {
+        AddVectoredExceptionHandler(1, Some(first));
+    }
+}
+
 /// What the vectored handler reports as it happens.
 const FATAL: [i32; 6] = [
     EXCEPTION_ACCESS_VIOLATION,

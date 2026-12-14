@@ -262,6 +262,9 @@ pub fn run(
     // The settings file before the hooks that read it.
     larp_hle::settings::load(larp_hle::runtime::title().settings_file());
     larp_loader::report_crashes();
+    // ANR FG's provider puts its own crash reporter first when it loads; the
+    // emulation of the console's instructions goes ahead of it again.
+    larp_gpu::anrfg::on_provider_loaded(larp_loader::emulation_first);
     if std::env::var_os("LARP_PARACHUTE_GUARD").is_some_and(|value| value == "1") {
         if larp_loader::enable_parachute_guard(&hash, image.base()) {
             tracing::info!("parachute mission guard enabled");

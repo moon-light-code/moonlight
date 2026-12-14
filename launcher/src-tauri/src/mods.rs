@@ -173,7 +173,8 @@ fn runner(config: &Config) -> Result<&Path> {
 fn runtime_folder(name: &str) -> bool {
     matches!(
         name.to_ascii_lowercase().as_str(),
-        "d3d12"
+        "anr"
+            | "d3d12"
             | "dlss"
             | "dlss-int8"
             | "fsr"

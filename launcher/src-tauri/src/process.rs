@@ -339,6 +339,7 @@ const MANAGED_LARP_ENV_KEYS: &[&str] = &[
     "LARP_FSR_PATH",
     "LARP_XESS_PATH",
     "LARP_STREAMLINE_DIR",
+    "LARP_ANR_PATH",
     "LARP_MNK_BINDINGS",
     "LARP_OVERLAY_THEME",
     "LARP_XESS_FG",
@@ -527,6 +528,10 @@ fn prepare_command_for_adapter(
         .env("LARP_XESS_PATH", &xess_dir);
     if let Some(ref dir) = streamline_dir {
         child.env("LARP_STREAMLINE_DIR", dir);
+    }
+    // ANR FG's provider (the release's `dlssg` folder, from the Runtimes page), when there.
+    if let Some(dir) = resolve_runtime_dir(root, &paths.game_dir, "anr", "nvngx_dlssg.dll") {
+        child.env("LARP_ANR_PATH", dir);
     }
     let saved_settings = if paths.data_dir.is_absolute() {
         settings::load(&paths.data_dir).unwrap_or_default()

@@ -1,7 +1,11 @@
-//! Frame generation between the title's presented frames, by one of two
+//! Frame generation between the title's presented frames, by one of three
 //! generators: NVIDIA's DLSS frame generation, through NVIDIA Streamline
-//! ([`crate::streamline`]), or AMD's FSR frame generation
-//! ([`crate::fsrfg`]). How many frames are generated to each of
+//! ([`crate::streamline`]), AMD's FSR frame generation ([`crate::fsrfg`]),
+//! or Apex Neural Rendering's ANR FG ([`crate::anrfg`]), which
+//! Streamline shows and paces exactly as DLSS's: ANR makes the NGX feature
+//! Streamline's DLSS-G plugin makes, and everything said of DLSS below holds
+//! for it. Switching between the two makes Streamline release its feature and
+//! make it again ([`streamline_provider`]). How many frames are generated to each of
 //! the title's (none, or one, two or three: 2x to 4x) and by which
 //! generator are asked for at any time ([`ask`], [`ask_generator`], from the
 //! layer's settings: at the start and from its menu), within what the
@@ -127,10 +131,16 @@ pub enum Generator {
     Dlss,
     /// AMD's, through its FidelityFX runtime ([`crate::fsrfg`]).
     Fsr,
+    /// Apex Neural Rendering's ([`crate::anrfg`]), making Streamline's
+    /// DLSS-G feature in NVIDIA's place: Streamline shows its frames.
+    Anr,
 }
 
+/// The number of generators ([`Generator::ALL`]).
+const GENERATORS: usize = 3;
+
 impl Generator {
-    const BOTH: [Generator; 2] = [Generator::Dlss, Generator::Fsr];
+    const ALL: [Generator; GENERATORS] = [Generator::Dlss, Generator::Fsr, Generator::Anr];
 
     fn index(self) -> usize {
         self as usize
@@ -140,7 +150,14 @@ impl Generator {
         match self {
             Generator::Dlss => "DLSS",
             Generator::Fsr => "FSR",
+            Generator::Anr => "ANR",
         }
+    }
+
+    /// Whether Streamline shows its frames (DLSS, and ANR in its place), not
+    /// the layer with its pacer.
+    fn through_streamline(self) -> bool {
+        matches!(self, Generator::Dlss | Generator::Anr)
     }
 }
 
@@ -148,12 +165,12 @@ impl Generator {
 static ASKED: AtomicU32 = AtomicU32::new(0);
 
 /// The generator last given to [`ask_generator`]: 1 DLSS, 2 FSR, 3 XeSS,
-/// 0 the default.
+/// 4 ANR, 0 the default.
 static ASKED_GENERATOR: AtomicU32 = AtomicU32::new(0);
 
 /// [`prepare`]'s findings by generator: the most frames it generates to one
 /// of the title's, or why it is not there.
-static OFFERED: [OnceLock<Result<u32, String>>; 2] = [OnceLock::new(), OnceLock::new()];
+static OFFERED: [OnceLock<Result<u32, String>>; GENERATORS] = [OnceLock::new(), OnceLock::new(), OnceLock::new()];
 
 /// The versions of FSR frame generation AMD's runtime offers on the card,
 /// newest first; and the one it runs for the last context made.
@@ -161,7 +178,7 @@ static FSR_VERSIONS: OnceLock<Vec<String>> = OnceLock::new();
 static FSR_RUNS: Mutex<Option<String>> = Mutex::new(None);
 
 /// Why a generator was given up for the run, once it was.
-static GAVE_UP: [OnceLock<String>; 2] = [OnceLock::new(), OnceLock::new()];
+static GAVE_UP: [OnceLock<String>; GENERATORS] = [OnceLock::new(), OnceLock::new(), OnceLock::new()];
 
 /// Frame generation does without [`prepare`] only where the layer does not
 /// answer the title's upscaler.
@@ -207,27 +224,28 @@ fn raise_most(known: &AtomicU32, most: u32) {
 fn most_now(generator: Generator, offered: u32) -> u32 {
     let base = most_for(generator, offered, DLSS_MOST.load(Relaxed));
     match (generator, crate::streamline::stepped_down_max()) {
-        (Generator::Dlss, Some(cap)) => base.min(cap),
+        (Generator::Dlss | Generator::Anr, Some(cap)) => base.min(cap),
         _ => base,
     }
 }
 
 /// For DLSS the more of `offered` and `said` (what Streamline has said,
 /// 0 not yet), held to [`MOST_GENERATED`]: a later lower report never takes
-/// back an offered multiplier. For FSR `offered`.
+/// back an offered multiplier. For FSR and ANR `offered`.
 fn most_for(generator: Generator, offered: u32, said: u32) -> u32 {
     match generator {
-        Generator::Dlss => offered.max(said).min(MOST_GENERATED),
+        Generator::Dlss | Generator::Anr => offered.max(said).min(MOST_GENERATED),
         Generator::Fsr => offered,
     }
 }
 
 /// The generator [`ask_generator`] named; unless it named one, DLSS where it
-/// can generate, else FSR where it can.
+/// can generate, else FSR where it can (ANR only when named).
 fn chosen() -> Generator {
     match ASKED_GENERATOR.load(Relaxed) {
         1 => Generator::Dlss,
         2 => Generator::Fsr,
+        4 => Generator::Anr,
         _ if !can(Generator::Dlss) && can(Generator::Fsr) => Generator::Fsr,
         _ => Generator::Dlss,
     }
@@ -258,13 +276,14 @@ pub fn ask(count: u32) -> u32 {
     wanted().1
 }
 
-/// Asks for a generator (1 DLSS, 2 FSR, 3 XeSS; `None`: the default, DLSS
-/// where it can generate, else FSR), from any thread at any time; taken at the
-/// title's next present (XeSS is picked up at startup by [`crate::xefg`]).
+/// Asks for a generator (1 DLSS, 2 FSR, 3 XeSS, 4 ANR; `None`: the default,
+/// DLSS where it can generate, else FSR), from any thread at any time; taken
+/// at the title's next present (XeSS is picked up at startup by
+/// [`crate::xefg`]).
 pub fn ask_generator(which: Option<u32>) {
     ASKED_GENERATOR.store(
         match which {
-            Some(n @ (1..=3)) => n,
+            Some(n @ (1..=4)) => n,
             _ => 0,
         },
         Relaxed,
@@ -327,10 +346,17 @@ pub fn status() -> String {
     if generator == Generator::Dlss {
         return dlss_status(asked, most, active.then(|| SL_PRESENTS.load(Relaxed)));
     }
-    let mut said = if active {
-        format!("FSR generates {count} to each frame ({}x), by {}.", count + 1, fsr_version())
-    } else {
+    let mut said = if !active {
         format!("{}: taken at the title's next present.", generator.name())
+    } else if generator == Generator::Anr {
+        // ANR in NVIDIA's place, through Streamline.
+        format!(
+            "ANR generates {count} to each frame ({}x) in NVIDIA's place; Streamline shows and paces them. Provider: {}.",
+            count + 1,
+            crate::anrfg::provider().unwrap_or_else(|| "loading".to_owned())
+        )
+    } else {
+        format!("FSR generates {count} to each frame ({}x), by {}.", count + 1, fsr_version())
     };
     if asked > most {
         said.push_str(&format!(" Its most is {}x.", most + 1));
@@ -371,7 +397,7 @@ fn wanted() -> (Generator, u32) {
 pub(crate) fn dlss_wanted() -> bool {
     !crate::xefg::on() && {
         let (generator, count) = wanted();
-        generator == Generator::Dlss && count != 0
+        generator.through_streamline() && count != 0
     }
 }
 
@@ -389,7 +415,7 @@ pub fn generated_each() -> u32 {
 
 /// The generator that generates now.
 pub fn running() -> Option<Generator> {
-    Generator::BOTH.into_iter().find(|g| g.index() as u32 + 1 == RUNNING.load(Relaxed))
+    Generator::ALL.into_iter().find(|g| g.index() as u32 + 1 == RUNNING.load(Relaxed))
 }
 
 fn held<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -423,11 +449,12 @@ pub fn set_camera_source(source: fn() -> Option<Camera>) {
 /// each generator's answer, and what frame generation starts with.
 pub fn prepare() -> Vec<String> {
     let mut lines = Vec::new();
-    for generator in Generator::BOTH {
+    for generator in Generator::ALL {
         let found = OFFERED[generator.index()]
             .get_or_init(|| match generator {
                 Generator::Dlss => available_dlss(),
                 Generator::Fsr => available_fsr(),
+                Generator::Anr => available_anr(),
             })
             .clone();
         let name = generator.name();
@@ -438,6 +465,7 @@ pub fn prepare() -> Vec<String> {
                 match generator {
                     Generator::Dlss => String::new(),
                     Generator::Fsr => format!("; versions {}", FSR_VERSIONS.get().map_or(String::new(), |v| v.join(", "))),
+                    Generator::Anr => "; in DLSS-G's place through Streamline, its provider loaded when ANR first makes the feature".to_owned(),
                 }
             ),
             Err(why) => format!("frame generation by {name} not there: {why}"),
@@ -487,6 +515,15 @@ fn available_fsr() -> Result<u32, String> {
     }
     let _ = FSR_VERSIONS.set(versions);
     Ok(FSR_MOST)
+}
+
+/// The most frames ANR generates to one of the title's, or why it is not
+/// there: Streamline's frame generation as for DLSS, its provider's files
+/// and the hook on Streamline's NGX lookups ([`crate::anrfg`]).
+fn available_anr() -> Result<u32, String> {
+    let most = available_dlss()?;
+    crate::anrfg::available().map_err(|why| format!("ANR FG is not there: {why}"))?;
+    Ok(most)
 }
 
 /// What the layer's answer to the title's upscaler dispatch (DLSS's or
@@ -592,11 +629,11 @@ fn carry_reset<T>(
 
 // Since the last report.
 /// By generator ([`Generator::index`]).
-static GENERATED: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
+static GENERATED: [AtomicU64; GENERATORS] = [AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0)];
 static PRESENTED: AtomicU64 = AtomicU64::new(0);
 static TITLE_FRAMES: AtomicU64 = AtomicU64::new(0);
 /// By generator.
-static FAILED: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
+static FAILED: [AtomicU64; GENERATORS] = [AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0)];
 static NO_INPUTS: AtomicU64 = AtomicU64::new(0);
 static NO_CAMERA: AtomicU64 = AtomicU64::new(0);
 static STEPPED_ASIDE: AtomicU64 = AtomicU64::new(0);
@@ -1467,9 +1504,14 @@ pub(crate) fn present(
         // Intel's swap chain generates (`crate::xefg`): one generator at a time.
         return false;
     }
+    // ANR failed to make Streamline's feature: given up for the run, as a
+    // generator that failed to start is (the status then says so).
+    if let Some(why) = crate::anrfg::failed() {
+        give_up(Generator::Anr, format_args!("{why}"));
+    }
     let target = wanted();
-    // DLSS: Streamline generates, presents and paces.
-    if target.0 == Generator::Dlss {
+    // DLSS (or ANR in its place): Streamline generates, presents and paces.
+    if target.0.through_streamline() {
         {
             // The layer's own generation (FSR's) goes off first.
             let mut presenting = held(&PRESENTING);
@@ -1478,6 +1520,11 @@ pub(crate) fn present(
             } else {
                 drop_finished(&mut presenting);
             }
+        }
+        if streamline_provider(target.0 == Generator::Anr) {
+            // Streamline lets its feature go at this present; the next one
+            // turns frame generation on again, made by the other.
+            return false;
         }
         return streamline_frame(host, swap_chain, shown, over, size, window, format, plain, target.1);
     }
@@ -1667,7 +1714,7 @@ pub(crate) fn present(
     if feature.is_none() || failure.is_some() {
         failed.fetch_add(1, Relaxed);
         if let Some(why) = failure {
-            static SAID: [AtomicBool; 2] = [AtomicBool::new(false), AtomicBool::new(false)];
+            static SAID: [AtomicBool; GENERATORS] = [AtomicBool::new(false), AtomicBool::new(false), AtomicBool::new(false)];
             if !SAID[generator.index()].swap(true, Relaxed) {
                 tracing::error!(
                     "{} frame generation: {why}; the frame is presented as it is (said once; counted)",
@@ -1764,6 +1811,38 @@ fn streamline_off() {
     tracing::info!("DLSS frame generation: off; the title's frames are presented as they are");
 }
 
+/// Who makes Streamline's frame generation feature: ANR (`anr`) or
+/// NVIDIA's DLSS-G ([`crate::anrfg::route`]). Where that changes while
+/// Streamline's feature is made (frame generation on, or off with its
+/// resources kept), Streamline lets the feature go at this present (true:
+/// nothing more for it this present) and the next one turns it on again,
+/// made by the one now chosen.
+fn streamline_provider(anr: bool) -> bool {
+    if crate::anrfg::routed() == anr {
+        return false;
+    }
+    crate::anrfg::route(anr);
+    // A feature is made once DLSS-G was on in this run: ANR's (its handle is
+    // known) or NVIDIA's (any on since the start, kept while off).
+    let made = crate::anrfg::live() || SL_EVER_ON.load(Relaxed) || SL_EACH.load(Relaxed) != 0;
+    if !made {
+        return false;
+    }
+    SL_EACH.store(0, Relaxed);
+    GENERATED_EACH.store(0, Relaxed);
+    RUNNING.store(0, Relaxed);
+    *held(&SL_EARLIER) = None;
+    forget_inputs();
+    crate::streamline::dlssg_release();
+    SL_EVER_ON.store(false, Relaxed);
+    tracing::info!(anr, "frame generation: Streamline's feature let go to be made again by {}", if anr { "ANR" } else { "NVIDIA's DLSS-G" });
+    true
+}
+
+/// Streamline's DLSS-G was turned on in this run since its feature
+/// was last let go (so a feature is made); see [`streamline_provider`].
+static SL_EVER_ON: AtomicBool = AtomicBool::new(false);
+
 /// The HUD-less picture for Streamline where the title's picture is
 /// stretched to the window: a render target of the window's size and
 /// format, in [`PICTURE_REST`] between uses, made again when either changes.
@@ -1825,6 +1904,8 @@ fn streamline_frame(
     count: u32,
 ) -> bool {
     let _zone = larp_tracy::zone!("frame generation: Streamline's inputs");
+    // Whose feature Streamline runs (ANR in NVIDIA's place, or DLSS-G).
+    let generator = if crate::anrfg::routed() { Generator::Anr } else { Generator::Dlss };
     let changed = count != SL_EACH.load(Relaxed);
     if changed {
         if count == 0 {
@@ -1833,12 +1914,14 @@ fn streamline_frame(
         }
         SL_PRESENTS.store(0, Relaxed);
         SL_EACH.store(count, Relaxed);
+        SL_EVER_ON.store(true, Relaxed);
         GENERATED_EACH.store(count, Relaxed);
-        RUNNING.store(Generator::Dlss.index() as u32 + 1, Relaxed);
+        RUNNING.store(generator.index() as u32 + 1, Relaxed);
         tracing::info!(
             generated_each = count,
-            "DLSS frame generation: on, {count} generated to each frame of the title ({}x); Streamline presents \
+            "{} frame generation: on, {count} generated to each frame of the title ({}x); Streamline presents \
              and paces",
+            generator.name(),
             count + 1
         );
     }
@@ -1859,7 +1942,7 @@ fn streamline_frame(
         SL_PRESENTS.store(0, Relaxed);
         *earlier = None;
         if SL_WAS_ON.swap(false, Relaxed) {
-            tracing::info!(reason, "DLSS frame generation: paused for frame");
+            tracing::info!(reason, "{} frame generation: paused for frame", generator.name());
         }
         crate::streamline::dlssg(false, count);
         false
@@ -1878,7 +1961,7 @@ fn streamline_frame(
         if !SAID.swap(true, Relaxed) {
             tracing::warn!("DLSS frame generation: a present without a Reflex frame; such frames are not generated to (said once)");
         }
-        return off(&mut earlier, &FAILED[Generator::Dlss.index()], "no_reflex");
+        return off(&mut earlier, &FAILED[generator.index()], "no_reflex");
     }
     // Track window focus so Alt-Tabbing never permanently exhausts SL_STUCK_TRIES
     // and regaining focus immediately re-arms Streamline DLSS-G.
@@ -1923,12 +2006,12 @@ fn streamline_frame(
     constants.motion_vectors_3d = 0;
     constants.motion_vectors_jittered = u8::from(inputs.vectors_jittered);
     if !crate::streamline::set_constants(frame, &constants) {
-        return off(&mut earlier, &FAILED[Generator::Dlss.index()], "set_constants");
+        return off(&mut earlier, &FAILED[generator.index()], "set_constants");
     }
     if side.is_none() {
         *side = Presenting::new(host, swap_chain, (window, format));
     }
-    let Some(p) = side.as_mut() else { return off(&mut earlier, &FAILED[Generator::Dlss.index()], "presenting_new") };
+    let Some(p) = side.as_mut() else { return off(&mut earlier, &FAILED[generator.index()], "presenting_new") };
     // The HUD-less colour, at the back buffer's size: the title's picture
     // before its interface planes and our panel go over it (a copy where it
     // has the window's size, drawn stretched where not). With it DLSS-G
@@ -2052,7 +2135,7 @@ fn streamline_frame(
     }
     if !ran || !tagged {
         *held(&SL_WARPED) = None;
-        return off(&mut earlier, &FAILED[Generator::Dlss.index()], "tag_failed");
+        return off(&mut earlier, &FAILED[generator.index()], "tag_failed");
     }
     *held(&SL_WARPED) = warped_for_present;
     static REARM_GRACE: AtomicU32 = AtomicU32::new(0);
@@ -2071,22 +2154,24 @@ fn streamline_frame(
         let Some(rearmed) = rearm(count, POST_REARM_GRACE) else {
             // Focus recovery already cleared the previous view and tried Off.
             // Do not send a second slDLSSGSetOptions on this frame (#227).
-            FAILED[Generator::Dlss.index()].fetch_add(1, Relaxed);
+            FAILED[generator.index()].fetch_add(1, Relaxed);
             SL_WAS_ON.store(false, Relaxed);
             tracing::warn!(
                 requested = count,
-                "DLSS frame generation: window focus regained; re-arm failed, will retry on the next eligible present"
+                "{} frame generation: window focus regained; re-arm failed, will retry on the next eligible present",
+                generator.name()
             );
             return false;
         };
         tracing::info!(
             generated_each = rearmed,
-            "DLSS frame generation: window focus regained; DLSS-G re-enable scheduled"
+            "{} frame generation: window focus regained; Streamline re-enable scheduled",
+            generator.name()
         );
         rearmed
     } else {
         let Some(active) = crate::streamline::dlssg(true, count) else {
-            return off(&mut earlier, &FAILED[Generator::Dlss.index()], "dlssg_on_failed");
+            return off(&mut earlier, &FAILED[generator.index()], "dlssg_on_failed");
         };
         active
     };
@@ -2098,7 +2183,7 @@ fn streamline_frame(
     let continuous = continuous && focused && !changed && active_count == count;
     *earlier = Some(view);
     RESETS.fetch_add(u64::from(reset), Relaxed);
-    GENERATED[Generator::Dlss.index()].fetch_add(u64::from(active_count), Relaxed);
+    GENERATED[generator.index()].fetch_add(u64::from(active_count), Relaxed);
     // How DLSS-G stands (as of the last present), each frame: a change of
     // status is said at once, the rest every ten seconds or so. As Darner
     // does: on, asked for 2 or more, yet showing one frame a present for
@@ -2278,21 +2363,22 @@ pub(crate) fn report(frames: f64) {
     }
     let take = |v: &AtomicU64| v.swap(0, Relaxed) as f64;
     let per_second = |v: f64| if seconds > 0.0 { v / seconds } else { 0.0 };
-    let [dlss, fsr] = [Generator::Dlss, Generator::Fsr].map(|g| g.index());
+    let [dlss, fsr, anr] = Generator::ALL.map(|g| g.index());
     let (presented, title) = (take(&PRESENTED), take(&TITLE_FRAMES));
     tracing::debug!(
-        "  frame generation {}: per second {:.1} frames generated by DLSS and {:.1} by FSR, {:.1} presented by \
-         it, {:.1} of the title's frames; per frame of the title {:.2} input copies, {:.2} presented as they are \
-         for no submitted dispatch, {:.2} for no camera, {:.2} read back at once, {:.2} failed with DLSS and \
-         {:.2} with FSR (generation, feature or list), {:.2} resets, {:.2} of its own pictures shown late (the \
-         next frame was there), {:.2} generated pictures let go; {} inputs of lists never submitted; since the \
-         start {} FSR contexts made, {} input copy pairs",
+        "  frame generation {}: per second {:.1} frames generated by DLSS, {:.1} by FSR and {:.1} by ANR, {:.1} \
+         presented by it, {:.1} of the title's frames; per frame of the title {:.2} input copies, {:.2} presented \
+         as they are for no submitted dispatch, {:.2} for no camera, {:.2} read back at once, {:.2} failed with \
+         DLSS, {:.2} with FSR and {:.2} with ANR (generation, feature or list), {:.2} resets, {:.2} of its own \
+         pictures shown late (the next frame was there), {:.2} generated pictures let go; {} inputs of lists never \
+         submitted; since the start {} FSR/ANR features made, {} input copy pairs",
         match (running(), generated_each()) {
             (Some(generator), n) if n != 0 => format!("{} {}x", generator.name(), n + 1),
             _ => "off".to_owned(),
         },
         per_second(take(&GENERATED[dlss])),
         per_second(take(&GENERATED[fsr])),
+        per_second(take(&GENERATED[anr])),
         per_second(presented),
         per_second(title),
         take(&COPIED) / frames,
@@ -2301,6 +2387,7 @@ pub(crate) fn report(frames: f64) {
         take(&STEPPED_ASIDE) / frames,
         take(&FAILED[dlss]) / frames,
         take(&FAILED[fsr]) / frames,
+        take(&FAILED[anr]) / frames,
         take(&RESETS) / frames,
         take(&LATE) / frames,
         take(&DROPPED) / frames,

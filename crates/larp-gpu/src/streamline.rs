@@ -619,6 +619,9 @@ fn load(device: &ID3D12Device) -> Result<Api, String> {
     if module.is_null() {
         return Err(format!("{} would not load", interposer.display()));
     }
+    // Before slInit loads the plugins, so that ANR can make the
+    // frame generation feature in NVIDIA's place (`crate::anrfg`).
+    crate::anrfg::hook_interposer(module);
     let export = |name: &CStr| {
         // SAFETY: a loaded module and a terminated name.
         unsafe { GetProcAddress(module, name.as_ptr().cast()) }
@@ -1017,29 +1020,7 @@ pub(crate) fn dlssg(on: bool, count: u32) -> Option<u32> {
     let viewport = viewport();
     let mut try_count = effective;
     loop {
-        let options = DlssgOptions {
-            base: Base::new(Guid(0xfac5f1cb, 0x2dfd, 0x4f36, [0xa1, 0xe6, 0x3a, 0x9e, 0x86, 0x52, 0x56, 0xc5]), 5),
-            mode: u32::from(on),
-            num_frames_to_generate: try_count,
-            flags: RETAIN_RESOURCES_WHEN_OFF,
-            dynamic_res_width: 0,
-            dynamic_res_height: 0,
-            num_back_buffers: 0,
-            mvec_depth_width: 0,
-            mvec_depth_height: 0,
-            color_width: 0,
-            color_height: 0,
-            color_buffer_format: 0,
-            mvec_buffer_format: 0,
-            depth_buffer_format: 0,
-            hudless_buffer_format: 0,
-            ui_buffer_format: 0,
-            on_error_callback: std::ptr::null(),
-            reserved15: 2,
-            queue_parallelism_mode: 0,
-            enable_user_interface_recomposition: 0,
-            dynamic_target_frame_rate: 0.0,
-        };
+        let options = dlssg_options(on, try_count, RETAIN_RESOURCES_WHEN_OFF);
         // SAFETY: options of the SDK's layout, alive for the call.
         let result = unsafe { (api.dlssg_set_options)(&viewport, &options) };
         if dlssg_result_ok(result) {
@@ -1062,6 +1043,48 @@ pub(crate) fn dlssg(on: bool, count: u32) -> Option<u32> {
         said("slDLSSGSetOptions", result);
         return None;
     }
+}
+
+/// `slDLSSGSetOptions`'s options: on or off, `count` frames generated, `flags`.
+fn dlssg_options(on: bool, count: u32, flags: u32) -> DlssgOptions {
+    DlssgOptions {
+        base: Base::new(Guid(0xfac5f1cb, 0x2dfd, 0x4f36, [0xa1, 0xe6, 0x3a, 0x9e, 0x86, 0x52, 0x56, 0xc5]), 5),
+        mode: u32::from(on),
+        num_frames_to_generate: count,
+        flags,
+        dynamic_res_width: 0,
+        dynamic_res_height: 0,
+        num_back_buffers: 0,
+        mvec_depth_width: 0,
+        mvec_depth_height: 0,
+        color_width: 0,
+        color_height: 0,
+        color_buffer_format: 0,
+        mvec_buffer_format: 0,
+        depth_buffer_format: 0,
+        hudless_buffer_format: 0,
+        ui_buffer_format: 0,
+        on_error_callback: std::ptr::null(),
+        reserved15: 2,
+        queue_parallelism_mode: 0,
+        enable_user_interface_recomposition: 0,
+        dynamic_target_frame_rate: 0.0,
+    }
+}
+
+/// DLSS-G off with its resources let go (no
+/// `eRetainResourcesWhenOff`): Streamline releases its NGX feature, and the
+/// next [`dlssg`] on makes it again, by whoever `crate::anrfg::route` names
+/// then. The caller turns it on again at a later present, not this one.
+pub(crate) fn dlssg_release() -> bool {
+    let Some(api) = api() else { return false };
+    let viewport = viewport();
+    let options = dlssg_options(false, 1, 0);
+    // SAFETY: options of the SDK's layout, alive for the call.
+    let result = unsafe { (api.dlssg_set_options)(&viewport, &options) };
+    GIVEN.store(0, Relaxed);
+    tracing::info!(result, "Streamline: DLSS-G off with its resources released (its feature is made again when on)");
+    dlssg_result_ok(result)
 }
 
 /// Schedules a clean two-frame off -> on `slDLSSGSetOptions` cycle regardless

@@ -110,6 +110,7 @@ const TITLE_CASE: Values = {
   dlss: 'DLSS',
   fsr: 'FSR',
   xess: 'XeSS',
+  anr: 'ANR',
   rcas: 'RCAS',
   cas: 'CAS',
   off: 'Off',
@@ -437,7 +438,7 @@ function getFieldDimState(key: string): { disabled: boolean; offHint?: string } 
     }
   }
   if (key === 'frame_generator') {
-    if (fgOff) return { disabled: true, offHint: t('Turn on Frame Generation above to choose DLSS, FSR, or XeSS.') }
+    if (fgOff) return { disabled: true, offHint: t('Turn on Frame Generation above to choose DLSS, FSR, XeSS, or ANR.') }
     // Resolve Auto at click time so the generator and multiplier share one save.
     if (hardwarePending) return { disabled: true, offHint: t('Detecting…') }
   }
@@ -1772,6 +1773,7 @@ function renderDlssRuntimeCallouts(): string {
   const wantsXess = settingValue('upscaler') === 'xess' || (fgActive && settingValue('frame_generator') === 'xess')
   const features = [
     { enabled: wantsXess, id: 'xess', label: 'Intel XeSS 3.0.2' },
+    { enabled: fgActive && settingValue('frame_generator') === 'anr', id: 'anr', label: 'ANR FG V.B20' },
     { enabled: dlssAvailable && settingValue('ray_reconstruction') === 'on', id: 'dlss-rr', label: t('DLSS Ray Reconstruction') },
     { enabled: dlssAvailable && config.launch.dlssInt8 !== 'off', id: 'dlss-int8', label: t('DLSS INT8 Accelerator') },
   ]

@@ -6,7 +6,8 @@ Directory containing vodka.exe. Defaults to the parent of the scripts directory.
 .PARAMETER Components
 Runtimes to install as an array or comma-separated list.
 Defaults to D3D12, DLSS, Streamline, MFG, FSR, XeSS, and SDL3.
-Use DLSSRR and DLSSINT8 to install the optional DLSS runtimes.
+Use DLSSRR and DLSSINT8 to install the optional DLSS runtimes, and ANR for
+ANR frame generation.
 .EXAMPLE
 .\scripts\get-runtimes.ps1 -Components D3D12,DLSS,Streamline,MFG,SDL3
 .EXAMPLE
@@ -19,7 +20,7 @@ param(
     [string]$Destination,
     [ArgumentCompleter({
         param($command, $parameter, $word)
-        'D3D12', 'DLSS', 'DLSSRR', 'DLSSINT8', 'Streamline', 'MFG', 'FSR', 'XeSS', 'SDL3' -like "$word*"
+        'D3D12', 'DLSS', 'DLSSRR', 'DLSSINT8', 'Streamline', 'MFG', 'FSR', 'XeSS', 'ANR', 'SDL3' -like "$word*"
     })]
     [string[]]$Components = @('D3D12', 'DLSS', 'Streamline', 'MFG', 'FSR', 'XeSS', 'SDL3'),
     [switch]$Help
@@ -140,6 +141,44 @@ $runtimes = @{
             (New-RuntimeFile 'libxess_fg.dll' 'EC5E0C65E075570C6EDE72618BB666D0BE0C2E10B2EA9762C0FE8CB8E375AB27' 'bin/libxess_fg.dll')
             (New-RuntimeFile 'libxell.dll' 'D2030DCD694FDA8F2EC7E044B13E6DB8F0B56D4BA9113A5EFAD334E3F3DED8C7' 'bin/libxell.dll')
             (New-RuntimeFile 'LICENSE.txt' '784BE42C39A4A4D03CF85D88E15E59D75828FCA773CE45B8DBFFFBD7EAF208DF' 'LICENSE.txt')
+        )
+    }
+    ANR = @{
+        Label = 'ANR FG V.B20 (apex-compute/ANR)'
+        Folder = 'anr'
+        Archive = 'https://github.com/apex-compute/ANR/releases/download/FG-V.B20/anr-fg-V.B20-addon.zip'
+        ArchiveSha256 = '750885D982B0E58E815004DA698999F3B85F20C84A28C33CC15AE54E555F70AE'
+        Files = @(
+            (New-RuntimeFile 'nvngx_dlssg.dll' '138ABE36A55003847DCF2B18C5E208138FB8E542B263CFEEB36613F362CEE6F6' 'Apex Neural Rendering FG/dlssg/nvngx_dlssg.dll')
+            (New-RuntimeFile 'adapters/pack.nrx' '8B1C812310F519CD4C6F60079F214F009117CFC35E1F6FFD9835C213C43222FE' 'Apex Neural Rendering FG/dlssg/adapters/pack.nrx')
+            (New-RuntimeFile 'kernels-portable/pack.nrx' 'D41B9A87806D8529F18C898A83C4E4A83E720B3E1CAFBECE7DAF06175FA622A2' 'Apex Neural Rendering FG/dlssg/kernels-portable/pack.nrx')
+            (New-RuntimeFile 'kernels/pack.nrx' '15B864A39495D8D9A0A92CB3799928055E6B9E5D1AD4136233F818570A2D2876' 'Apex Neural Rendering FG/dlssg/kernels/pack.nrx')
+            (New-RuntimeFile 'nr_fg.ini' '68BC047729ECD40558A328B7A56510569FF71D6259EB932F6F18F513226F93D3' 'Apex Neural Rendering FG/dlssg/nr_fg.ini')
+            (New-RuntimeFile 'path_table.json' '82992BAAF5D2F0AF85CEC8F8CED8CBFD5D5D7626B99C1A29F3799964F2FB4452' 'Apex Neural Rendering FG/dlssg/path_table.json')
+            (New-RuntimeFile 'programs/fg-lite-3840x2160-coopmat-nvidia-blackwell-pq10/pack.nrx' '83F05FDEBE59467E0ED4E85B4777B0BD646232623CA03B8057BA8527A2FD9671' 'Apex Neural Rendering FG/dlssg/programs/fg-lite-3840x2160-coopmat-nvidia-blackwell-pq10/pack.nrx')
+            (New-RuntimeFile 'programs/fg-lite-3840x2160-coopmat-nvidia-blackwell-scrgb16/pack.nrx' '8843B1CC01F231C08E57C39396B2ED392E48CCFFCC2EC92B2648DD8FB36AD7D6' 'Apex Neural Rendering FG/dlssg/programs/fg-lite-3840x2160-coopmat-nvidia-blackwell-scrgb16/pack.nrx')
+            (New-RuntimeFile 'programs/fg-lite-3840x2160-coopmat-nvidia-blackwell-srgb8/pack.nrx' '4BAE89C91E8F372DA1432F0AA0B42B88608C2CC616DB06EAF256A5ACBB407BA8' 'Apex Neural Rendering FG/dlssg/programs/fg-lite-3840x2160-coopmat-nvidia-blackwell-srgb8/pack.nrx')
+            (New-RuntimeFile 'programs/fg-lite-any-coopmat-nvidia-blackwell-pq10/pack.nrx' '5FD83071CB83C596DD51DB675521DC5AE667237A7D479660014BED8CA54E7A4C' 'Apex Neural Rendering FG/dlssg/programs/fg-lite-any-coopmat-nvidia-blackwell-pq10/pack.nrx')
+            (New-RuntimeFile 'programs/fg-lite-any-coopmat-nvidia-blackwell-scrgb16/pack.nrx' '5B0CAB75F259F9C1177F29A7D4EA880584D134682110039D6E0ECE208AD20074' 'Apex Neural Rendering FG/dlssg/programs/fg-lite-any-coopmat-nvidia-blackwell-scrgb16/pack.nrx')
+            (New-RuntimeFile 'programs/fg-lite-any-coopmat-nvidia-blackwell-srgb8/pack.nrx' 'A202E4AEB646AE3B2B7BBEF4A2A25F4FB3830049B6F4DD2E4A1464641AE3714C' 'Apex Neural Rendering FG/dlssg/programs/fg-lite-any-coopmat-nvidia-blackwell-srgb8/pack.nrx')
+            (New-RuntimeFile 'programs/fg-lite-any-coopmat-pq10/pack.nrx' 'DB074DF27E3468471F22C8BF895E08D42CC094BC317E9F25FB85CCDDFDB999A2' 'Apex Neural Rendering FG/dlssg/programs/fg-lite-any-coopmat-pq10/pack.nrx')
+            (New-RuntimeFile 'programs/fg-lite-any-coopmat-scrgb16/pack.nrx' 'BFA0C124366EB77B70A12578859774326136EA38D6F46731E12232CD38FF98AA' 'Apex Neural Rendering FG/dlssg/programs/fg-lite-any-coopmat-scrgb16/pack.nrx')
+            (New-RuntimeFile 'programs/fg-lite-any-coopmat-srgb8/pack.nrx' 'CB2A0980C6EEB4428B00942A3F37A6F691BE3BD5F353F97E144C27094F005DEF' 'Apex Neural Rendering FG/dlssg/programs/fg-lite-any-coopmat-srgb8/pack.nrx')
+            (New-RuntimeFile 'programs/fg-lite-any-dp4a-pq10/pack.nrx' '64D3D6376456811B6BDD9774BFD7863AF8B43FF4336B13A50C6FC03DE916DC7E' 'Apex Neural Rendering FG/dlssg/programs/fg-lite-any-dp4a-pq10/pack.nrx')
+            (New-RuntimeFile 'programs/fg-lite-any-dp4a-scrgb16/pack.nrx' 'AC13A9C8A7622E3D0C036B4E04B0FB3DCD4FDE5AECA3BAAE0A9AA592AB21053E' 'Apex Neural Rendering FG/dlssg/programs/fg-lite-any-dp4a-scrgb16/pack.nrx')
+            (New-RuntimeFile 'programs/fg-lite-any-dp4a-srgb8/pack.nrx' '2B9A3CD500246C40CF1A4604AB0F6C19D666C09ED59EBBEC29EA9D8F3838AEA7' 'Apex Neural Rendering FG/dlssg/programs/fg-lite-any-dp4a-srgb8/pack.nrx')
+            (New-RuntimeFile 'programs/fg-lite-any-packed-pq10/pack.nrx' 'EE3FCC13A2862ED55FE2993C1D9E06CD4D13495F7A5ECF9D66B6FF071ED886DB' 'Apex Neural Rendering FG/dlssg/programs/fg-lite-any-packed-pq10/pack.nrx')
+            (New-RuntimeFile 'programs/fg-lite-any-packed-scrgb16/pack.nrx' '471DA1067A25E58E4CC97F5FD0FB4E45222EE4CE22DB5FB86CDB7C5E36AC400A' 'Apex Neural Rendering FG/dlssg/programs/fg-lite-any-packed-scrgb16/pack.nrx')
+            (New-RuntimeFile 'programs/fg-lite-any-packed-srgb8/pack.nrx' '8F80CADF7C46ADAB11D3523D31B5DB69F78B32D0F42AB2CE701C6EC73580855F' 'Apex Neural Rendering FG/dlssg/programs/fg-lite-any-packed-srgb8/pack.nrx')
+            (New-RuntimeFile 'programs/fg-lite-any-portable-linalg-pq10/pack.nrx' 'F3A4AF5BC2E84805E3112705CC57096181E8EAF8BD394B7A1E397C4EAD5AE7FD' 'Apex Neural Rendering FG/dlssg/programs/fg-lite-any-portable-linalg-pq10/pack.nrx')
+            (New-RuntimeFile 'programs/fg-lite-any-portable-linalg-scrgb16/pack.nrx' 'B3EEA11F2C6FB8BE6D435AF02E719036DAF238BA5D7769535B264735CF320517' 'Apex Neural Rendering FG/dlssg/programs/fg-lite-any-portable-linalg-scrgb16/pack.nrx')
+            (New-RuntimeFile 'programs/fg-lite-any-portable-linalg-srgb8/pack.nrx' '8F4BFB45F64B3EA4E262620AEF60782F6204DA6930D05B5B0C36E4C5C97DB1AD' 'Apex Neural Rendering FG/dlssg/programs/fg-lite-any-portable-linalg-srgb8/pack.nrx')
+            (New-RuntimeFile 'programs/fg-lite-any-portable-pq10/pack.nrx' 'AED2004CA34C33EE28C5F91E83569DD5AA246284D363F08CB7BA12700CC36891' 'Apex Neural Rendering FG/dlssg/programs/fg-lite-any-portable-pq10/pack.nrx')
+            (New-RuntimeFile 'programs/fg-lite-any-portable-scrgb16/pack.nrx' 'FE481C40690099298F7A63D3C24ED5DEA832DB37142F5A08C9A37536DE916EA0' 'Apex Neural Rendering FG/dlssg/programs/fg-lite-any-portable-scrgb16/pack.nrx')
+            (New-RuntimeFile 'programs/fg-lite-any-portable-srgb8/pack.nrx' '4957DAC1FA83CADB96743E05646A8E1E08CFC08B3E2AD27D1640A588F9E5D43D' 'Apex Neural Rendering FG/dlssg/programs/fg-lite-any-portable-srgb8/pack.nrx')
+            (New-RuntimeFile 'programs/fg-lite-any-portable-xmx-pq10/pack.nrx' 'F5F3A3AFC8A6A0A4ACFE2943511444EAECA1B1AE68B96D85E7A8D38ED9F30CEA' 'Apex Neural Rendering FG/dlssg/programs/fg-lite-any-portable-xmx-pq10/pack.nrx')
+            (New-RuntimeFile 'programs/fg-lite-any-portable-xmx-srgb8/pack.nrx' 'F744F66F6785C633657A2C66E8C09D9FDE739F4199E401469543549B2E9E520B' 'Apex Neural Rendering FG/dlssg/programs/fg-lite-any-portable-xmx-srgb8/pack.nrx')
+            (New-RuntimeFile 'size_table.json' '7C602F6709E14BBF972250D47B8B3DC55CE4DAFD803723561120097E644E5478' 'Apex Neural Rendering FG/dlssg/size_table.json')
         )
     }
     SDL3 = @{
