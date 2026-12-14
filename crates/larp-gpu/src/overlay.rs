@@ -713,10 +713,11 @@ fn raster(panel: &Panel, look: Look) -> Picture {
         let stripe = px(2).max(1);
         fill(one, one, width.saturating_sub(one), (one + stripe).min(height), p.accent);
     }
+    let zh_on = is_zh_cn();
     for (column, top, big, text, colour) in texts {
         let mut col = column;
         for c in text.chars() {
-            let cw = font::char_columns(c);
+            let cw = if zh_on { font::char_columns(c) } else { 1 };
             if col + cw * big > u32::from(panel.columns) {
                 break;
             }
@@ -724,30 +725,62 @@ fn raster(panel: &Panel, look: Look) -> Picture {
                 col += cw * big;
                 continue;
             }
-            let glyph = font::raster_glyph(c);
             let left = look.margin + col * CELL_W + big;
             col += cw * big;
             // The picture's pixels for one of the glyph's.
             let k = look.scale * big as f32;
             let (x0, y0) = (px(left), px(top));
+            if zh_on && !c.is_ascii()
+                && let Some(glyph) = font::raster_non_ascii(c)
+            {
+                let x1 = (x0 + (glyph.width as f32 * k).ceil() as u32).min(width);
+                let y1 = (y0 + (GLYPH_H as f32 * k).ceil() as u32).min(height);
+                for y in y0..y1 {
+                    let (v0, v1) = ((y - y0) as f32 / k, (y + 1 - y0) as f32 / k);
+                    for x in x0..x1 {
+                        let (u0, u1) = ((x - x0) as f32 / k, (x + 1 - x0) as f32 / k);
+                        let mut cover = 0.0f32;
+                        for gy in (v0 as usize)..glyph.height.min(v1.ceil() as usize) {
+                            let tall = v1.min(gy as f32 + 1.0) - v0.max(gy as f32);
+                            let row_off = gy * glyph.width;
+                            for gx in (u0 as usize)..glyph.width.min(u1.ceil() as usize) {
+                                let a = glyph.alpha[row_off + gx];
+                                if a > 0 {
+                                    cover += (f32::from(a) / 255.0)
+                                        * tall
+                                        * (u1.min(gx as f32 + 1.0) - u0.max(gx as f32));
+                                }
+                            }
+                        }
+                        let cover = (cover / ((u1 - u0) * (v1 - v0))).clamp(0.0, 1.0);
+                        if cover > 0.0 {
+                            let at = (y * width + x) as usize;
+                            let under = pixels[at];
+                            pixels[at] = std::array::from_fn(|n| {
+                                (f32::from(under[n]) + (f32::from(colour[n]) - f32::from(under[n])) * cover).round()
+                                    as u8
+                            });
+                        }
+                    }
+                }
+                continue;
+            }
+            // Fast path (default English and all ASCII): lock-free built-in Scale2x glyph.
+            let glyph = font::glyph(c);
             // Sampling below uses the rounded origin. Rounding the far
             // edge separately can lose the final partial column or row.
-            let x1 = (x0 + (glyph.width as f32 * k).ceil() as u32).min(width);
+            let x1 = (x0 + (glyph[0].len() as f32 * k).ceil() as u32).min(width);
             let y1 = (y0 + (GLYPH_H as f32 * k).ceil() as u32).min(height);
             for y in y0..y1 {
                 let (v0, v1) = ((y - y0) as f32 / k, (y + 1 - y0) as f32 / k);
                 for x in x0..x1 {
                     let (u0, u1) = ((x - x0) as f32 / k, (x + 1 - x0) as f32 / k);
                     let mut cover = 0.0f32;
-                    for gy in (v0 as usize)..glyph.height.min(v1.ceil() as usize) {
+                    for gy in (v0 as usize)..glyph.len().min(v1.ceil() as usize) {
                         let tall = v1.min(gy as f32 + 1.0) - v0.max(gy as f32);
-                        let row_off = gy * glyph.width;
-                        for gx in (u0 as usize)..glyph.width.min(u1.ceil() as usize) {
-                            let a = glyph.alpha[row_off + gx];
-                            if a > 0 {
-                                cover += (f32::from(a) / 255.0)
-                                    * tall
-                                    * (u1.min(gx as f32 + 1.0) - u0.max(gx as f32));
+                        for gx in (u0 as usize)..glyph[gy].len().min(u1.ceil() as usize) {
+                            if glyph[gy][gx] {
+                                cover += tall * (u1.min(gx as f32 + 1.0) - u0.max(gx as f32));
                             }
                         }
                     }

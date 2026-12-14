@@ -766,7 +766,22 @@ fn change(s: &mut State, o: usize, to: Pick) {
 }
 
 fn wrap(text: &str, width: usize) -> Vec<String> {
-    zh::wrap(text, width)
+    if overlay::is_zh_cn() {
+        return zh::wrap(text, width);
+    }
+    let mut lines = vec![String::new()];
+    for word in text.split_whitespace() {
+        let line = lines.last_mut().expect("one line at least");
+        if !line.is_empty() && line.len() + 1 + word.len() > width {
+            lines.push(word.to_owned());
+        } else {
+            if !line.is_empty() {
+                line.push(' ');
+            }
+            line.push_str(word);
+        }
+    }
+    lines
 }
 
 fn span(column: u16, text: impl Into<String>, tone: Tone) -> Span {
@@ -1245,7 +1260,11 @@ fn show(s: &mut State) {
         rows.push(row(Band::Plain, vec![span(1, line, effect_tone)]));
     }
     let line = s.menu.note.clone().unwrap_or(state_line);
-    let line = zh::truncate_left(&line, (COLUMNS - 2) as usize);
+    let line = if zh_on {
+        zh::truncate_left(&line, (COLUMNS - 2) as usize)
+    } else {
+        line
+    };
     rows.push(row(Band::Plain, vec![span(1, line, Tone::Later)]));
     if s.menu.note.is_none() && s.manager.is_none() && selected.is_some_and(|o| o.def.target.in_block()) {
         let last = rows.len() - 1;

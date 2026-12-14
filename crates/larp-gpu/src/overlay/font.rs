@@ -115,8 +115,7 @@ pub(crate) const WIDTH: usize = 5;
 pub(crate) const HEIGHT: usize = 9;
 const BITMAP_H: usize = 2 * HEIGHT; // 18
 
-/// A rasterized glyph bitmap (`width` x `height` alpha values, 0..=255) and
-/// how many overlay grid columns (`1` for ASCII/narrow, `2` for full-width CJK) it occupies.
+/// A rasterized non-ASCII glyph bitmap (`width` x `height` alpha values, 0..=255).
 pub(crate) struct GlyphBitmap {
     pub(crate) width: usize,
     pub(crate) height: usize,
@@ -180,12 +179,31 @@ pub(crate) fn glyph(c: char) -> [[bool; 2 * WIDTH]; 2 * HEIGHT] {
     let mut out = [[false; 2 * WIDTH]; 2 * HEIGHT];
     for y in 0..HEIGHT as isize {
         for x in 0..WIDTH as isize {
+            // Scale2x: each pixel becomes four, a corner taking the colour
+            // of the two neighbours beside it when those agree and the two
+            // across disagree.
             let p = at(x, y);
             let (up, left, right, down) = (at(x, y - 1), at(x - 1, y), at(x + 1, y), at(x, y + 1));
-            let e0 = if left == up && left != down && up != right { up } else { p };
-            let e1 = if up == right && up != left && right != down { right } else { p };
-            let e2 = if down == left && down != right && left != up { left } else { p };
-            let e3 = if right == down && right != up && down != left { down } else { p };
+            let e0 = if left == up && left != down && up != right {
+                up
+            } else {
+                p
+            };
+            let e1 = if up == right && up != left && right != down {
+                right
+            } else {
+                p
+            };
+            let e2 = if down == left && down != right && left != up {
+                left
+            } else {
+                p
+            };
+            let e3 = if right == down && right != up && down != left {
+                down
+            } else {
+                p
+            };
             let (ox, oy) = (2 * x as usize, 2 * y as usize);
             out[oy][ox] = e0;
             out[oy][ox + 1] = e1;
@@ -196,22 +214,9 @@ pub(crate) fn glyph(c: char) -> [[bool; 2 * WIDTH]; 2 * HEIGHT] {
     out
 }
 
-fn ascii_bitmap(c: char) -> GlyphBitmap {
-    let g = glyph(c);
-    let width = 2 * WIDTH;
-    let mut alpha = vec![0u8; width * BITMAP_H];
-    for (y, row) in g.iter().enumerate() {
-        for (x, &on) in row.iter().enumerate() {
-            if on {
-                alpha[y * width + x] = 255;
-            }
-        }
-    }
-    GlyphBitmap { width, height: BITMAP_H, alpha }
-}
-
 #[cfg(windows)]
 mod gdi {
+    use std::cell::RefCell;
     use std::ffi::c_void;
     use super::{BITMAP_H, GlyphBitmap, char_columns};
 
@@ -274,6 +279,7 @@ mod gdi {
             i_pitch_and_family: u32,
             psz_face_name: *const u16,
         ) -> Hfont;
+        fn GetTextFaceW(hdc: Hdc, c: i32, lp_name: *mut u16) -> i32;
         fn GetGlyphOutlineW(
             hdc: Hdc,
             u_char: u32,
@@ -290,14 +296,12 @@ mod gdi {
     const DEFAULT_CHARSET: u32 = 1;
     const ANTIALIASED_QUALITY: u32 = 4;
 
-    pub(super) struct GdiFont {
+    /// Thread-affine GDI font handle (held in `thread_local!`, never sent across threads).
+    struct GdiFont {
         hdc: Hdc,
         font: Hfont,
         old: Hgdiobj,
     }
-
-    // SAFETY: GdiFont is only ever accessed under a process-global Mutex.
-    unsafe impl Send for GdiFont {}
 
     impl Drop for GdiFont {
         fn drop(&mut self) {
@@ -315,60 +319,75 @@ mod gdi {
         }
     }
 
+    fn create_face(name: &str) -> Hfont {
+        let face: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+        unsafe {
+            CreateFontW(
+                -17,
+                0,
+                0,
+                0,
+                600,
+                0,
+                0,
+                0,
+                DEFAULT_CHARSET,
+                0,
+                0,
+                ANTIALIASED_QUALITY,
+                0,
+                face.as_ptr(),
+            )
+        }
+    }
+
+    fn selected_face_matches(hdc: Hdc, expected: &str) -> bool {
+        let mut buf = [0u16; 64];
+        let len = unsafe { GetTextFaceW(hdc, buf.len() as i32, buf.as_mut_ptr()) };
+        if len <= 0 {
+            return false;
+        }
+        let actual = String::from_utf16_lossy(&buf[..(len as usize - 1).min(buf.len())]);
+        actual.eq_ignore_ascii_case(expected)
+    }
+
     impl GdiFont {
-        pub(super) fn new() -> Option<Self> {
+        fn new() -> Option<Self> {
             unsafe {
                 let hdc = CreateCompatibleDC(std::ptr::null_mut());
                 if hdc.is_null() {
                     return None;
                 }
-                let face: Vec<u16> = "Microsoft YaHei UI\0".encode_utf16().collect();
-                let mut font = CreateFontW(
-                    -17,
-                    0,
-                    0,
-                    0,
-                    600,
-                    0,
-                    0,
-                    0,
-                    DEFAULT_CHARSET,
-                    0,
-                    0,
-                    ANTIALIASED_QUALITY,
-                    0,
-                    face.as_ptr(),
-                );
-                if font.is_null() {
-                    let fallback: Vec<u16> = "SimHei\0".encode_utf16().collect();
-                    font = CreateFontW(
-                        -17,
-                        0,
-                        0,
-                        0,
-                        600,
-                        0,
-                        0,
-                        0,
-                        DEFAULT_CHARSET,
-                        0,
-                        0,
-                        ANTIALIASED_QUALITY,
-                        0,
-                        fallback.as_ptr(),
-                    );
-                }
+                let mut font = create_face("Microsoft YaHei UI");
                 if font.is_null() {
                     DeleteDC(hdc);
                     return None;
                 }
                 let old = SelectObject(hdc, font);
+                // CreateFontW rarely returns null because GDI substitutes another face;
+                // verify the realized face and fall back to SimHei when YaHei UI is absent.
+                if !selected_face_matches(hdc, "Microsoft YaHei UI") {
+                    let simhei = create_face("SimHei");
+                    if !simhei.is_null() {
+                        SelectObject(hdc, simhei);
+                        if selected_face_matches(hdc, "SimHei") {
+                            DeleteObject(font);
+                            font = simhei;
+                        } else {
+                            SelectObject(hdc, font);
+                            DeleteObject(simhei);
+                        }
+                    }
+                }
                 Some(Self { hdc, font, old })
             }
         }
 
-        pub(super) fn rasterize(&self, c: char) -> Option<GlyphBitmap> {
+        fn rasterize(&self, c: char) -> Option<GlyphBitmap> {
             let cols = char_columns(c);
+            // Each overlay grid cell is 12 px wide (10 px glyph + 2 px margin).
+            // A 2-column CJK glyph spans both cells plus the 2 px gap between them:
+            // 2 * 10 + 2 = 22 px (leaving 1 px padding on each outer edge of the 24 px span).
             let canvas_w: usize = if cols == 2 { 22 } else { 10 };
             let identity = Mat2 {
                 e_m11: Fixed { fract: 0, value: 1 },
@@ -438,58 +457,42 @@ mod gdi {
             Some(GlyphBitmap { width: canvas_w, height: BITMAP_H, alpha })
         }
     }
+
+    thread_local! {
+        static FONT: RefCell<Option<Option<GdiFont>>> = const { RefCell::new(None) };
+    }
+
+    pub(super) fn rasterize_on_current_thread(c: char) -> Option<GlyphBitmap> {
+        FONT.with(|slot| {
+            let mut cell = slot.borrow_mut();
+            let font = cell.get_or_insert_with(GdiFont::new);
+            font.as_ref().and_then(|f| f.rasterize(c))
+        })
+    }
 }
 
-/// Returns a cached rasterized glyph bitmap for `c`.
-pub(crate) fn raster_glyph(c: char) -> Arc<GlyphBitmap> {
-    struct Cache {
-        map: HashMap<char, Arc<GlyphBitmap>>,
-        #[cfg(windows)]
-        gdi: Option<gdi::GdiFont>,
-        #[cfg(windows)]
-        gdi_init: bool,
+/// Returns a cached rasterized glyph bitmap for a non-ASCII character `c`.
+///
+/// ASCII callers should use [`glyph`] directly (lock-free Scale2x fast path).
+/// GDI rasterization runs on the calling thread outside the cache lock.
+pub(crate) fn raster_non_ascii(c: char) -> Option<Arc<GlyphBitmap>> {
+    static CACHE: OnceLock<Mutex<HashMap<char, Option<Arc<GlyphBitmap>>>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+
+    if let Some(existing) = cache.lock().unwrap_or_else(|e| e.into_inner()).get(&c) {
+        return existing.clone();
     }
-    static CACHE: OnceLock<Mutex<Cache>> = OnceLock::new();
-    let mut cache = CACHE
-        .get_or_init(|| {
-            Mutex::new(Cache {
-                map: HashMap::new(),
-                #[cfg(windows)]
-                gdi: None,
-                #[cfg(windows)]
-                gdi_init: false,
-            })
-        })
+
+    #[cfg(windows)]
+    let bmp = gdi::rasterize_on_current_thread(c).map(Arc::new);
+    #[cfg(not(windows))]
+    let bmp: Option<Arc<GlyphBitmap>> = None;
+
+    cache
         .lock()
-        .unwrap_or_else(|e| e.into_inner());
-
-    if let Some(existing) = cache.map.get(&c) {
-        return Arc::clone(existing);
-    }
-
-    let bmp = if (0x20..0x7F).contains(&(c as u32)) {
-        ascii_bitmap(c)
-    } else {
-        #[cfg(windows)]
-        {
-            if !cache.gdi_init {
-                cache.gdi = gdi::GdiFont::new();
-                cache.gdi_init = true;
-            }
-            cache
-                .gdi
-                .as_ref()
-                .and_then(|g| g.rasterize(c))
-                .unwrap_or_else(|| ascii_bitmap(c))
-        }
-        #[cfg(not(windows))]
-        {
-            ascii_bitmap(c)
-        }
-    };
-    let arc = Arc::new(bmp);
-    cache.map.insert(c, Arc::clone(&arc));
-    arc
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(c, bmp.clone());
+    bmp
 }
 
 #[cfg(test)]
@@ -497,15 +500,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn char_columns_and_display_width_handle_ascii_and_cjk() {
+        assert_eq!(char_columns('A'), 1);
+        assert_eq!(char_columns('显'), 2);
+        assert_eq!(display_width("VRAM 12.0 GB"), 12);
+        assert_eq!(display_width("显存 12.0 GB"), 12);
+    }
+
+    #[cfg(windows)]
+    #[test]
     fn cjk_glyphs_rasterize_non_empty_pixels() {
         for c in ['设', '置', '帧', '显', '神', '经'] {
             assert_eq!(char_columns(c), 2);
-            let bmp = raster_glyph(c);
+            let bmp = raster_non_ascii(c).expect("GDI should rasterize CJK glyph on Windows");
             assert_eq!(bmp.width, 22);
             assert_eq!(bmp.height, 18);
             let lit = bmp.alpha.iter().filter(|&&a| a > 0).count();
             assert!(lit > 20, "expected visible pixels for '{c}', got {lit}");
         }
-        assert_eq!(display_width("显存 12.0 GB"), 12);
     }
 }
