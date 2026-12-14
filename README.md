@@ -210,6 +210,8 @@ The log reports frame intervals of 65 ms or more after startup. Search for `hitc
 
 Each hitch report shows the time and volume of data copied from the game's memory during preparation (`copies_ms`, `copies_mb`). `copyback_ms` measures time spent comparing and copying results back, and `copyback_mb` counts the data that changed. Both pairs measure activity between consecutive presents. Worker activity can cross frame boundaries, so compare several reports from the same view before attributing a slowdown to copying or streaming.
 
+On a `streaming pressure` line, `pool_mb` and `budget_mb` describe the game's texture pool. Compare `card_mb` with `card_target_mb` and `card_budget_mb` for GPU memory at that transition. The target leaves headroom, so `card_over=true` can appear before usage reaches the budget. A separate `card_system_budget_mb` appears when a launch setting lowers the effective budget. All sizes are in MiB. Missing card fields mean no GPU sample was available.
+
 Optional environment variables for troubleshooting are listed below. Restart the game after changing one.
 
 | Variable | Effect |
