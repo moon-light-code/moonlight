@@ -1247,6 +1247,9 @@ mod tests {
         let b = "fedcba9876543210fedcba9876543210";
         let mut bytes = format!("{a}\r\n{a}\nshort\n{}\n", a.to_uppercase()).into_bytes();
         bytes.extend([0xff, b'\n']);
+        // A second 35-byte chunk must not turn a suffix into a new key.
+        let suffix = "cccccccccccccccccccccccccccccccc";
+        bytes.extend_from_slice(format!("{}{suffix}\n", "x".repeat(35)).as_bytes());
         bytes.extend(std::iter::repeat_n(b'1', 64 * 1024));
         bytes.extend_from_slice(format!("{a}\n{a}{b}\n{b}").as_bytes());
         std::fs::write(&path, &bytes)?;
