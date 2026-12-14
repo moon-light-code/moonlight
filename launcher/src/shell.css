@@ -1771,3 +1771,12 @@ html[dir="rtl"] .select-native[data-option="resolution"]:has(option:checked:not(
 .version-picker p { color: var(--fg-subtle); line-height: 1.5; margin: 12px 0; }
 .version-picker .select-wrap { width: 100%; }
 .version-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; justify-content: flex-end; }
+
+.setting-row.prompt-style-row {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+}
+.prompt-style-row .setting-control-cell { max-width: 100%; }
+.prompt-style-row .seg-btn { white-space: nowrap; }

@@ -1,6 +1,7 @@
 // Traditional Chinese launcher translations.
 // Adapted from the Simplified Chinese catalog with OpenCC and Taiwan-specific wording.
 export default {
+  "Xbox Color": "Xbox 彩色",
   "Automatic controller layout": "自動套用控制器配置",
   "Match on-foot keyboard controls to the in-game controller layout. Turn off to use your button bindings directly.": "讓步行時的鍵盤操作符合遊戲中的控制器配置。關閉後將直接使用你設定的按鍵綁定。",
   "Bindings changed on disk. Your edit was not saved. Reload and try again.": "磁碟上的按鍵綁定已變更。你的修改尚未儲存。請重新載入後再試。",

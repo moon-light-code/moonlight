@@ -328,6 +328,8 @@ pub enum PromptMode {
     Auto,
     /// Force PC keyboard & mouse key caps matching `bindings.ini`.
     Keys,
+    /// Colour the four Xbox face buttons.
+    XboxColor,
     /// Keep stock Xbox icons.
     Xbox,
     /// PlayStation DualSense / DualShock symbols.
@@ -335,13 +337,20 @@ pub enum PromptMode {
 }
 
 impl PromptMode {
-    pub(crate) const ALL: [Self; 4] = [Self::Auto, Self::Keys, Self::Xbox, Self::PlayStation];
+    pub(crate) const ALL: &[Self] = &[
+        Self::Auto,
+        Self::Keys,
+        Self::Xbox,
+        Self::XboxColor,
+        Self::PlayStation,
+    ];
 
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Auto => "auto",
             Self::Keys => "keys",
             Self::Xbox => "xbox",
+            Self::XboxColor => "xbox-color",
             Self::PlayStation => "playstation",
         }
     }
@@ -351,6 +360,7 @@ impl PromptMode {
             "auto" => Self::Auto,
             "keys" | "keycaps" | "keyboard" | "kb" => Self::Keys,
             "xbox" => Self::Xbox,
+            "xbox-color" => Self::XboxColor,
             "playstation" | "ps" | "dualsense" => Self::PlayStation,
             _ => return None,
         })
@@ -4619,6 +4629,7 @@ mod tests {
     fn controller_prompts_are_independent_of_keyboard_input() {
         for (style, expected) in [
             ("xbox", PromptMode::Xbox),
+            ("xbox-color", PromptMode::XboxColor),
             ("playstation", PromptMode::PlayStation),
             ("auto", PromptMode::Auto),
             ("keys", PromptMode::Auto),

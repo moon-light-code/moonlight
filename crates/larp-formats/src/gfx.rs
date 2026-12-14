@@ -344,6 +344,19 @@ impl<'a> Movie<'a> {
         look(body.get(2..)?)
     }
 
+    /// Recolour the first solid fill of a uniquely defined Shape3.
+    /// Keep its alpha, bounds, edge records and remaining fills intact.
+    #[must_use]
+    pub fn tinted_shape(&self, id: u16, rgb: [u8; 3]) -> Option<ShapeBody> {
+        self.shape_look(id)?.rgba?;
+        let mut bytes = self.defined(DEFINE_SHAPE_3, id)?.to_vec();
+        let width = usize::from(*bytes.get(2)? >> 3);
+        let count = 2 + (5 + 4 * width).div_ceil(8);
+        let start = count + if *bytes.get(count)? == 0xff { 4 } else { 2 };
+        bytes.get_mut(start..start + 3)?.copy_from_slice(&rgb);
+        Some(ShapeBody { id, bytes })
+    }
+
     /// Whether the movie defines buttons, whose records place characters
     /// this module does not read.
     #[must_use]

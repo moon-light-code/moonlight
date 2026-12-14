@@ -1,4 +1,5 @@
 export default {
+  "Xbox Color": "Xbox w kolorze",
   "Automatic controller layout": "Automatyczny układ kontrolera",
   "Match on-foot keyboard controls to the in-game controller layout. Turn off to use your button bindings directly.": "Dopasowuje sterowanie klawiaturą podczas chodzenia do układu kontrolera w grze. Wyłącz, aby używać przypisanych klawiszy bez zmian.",
   "Bindings changed on disk. Your edit was not saved. Reload and try again.": "Przypisania klawiszy na dysku uległy zmianie. Nie zapisano Twojej zmiany. Wczytaj przypisania ponownie i spróbuj jeszcze raz.",

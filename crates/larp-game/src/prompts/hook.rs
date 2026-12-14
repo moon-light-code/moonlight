@@ -125,6 +125,7 @@ fn choice_code(style: Option<Style>) -> u8 {
         None => 0,
         Some(Style::KeyCaps) => 1,
         Some(Style::PlayStation) => 2,
+        Some(Style::XboxColor) => 3,
     }
 }
 
@@ -136,6 +137,7 @@ fn log_choice(style: Option<Style>) {
     match style {
         None => tracing::info!("prompts: the title loads the icon movie with its Xbox pictures"),
         Some(Style::KeyCaps) => tracing::info!("prompts: the title loads the icon movie with key caps"),
+        Some(Style::XboxColor) => tracing::info!("prompts: the title loads the Xbox Color movie"),
         Some(Style::PlayStation) => {
             tracing::info!("prompts: the title loads the icon movie with PlayStation symbols");
         }
@@ -445,6 +447,7 @@ fn redrawn(
                     bytes = redrawn.len(),
                     "prompts: key caps drawn into the icon movie"
                 ),
+                Style::XboxColor => tracing::info!("prompts: Xbox Color ABXY discs drawn"),
                 Style::PlayStation => tracing::info!(
                     bytes = redrawn.len(),
                     "prompts: PlayStation symbols drawn into the icon movie"
@@ -552,7 +555,10 @@ unsafe fn keep(memory: &InMemory) {
                 Err(NotIconMovie) => break,
             }
         }
-        if !redrawn.is_empty() {
+        if let [(Style::XboxColor, movie)] = redrawn.as_slice() {
+            // A fixed Xbox palette needs no live class changes or alternate movie.
+            served.push((Some(Style::XboxColor), *movie));
+        } else if !redrawn.is_empty() {
             let own: &'static [u8] = own_movie(original);
             let mut looks: Vec<(Option<Style>, &'static [u8])> = vec![(None, own)];
             looks.extend(redrawn.iter().map(|&(style, movie)| (Some(style), movie)));
@@ -675,6 +681,7 @@ static EXPORTED: [AtomicU64; 3] = [AtomicU64::new(0), AtomicU64::new(0), AtomicU
 fn look_index(style: Option<Style>) -> usize {
     match style {
         None => 0,
+        Some(Style::XboxColor) => 0,
         Some(Style::KeyCaps) => 1,
         Some(Style::PlayStation) => 2,
     }
@@ -947,6 +954,7 @@ mod tests {
             None => 0,
             Some(Style::KeyCaps) => 1,
             Some(Style::PlayStation) => 2,
+            Some(Style::XboxColor) => 3,
         };
         WANTED.store(code, Ordering::Relaxed);
     }
@@ -966,6 +974,7 @@ mod tests {
                 .set(Choice {
                     styles: vec![Style::KeyCaps, Style::PlayStation],
                     pick: Box::new(|| match WANTED.load(Ordering::Relaxed) {
+                        3 => Some(Style::XboxColor),
                         1 => Some(Style::KeyCaps),
                         2 => Some(Style::PlayStation),
                         _ => None,

@@ -1,4 +1,5 @@
 export default {
+  "Xbox Color": "Xbox a color",
   "Automatic controller layout": "Distribución automática del mando",
   "Match on-foot keyboard controls to the in-game controller layout. Turn off to use your button bindings directly.": "Adapta los controles del teclado a pie a la distribución del mando en el juego. Desactiva esta opción para usar directamente tus asignaciones.",
   "Bindings changed on disk. Your edit was not saved. Reload and try again.": "Las asignaciones de teclas han cambiado en el disco. No se ha guardado tu cambio. Vuelve a cargarlas e inténtalo de nuevo.",

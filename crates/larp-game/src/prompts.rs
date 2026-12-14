@@ -37,6 +37,8 @@ pub enum Style {
     KeyCaps,
     /// A PlayStation pad's symbols, in the title's own button frames.
     PlayStation,
+    /// Original Xbox artwork with coloured ABXY discs.
+    XboxColor,
 }
 
 impl Style {
@@ -52,6 +54,7 @@ impl Style {
     ) -> Result<Vec<u8>, Refusal> {
         match self {
             Self::KeyCaps => key_caps(movie, glyph),
+            Self::XboxColor => xbox_color(movie),
             Self::PlayStation => playstation::playstation(movie, glyph),
         }
     }
@@ -617,6 +620,55 @@ struct Icons<'a> {
     icons: Vec<(u32, Vec<u16>)>,
 }
 
+// Fixed look only. Do not change Auto or any shared artwork.
+const XBOX_COLORS: [(PadControl, [u8; 3]); 4] = [
+    (PadControl::A, [100, 211, 74]),
+    (PadControl::B, [255, 84, 74]),
+    (PadControl::X, [66, 167, 255]),
+    (PadControl::Y, [255, 208, 41]),
+];
+
+fn xbox_color(original: &[u8]) -> Result<Vec<u8>, Refusal> {
+    let Icons { movie, icons } = read_icons(original)?;
+    let mut bodies = Vec::with_capacity(4);
+    for (button, rgb) in XBOX_COLORS {
+        let (_, shapes) = icons
+            .iter()
+            .find(|(n, _)| controls(*n) == Some(&[button][..]))
+            .ok_or(Refusal::NothingDrawn)?;
+        let [disc, _, _] = shapes.as_slice() else {
+            return Err(Refusal::NothingDrawn);
+        };
+        bodies.push(movie.tinted_shape(*disc, rgb).ok_or(Refusal::Unreadable)?);
+    }
+    movie.replace_shapes(&bodies).ok_or(Refusal::Unreadable)
+}
+
+#[test]
+fn xbox_color_keeps_letters_and_other_icons_intact() {
+    let original = playstation::tests::title_like();
+    let recolored = Style::XboxColor.redraw(&original, &|_| None).unwrap();
+    let before = read_icons(&original).unwrap();
+    let after = read_icons(&recolored).unwrap();
+    let mut changed = 0;
+    for (number, shapes) in before.icons {
+        for (i, id) in shapes.into_iter().enumerate() {
+            let mut expected = before.movie.shape_look(id).unwrap();
+            if i == 0
+                && let Some((_, [r, g, b])) = XBOX_COLORS
+                    .into_iter()
+                    .find(|(button, _)| controls(number) == Some(&[*button][..]))
+            {
+                expected.rgba = Some([r, g, b, 255]);
+                changed += 1;
+            }
+            assert_eq!(after.movie.shape_look(id), Some(expected));
+        }
+    }
+    assert_eq!(changed, 4);
+    assert!(xbox_color(b"unrelated").is_err());
+}
+
 /// Reads `movie` as the icon movie.
 fn read_icons(movie: &[u8]) -> Result<Icons<'_>, Refusal> {
     let movie = Movie::parse(movie).ok_or(Refusal::NotIconMovie)?;
@@ -732,7 +784,7 @@ pub(crate) const ICON_CLASS: &[u8] = b"platform_xbsx.input_icons.Main_Button_";
 /// place of `platform_xbsx`: `None` for the title's own Xbox pictures.
 pub(crate) fn alternate_platform(style: Option<Style>) -> &'static [u8] {
     match style {
-        None => b"platform_xbox",
+        None | Some(Style::XboxColor) => b"platform_xbox",
         Some(Style::KeyCaps) => b"platform_keys",
         Some(Style::PlayStation) => b"platform_ps5x",
     }

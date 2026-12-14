@@ -291,6 +291,7 @@ fn normalize_prompts(input: &str) -> Option<&'static str> {
         "auto" => Some("auto"),
         "keys" | "keycaps" | "keyboard" | "kb" => Some("keys"),
         "xbox" => Some("xbox"),
+        "xbox-color" => Some("xbox-color"),
         "playstation" | "ps" | "dualsense" => Some("playstation"),
         _ => None,
     }
@@ -624,7 +625,7 @@ pub fn validate_and_normalize(mut b: Bindings) -> Result<Bindings> {
         .context("Sprint mode must be click, hold, tap, or holda")?
         .to_owned();
     b.prompts = normalize_prompts(&b.prompts)
-        .context("Prompts must be auto, keys, xbox, or playstation")?
+        .context("Unknown prompt style. Choose a layout under Controls > On-Screen Button Prompts")?
         .to_owned();
     b.vehicle_auto_center = normalize_auto_center(&b.vehicle_auto_center)
         .context("Vehicle auto-center must be auto, off, or on")?
@@ -850,6 +851,17 @@ mod tests {
 
     fn reset(path: &Path) -> Result<BindingsPayload> {
         edit(path, &load(path)?.source, None)
+    }
+
+    #[test]
+    fn xbox_color_roundtrips_independently_of_stock_xbox() {
+        for style in ["xbox-color", "xbox"] {
+            let mut original = Bindings::default();
+            original.prompts = style.to_owned();
+            let text = format_ini(&original);
+            assert!(text.contains(&format!("Prompts = {style}")));
+            assert_eq!(parse(&text).unwrap(), original);
+        }
     }
 
     #[test]

@@ -366,6 +366,7 @@ export const promptStyleOptions: SegmentedOption[] = [
   { value: 'auto', label: 'Auto (PC)' },
   { value: 'keys', label: 'PC Keys' },
   { value: 'xbox', label: 'Xbox' },
+  { value: 'xbox-color', label: 'Xbox Color' },
   { value: 'playstation', label: 'PlayStation' },
 ]
 
