@@ -71,6 +71,14 @@ pub(crate) fn upload_heap_retain() -> bool {
     env_bool(&ON, "LARP_UPLOAD_HEAP_RETAIN", "bounded upload heap reserve")
 }
 
+/// Dedicated 4 MiB card heaps (`Kind::CardGeometry`) for streamed geometry's
+/// 4 MiB sparse chunks (`LARP_GEOMETRY_TILE_HEAPS`, default on).
+#[inline]
+pub(crate) fn geometry_tile_heaps() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    env_bool(&ON, "LARP_GEOMETRY_TILE_HEAPS", "dedicated 4 MiB card heaps for geometry tiles")
+}
+
 #[cfg(test)]
 mod tests {
     use super::flag_on;
