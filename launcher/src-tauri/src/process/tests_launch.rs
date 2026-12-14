@@ -1,6 +1,31 @@
 use super::*;
 
 #[test]
+fn play_sets_gta_plus_explicitly_in_both_switch_positions() {
+    let temp = tempfile::tempdir().unwrap();
+    fs::write(temp.path().join(GAME_EXE), b"exe").unwrap();
+    let mut config = Config {
+        paths: config::Paths {
+            game_dir: temp.path().to_owned(),
+            larp_exe: temp.path().join("vodka.exe"),
+            data_dir: temp.path().join("data"),
+            cache_dir: temp.path().join("cache"),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    for enabled in [false, true, false] {
+        config.launch.gta_plus = enabled;
+        let child = prepare_command(&config, temp.path(), Kind::Play).unwrap();
+        let value = child.get_envs()
+            .find(|(key, _)| *key == "LARP_GTA_PLUS")
+            .and_then(|(_, value)| value);
+        assert_eq!(value, Some(std::ffi::OsStr::new(if enabled { "1" } else { "0" })));
+        assert!(child.get_envs().all(|(key, value)| key != "LARP_OWNED" || value.is_none()));
+    }
+}
+
+#[test]
 fn truekeys_requires_both_loaders_and_the_ini() {
     let temp = tempfile::tempdir().unwrap();
     let game = temp.path();

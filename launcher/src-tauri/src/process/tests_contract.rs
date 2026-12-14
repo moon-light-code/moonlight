@@ -63,6 +63,7 @@ fn play() -> Env {
     let mut env = shared();
     env.extend([
         ("LARP_DS_TRIGGER_STRENGTH", "strong"),
+        ("LARP_GTA_PLUS", "0"),
         ("LARP_LAZY_PIPELINES", "0"),
         ("LARP_MNK_BINDINGS", "@/game $ 雪/bindings.ini"),
         ("LARP_OVERLAY_THEME", "ember"),
@@ -225,6 +226,7 @@ fn configured_play_and_balanced_have_distinct_environment_contracts() {
         ("LARP_DS_TRIGGERS", "0"),
         ("LARP_DS_TRIGGER_STRENGTH", "weak"),
         ("LARP_GAME_LANGUAGE", "pt-BR"),
+        ("LARP_GTA_PLUS", "0"),
         ("LARP_HIDE_PIPELINE_BANNER", "1"),
         ("LARP_KEPT_MIPS_MB", "512"),
         ("LARP_LAZY_PIPELINES", "1"),

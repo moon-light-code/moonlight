@@ -332,6 +332,12 @@ export const launchFields: LaunchFieldMeta[] = [
     description: 'Enable if you own this pack.',
     control: 'toggle',
   },
+  {
+    key: 'gtaPlus',
+    label: 'GTA+ Unlock',
+    description: 'Enable local GTA+ membership.',
+    control: 'toggle',
+  },
 ]
 
 export const settingsTabs: { id: SettingsTab; label: string }[] = [
@@ -534,7 +540,7 @@ export const advancedEngineFields: string[] = [
   'sync_interval',
 ]
 
-export const advancedOverrideFields: string[] = ['mfgUnlocker', 'ultimateEdition', 'viceCityPack']
+export const advancedOverrideFields: string[] = ['mfgUnlocker', 'ultimateEdition', 'viceCityPack', 'gtaPlus']
 
 /** Friendly player-facing description overrides for common settings.ini fields. */
 export const friendlyDescriptions: Record<string, string> = {

@@ -1395,6 +1395,8 @@ export default {
   "Turned off. The game needs one: crashes are likely.": "頁面檔案已關閉。遊戲需要頁面檔案，否則容易崩潰。",
   "Turned off. The game needs one: crashes with os error 1455 are likely.": "分頁檔已關閉。遊戲需要分頁檔，否則很容易當機並顯示 os error 1455。",
   "Two steps: point VODKA at the game and at vodka.exe. Everything else is set up for you.": "只需指定遊戲資料夾和 vodka.exe，其他設定由 VODKA 自動處理。",
+  "GTA+ Unlock": "GTA+ 解鎖",
+  "Enable local GTA+ membership.": "啟用本地 GTA+ 會員解鎖。",
   "Ultimate Edition": "終極版",
   "Ultra": "極高",
   "Ultra Performance": "超高效能",

@@ -962,6 +962,8 @@ export default {
   "Overrides layer texture mip bias. Negative values make textures sharper.": "覆盖兼容层的纹理 Mip 偏移。负值会使纹理更清晰。",
   "Overrides the in-game text and subtitle language (LARP_GAME_LANGUAGE). Leave on System Default to match Windows.": "覆盖游戏内文本与字幕语言（LARP_GAME_LANGUAGE）。选择“系统默认”以跟随 Windows 区域设置。",
   "Owned add-on entitlement · 9PLVSSH8849X": "已拥有的附加内容授权 · 9PLVSSH8849X",
+  "GTA+ Unlock": "GTA+ 解锁",
+  "Enable local GTA+ membership.": "启用本地 GTA+ 会员解锁。",
   "Owned add-on entitlement · 9PN4LLBR8RCH": "已拥有的附加内容授权 · 9PN4LLBR8RCH",
   "PC <b>Setup</b>": "<b>电脑检查</b>",
   "PC Keys": "PC 键位",

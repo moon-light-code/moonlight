@@ -1183,6 +1183,8 @@ export default {
   "Turn on Upscaler Sharpening above to choose RCAS or CAS.": "Aktiviere oben „Upscaler-Nachschärfung“, um RCAS oder CAS auszuwählen.",
   "Turned off. The game needs one: crashes with os error 1455 are likely.": "Deaktiviert. Das Spiel benötigt eine Auslagerungsdatei, sonst sind Abstürze mit os error 1455 wahrscheinlich.",
   "Two steps: point VODKA at the game and at vodka.exe. Everything else is set up for you.": "Wähle zuerst den Spielordner und dann vodka.exe aus. VODKA richtet alles Weitere für dich ein.",
+  "GTA+ Unlock": "GTA+ freischalten",
+  "Enable local GTA+ membership.": "Aktiviert die lokale GTA+-Mitgliedschaft.",
   "Ultimate Edition": "Ultimate Edition",
   "Ultra": "Ultra",
   "Ultra Performance": "Ultra-Leistung",

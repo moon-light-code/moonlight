@@ -1379,6 +1379,8 @@ export default {
   "Turned off. The game needs one: crashes are likely.": "꺼져 있습니다. 게임 실행에 페이징 파일이 필요하며, 꺼진 상태에서는 충돌할 가능성이 높습니다.",
   "Turned off. The game needs one: crashes with os error 1455 are likely.": "페이징 파일이 꺼져 있습니다. 게임에 페이징 파일이 필요하므로 이대로 두면 오류 1455로 게임이 종료될 가능성이 높습니다.",
   "Two steps: point VODKA at the game and at vodka.exe. Everything else is set up for you.": "2단계만 지정하면 됩니다: 게임 폴더와 vodka.exe 경로를 선택하세요. 나머지는 자동으로 준비됩니다.",
+  "GTA+ Unlock": "GTA+ 잠금 해제",
+  "Enable local GTA+ membership.": "로컬 GTA+ 멤버십을 활성화합니다.",
   "Ultimate Edition": "얼티밋 에디션",
   "Ultra": "울트라",
   "Ultra Performance": "울트라 성능",

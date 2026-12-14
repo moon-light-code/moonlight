@@ -1183,6 +1183,8 @@ export default {
   "Turn on Upscaler Sharpening above to choose RCAS or CAS.": "RCAS veya CAS seçmek için yukarıdaki “Yükseltici keskinleştirmesi” ayarını açın.",
   "Turned off. The game needs one: crashes with os error 1455 are likely.": "Kapalı. Oyunun disk belleği dosyasına ihtiyacı var. Oyun büyük olasılıkla os error 1455 hatasıyla çökecek.",
   "Two steps: point VODKA at the game and at vodka.exe. Everything else is set up for you.": "VODKA'ya önce oyunun, ardından vodka.exe dosyasının konumunu gösterin. Diğer her şey otomatik ayarlanır.",
+  "GTA+ Unlock": "GTA+ Kilidini Aç",
+  "Enable local GTA+ membership.": "Yerel GTA+ üyeliğini etkinleştirir.",
   "Ultimate Edition": "Ultimate Edition",
   "Ultra": "Ultra",
   "Ultra Performance": "Ultra Perf.",

@@ -8,6 +8,7 @@
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 
 use std::ffi::{c_char, c_void};
+use std::path::PathBuf;
 
 use super::xasync::{self, AsyncBlock, E_ILLEGAL_METHOD_CALL};
 use super::xgameruntime::{
@@ -143,6 +144,64 @@ extern "system" fn license_for_package_async(
     let ours = text(package).is_some_and(|p| p == xpackage::identifier());
     license_for(ours, block)
 }
+/// The startup option used by the local GTA+ membership hooks. This does not
+/// change XStore catalogue results or durable licences.
+pub fn gta_plus_enabled() -> bool {
+    let environment = std::env::var("LARP_GTA_PLUS").ok();
+    let settings = crate::settings::layer_value(&runtime::title().settings_file(), "gta_plus");
+    let package = crate::settings::layer_value(&options_ini(), "gta_plus");
+    gta_plus_setting(
+        environment.as_deref(),
+        settings.as_deref(),
+        package.as_deref(),
+    )
+}
+
+/// Explicit environment values win, then a non-default settings value, then
+/// options.ini. Empty values fall through; unset/default and unknown words are off.
+fn gta_plus_setting(
+    environment: Option<&str>,
+    settings: Option<&str>,
+    package: Option<&str>,
+) -> bool {
+    let environment = environment.filter(|value| !value.trim().is_empty());
+    let configured = [settings, package]
+        .into_iter()
+        .flatten()
+        .find(|value| !value.trim().is_empty() && !value.trim().eq_ignore_ascii_case("default"));
+    matches!(
+        environment
+            .or(configured)
+            .unwrap_or_default()
+            .trim()
+            .to_ascii_lowercase()
+            .as_str(),
+        "1" | "on" | "true" | "yes"
+    )
+}
+
+/// The package's `options.ini`: in the folder the launchers keep it in
+/// (`Larp\options.ini` for `Larp\bin\larp.exe`), else beside the executable
+/// and in the working directory. The first one there is used.
+fn options_ini() -> PathBuf {
+    let mut places: Vec<PathBuf> = Vec::new();
+    let exe = std::env::current_exe().ok();
+    if let Some(bin) = exe.as_deref().and_then(std::path::Path::parent) {
+        if let Some(root) = bin.parent() {
+            places.push(root.join("options.ini"));
+        }
+        places.push(bin.join("options.ini"));
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        places.push(cwd.join("options.ini"));
+    }
+    places
+        .iter()
+        .find(|p| p.is_file())
+        .cloned()
+        .unwrap_or_else(|| PathBuf::from("options.ini"))
+}
+
 /// The store ids of add-ons the user owns on their console account
 /// (`LARP_OWNED`: ids separated by commas, as the store names them, such as
 /// `9PN4LLBR8RCH`, the Ultimate Edition Upgrade). Not set: none, as before.
@@ -438,3 +497,41 @@ static VTABLE: Methods<76> = Methods([
     missing::<74> as *const (),              // 0x250
     product_page_ui_async as *const (),      // 0x258
 ]);
+
+#[cfg(test)]
+mod gta_plus_setting_tests {
+    use super::gta_plus_setting;
+
+    #[test]
+    fn membership_override_is_off_unless_explicitly_enabled() {
+        for value in [
+            None,
+            Some(""),
+            Some("default"),
+            Some("off"),
+            Some("0"),
+            Some("maybe"),
+        ] {
+            assert!(!gta_plus_setting(None, value, None), "{value:?}");
+        }
+        for value in ["1", "on", "TRUE", " yes "] {
+            assert!(gta_plus_setting(None, Some(value), None), "{value:?}");
+        }
+    }
+
+    #[test]
+    fn environment_and_settings_have_the_documented_precedence() {
+        assert!(!gta_plus_setting(Some("0"), Some("on"), Some("on")));
+        assert!(gta_plus_setting(Some("1"), Some("off"), Some("off")));
+        assert!(!gta_plus_setting(None, Some("off"), Some("on")));
+        assert!(gta_plus_setting(None, Some("on"), Some("off")));
+        assert!(!gta_plus_setting(Some("default"), Some("on"), Some("on")));
+    }
+
+    #[test]
+    fn empty_and_default_settings_fall_back_to_package_options() {
+        assert!(gta_plus_setting(Some(" "), Some("default"), Some("on")));
+        assert!(gta_plus_setting(None, None, Some("true")));
+        assert!(!gta_plus_setting(None, Some("default"), Some("default")));
+    }
+}

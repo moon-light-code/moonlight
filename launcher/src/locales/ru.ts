@@ -1413,6 +1413,8 @@ export default {
   "Turned off. The game needs one: crashes are likely.": "Файл подкачки отключён. Без него возможны сбои игры.",
   "Turned off. The game needs one: crashes with os error 1455 are likely.": "Файл подкачки отключён. Игра может завершаться с ошибкой ОС 1455.",
   "Two steps: point VODKA at the game and at vodka.exe. Everything else is set up for you.": "Укажите папку с игрой и путь к vodka.exe. Остальное лаунчер настроит автоматически.",
+  "GTA+ Unlock": "Разблокировка GTA+",
+  "Enable local GTA+ membership.": "Включает локальное членство GTA+.",
   "Ultimate Edition": "Издание Ultimate",
   "Ultra": "Ультра",
   "Ultra Performance": "Макс. производительность",
