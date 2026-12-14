@@ -1917,6 +1917,14 @@ fn sl_stretched(side: &mut Presenting, window: [u32; 2], format: DXGI_FORMAT) ->
     Some(t)
 }
 
+/// A same-size target gets a copy. A stretched target can still hold the
+/// previous frame if the plane draw could not be recorded. In that case
+/// tag just depth and motion, as when no colour target was available.
+fn current_hudless<T>(target: Option<&T>, stretch: bool, record: impl FnOnce(&T) -> bool) -> Option<&T> {
+    let target = target?;
+    (!stretch || record(target)).then_some(target)
+}
+
 // A field describes this frame's warp only. An unsuccessful warp can still
 // have recorded GPU work, but its output must never reach either picture.
 fn use_warped_picture(path: Option<crate::framewarp::WarpPath>, warped: bool, recorded: bool) -> bool {
@@ -2062,6 +2070,7 @@ fn streamline_frame(
     };
     let stretch = size != window;
     let mut tagged = false;
+    let mut recorded_hudless = None;
     let mut warped_for_present: Option<ID3D12Resource> = None;
     let path = crate::framewarp::generation_path(p.field_refused);
     let mut work = crate::framewarp::WarpWork::default();
@@ -2073,15 +2082,17 @@ fn streamline_frame(
         // layout holds a copy's read or bracketed to where one does; our
         // picture and input copies in their states of rest, left in them.
         unsafe {
-            if let Some(kept) = &hudless {
-                if stretch {
-                    let (read, unread) = crate::barriers::bracket(shown, crate::barriers::ACCESS_SHADER_RESOURCE);
-                    crate::barriers::record_textures(list, &read);
-                    list.ResourceBarrier(&[transition(kept, PICTURE_REST, D3D12_RESOURCE_STATE_RENDER_TARGET)]);
-                    crate::planes::record(host, list, kept, window, format, &shown.texture, format, false);
-                    list.ResourceBarrier(&[transition(kept, D3D12_RESOURCE_STATE_RENDER_TARGET, PICTURE_REST)]);
-                    crate::barriers::record_textures(list, &unread);
-                } else {
+            recorded_hudless = current_hudless(hudless.as_ref(), stretch, |kept| {
+                let (read, unread) = crate::barriers::bracket(shown, crate::barriers::ACCESS_SHADER_RESOURCE);
+                crate::barriers::record_textures(list, &read);
+                list.ResourceBarrier(&[transition(kept, PICTURE_REST, D3D12_RESOURCE_STATE_RENDER_TARGET)]);
+                let drawn = crate::planes::record(host, list, kept, window, format, &shown.texture, format, false);
+                list.ResourceBarrier(&[transition(kept, D3D12_RESOURCE_STATE_RENDER_TARGET, PICTURE_REST)]);
+                crate::barriers::record_textures(list, &unread);
+                drawn
+            });
+            if !stretch {
+                if let Some(kept) = recorded_hudless {
                     let target = path.and_then(|path| {
                         let fw_in = crate::framewarp::WarpFrameInputs {
                             depth: inputs.copies.depth.clone(),
@@ -2149,7 +2160,7 @@ fn streamline_frame(
                 state: INPUT_REST.0 as u32,
                 extent: extent(inputs.vectors_size[0], inputs.vectors_size[1]),
             },
-            hudless.as_ref().map(|kept| crate::streamline::Tag {
+            recorded_hudless.map(|kept| crate::streamline::Tag {
                 texture: kept,
                 state: PICTURE_REST.0 as u32,
                 extent: extent(window[0], window[1]),
@@ -2161,7 +2172,7 @@ fn streamline_frame(
             }),
         );
     });
-    let has_hudless = hudless.is_some();
+    let has_hudless = recorded_hudless.is_some();
     p.retire(Box::new((hudless, inputs.copies.clone())));
     // NR can release its output on the very next present. Its own fence
     // covers evaluation, while this list has a later, independent fence.
@@ -2647,6 +2658,27 @@ mod tests {
             seen = recent_presents(seen, true, Some((0, 2, 1)));
         }
         assert!(dlss_status(1, 3, Some(seen)).ends_with("2.0x."));
+    }
+
+    #[test]
+    fn a_reused_hudless_target_needs_a_draw_on_each_stretched_frame() {
+        use super::current_hudless;
+
+        let cached = Some(&42);
+        let mut calls = 0;
+        for succeeds in [true, false, true] {
+            let frame = current_hudless(cached, true, |target| {
+                assert_eq!(*target, 42);
+                calls += 1;
+                succeeds
+            });
+            assert_eq!(frame, if succeeds { cached } else { None });
+        }
+        assert_eq!(calls, 3);
+        // Neither the direct copy nor a missing target may invoke the plane pass.
+        assert_eq!(current_hudless(cached, false, |_| panic!()), cached);
+        assert_eq!(current_hudless::<u8>(None, false, |_| panic!()), None);
+        assert_eq!(current_hudless::<u8>(None, true, |_| panic!()), None);
     }
 
     #[test]
