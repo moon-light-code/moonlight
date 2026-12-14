@@ -276,7 +276,7 @@ export const launchFields: LaunchFieldMeta[] = [
     label: 'Texture Mip Bias',
     description: 'Lower values sharpen textures but may cause shimmer.',
     control: 'decimal',
-    placeholder: 'Auto',
+    placeholder: 'Auto (Off)',
   },
   {
     key: 'streamBudget',
@@ -284,7 +284,7 @@ export const launchFields: LaunchFieldMeta[] = [
     description: '',
     control: 'integer',
     min: 1,
-    placeholder: 'Default',
+    placeholder: 'Auto (by VRAM)',
     unit: 'MB',
   },
   {
@@ -293,7 +293,7 @@ export const launchFields: LaunchFieldMeta[] = [
     description: '',
     control: 'integer',
     min: 1,
-    placeholder: 'Default',
+    placeholder: 'Default (Windows)',
     unit: 'MB',
   },
   {
@@ -302,7 +302,7 @@ export const launchFields: LaunchFieldMeta[] = [
     description: 'Keeps textures in video memory to reduce reloading. Leave blank for Auto.',
     control: 'integer',
     min: 1,
-    placeholder: 'Auto',
+    placeholder: 'Auto (128–512)',
     unit: 'MiB',
   },
   {
@@ -652,6 +652,17 @@ export const segmentedTitleControls: Record<string, SegmentedOption[]> = {
     { value: '2', label: '2' },
   ],
   motion_blur: automaticSwitchOptions,
+}
+
+/** What "default" resolves to for a title setting, or null where the launcher cannot know. */
+export function autoEquivalent(key: string, gpu: string | null, vendor: string): string | null {
+  if (key === 'upscaler' || key === 'frame_generator') {
+    // DLSS where the card has it, else FSR. An unrecognised NVIDIA name stays unnamed.
+    if (vendor === 'amd' || vendor === 'intel' || /gtx/i.test(gpu ?? '')) return 'FSR'
+    return /rtx/i.test(gpu ?? '') ? 'DLSS' : null
+  }
+  // crates/larp-game/src/settings.rs: layer_default() for reflex; 1 is the title's own TAA.
+  return key === 'reflex' ? 'On' : key === 'taa' ? '1' : null
 }
 
 export function isBinarySwitchDef(def: Definition): boolean {

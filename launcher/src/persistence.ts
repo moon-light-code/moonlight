@@ -1,7 +1,7 @@
 import { segmentedTitleControls, titleSwitchOff } from './controls'
 import { flashSaved, setNotice, updateSyncPill } from './feedback'
 import { t } from './i18n'
-import { el, formatChoiceLabel, frameGenerationOptions, settingValue } from './render'
+import { defaultSettingLabel, el, formatChoiceLabel, frameGenerationOptions, settingValue } from './render'
 import { vendor } from './runtimePlan'
 import { state } from './state'
 import { type LinuxOptions, type Values } from './types'
@@ -136,7 +136,9 @@ function saveTitleSetting(key: string, nextValue: string, label?: string, deboun
   const readable = label ?? state.definitions.get(key)?.label ?? key
   // A default write can mean Off, Borderless or Full depending on the control.
   const option = segmentedTitleControls[key]?.find(opt => opt.matches?.includes(nextValue) ?? opt.value === nextValue)
-  const valLabel = option ? t(option.label)
+  const valLabel = nextValue === 'default' && (option ? option.label === 'Auto' : titleSwitchOff[key] !== nextValue)
+    ? defaultSettingLabel(key)
+    : option ? t(option.label)
     : titleSwitchOff[key] === nextValue ? t('Off') : formatChoiceLabel(nextValue)
   const flashMsg = `${t(readable)}: ${valLabel}`
 
@@ -164,8 +166,13 @@ async function refreshSettings(report = false): Promise<void> {
   try {
     const snapshot = await invoke<Values>('load_settings', { dataDir: state.config.paths.dataDir })
     if (request !== state.settingsRequest) return
-    const changed = JSON.stringify(snapshot) !== JSON.stringify(state.values)
+    // Written by the game, so a failure only loses the "(X)" after Auto.
+    const titles = await invoke<Record<string, Values>>('load_title_values', { dataDir: state.config.paths.dataDir })
+      .catch(() => state.titleValues)
+    if (request !== state.settingsRequest) return
+    const changed = JSON.stringify([snapshot, titles]) !== JSON.stringify([state.values, state.titleValues])
     state.values = snapshot
+    state.titleValues = titles
     if (changed) {
       if (state.tab === 'Play') views.updateQuickGraphics()
       else if (state.tab === 'Settings' && (state.search || state.changedOnly || state.settingsTab !== 'folders')) views.refreshSettingsViewPreservingFocus()

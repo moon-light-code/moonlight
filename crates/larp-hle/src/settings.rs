@@ -127,6 +127,27 @@ struct State {
     applied: bool,
 }
 
+/// The title's own values as `key = value` lines, for the options whose
+/// default is the title's, so that the launcher can name it.
+fn title_values(opts: &[Opt]) -> String {
+    opts.iter()
+        .filter(|o| o.def.target.layer_default().is_none() && !o.def.at_launch())
+        .filter_map(|o| Some(format!("{} = {}\r\n", o.def.key, o.number(o.title?))))
+        .collect()
+}
+
+/// Writes [`title_values`] beside the settings file, one file a console.
+fn save_title_values(settings: &Path, opts: &[Opt]) {
+    let name = match larp_gpu::console::current() {
+        larp_gpu::console::Console::SeriesS => "title-values-series-s.ini",
+        larp_gpu::console::Console::SeriesX => "title-values-series-x.ini",
+    };
+    let path = settings.with_file_name(name);
+    if let Err(e) = std::fs::write(&path, title_values(opts)) {
+        tracing::warn!("settings: {} not written ({e})", path.display());
+    }
+}
+
 static STATE: Mutex<Option<State>> = Mutex::new(None);
 /// A change waits for the manager's update: the one thing the update's
 /// hook reads while none does.
@@ -930,6 +951,7 @@ pub unsafe fn applying(block: *mut u8) {
     // SAFETY: the caller's block, writable.
     unsafe { ui_layout(block, first) };
     if first {
+        save_title_values(&s.path, &s.opts);
         println!(
             "settings       the title's first settings apply: {}",
             if ours.is_empty() {
@@ -1478,6 +1500,20 @@ mod tests {
         assert_eq!(file.text(), "\u{feff}[picture]\r\na = 1\r\nb = 2\r\n");
         assert_eq!(file::File::parse("\u{feff}; comment\n").strays().count(), 0);
         assert_eq!(file::File::parse("plain = text\n").text(), "plain = text\n");
+    }
+
+    #[test]
+    fn title_values_lists_only_the_titles_own_fields() {
+        let opt = |key: &str, title: Option<f64>| Opt {
+            def: SETTINGS.iter().find(|s| s.key == key).unwrap(),
+            wanted: None,
+            running: None,
+            queued: None,
+            title,
+            env: None,
+        };
+        let opts = [opt("motion_blur", Some(1.0)), opt("motion_blur_limit", Some(16.0)), opt("hdr", Some(0.0)), opt("taa", None)];
+        assert_eq!(title_values(&opts), "motion_blur = on\r\nmotion_blur_limit = 16\r\n");
     }
 
     #[test]

@@ -4,6 +4,7 @@ import { updateFrameMetrics } from '../frameMetrics'
 import { graphicsPresets, matchesPreset, presetOverrides } from '../graphics-presets'
 import { getLanguage, t } from '../i18n'
 import {
+  withAutoValue,
   compactGpuName,
   displayChoice,
   el,
@@ -195,7 +196,7 @@ function renderPresetRow(): { hint: string; control: string } {
 }
 
 function generatorSelect(disabled: boolean): string {
-  const options = segmentedTitleControls.frame_generator.filter(option => option.value !== 'dlss' || isNvidiaGpu())
+  const options = withAutoValue('frame_generator', segmentedTitleControls.frame_generator.filter(option => option.value !== 'dlss' || isNvidiaGpu()))
   const current = settingValue('frame_generator')
   return `<div class="select-wrap generator-select">
     <select class="select-native" id="quick-generator" aria-label="${tx('Frame generator')}" data-setting="frame_generator"${disabled ? ' disabled' : ''}>

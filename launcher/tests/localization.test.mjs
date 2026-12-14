@@ -6,7 +6,7 @@ import { runInNewContext } from 'node:vm'
 import ts from 'typescript'
 import { launcherScript, modules, statements } from './launcher-source.mjs'
 import {
-  launchFields, dualsenseFields, advancedEngineFields, graphicsTabFields, friendlyDescriptions, allowsNative, renderDimensions, segmentedTitleControls,
+  launchFields, dualsenseFields, advancedEngineFields, graphicsTabFields, friendlyDescriptions, allowsNative, renderDimensions, segmentedTitleControls, autoEquivalent,
   advancedGroups, runtimeHighlights, keybindGroups, sprintModeOptions, promptStyleOptions, autoCenterOptions, autoPadLayoutControl, pathsReady,
 } from '../src/controls.ts'
 import { getLanguage, LAUNCHER_LANGUAGES, setLanguage, systemLocale, t } from '../src/i18n.ts'
@@ -791,6 +791,15 @@ test('key capture distinguishes numpad digits and respects layout letters', () =
     ['Digit8', '8', '8'], ['Digit2', 'é', '2'], ['KeyQ', 'a', 'A'], ['KeyA', 'Q', 'Q'],
     ['KeyW', 'ц', 'W'], ['NumpadEnter', 'Enter', 'Enter'],
   ]) assert.equal(token({ code, key }), expected, code)
+})
+
+test('Auto names what it resolves to only where the launcher knows it', () => {
+  assert.equal(autoEquivalent('upscaler', 'NVIDIA GeForce RTX 4070', 'nvidia'), 'DLSS')
+  assert.equal(autoEquivalent('frame_generator', 'NVIDIA GeForce GTX 1660', 'nvidia'), 'FSR')
+  assert.equal(autoEquivalent('upscaler', 'AMD Radeon RX 7800 XT', 'amd'), 'FSR')
+  assert.equal(autoEquivalent('upscaler', null, 'unknown'), null)
+  assert.equal(autoEquivalent('reflex', null, 'unknown'), 'On')
+  assert.equal(autoEquivalent('frame_rate', null, 'unknown'), null)
 })
 
 // The updater's progress lines reach the update banner as English text over IPC.

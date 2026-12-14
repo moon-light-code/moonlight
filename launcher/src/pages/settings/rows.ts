@@ -3,7 +3,7 @@ import {
   advancedEngineFields, advancedGroup, advancedGroups, advancedOverrideFields,
   gameTabLaunchFields, gameTabPathKeys, icons,
 } from '../../controls'
-import { LAUNCHER_LANGUAGES, t } from '../../i18n'
+import { LAUNCHER_LANGUAGES, systemLocale, t } from '../../i18n'
 import {
   PALETTE_PRESETS, detectActivePreset, getPreset, hasCustomTokenOverrides, resolveEffectiveTokens,
 } from '../../palette'
@@ -15,6 +15,12 @@ import { renderKeybindsTab } from '../keybinds'
 import { renderLauncherRows } from '../settings-launcher-rows'
 import { renderDlssRuntimeCallouts, renderUpscalingPreset } from './presets'
 import type { Section } from './sections'
+
+function systemDefaultLabel(): string {
+  const system = state.boot?.systemLanguage
+  const locale = systemLocale(system ? [system] : navigator.languages)
+  return `${t('System Default')} (${LAUNCHER_LANGUAGES.find(([code]) => code === locale)?.[1] ?? locale})`
+}
 
 function renderAppearanceSection(): string {
   const active = detectActivePreset(state.config.theme)
@@ -37,7 +43,7 @@ function renderAppearanceSection(): string {
   const langSelectHtml = `
     <div class="select-wrap">
       <select id="launcher-language" class="select-native" data-launcher-language="1">
-        ${LAUNCHER_LANGUAGES.map(([code, label]) => `<option value="${esc(code)}"${currentLang === code ? ' selected' : ''}>${esc(code === 'auto' ? t(label) : label)}</option>`).join('')}
+        ${LAUNCHER_LANGUAGES.map(([code, label]) => `<option value="${esc(code)}"${currentLang === code ? ' selected' : ''}>${esc(code === 'auto' ? systemDefaultLabel() : label)}</option>`).join('')}
       </select>
       <span class="select-chevron">${icons.chevron}</span>
     </div>`

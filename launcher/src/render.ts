@@ -1,6 +1,7 @@
 import { backendText } from './backend-text'
 import {
   allowsNative,
+  autoEquivalent,
   automaticSwitchOptions,
   fovSlider,
   percentageKeys,
@@ -281,7 +282,44 @@ function renderSegmentedHtml(
     if (current === 'dlss') current = 'default'
   }
   const pinned = !!state.config?.linux?.pins && Object.hasOwn(state.config.linux.pins, key)
+  if (kind === 'setting') options = withAutoValue(key, options)
   return renderChoices(kind, key, label ?? key, current, options, disabled || pinned)
+}
+
+function titleValue(key: string): string | undefined {
+  return state.titleValues[state.config.launch.console]?.[key]
+}
+
+/** What "Auto" is on a segmented control, already readable, where it is known. */
+function segmentedAuto(key: string): string | null {
+  const title = titleValue(key)
+  if (title) return formatChoiceLabel(title)
+  const fallback = autoEquivalent(key, state.hardware?.gpu ?? null, vendor(state.hardware))
+  return fallback && t(fallback)
+}
+
+function withAutoValue(key: string, options: SegmentedOption[]): SegmentedOption[] {
+  const auto = segmentedAuto(key)
+  if (!auto) return options
+  return options.map(option => option.value === 'default' && option.label === 'Auto'
+    ? { ...option, label: t('Auto ({0})', auto) }
+    : option)
+}
+
+/** The "default" label of a setting's own control, for the save confirmation. */
+function defaultSettingLabel(key: string): string {
+  const def = state.definitions.get(key)
+  if (percentageKeys.has(key) || key === 'upscaler_sharpening' || key === 'gamma' || key === 'first_person_fov') {
+    return formatSliderReadout(key, 'default').text
+  }
+  let detail: string | null
+  if (key !== 'upscaler_mode' && (segmentedTitleControls[key] || (def && isBinarySwitchDef(def)))) {
+    detail = segmentedAuto(key)
+  } else {
+    const value = def?.defaultDetail ?? titleValue(key)
+    detail = value ? formatChoiceLabel(value) : null
+  }
+  return detail ? t('Auto ({0})', detail) : t('Auto')
 }
 
 function formatSliderReadout(
@@ -376,7 +414,8 @@ function renderUpscalerModeSelectHtml(id: string, disabled = false): string {
   const { console: profile, resolution } = state.config.launch
   const backend = settingValue('upscaler')
   const opts = ['default', ...choices].map(mode => {
-    const label = mode === 'default' ? t('Auto') : formatChoiceLabel(mode)
+    const label = mode !== 'default' ? formatChoiceLabel(mode)
+      : def?.defaultDetail ? t('Auto ({0})', formatChoiceLabel(def.defaultDetail)) : t('Auto')
     const size = renderDimensions(profile, resolution, mode, backend, isNvidiaGpu())
     return [mode, size ? `${label} · \u2066${size}\u2069` : label]
   })
@@ -424,10 +463,11 @@ function renderTitleSettingRow(def: Definition): string {
     controlHtml = renderSegmentedHtml('setting', def.key, current, automaticSwitchOptions, dim.disabled)
   } else {
     cellClass += ' wide'
+    const detail = def.defaultDetail ?? titleValue(def.key)
     const defaultLabel = isRes
       ? defaultResolutionLabel()
-      : def.defaultDetail
-        ? t('Auto ({0})', formatChoiceLabel(def.defaultDetail))
+      : detail
+        ? t('Auto ({0})', formatChoiceLabel(detail))
         : t('Auto')
     const opts: [string, string][] = [
       ['default', defaultLabel],
@@ -657,6 +697,7 @@ function focusPath(key: string): void {
 export {
   baseName,
   compactGpuName,
+  defaultSettingLabel,
   displayChoice,
   dlssFgStackState,
   el,
@@ -689,4 +730,5 @@ export {
   selectedRuntimes,
   settingValue,
   tx,
+  withAutoValue,
 }

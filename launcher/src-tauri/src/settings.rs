@@ -125,6 +125,24 @@ pub fn load(data_dir: &Path) -> Result<Values> {
     Ok(parse(&read_optional(&path(data_dir))?))
 }
 
+/// The title's own values as the game last saw them, by console: what
+/// "default" means for the options the layer does not answer itself.
+pub fn title_values(data_dir: &Path) -> Result<BTreeMap<&'static str, Values>> {
+    ["series-s", "series-x"]
+        .into_iter()
+        .map(|console| {
+            let file = path(data_dir).with_file_name(format!("title-values-{console}.ini"));
+            let values = read_optional(&file)?
+                .lines()
+                .filter_map(entry)
+                .filter(|(key, _)| SETTINGS.iter().any(|def| def.key == *key && def.target.layer_default().is_none()))
+                .map(|(key, value)| (key.into(), value.into()))
+                .collect();
+            Ok((console, values))
+        })
+        .collect()
+}
+
 fn comment_only(line: &str) -> Option<String> {
     let (_, value) = line.split_once('=')?;
     let i = value.find([';', '#'])?;
@@ -269,6 +287,17 @@ pub fn save(data_dir: &Path, changes: &Values) -> Result<Values> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn title_values_reads_each_consoles_file_and_only_title_fields() {
+        let root = tempfile::tempdir().unwrap();
+        let file = path(root.path()).with_file_name("title-values-series-s.ini");
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, "motion_blur_limit = 16\r\nhdr = off\r\nnonsense = 1\r\n").unwrap();
+        let values = title_values(root.path()).unwrap();
+        assert_eq!(values["series-s"].iter().collect::<Vec<_>>(), [(&"motion_blur_limit".into(), &"16".into())]);
+        assert!(values["series-x"].is_empty());
+    }
 
     #[test]
     fn first_person_fov_has_a_distinct_default_and_preserves_camera_mode() {

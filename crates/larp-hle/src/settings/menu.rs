@@ -1483,7 +1483,7 @@ mod tests {
             assert!(QUEUED.swap(false, Ordering::AcqRel));
         }
         std::fs::remove_file(path).unwrap();
-        std::fs::remove_dir(root).unwrap();
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
