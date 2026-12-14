@@ -86,6 +86,33 @@ static CLOCK: Mutex<FrameClock> = Mutex::new(FrameClock {
     mip_sample: None,
 });
 static FRAME: AtomicU64 = AtomicU64::new(0);
+// Port of LarpCity d61fde2856d0 / Zelbrad VIda-LARP 6426a77. When the last
+// origin wait under even pacing ended, and the interval it was paced at.
+static LAST_BEGIN: Mutex<Option<(Instant, Duration)>> = Mutex::new(None);
+
+/// Even frame pacing (on unless `LARP_EVEN_PACING=0`/`off`/`false`): see [`paced_start`].
+pub(crate) fn even_pacing() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = !matches!(
+            std::env::var("LARP_EVEN_PACING").as_deref().map(str::trim),
+            Ok("0" | "off" | "OFF" | "false" | "FALSE")
+        );
+        if on {
+            tracing::info!("even frame pacing enabled (LARP_EVEN_PACING=0 disables)");
+        }
+        on
+    })
+}
+
+/// When the next origin wait should end: one interval after the last one, unless that has
+/// passed by 2 ms or more (a real stall) or the interval has changed since (a live
+/// `frame_rate` change), when pacing starts again from now.
+fn paced_start(previous: Option<(Instant, Duration)>, interval: Duration, now: Instant) -> Instant {
+    let target = previous.filter(|&(_, was)| was == interval).map_or(now, |(t, _)| t + interval);
+    // Keep tiny wake-up errors off the next tick, but rebase on real stalls.
+    if now.saturating_duration_since(target) < Duration::from_millis(2) { target } else { now }
+}
 
 /// Remember the effective setting at boot without starting the title's clock.
 pub fn configure_fps(fps: Option<u32>) {
@@ -251,19 +278,28 @@ pub(crate) extern "system" fn wait(
     let origin = kind == ORIGIN;
     let (mut tick, mut wait) = next_tick(kind);
     let limit = Duration::from_millis(u64::from(timeout_ms));
+    let interval = clock_interval();
     // A poll: its time is up before the clock's next tick can come.
-    let poll = limit < clock_interval();
+    let poll = limit < interval;
     let _timed = crate::framewaits::call(if poll {
         crate::framewaits::Call::EventPoll
     } else {
         crate::framewaits::Call::EventWait
     });
-    // A blocking wait for an event that has happened since the last wait
-    // for it ended (a frame took longer than a tick) ends at once, on the
-    // tick that passed: sleeping on to the next one cost 17 ms of every
-    // 730 ms frame (one run: "2.0 frame waits sleeping 16.8 ms"). Polls (a
-    // time-out shorter than a tick) answer as before.
-    if limit >= wait
+    // Under even pacing (on unless LARP_EVEN_PACING=0), a blocking origin
+    // wait ends one interval after the last one ended rather than on the
+    // clock's grid, so frames start evenly spaced ([`paced_start`]).
+    // Otherwise a blocking wait for an event that has happened since the
+    // last wait for it ended (a frame took longer than a tick) ends at once,
+    // on the tick that passed: sleeping on to the next one cost 17 ms of
+    // every 730 ms frame (one run: "2.0 frame waits sleeping 16.8 ms").
+    // Polls (a time-out shorter than a tick) answer as before.
+    let even = origin && !poll && even_pacing();
+    if even {
+        let last = *LAST_BEGIN.lock().unwrap_or_else(|e| e.into_inner());
+        let now = Instant::now();
+        wait = paced_start(last, interval, now).saturating_duration_since(now);
+    } else if limit >= wait
         && tick > last(kind).load(Ordering::Relaxed) + 1
     {
         tick -= 1;
@@ -280,6 +316,10 @@ pub(crate) extern "system" fn wait(
     } else {
         sleep_then_spin(wait);
         last(kind).fetch_max(tick, Ordering::Relaxed);
+        if even {
+            let mut last = LAST_BEGIN.lock().unwrap_or_else(|e| e.into_inner());
+            *last = Some((paced_start(*last, interval, Instant::now()), interval));
+        }
         S_OK
     };
     #[cfg(feature = "diagnostics")]
@@ -336,6 +376,26 @@ pub(crate) extern "system" fn statistics(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn late_origin_resets_deadline_without_a_short_catchup_frame() {
+        let t = Instant::now();
+        let late = t + Duration::from_millis(24);
+        assert_eq!(paced_start(None, SIXTIETH, t), t);
+        assert_eq!(paced_start(Some((t, SIXTIETH)), SIXTIETH, t + Duration::from_millis(17)), t + SIXTIETH);
+        assert_eq!(paced_start(Some((t, SIXTIETH)), SIXTIETH, late), late);
+        assert_eq!(paced_start(Some((late, SIXTIETH)), SIXTIETH, late), late + SIXTIETH);
+    }
+
+    #[test]
+    fn a_changed_interval_starts_pacing_again_from_now() {
+        let t = Instant::now();
+        let thirtieth = SIXTIETH * 2;
+        let now = t + Duration::from_millis(5);
+        // Paced at 60 fps, now asked for 30: not t + 1/30 s off the old grid.
+        assert_eq!(paced_start(Some((t, SIXTIETH)), thirtieth, now), now);
+        assert_eq!(paced_start(Some((now, thirtieth)), thirtieth, now), now + thirtieth);
+    }
 
     #[cfg(feature = "replay")]
     #[test]
