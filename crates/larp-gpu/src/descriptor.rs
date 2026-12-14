@@ -2084,6 +2084,37 @@ mod placed_view_tests {
     use super::*;
 
     #[test]
+    fn placed_texture_records_preserve_address_width_and_mip_generation() {
+        let mut resource = [0; 14];
+        resource[0] = 3;
+        let mut desc = [0; 16];
+        desc[1] = 4;
+        // The same shape can use compact addresses, generations of one
+        // mip slot, or a full-width address that needs the view table.
+        let limit = 1u64 << PLACED_ADDRESS_BITS;
+        let low = 0x1234_5678;
+        let records = [
+            (low, PLACED),
+            (crate::mips::HANDLE | low, MIP),
+            (crate::mips::HANDLE | low | (0x56 << 32), MIP),
+            (limit | low, 0),
+            (limit - 1, PLACED),
+        ].map(|(address, kind)| {
+            desc[10] = address as u32;
+            desc[11] = (address >> 32) as u32;
+            let expected = View::Placed(false, resource, desc);
+            let [i, generation] = words_for(expected.clone());
+            assert_eq!(generation >> KIND_SHIFT, kind);
+            assert_eq!(placed_address(i, generation), (kind == PLACED).then_some(address));
+            (i, generation, expected)
+        });
+        // Read after populating the cache with the other records.
+        for (i, generation, expected) in records {
+            assert_eq!(view_at(i, generation), Some(expected));
+        }
+    }
+
+    #[test]
     fn heap_offsets_and_old_two_kib_aliases_use_independent_stripes() {
         let base = 0x1234_0000;
         for step in [32, 2048, 4096, 131072, 1048576] {
