@@ -1671,6 +1671,17 @@ pub fn on_frame_thread(start: fn()) {
     let _ = ON_FRAME_THREAD.set(start);
 }
 
+/// What each of the layer's list translators calls first where they are
+/// kept apart from the title's threads (`larp-hle`'s placement with
+/// `LARP_CORES=split`: binds it to cores the title's threads do not run on).
+static ON_HELPER_THREAD: OnceLock<fn()> = OnceLock::new();
+
+/// Sets what each of the layer's list translators calls first, in place of
+/// [`frame_thread`].
+pub fn on_helper_thread(start: fn()) {
+    let _ = ON_HELPER_THREAD.set(start);
+}
+
 static ON_BACKGROUND_THREAD: OnceLock<fn(bool)> = OnceLock::new();
 static FRAME_THREADS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
@@ -1768,6 +1779,19 @@ fn hitch_threshold_us() -> u64 {
 /// it.
 pub(crate) fn frame_thread() {
     if let Some(start) = ON_FRAME_THREAD.get() {
+        start();
+    }
+}
+
+/// Whether the list translators are kept apart from the title's threads
+/// ([`on_helper_thread`]).
+pub(crate) fn helpers_apart() -> bool {
+    ON_HELPER_THREAD.get().is_some()
+}
+
+/// Called first by each list translator where [`helpers_apart`].
+pub(crate) fn helper_thread() {
+    if let Some(start) = ON_HELPER_THREAD.get() {
         start();
     }
 }
@@ -15119,7 +15143,7 @@ unsafe extern "system" {
 }
 
 /// Whether we run under Wine (ntdll exports `wine_get_version`).
-pub(crate) fn on_wine() -> bool {
+pub fn on_wine() -> bool {
     static WINE: OnceLock<bool> = OnceLock::new();
     *WINE.get_or_init(|| {
         use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleA, GetProcAddress};
