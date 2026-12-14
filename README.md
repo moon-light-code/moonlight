@@ -109,6 +109,45 @@ Close the game before switching mods on or off. The next launch uses the enabled
 
 For command-line use, `LARP_MODS_DIR` adds a search folder and `LARP_NO_MODS=1` disables native mods. Native loading is based on LarpCity.
 
+### Seasons (with Dynamic Weather Fix)
+
+With **Dynamic Weather Fix** on (`LARP_WEATHER_FIX=1`), the season no longer stays in Chapter 1's dry season: by default it drifts as *florida overhaul* (below). `LARP_WEATHER_SEASON` (or the F10 menu) picks another mode; `vanilla` keeps the story's seasons.
+
+| Value | Effect |
+|---|---|
+| `vanilla` | The story's seasons, as the game (Chapter 1 stays in the dry season). |
+| `0`–`7` | Hold that season (0 is the dry season the story starts in; 5 and 6 are the wet season). |
+| `random` | A new season every `LARP_WEATHER_SEASON_DAYS` in-game days (1–30, default 2), switched at 06:00. Every season comes up before any repeats, weighted towards the wet season. |
+| `florida` | Like `random`, but drawn as Florida weather: the next season is mostly a neighbouring one, so the weather drifts between dry and wet instead of jumping. `LARP_WEATHER_RAIN` sets how often it lands in the wet season: `low` (20%), `normal` (35%, the default), `high` (55%) or a percentage from `0` to `100`. |
+| `year` | A compressed calendar year: the seasons in order with their real relative lengths, one year every `LARP_WEATHER_YEAR_DAYS` in-game days (8–365, default 24). |
+
+The season changes only in free roam, never during a mission or while a script holds the weather. Set the variable before starting `vodka.exe` (the launcher passes it through). The log notes each change.
+
+#### FloridaWeatherFix options in F10
+
+With **Dynamic Weather Fix** on, the F10 menu's Weather page has these, and they apply at once, without a restart. Left at *default*, the environment variables above count, else the game's own (vanilla) behaviour, except the season mode, which then is *florida overhaul*. The weather choices apply in free roam only: missions, cutscenes and scripts keep the weather they set. Your choices are kept in VODKA's settings file, never in the game's saves.
+
+| Option | What it does |
+|---|---|
+| **Weather: seasons** | *florida overhaul* (the default when neither F10 nor `LARP_WEATHER_SEASON` sets a mode; the `florida` mode above: the season drifts month to month, dry to wet and back), *random jumps* (any season) or *vanilla* (the story's season, as the game). Both change every 2 in-game days at 06:00, or as **Weather: season length** says. Switching to *vanilla* returns to the story's season at once. |
+| **Weather: season length** | 1, 2, 3, 5 or 7 in-game days per season for *florida overhaul* and *random jumps* (default: `LARP_WEATHER_SEASON_DAYS`, else 2). |
+| **Weather: shuffle season** | Set it to either choice (*shuffle*, *shuffle again*) to draw a new season at once, without sleeping. Changing the season mode does the same. |
+| **Weather: rainy season chance** | For *florida overhaul* and *random jumps*: how often the next season is wet, 0–100% (*random jumps* then goes by this chance instead of its bag). At 0% only the dry winter months (mid-December to March) come. Even at 100% a wet day is not rain all day: the game's own schedule brings storms and clear spells, so pair it with **wet season rain** and a longer **rain length** for more rain. It counts from the next season change on; use **Weather: shuffle season** to draw one now. |
+| **Weather: rain length** | x1 (as the game), x1.5, x2 or x3. Once rain comes, the weather schedule runs slower, so the rain lasts that many times longer; while it is dry the schedule runs a little faster until it has caught up (at most 4 in-game hours behind). Saves always get the game's own schedule time. |
+| **Weather: hurricanes** | Off by default (off only stops these extra hurricanes; the game's own still come). On some days of the wet season (most likely September and October) a hurricane comes in for 4–7 hours around midday, then the weather goes back to the schedule. A mission or script that sets its own weather always wins. |
+| **Weather: fog** / **Weather: clouds** | *vanilla*, *less* or *none*: fog and mist, or cloudy and overcast weather, from the schedule give way to a clear sky (*less*: on about half the days, the same all day). |
+| **Weather: wet season rain** | *vanilla*, *more* or *all day*: in the wet season (summer and September) dry and cloudy spells turn to showers on about half the days, or every day. The game's own hurricanes are never replaced. |
+| **Season: Spring 2 (tinted light)** / **Season: Summer 2 (tinted light)** | At the bottom of the Weather page, on by default. Off: *florida overhaul* and *random jumps* never pick that season, whose light has a colour tint (and leave it at once if it is on now). Spring 2 is a dry season, so turning it off costs nothing; Summer 2 is half of the rainy season, so without it there is less rain and less variety in it (Autumn 1 is left). |
+| **Weather: preview types** | A test tool for free roam: each change (*next*, *next again*) shows the next weather kind the game's cycle uses, those without a known name first; the F10 line shows its number and kind. *off* gives the weather back to the schedule. |
+| **Weather: rain fix** | The Rain Fix below, on or off. |
+| **Time: day length** / **Time: night length** | 100% (as the game) up to 400%: how long the day (06:00–20:00) and the night (20:00–06:00) last. The weather and the season days stretch with them. Not kept in saves. |
+
+The F10 weather line shows the weather and season, and below it the fix's version, the rain fix and the options in use.
+
+### Rain Fix
+
+In game 1.0.2.1 the weather types the seasons use point at precipitation presets that do not rain, so rain clouds and thunder come but little or nothing falls. Turn on **Rain Fix (Experimental)** in the launcher's Game & Paths page (or set `LARP_RAIN_FIX=1`, or switch **Weather: rain fix** on in F10) to point each wet weather type at the game's own rainy preset of that kind and let the falling rain follow the weather. Missions and cutscenes keep their own rain. It works on its own or together with the season override. The F10 panel then shows the current weather, the season and the rain fix's state under its title (also with `LARP_WEATHER_STATUS=1` alone). The rain fix is **Enlil**'s (from his ReShade add-on, after KetcappDev's Larp Universal Rain Fix, MIT), ported to VODKA. Off by default.
+
 ### Ultrawide (built-in VI-Ultrawide)
 
 Turn on **Ultrawide** in the launcher's Graphics page (or set `LARP_ULTRAWIDE=1`) to play at your monitor's own resolution: 21:9, 32:9 or any other shape, with the HUD and menus laid out for it and the loading art fitted. It is [VI-Ultrawide](https://github.com/outcome/VI-Ultrawide) by **outcome**, built into `vodka.exe` (no `dxgi.dll` needed). Its options (a fixed `res_x`/`res_y` instead of the monitor's, `fov_scale`, `hud_scale`, `disable_upscaling`, ...) are in `ultrawide\uw-options.ini` beside `vodka.exe`, created on the first start with it on. Off by default; 16:9 players need nothing.

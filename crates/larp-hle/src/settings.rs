@@ -27,10 +27,12 @@ mod menu;
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU16, Ordering};
 
 use larp_game::hooks::SettingsManager;
-use larp_game::settings::{BLOCK_SIZE, Kind, SETTINGS, ScreenEffect, Setting, Target, When, size, size_of};
+use larp_game::settings::{
+    BLOCK_SIZE, Kind, SETTINGS, ScreenEffect, Setting, Target, When, size, size_of,
+};
 
 pub(crate) use menu::{BACK_PADS, BackPads, PAD_BACK, SCRIPT_BACK, input_with_pad_ids};
 pub use menu::{
@@ -136,6 +138,119 @@ static QUEUED: AtomicBool = AtomicBool::new(false);
 // reads this on its hot path, including during an uncommitted F10 preview.
 static FIRST_PERSON_FOV: AtomicU8 = AtomicU8::new(0);
 
+// The weather options of the F10 menu, read by `apps/larp` on the title's
+// thread every frame. 0 (and, for the rain chance, `u8::MAX`): left at
+// default, so the environment's value counts.
+static WEATHER_SEASONS: AtomicU8 = AtomicU8::new(0);
+static RAIN_CHANCE: AtomicU8 = AtomicU8::new(u8::MAX);
+static RAIN_FIX: AtomicU8 = AtomicU8::new(0);
+// Tenths (10 = x1); 0: default.
+static RAIN_LENGTH: AtomicU8 = AtomicU8::new(0);
+static HURRICANES: AtomicU8 = AtomicU8::new(0);
+// Percent (100 = as the game); 0: default.
+static DAY_LENGTH: AtomicU16 = AtomicU16::new(0);
+static NIGHT_LENGTH: AtomicU16 = AtomicU16::new(0);
+// 0 as the game (or default), 1 less / more, 2 none / all day.
+static FOG: AtomicU8 = AtomicU8::new(0);
+static CLOUDS: AtomicU8 = AtomicU8::new(0);
+static WET_SEASON_RAIN: AtomicU8 = AtomicU8::new(0);
+// In-game days; 0: default.
+static SEASON_DAYS: AtomicU8 = AtomicU8::new(0);
+// Counts every change of the shuffle choice.
+static SHUFFLES: AtomicU8 = AtomicU8::new(0);
+static SHUFFLE_CHOICE: AtomicU8 = AtomicU8::new(0);
+// The preview tool: its choice (0 off) and a count of its changes.
+static PREVIEW_CHOICE: AtomicU8 = AtomicU8::new(0);
+static PREVIEW_STEPS: AtomicU8 = AtomicU8::new(0);
+// The seasons (bit = rank) switched off for the random modes.
+static SEASONS_OFF: AtomicU8 = AtomicU8::new(0);
+
+/// The F10 menu's season mode: 1 vanilla (the story's), 2 florida overhaul,
+/// 3 random jumps; `None` when left at default.
+pub fn weather_seasons() -> Option<u8> {
+    let v = WEATHER_SEASONS.load(Ordering::Relaxed);
+    (v != 0).then_some(v)
+}
+
+/// The F10 menu's rain chance, 0 to 1; `None` when left at default.
+pub fn rain_chance() -> Option<f32> {
+    let v = RAIN_CHANCE.load(Ordering::Relaxed);
+    (v <= 100).then(|| f32::from(v) / 100.0)
+}
+
+/// The F10 menu's rain fix switch; `None` when left at default.
+pub fn rain_fix() -> Option<bool> {
+    switch(&RAIN_FIX)
+}
+
+/// How many times longer rain lasts (1 = as the game); 1 when left at default.
+pub fn rain_length() -> f32 {
+    match RAIN_LENGTH.load(Ordering::Relaxed) {
+        0 => 1.0,
+        v => f32::from(v) / 10.0,
+    }
+}
+
+/// The F10 menu's hurricane switch; off when left at default.
+pub fn hurricanes() -> bool {
+    switch(&HURRICANES) == Some(true)
+}
+
+/// How long the day and the night last against the title's clock (1 = as the
+/// game), each 1 when left at default.
+pub fn day_night_length() -> (f32, f32) {
+    let get = |a: &AtomicU16| match a.load(Ordering::Relaxed) {
+        0 => 1.0,
+        v => f32::from(v) / 100.0,
+    };
+    (get(&DAY_LENGTH), get(&NIGHT_LENGTH))
+}
+
+/// The F10 menu's weather type choices: (fog, clouds, wet season rain), each
+/// 0 as the game, 1 less / more, 2 none / all day.
+pub fn weather_types() -> (u8, u8, u8) {
+    let get = |a: &AtomicU8| a.load(Ordering::Relaxed).min(2);
+    (get(&FOG), get(&CLOUDS), get(&WET_SEASON_RAIN))
+}
+
+/// The F10 menu's season length in in-game days; `None` when left at default.
+pub fn season_days() -> Option<i32> {
+    match SEASON_DAYS.load(Ordering::Relaxed) {
+        0 => None,
+        v => Some(i32::from(v)),
+    }
+}
+
+/// Counts the times the F10 shuffle choice was changed (wraps): a new count
+/// asks for a new season now.
+pub fn season_shuffles() -> u8 {
+    SHUFFLES.load(Ordering::Relaxed)
+}
+
+/// The F10 weather preview tool: whether it is on, and a count of its
+/// changes (each new count: the next weather kind).
+pub fn weather_preview() -> (bool, u8) {
+    (PREVIEW_CHOICE.load(Ordering::Relaxed) != 0, PREVIEW_STEPS.load(Ordering::Relaxed))
+}
+
+/// The seasons (bit = rank 0 to 7) the random season modes may pick: all but
+/// those switched off in F10.
+pub fn seasons_allowed() -> u8 {
+    !SEASONS_OFF.load(Ordering::Relaxed)
+}
+
+fn switch(a: &AtomicU8) -> Option<bool> {
+    match a.load(Ordering::Relaxed) {
+        1 => Some(false),
+        2 => Some(true),
+        _ => None,
+    }
+}
+
+fn store_switch(a: &AtomicU8, value: Option<f64>) {
+    a.store(value.map_or(0, |v| if v >= 0.5 { 2 } else { 1 }), Ordering::Relaxed);
+}
+
 /// Horizontal first-person FOV at 16:9, or None to leave the game in control.
 pub fn first_person_fov() -> Option<f32> {
     let degrees = FIRST_PERSON_FOV.load(Ordering::Relaxed);
@@ -156,6 +271,15 @@ fn parse(s: &Setting, value: &str) -> Option<Pick> {
         .choices
         .iter()
         .position(|c| c.text.eq_ignore_ascii_case(value))
+    {
+        return Some(Some(i));
+    }
+    // A choice saved under its first word before it was renamed ("florida" for
+    // "florida overhaul").
+    if let Some(i) = s
+        .choices
+        .iter()
+        .position(|c| c.text.contains(' ') && c.text.split(' ').next().is_some_and(|w| w.eq_ignore_ascii_case(value)))
     {
         return Some(Some(i));
     }
@@ -265,6 +389,20 @@ fn env(s: &Setting) -> Option<(String, f64)> {
         Target::DrawScale => parse_scale_env(&text, 0.20, 1.50),
         Target::CrowdDensity | Target::TrafficDensity => parse_scale_env(&text, 0.0, 1.50),
         Target::PanelScale => parse_panel_scale_env(&text),
+        Target::WeatherSeasons
+        | Target::RainChance
+        | Target::RainFix
+        | Target::RainLength
+        | Target::Hurricanes
+        | Target::DayLength
+        | Target::NightLength
+        | Target::Fog
+        | Target::Clouds
+        | Target::WetSeasonRain
+        | Target::SeasonDays
+        | Target::ShuffleSeason
+        | Target::WeatherPreview
+        | Target::SeasonOn(_) => None,
     };
     match value {
         Some(v) => Some((text.trim().to_owned(), v)),
@@ -320,6 +458,49 @@ fn ours(target: Target, value: Option<f64>) {
         Target::CrowdDensity => crate::population::set_crowd(value.map(|v| v as f32)),
         Target::TrafficDensity => crate::population::set_traffic(value.map(|v| v as f32)),
         Target::PanelScale => larp_gpu::overlay::ask_panel_scale((value.unwrap_or(1.0) * 100.0).round() as u32),
+        Target::WeatherSeasons => WEATHER_SEASONS.store(value.map_or(0, |v| v as u8), Ordering::Relaxed),
+        Target::RainChance => {
+            RAIN_CHANCE.store(value.map_or(u8::MAX, |v| (v * 100.0).round().clamp(0.0, 100.0) as u8), Ordering::Relaxed)
+        }
+        Target::RainFix => store_switch(&RAIN_FIX, value),
+        Target::Hurricanes => store_switch(&HURRICANES, value),
+        Target::RainLength => {
+            RAIN_LENGTH.store(value.map_or(0, |v| (v * 10.0).round().clamp(10.0, 50.0) as u8), Ordering::Relaxed)
+        }
+        Target::DayLength => {
+            DAY_LENGTH.store(value.map_or(0, |v| (v * 100.0).round().clamp(25.0, 1000.0) as u16), Ordering::Relaxed)
+        }
+        Target::NightLength => {
+            NIGHT_LENGTH.store(value.map_or(0, |v| (v * 100.0).round().clamp(25.0, 1000.0) as u16), Ordering::Relaxed)
+        }
+        Target::Fog => FOG.store(value.map_or(0, |v| v.round().clamp(0.0, 2.0) as u8), Ordering::Relaxed),
+        Target::Clouds => CLOUDS.store(value.map_or(0, |v| v.round().clamp(0.0, 2.0) as u8), Ordering::Relaxed),
+        Target::WetSeasonRain => {
+            WET_SEASON_RAIN.store(value.map_or(0, |v| v.round().clamp(0.0, 2.0) as u8), Ordering::Relaxed)
+        }
+        Target::SeasonDays => SEASON_DAYS.store(value.map_or(0, |v| v.round().clamp(1.0, 30.0) as u8), Ordering::Relaxed),
+        Target::SeasonOn(rank) => {
+            let bit = 1u8 << (rank & 7);
+            if value.is_some_and(|v| v < 0.5) {
+                SEASONS_OFF.fetch_or(bit, Ordering::Relaxed);
+            } else {
+                SEASONS_OFF.fetch_and(!bit, Ordering::Relaxed);
+            }
+        }
+        Target::WeatherPreview => {
+            let choice = value.map_or(0, |v| v.round().clamp(0.0, 2.0) as u8);
+            if PREVIEW_CHOICE.swap(choice, Ordering::Relaxed) != choice {
+                PREVIEW_STEPS.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+        Target::ShuffleSeason => {
+            // Any change counts; one while loading is before the weather's first
+            // look (`apps/larp` `weather`), so it shuffles nothing.
+            let choice = value.map_or(0, |v| v.round().clamp(0.0, 2.0) as u8);
+            if SHUFFLE_CHOICE.swap(choice, Ordering::Relaxed) != choice {
+                SHUFFLES.fetch_add(1, Ordering::Relaxed);
+            }
+        }
         Target::Field { .. } | Target::OutputSize { .. } | Target::DrawScale => {}
     }
 }
@@ -346,6 +527,20 @@ fn ours_status(target: Target) -> String {
         | Target::ScreenEffect(_)
         | Target::DrawScale
         | Target::PanelScale
+        | Target::WeatherSeasons
+        | Target::RainChance
+        | Target::RainFix
+        | Target::RainLength
+        | Target::Hurricanes
+        | Target::DayLength
+        | Target::NightLength
+        | Target::Fog
+        | Target::Clouds
+        | Target::WetSeasonRain
+        | Target::SeasonDays
+        | Target::ShuffleSeason
+        | Target::WeatherPreview
+        | Target::SeasonOn(_)
         | Target::Field { .. }
         | Target::OutputSize { .. } => String::new(),
     }
@@ -425,6 +620,39 @@ pub fn prepare_screen_effects(path: &Path) {
 /// if there is none, and says in the log what it changes. Call before the
 /// title runs.
 pub fn load(path: PathBuf) {
+    load_file(path);
+}
+
+/// A line about the world shown under the F10 panel's title (the current
+/// weather and season), set by whoever reads them (`apps/larp` `rain`).
+/// Empty: no line.
+static WORLD_LINE: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+static WEATHER_HOOK_ACTIVE: AtomicBool = AtomicBool::new(false);
+static RAIN_HOOK_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+/// Records which runtime weather hooks were armed at startup for F10 notices.
+pub fn set_weather_hooks(weather: bool, rain: bool) {
+    WEATHER_HOOK_ACTIVE.store(weather, Ordering::Relaxed);
+    RAIN_HOOK_ACTIVE.store(rain, Ordering::Relaxed);
+}
+
+pub(crate) fn weather_hooks() -> (bool, bool) {
+    (
+        WEATHER_HOOK_ACTIVE.load(Ordering::Relaxed),
+        RAIN_HOOK_ACTIVE.load(Ordering::Relaxed),
+    )
+}
+
+/// Sets the F10 panel's world line ([`WORLD_LINE`]).
+pub fn set_world_line(line: String) {
+    *WORLD_LINE.lock().unwrap_or_else(|e| e.into_inner()) = line;
+}
+
+pub(crate) fn world_line() -> String {
+    WORLD_LINE.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+fn load_file(path: PathBuf) {
     let text = match read_settings(&path) {
         Ok(Some(text)) => text,
         Ok(None) => {
@@ -759,7 +987,21 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             | Target::DrawScale
             | Target::CrowdDensity
             | Target::TrafficDensity
-            | Target::PanelScale => None,
+            | Target::PanelScale
+            | Target::WeatherSeasons
+            | Target::RainChance
+            | Target::RainFix
+            | Target::RainLength
+            | Target::Hurricanes
+            | Target::DayLength
+            | Target::NightLength
+            | Target::Fog
+            | Target::Clouds
+            | Target::WetSeasonRain
+            | Target::SeasonDays
+            | Target::ShuffleSeason
+            | Target::WeatherPreview
+            | Target::SeasonOn(_) => None,
         }
     }
 }
@@ -799,7 +1041,21 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             | Target::DrawScale
             | Target::CrowdDensity
             | Target::TrafficDensity
-            | Target::PanelScale => {}
+            | Target::PanelScale
+            | Target::WeatherSeasons
+            | Target::RainChance
+            | Target::RainFix
+            | Target::RainLength
+            | Target::Hurricanes
+            | Target::DayLength
+            | Target::NightLength
+            | Target::Fog
+            | Target::Clouds
+            | Target::WetSeasonRain
+            | Target::SeasonDays
+            | Target::ShuffleSeason
+            | Target::WeatherPreview
+            | Target::SeasonOn(_) => {}
         }
     }
 }
