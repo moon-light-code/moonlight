@@ -2189,7 +2189,10 @@ fn eval_pad(
     // while keeping steering, throttle and brake available.
     let driving_buttons = driving && !radial_wheel;
     let driving_shortcuts = driving_buttons && !cinematic && !quick_nav_held;
-    let horn_active = driving_shortcuts && b.horn != 0;
+    // Keep Horn active in scripted / cinematic vehicle cameras so mission
+    // prompts (e.g., honking to signal a passenger) remain reachable while
+    // Ctrl stays reserved for leaning. Still yield to radial wheel and Quick Nav.
+    let horn_active = driving_buttons && !quick_nav_held && b.horn != 0;
     let handbrake_active = driving_shortcuts && seat == Seat::Driver && b.handbrake != 0;
     let piloting = flying && !quick_nav_held;
     let yaw_left_vk = if piloting { b.aircraft_yaw_left } else { 0 };
@@ -2308,6 +2311,10 @@ fn eval_pad(
         // VehicleAim is handled separately from the brake. Cinematic cameras
         // keep the original triggers for the speed prompts.
         if cinematic {
+            if vehicle_actions != 0 {
+                let (mapped, _, _) = gameplay_controls.route(vehicle_actions, 0.0, 0.0);
+                buttons |= mapped;
+            }
             left_trigger = left_trigger.max(move_down);
             right_trigger = right_trigger.max(move_up);
         } else {
@@ -4502,6 +4509,53 @@ mod tests {
         );
         assert_eq!(cin.buttons, X);
         assert_eq!((cin.left_trigger, cin.right_trigger), (1.0, 1.0));
+
+        // Scripted / cinematic vehicle camera: Horn still honks (LEFT_STICK),
+        // including when Horn shares a key with DpadRight (e.g., Horn = E),
+        // while still yielding to radial wheel.
+        let cin_horn = eval_pad(
+            &b,
+            |vk| vk == b'N',
+            &[ks(b'N')],
+            Seat::Driver,
+            true,
+            false,
+            UiMode::None,
+            PadState::default(),
+            0,
+            [0.0; 2],
+            GameplayControls::default(),
+        );
+        assert_eq!(cin_horn.buttons, LEFT_STICK);
+        let horn_e = parse("Horn = E\nDpadRight = E, Right\n").unwrap();
+        let cin_horn_e = eval_pad(
+            &horn_e,
+            |vk| vk == b'E',
+            &[ks(b'E')],
+            Seat::Driver,
+            true,
+            false,
+            UiMode::None,
+            PadState::default(),
+            0,
+            [0.0; 2],
+            GameplayControls::default(),
+        );
+        assert_eq!(cin_horn_e.buttons, LEFT_STICK);
+        let cin_horn_wheel = eval_pad(
+            &horn_e,
+            |vk| vk == b'E',
+            &[ks(b'E')],
+            Seat::Driver,
+            true,
+            true,
+            UiMode::None,
+            PadState::default(),
+            0,
+            [0.0; 2],
+            GameplayControls::default(),
+        );
+        assert_eq!(cin_horn_wheel.buttons, RIGHT);
 
         // Hold D-Pad Down (Quick Nav / Camera overlay) in a car yields Space -> X
         // (`CAMERA 1 / 2 / 3 [Space]`) while keeping W accelerating.
