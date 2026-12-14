@@ -2130,8 +2130,8 @@ html[dir="rtl"] .link-btn[data-jump-settings="graphics"] > svg {
   user-select: none;
 }
 
-.log-row[data-source="stderr"] .log-src,
-.log-row[data-source="stderr"] .log-msg {
+.log-row:is([data-level="WARN"], [data-level="ERR"]) .log-src,
+.log-row:is([data-level="WARN"], [data-level="ERR"]) .log-msg {
   color: var(--warn);
 }
 

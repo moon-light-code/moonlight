@@ -1,5 +1,6 @@
 import { runtimePlan, vendor } from './runtimePlan'
 import { updateFrameMetrics } from './frameMetrics'
+import { stderrLevel } from './logLevel'
 import { renderMods, type ModChange, type ModList } from './mods'
 import { ShaderStats } from './shaderStats'
 import './mods.css'
@@ -69,6 +70,7 @@ import type {
   LaunchOptions,
   LiveTelemetry,
   LogFilter,
+  LogLevel,
   LogLine,
   Package,
   PathCheckState,
@@ -182,6 +184,7 @@ let pathStates: Record<keyof Paths, PathCheckState> = {
 type NoticeAction = { label: string; action: string; primary?: boolean }
 let notice: { text: string; error: boolean; actions?: NoticeAction[] } | undefined
 let logLines: StoredLogLine[] = []
+let lastStderrLevel: LogLevel = 'ERR'
 let logFilter: LogFilter = 'all'
 let autoScroll = true
 let search = ''
@@ -2800,6 +2803,7 @@ function createLogRowElement(line: StoredLogLine): HTMLDivElement {
   const row = document.createElement('div')
   row.className = 'log-row'
   row.dataset.source = line.source
+  if (line.level) row.dataset.level = line.level
 
   const time = document.createElement('span')
   time.className = 'log-time'
@@ -2807,7 +2811,7 @@ function createLogRowElement(line: StoredLogLine): HTMLDivElement {
 
   const src = document.createElement('span')
   src.className = 'log-src'
-  src.textContent = line.source === 'stdout' ? 'OUT' : line.source === 'stderr' ? 'ERR' : 'SYS'
+  src.textContent = line.level ?? (line.source === 'stdout' ? 'OUT' : 'SYS')
 
   const msg = document.createElement('span')
   msg.className = 'log-msg'
@@ -4989,12 +4993,14 @@ async function main(): Promise<void> {
       const currentKind = process?.kind
       const stamped: StoredLogLine[] = payload.map(line => {
         ingestLogMetrics(line)
+        if (line.source === 'stderr') lastStderrLevel = stderrLevel(line.text, lastStderrLevel)
         const looksShader =
           currentKind === 'shaders' ||
           /^(?:PROGRESS |programs\s+\d+|containers\s+\d+|DXIL\s+|replaced\s+\d+)/i.test(line.text.trim())
         return {
           ...line,
           category: looksShader ? 'shaders' : 'game',
+          level: line.source === 'stderr' ? lastStderrLevel : undefined,
           timestamp: ts,
         }
       })
