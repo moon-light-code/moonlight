@@ -200,6 +200,12 @@ export const launchFields: LaunchFieldMeta[] = [
     ],
   },
   {
+    key: 'discordPresence',
+    label: 'Discord Rich Presence',
+    description: 'Show the game and elapsed time on Discord starting with your next session.',
+    control: 'toggle',
+  },
+  {
     key: 'autoMinimize',
     label: 'Minimize Launcher While Playing',
     description: 'Restores the launcher when you quit the game.',
@@ -503,7 +509,7 @@ export const upscalingTabFields: string[] = [
 ]
 
 /** Game & everyday paths tab (launch preference + core user directories). */
-export const gameTabLaunchFields: string[] = ['gameLanguage', 'autoMinimize', 'skipIntro', 'weatherFix']
+export const gameTabLaunchFields: string[] = ['gameLanguage', 'autoMinimize', 'discordPresence', 'skipIntro', 'weatherFix']
 export const gameTabPathKeys: (keyof Paths)[] = ['gameDir', 'larpExe', 'dataDir', 'cacheDir', 'bindings']
 
 /** Advanced tuning fields moved cleanly out of everyday tabs. */

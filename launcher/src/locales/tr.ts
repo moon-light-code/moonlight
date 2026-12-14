@@ -1,4 +1,7 @@
 export default {
+  "Discord Rich Presence": "Discord Rich Presence",
+  "Discord integration requires a configured application ID.": "Discord için bir uygulama kimliği yapılandırılmalıdır.",
+  "Show the game and elapsed time on Discord starting with your next session.": "Sonraki oturumdan itibaren oyunu ve geçen süreyi Discord’da göster.",
   "Automatic controller layout": "Otomatik kontrolcü düzeni",
   "Match on-foot keyboard controls to the in-game controller layout. Turn off to use your button bindings directly.": "Yaya klavye kontrollerini oyundaki kontrolcü düzenine uyarlar. Kendi tuş atamalarınızı doğrudan kullanmak için kapatın.",
   "Bindings changed on disk. Your edit was not saved. Reload and try again.": "Diskteki tuş atamaları değişti. Düzenlemeniz kaydedilmedi. Atamaları yeniden yükleyip tekrar deneyin.",

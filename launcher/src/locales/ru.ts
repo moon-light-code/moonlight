@@ -1,5 +1,8 @@
 // English keys are also the fallback strings used by the launcher.
 export default {
+  "Discord Rich Presence": "Discord Rich Presence",
+  "Discord integration requires a configured application ID.": "Для интеграции с Discord укажите ID приложения.",
+  "Show the game and elapsed time on Discord starting with your next session.": "Показывать игру и время в игре в Discord со следующего сеанса.",
   "Automatic controller layout": "Автоматическая раскладка геймпада",
   "Match on-foot keyboard controls to the in-game controller layout. Turn off to use your button bindings directly.": "Подстраивает клавиши при передвижении пешком под раскладку геймпада в игре. Отключите, чтобы использовать свои назначения напрямую.",
   "Bindings changed on disk. Your edit was not saved. Reload and try again.": "Назначения клавиш на диске изменились. Ваша правка не сохранена. Загрузите назначения заново и повторите попытку.",

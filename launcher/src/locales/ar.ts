@@ -1,4 +1,7 @@
 export default {
+  "Discord Rich Presence": "Discord Rich Presence",
+  "Discord integration requires a configured application ID.": "يتطلب Discord ضبط معرّف التطبيق.",
+  "Show the game and elapsed time on Discord starting with your next session.": "اعرض اللعبة ومدة اللعب على Discord بدءًا من الجلسة التالية.",
   "Automatic controller layout": "تخطيط وحدة التحكم التلقائي",
   "Match on-foot keyboard controls to the in-game controller layout. Turn off to use your button bindings directly.": "يطابق مفاتيح التحكم أثناء السير مع تخطيط وحدة التحكم في اللعبة. عطّل هذا الخيار لاستخدام تعيينات الأزرار مباشرةً.",
   "Bindings changed on disk. Your edit was not saved. Reload and try again.": "تغيّرت تعيينات الأزرار على القرص. لم يُحفظ تعديلك. أعد تحميل التعيينات وحاول مجددًا.",

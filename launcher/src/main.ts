@@ -408,6 +408,9 @@ function dlssFgStackState(): {
 
 /** Contextual dimming rules inspired by Downhill Revived (`when` + `offHint`). */
 function getFieldDimState(key: string): { disabled: boolean; offHint?: string } {
+  if (key === 'discordPresence' && !boot.discordAvailable) {
+    return { disabled: true, offHint: 'Discord integration requires a configured application ID.' }
+  }
   if (config.launch.dsInput === 'sdl' && ['dsTriggers', 'dsTriggerStrength', 'dsLightbar'].includes(key)) {
     return { disabled: true }
   }

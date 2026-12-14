@@ -227,6 +227,12 @@ Optional environment variables for troubleshooting are listed below. Restart the
 
 Scheduling, pipeline retention and long-frame diagnostics incorporate work from [recompdev/Tequila v0.1.0](https://github.com/recompdev/tequila/tree/b1bafc74a939a183e36f98b175cb277c15a50b1f) under the GNU GPL.
 
+## Discord Rich Presence
+
+Set the public Discord application ID in PowerShell with `$env:VODKA_DISCORD_APP_ID = '<application ID>'` before building or starting the launcher. The runtime value overrides the build value. Release maintainers can supply the project ID at build time. Never use a token or client secret.
+
+With the desktop Discord client running, enable **Discord Rich Presence** in the Game tab before launching the game. This opt-in shares the game title and elapsed time until the game exits. Without an ID the switch is disabled.
+
 ## Build from source
 
 Install Rust via rustup, Visual Studio Build Tools with the C++ x64 workload and Windows SDK, and an x64 DirectX Shader Compiler. This checkout specifies its Rust toolchain in `rust-toolchain.toml`. Set `DXC` to select a specific compiler. The launcher also needs Node.js 24, pnpm 11 and WebView2. Install NSIS for the Windows installer.

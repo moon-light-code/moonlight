@@ -3,6 +3,7 @@
 mod bindings;
 mod config;
 mod cpu;
+mod discord;
 mod hardware;
 mod mods;
 mod pcsetup;
@@ -58,6 +59,7 @@ struct Bootstrap {
     system_language: Option<String>,
     config: Config,
     config_path: PathBuf,
+    discord_available: bool,
     default_launch: LaunchOptions,
     single_key_actions: &'static [&'static str],
     definitions: Vec<settings::Definition>,
@@ -96,6 +98,7 @@ fn load_when_available(state: &Launcher, waiting: impl FnOnce()) -> Reply<Bootst
         system_language: config::system_language(),
         config,
         config_path: state.base.join("launcher-config.json"),
+        discord_available: discord::application_id().is_some(),
         default_launch: LaunchOptions::default(),
         single_key_actions: bindings::SINGLE_KEY_ACTIONS,
         definitions: settings::definitions(),
