@@ -1598,5 +1598,8 @@ export default {
   "You're up to date": "У вас последняя версия",
   "Your settings, saves and shader cache are kept.": "Настройки, сохранения и кэш шейдеров останутся на месте.",
   "{0} {1} + {0} FG 2×": "{0} «{1}» + генерация кадров {0} 2×",
-  "{0} · {1} video memory": "{0} · видеопамять: {1}"
+  "{0} · {1} video memory": "{0} · видеопамять: {1}",
+  "English": "Английский",
+  "F10 Menu Language": "Язык меню F10",
+  "Language of the in-game F10 settings overlay (LARP_OVERLAY_LANG). Auto follows launcher, game, or Windows language.": "Язык игрового меню настроек F10 (LARP_OVERLAY_LANG). Авто следует языку лаунчера, игры или Windows.",
 } satisfies Record<string, string>

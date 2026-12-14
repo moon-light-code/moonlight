@@ -1542,5 +1542,8 @@ export default {
   "You're up to date": "已是最新版本",
   "Your settings, saves and shader cache are kept.": "设置、存档和着色器缓存都会保留。",
   "{0} {1} + {0} FG 2×": "{0} {1}模式 + {0} 2× 帧生成",
-  "{0} · {1} video memory": "{0} · {1} 显存"
+  "{0} · {1} video memory": "{0} · {1} 显存",
+  "English": "English",
+  "F10 Menu Language": "F10 菜单语言",
+  "Language of the in-game F10 settings overlay (LARP_OVERLAY_LANG). Auto follows launcher, game, or Windows language.": "游戏内 F10 设置菜单的显示语言（LARP_OVERLAY_LANG）。自动模式会跟随启动器、游戏或 Windows 语言。",
 } satisfies Record<string, string>

@@ -200,6 +200,17 @@ export const launchFields: LaunchFieldMeta[] = [
     ],
   },
   {
+    key: 'overlayLanguage',
+    label: 'F10 Menu Language',
+    description: 'Language of the in-game F10 settings overlay (LARP_OVERLAY_LANG). Auto follows launcher, game, or Windows language.',
+    control: 'select',
+    choices: [
+      ['auto', 'Auto'],
+      ['en', 'English'],
+      ['zh-CN', '简体中文'],
+    ],
+  },
+  {
     key: 'autoMinimize',
     label: 'Minimize Launcher While Playing',
     description: 'Restores the launcher when you quit the game.',
@@ -509,7 +520,7 @@ export const upscalingTabFields: string[] = [
 ]
 
 /** Game & everyday paths tab (launch preference + core user directories). */
-export const gameTabLaunchFields: string[] = ['gameLanguage', 'autoMinimize', 'skipIntro', 'weatherFix']
+export const gameTabLaunchFields: string[] = ['gameLanguage', 'overlayLanguage', 'autoMinimize', 'skipIntro', 'weatherFix']
 export const gameTabPathKeys: (keyof Paths)[] = ['gameDir', 'larpExe', 'dataDir', 'cacheDir', 'bindings']
 
 /** Advanced tuning fields moved cleanly out of everyday tabs. */
