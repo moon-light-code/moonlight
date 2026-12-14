@@ -729,7 +729,7 @@ export const icons = {
 
 // Mirror the title presets. Runtime eligibility also requires working DLSS and
 // verified memory budgets for the output that the game actually creates.
-const seriesSNative = new Set(['1280x720', '1280x800', '1664x936', '1680x1050', '1920x1080', '1920x1200', '2560x1440'])
+const seriesSNative = new Set(['1280x720', '1280x800', '1664x936', '1680x1050', '1920x1080', '1920x1200', '2560x1080', '2560x1440'])
 
 function outputSize(profile: string, resolution: string): string {
   if (resolution !== 'default') return resolution

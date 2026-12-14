@@ -21,7 +21,7 @@ OPTIONS = {
     "console": ("Series S", "Series X"),
     "mode": ("Full", "Balanced", "Fast"),
     "resolution": (DEFAULT, "1280x720", "1280x800", "1664x936", "1680x1050", "1920x1080",
-                   "1920x1200", "2560x1440", "2560x1600", "3440x1440", "3840x2160", "3840x2400"),
+                   "1920x1200", "2560x1080", "2560x1440", "2560x1600", "3440x1440", "3840x2160", "3840x2400"),
     "frame_rate": (DEFAULT, "20", "30", "40", "60"),
     "display_mode": (DEFAULT, "Borderless", "Windowed"),
     "upscaler": (DEFAULT, "Off", "FSR", "DLSS", "XeSS"),
