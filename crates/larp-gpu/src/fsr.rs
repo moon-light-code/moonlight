@@ -27,10 +27,13 @@ use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, OnceLock};
 
+use smallvec::SmallVec;
 use windows::core::Interface;
 
 use crate::ffx::{self, Header};
 use crate::object::This;
+
+const RESOURCE_COUNT: usize = 7;
 
 /// `ffxCreateContextDescUpscale`.
 #[repr(C)]
@@ -63,7 +66,7 @@ struct DispatchUpscale {
     command_list: *mut c_void,
     /// Colour, depth, motion vectors, exposure, reactive, transparency and
     /// composition, output.
-    resources: [ffx::Resource; 7],
+    resources: [ffx::Resource; RESOURCE_COUNT],
     jitter: [f32; 2],
     vectors_scale: [f32; 2],
     render: [u32; 2],
@@ -333,6 +336,50 @@ fn once_failed(what: &str, result: u32) {
     }
 }
 
+fn dispatch_state(i: usize) -> u32 {
+    if i == OUTPUT { ffx::STATE_UNORDERED_ACCESS } else { ffx::STATE_COMPUTE_READ }
+}
+
+fn transitions(state: impl Fn(usize) -> Option<u32>) -> SmallVec<[(usize, u32, u32); RESOURCE_COUNT]> {
+    (0..RESOURCE_COUNT)
+        .filter_map(|i| {
+            let from = state(i)?;
+            let to = dispatch_state(i);
+            (from & to == 0).then(|| (i, ffx::legacy_state(from), ffx::legacy_state(to)))
+        })
+        .collect()
+}
+
+fn missing_required<T>(host: &[Option<T>; RESOURCE_COUNT]) -> SmallVec<[usize; 4]> {
+    REQUIRED.into_iter().chain([OUTPUT]).filter(|&i| host[i].is_none()).collect()
+}
+
+#[test]
+fn dispatch_lists_preserve_slot_order_and_stay_inline() {
+    for present in 0..128 {
+        let host = std::array::from_fn(|i| (present & (1 << i) != 0).then_some(i));
+        let missing = missing_required(&host);
+        let expected = [0, 1, 2, 6].into_iter().filter(|&i| present & (1 << i) == 0);
+        assert!(missing.iter().copied().eq(expected));
+        assert!(!missing.spilled());
+        for changes in 0..128 {
+            let moved = transitions(|i| {
+                host[i]?;
+                Some(match (changes & (1 << i) != 0, i) {
+                    (true, _) => 1, // COMMON
+                    (false, 6) => ffx::STATE_UNORDERED_ACCESS,
+                    (false, _) => ffx::STATE_COMPUTE_READ,
+                })
+            });
+            let expected = (0..7)
+                .filter(|&i| present & changes & (1 << i) != 0)
+                .map(|i| (i, 0, if i == 6 { 0x8 } else { 0x40 }));
+            assert!(moved.iter().copied().eq(expected));
+            assert!(!moved.spilled());
+        }
+    }
+}
+
 /// `ffxDispatch` on an FSR context: the title's description recorded by the
 /// runtime into the title's host list where the dispatch stands, with the
 /// host list and host resources in place of the title's (each described as
@@ -359,29 +406,24 @@ pub(crate) fn dispatch(ctx: &Context, ctx_flags: u32, desc: *const u8, title_lis
         let named = title.resources.map(|r| r.resource as This);
         // Each resource stated as the title states it, where that holds
         // the runtime's use; else moved for the dispatch (module comment).
-        let needs = |i: usize| if i == OUTPUT { ffx::STATE_UNORDERED_ACCESS } else { ffx::STATE_COMPUTE_READ };
-        let moved: Vec<(usize, u32, u32)> = (0..7)
-            .filter(|&i| !named[i].is_null() && crate::resource::host_side(named[i]).is_some())
-            .filter(|&i| title.resources[i].state & needs(i) == 0)
-            .map(|i| (i, ffx::legacy_state(title.resources[i].state), ffx::legacy_state(needs(i))))
-            .collect();
+        let moved = transitions(|i| {
+            (!named[i].is_null() && crate::resource::host_side(named[i]).is_some()).then_some(title.resources[i].state)
+        });
         for &(i, from, to) in &moved {
             crate::barriers::title_transition(list, named[i] as usize, u32::MAX, from, to);
         }
-        let host: Vec<_> = (0..7)
-            .map(|i| match i {
-                OUTPUT => crate::dlss::output_resource(list, named[i]),
-                _ => crate::dlss::input_resource(list, named[i]),
-            })
-            .collect();
-        let missing: Vec<usize> = REQUIRED.into_iter().chain([OUTPUT]).filter(|&i| host[i].is_none()).collect();
+        let host: [_; RESOURCE_COUNT] = std::array::from_fn(|i| match i {
+            OUTPUT => crate::dlss::output_resource(list, named[i]),
+            _ => crate::dlss::input_resource(list, named[i]),
+        });
+        let missing = missing_required(&host);
         let mut result = None;
         if missing.is_empty() {
             let mut d = title;
             d.header.next = std::ptr::null_mut();
             d.command_list = list.list.as_raw();
             for (i, resource) in d.resources.iter_mut().enumerate() {
-                let stated = if moved.iter().any(|m| m.0 == i) { needs(i) } else { title.resources[i].state };
+                let stated = if moved.iter().any(|m| m.0 == i) { dispatch_state(i) } else { title.resources[i].state };
                 *resource = match host[i] {
                     Some(h) => ffx::resource(h, stated),
                     None => ffx::Resource::NONE,
