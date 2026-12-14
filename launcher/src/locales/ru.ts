@@ -1598,5 +1598,11 @@ export default {
   "You're up to date": "У вас последняя версия",
   "Your settings, saves and shader cache are kept.": "Настройки, сохранения и кэш шейдеров останутся на месте.",
   "{0} {1} + {0} FG 2×": "{0} «{1}» + генерация кадров {0} 2×",
-  "{0} · {1} video memory": "{0} · видеопамять: {1}"
+  "{0} · {1} video memory": "{0} · видеопамять: {1}",
+  "Prepare pipelines only": "Только подготовить конвейеры",
+  "Prepare Pipelines": "Подготовить конвейеры",
+  "Prepare Pipelines finished": "Подготовка конвейеров завершена",
+  "Preparing pipelines": "Подготовка конвейеров",
+  "Pipelines{0}": "Конвейеры{0}",
+  "Prepare the title's recorded pipelines ahead of play": "Подготовить записанные конвейеры игры заранее"
 } satisfies Record<string, string>

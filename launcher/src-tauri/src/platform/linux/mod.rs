@@ -36,6 +36,7 @@ pub(crate) fn host_facts(
     f.actions = vec![
         "play",
         "shaders",
+        "pipelines",
         "checkSetup",
         "installCompiler",
         "releases",

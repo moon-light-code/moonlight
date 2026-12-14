@@ -1345,5 +1345,11 @@ export default {
   "You're up to date": "Masz najnowszą wersję",
   "Your settings, saves and shader cache are kept.": "Ustawienia, zapisy gry i pamięć podręczna shaderów zostaną zachowane.",
   "{0} {1} + {0} FG 2×": "{0} {1} + generowanie klatek {0} 2×",
-  "{0} · {1} video memory": "{0} · pamięć wideo: {1}"
+  "{0} · {1} video memory": "{0} · pamięć wideo: {1}",
+  "Prepare pipelines only": "Przygotuj tylko potoki",
+  "Prepare Pipelines": "Przygotuj potoki",
+  "Prepare Pipelines finished": "Ukończono przygotowywanie potoków",
+  "Preparing pipelines": "Przygotowywanie potoków",
+  "Pipelines{0}": "Potoki{0}",
+  "Prepare the title's recorded pipelines ahead of play": "Przygotuj zapisane potoki tytułu przed rozpoczęciem gry"
 } satisfies Record<string, string>

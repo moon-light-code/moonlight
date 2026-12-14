@@ -158,14 +158,30 @@ pub(crate) fn save_created() {
         Some(Ok((new, listed))) if new > 0 => {
             tracing::debug!(new, listed, "pipeline creations: listed for the next start")
         }
-        Some(Err(e)) => tracing::warn!(error = %e, "pipeline creations: the list for the next start is not saved"),
+        Some(Err(e)) => {
+            LIST_SAVE_FAILED.fetch_add(1, Relaxed);
+            tracing::warn!(error = %e, "pipeline creations: the list for the next start is not saved");
+        }
         _ => {}
     }
     match super::manifest::flush() {
         Some(Ok(entries)) => tracing::debug!(entries, "pipeline warm manifest: saved for the next start"),
-        Some(Err(e)) => tracing::warn!(error = %e, "pipeline warm manifest: not saved"),
+        Some(Err(e)) => {
+            LIST_SAVE_FAILED.fetch_add(1, Relaxed);
+            tracing::warn!(error = %e, "pipeline warm manifest: not saved");
+        }
         None => {}
     }
+}
+
+/// Failed pipeline cache saves in this process: the creation list and the
+/// warm manifest (the blobs' write failures are in [`Counts::write_failed`]).
+static LIST_SAVE_FAILED: AtomicU64 = AtomicU64::new(0);
+
+/// Failed pipeline cache saves in this process: blob write failures and the
+/// list and manifest saves.
+pub(crate) fn store_failures() -> u64 {
+    COUNTS.write_failed.load(Relaxed) + LIST_SAVE_FAILED.load(Relaxed)
 }
 
 /// The option of vkd3d-proton's `VKD3D_CONFIG` that has it keep compiled

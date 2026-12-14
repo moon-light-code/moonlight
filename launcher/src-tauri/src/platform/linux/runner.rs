@@ -274,6 +274,16 @@ pub(crate) fn prepare(cmd: &mut Command, c: &Config, translate: bool) {
     }
     cmd.arg("--");
 }
+pub(crate) fn prepare_pipelines(cmd: &mut Command, c: &Config) {
+    cmd.arg("--prepare-pipelines");
+    let game = &c.linux.game_file;
+    if game.parent() == Some(&c.paths.game_dir) {
+        cmd.arg(game);
+    } else {
+        cmd.arg(&c.paths.game_dir);
+    }
+    cmd.arg("--");
+}
 pub(crate) fn validate_runtime(exe: &Path) -> Result<()> {
     Install::resolve(&Environment::capture(), Path::new(""))?.validate(exe)
 }

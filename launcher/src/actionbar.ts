@@ -31,6 +31,7 @@ function actionbar(): string {
         <button type="button" data-process="play">${icons.play}<span id="launch-now">${tx('Play now (may stutter)')}</span></button>
         <button type="button" data-action="prepare-play" id="prepare-play">${icons.shaders}${tx('Prepare & play')}</button>
         <button type="button" data-process="shaders">${icons.shaders}${tx('Prepare shaders only')}</button>
+        <button type="button" data-process="pipelines">${icons.shaders}${tx('Prepare pipelines only')}</button>
         <button type="button" data-jump-settings="game">${icons.settings}${tx('Launch options')}</button>
         <button type="button" data-tab="Mods">${icons.mods}${tx('Mods')}</button>
       </div>
@@ -43,6 +44,13 @@ function statusText(): string {
   if (state.process?.active) {
     if (state.process.kind === 'profile') return t('NV Profile…')
     if (state.process.kind === 'shaders') return ''
+    if (state.process.kind === 'pipelines') {
+      const { done, total } = state.process
+      const pct = done != null && total != null && total > 0
+        ? ` ${Math.min(100, Math.round(done * 100 / total))}%`
+        : ''
+      return t('Pipelines{0}', pct)
+    }
     const start = state.telemetry.startedAt
     return t('Running · {0}', start ? formatDuration(Date.now() - start) : '00:00')
   }

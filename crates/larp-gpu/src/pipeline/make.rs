@@ -590,6 +590,12 @@ impl Pending {
             notify_done();
             return;
         };
+        let amd_policy = self.shaders.iter().any(|shader| left_out_on_amd(&shader.hash));
+        match outcome(made.is_some(), amd_policy) {
+            Outcome::Made => MADE.fetch_add(1, Ordering::Relaxed),
+            Outcome::Failed => FAILED.fetch_add(1, Ordering::Relaxed),
+            Outcome::SkippedPolicy => SKIPPED_POLICY.fetch_add(1, Ordering::Relaxed),
+        };
         let compute = made.is_some() && is_compute;
         let keep = made.is_none() || compute || keep_preload || {
             let _queue = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
@@ -667,7 +673,9 @@ impl Pending {
         // OnceLock leaves an interrupted translation uninitialized. Publish
         // a terminal result for this PSO only. Preserve any existing answer.
         if let Err(panic) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| make(self))) {
-            let _ = self.made.set(None);
+            if self.made.set(None).is_ok() {
+                FAILED.fetch_add(1, Ordering::Relaxed);
+            }
             std::sync::atomic::fence(Ordering::SeqCst);
             notify_done();
             #[cfg(feature = "diagnostics")]
@@ -894,6 +902,47 @@ static KEPT_FOR_DRAWS: AtomicU64 = AtomicU64::new(0);
 static KEPT_PRELOADED: AtomicU64 = AtomicU64::new(0);
 static KEPT_COMPUTE: AtomicU64 = AtomicU64::new(0);
 static RELEASED: AtomicU64 = AtomicU64::new(0);
+
+/// Counts of one offline replay of the recorded pipeline list
+/// (`prepare_recorded`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RecordedCounts {
+    pub listed: u64,
+    pub queued: u64,
+    pub made: u64,
+    pub passed_over: u64,
+    pub skipped: u64,
+    pub failed: u64,
+    pub write_failed: u64,
+}
+
+/// What one finished pipeline was counted as.
+#[derive(Debug, PartialEq, Eq)]
+enum Outcome {
+    Made,
+    Failed,
+    SkippedPolicy,
+}
+
+/// A pipeline made, refused, or left out by the AMD glass policy.
+fn outcome(made: bool, amd_policy: bool) -> Outcome {
+    if made {
+        Outcome::Made
+    } else if amd_policy {
+        Outcome::SkippedPolicy
+    } else {
+        Outcome::Failed
+    }
+}
+
+/// Counts for the offline replay (`prepare_recorded`) and its progress.
+static LISTED_TOTAL: AtomicU64 = AtomicU64::new(0);
+static QUEUED_TOTAL: AtomicU64 = AtomicU64::new(0);
+static MISSING_SHADERS: AtomicU64 = AtomicU64::new(0);
+static MADE: AtomicU64 = AtomicU64::new(0);
+static FAILED: AtomicU64 = AtomicU64::new(0);
+static SKIPPED_POLICY: AtomicU64 = AtomicU64::new(0);
+static PREPARE_BASE: AtomicU64 = AtomicU64::new(0);
 
 /// Signalled whenever a worker has made a pipeline.
 static DONE: (Mutex<()>, Condvar) = (Mutex::new(()), Condvar::new());
@@ -1541,7 +1590,7 @@ fn queue(p: &Arc<Pending>) {
 
 /// Lazy mode skips replay of the full creation list. Still prepare the
 /// pipelines a cutscene cannot afford to wait on during its first shots.
-fn lazy_pipelines() -> bool {
+pub(crate) fn lazy_pipelines() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
         std::env::var("LARP_LAZY_PIPELINES")
@@ -1903,6 +1952,12 @@ fn listed(lazy: bool, replay_drawn: bool, plan: Predictions) {
                 enqueue(p, variant);
             }
         }
+        LISTED_TOTAL.store(count as u64, Ordering::Relaxed);
+        // The quad-mask variants are queued too and their workers call
+        // `finished()`, so the progress total counts base pipelines and
+        // variants; the log keeps the two counts separate.
+        QUEUED_TOTAL.store(queued_total(queued, variants), Ordering::Relaxed);
+        MISSING_SHADERS.store(without_shader, Ordering::Relaxed);
         tracing::info!(
             listed = count,
             drawn_only = lazy && replay_drawn && !predict,
@@ -2046,6 +2101,69 @@ pub fn wait_until_all_made() {
     if let Some(dir) = crate::capture::folder() {
         capture_ready_graphics(dir);
     }
+}
+
+/// Counts the counters the offline replay reads, before or after the run.
+#[derive(Clone, Copy)]
+struct Counters {
+    finished: u64,
+    made: u64,
+    passed_over: u64,
+    failed: u64,
+    skipped_policy: u64,
+}
+
+impl Counters {
+    fn now() -> Self {
+        Self {
+            finished: FINISHED.load(Ordering::Relaxed),
+            made: MADE.load(Ordering::Relaxed),
+            passed_over: super::blobs::PASSED_OVER.load(Ordering::Relaxed),
+            failed: FAILED.load(Ordering::Relaxed),
+            skipped_policy: SKIPPED_POLICY.load(Ordering::Relaxed),
+        }
+    }
+}
+
+/// Runs the full recorded replay offline (the non-lazy path `created` takes):
+/// queue the recorded pipelines, wait until all are made, save the blobs and
+/// the warm manifest, and return the counts. No title is involved.
+pub fn prepare_recorded() -> RecordedCounts {
+    let before = Counters::now();
+    PREPARE_BASE.store(before.finished, Ordering::Relaxed);
+    LISTED_TOTAL.store(0, Ordering::Relaxed);
+    QUEUED_TOTAL.store(0, Ordering::Relaxed);
+    MISSING_SHADERS.store(0, Ordering::Relaxed);
+    listed(false, false, predictions());
+    wait_until_all_made();
+    super::save_pipeline_cache();
+    let after = Counters::now();
+    RecordedCounts {
+        listed: LISTED_TOTAL.load(Ordering::Relaxed),
+        queued: QUEUED_TOTAL.load(Ordering::Relaxed),
+        made: after.made.saturating_sub(before.made),
+        passed_over: after.passed_over.saturating_sub(before.passed_over),
+        skipped: after.skipped_policy.saturating_sub(before.skipped_policy)
+            + MISSING_SHADERS.load(Ordering::Relaxed),
+        failed: after.failed.saturating_sub(before.failed),
+        write_failed: super::store_failures(),
+    }
+}
+
+/// The queued pipelines of a listing: the base pipelines and the quad-mask
+/// variants queued beside them. Both are finished by the workers and counted
+/// in the progress numerator ([`finished`]).
+fn queued_total(queued: u64, variants: u64) -> u64 {
+    queued + variants
+}
+
+/// How many pipelines the offline replay has finished, of the number queued
+/// by its listing (`prepare_recorded`).
+pub fn prepare_progress() -> (u64, u64) {
+    (
+        FINISHED.load(Ordering::Relaxed).saturating_sub(PREPARE_BASE.load(Ordering::Relaxed)),
+        QUEUED_TOTAL.load(Ordering::Relaxed),
+    )
 }
 
 /// A clean queue alone cannot prove a particular missing draw was fixed.
@@ -3480,6 +3598,25 @@ fn say_drained() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_refused_pipeline_is_not_a_policy_skip() {
+        assert_eq!(outcome(true, false), Outcome::Made);
+        assert_eq!(outcome(false, true), Outcome::SkippedPolicy);
+        assert_eq!(outcome(false, false), Outcome::Failed);
+    }
+
+    #[test]
+    fn a_pipeline_that_cannot_be_made_counts_as_failed() {
+        let before = FAILED.load(Ordering::Relaxed);
+        Pending::new(Vec::new(), None).make(false);
+        assert_eq!(FAILED.load(Ordering::Relaxed), before + 1);
+    }
+
+    #[test]
+    fn quad_mask_variants_count_toward_the_queued_total() {
+        assert_eq!(queued_total(10, 3), 13);
+    }
 
     #[cfg(feature = "diagnostics")]
     #[test]

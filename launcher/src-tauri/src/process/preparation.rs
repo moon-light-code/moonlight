@@ -1,5 +1,20 @@
 use super::*;
 
+/// Whether a line the child prints is a Prepare Pipelines result the launcher
+/// keeps as the final message (the summary, the refusal, or the error).
+pub(super) fn pipeline_result_line(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    lower.starts_with("prepared ")
+        || lower.starts_with("prepare pipelines needs")
+        || lower.starts_with("error: prepare pipelines")
+}
+
+/// Whether the launcher keeps the printed Prepare Pipelines result as the
+/// final message instead of a generic completion message.
+pub(super) fn keeps_printed_message(kind: Kind, cancelled: bool, message: &str) -> bool {
+    kind == Kind::Pipelines && !cancelled && pipeline_result_line(message)
+}
+
 pub(super) fn progress(text: &str) -> Option<(u64, u64)> {
     let text = text.trim();
     if let Some(rest) = text.strip_prefix("PROGRESS ") {

@@ -1345,5 +1345,11 @@ export default {
   "You're up to date": "Du bist auf dem neuesten Stand",
   "Your settings, saves and shader cache are kept.": "Deine Einstellungen, Spielstände und der Shader-Cache bleiben erhalten.",
   "{0} {1} + {0} FG 2×": "{0} {1} + {0} FG (2×)",
-  "{0} · {1} video memory": "{0} · {1} Grafikspeicher"
+  "{0} · {1} video memory": "{0} · {1} Grafikspeicher",
+  "Prepare pipelines only": "Nur Pipelines vorbereiten",
+  "Prepare Pipelines": "Pipelines vorbereiten",
+  "Prepare Pipelines finished": "Pipeline-Vorbereitung abgeschlossen",
+  "Preparing pipelines": "Pipelines werden vorbereitet",
+  "Pipelines{0}": "Pipelines{0}",
+  "Prepare the title's recorded pipelines ahead of play": "Die aufgezeichneten Pipelines des Titels vor dem Spielen vorbereiten"
 } satisfies Record<string, string>

@@ -246,7 +246,9 @@ impl Diagnostics {
                 "error: no table of the pieces' functions for this build (pieces): streamed buffers cannot be bound" => {
                     Some(StartupError::GameBuild)
                 }
-                _ if matches!(kind, Kind::Play | Kind::Shaders) => d3d12_startup_error(&line.text),
+                _ if matches!(kind, Kind::Play | Kind::Shaders | Kind::Pipelines) => {
+                    d3d12_startup_error(&line.text)
+                }
                 _ => None,
             }
         };

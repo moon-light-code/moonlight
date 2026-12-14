@@ -170,6 +170,8 @@ function updateChrome(): void {
     btn.disabled = isBusyProcess() || state.runtimeBusy || !!state.setupBusy || state.updateInstalling || !valid
     if (kind === 'shaders') {
       btn.title = valid ? t("Translate and cache the game's shaders ahead of play") : t('Finish setup on the Play page first')
+    } else if (kind === 'pipelines') {
+      btn.title = valid ? t("Prepare the title's recorded pipelines ahead of play") : t('Finish setup on the Play page first')
     }
   }
   for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-runtime]')) {

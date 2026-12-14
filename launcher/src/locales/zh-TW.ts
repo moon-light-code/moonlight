@@ -1582,5 +1582,11 @@ export default {
   "You're up to date": "已是最新版本",
   "Your settings, saves and shader cache are kept.": "設定、存檔和著色器快取都會保留。",
   "{0} {1} + {0} FG 2×": "{0} {1}模式 + {0} 2× 影格生成",
-  "{0} · {1} video memory": "{0} · {1} 顯示記憶體"
+  "{0} · {1} video memory": "{0} · {1} 顯示記憶體",
+  "Prepare pipelines only": "只預先編譯管線",
+  "Prepare Pipelines": "預先編譯管線",
+  "Prepare Pipelines finished": "管線準備完成",
+  "Preparing pipelines": "正在準備管線",
+  "Pipelines{0}": "管線{0}",
+  "Prepare the title's recorded pipelines ahead of play": "提前準備標題記錄的管線"
 } satisfies Record<string, string>

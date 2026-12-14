@@ -324,7 +324,7 @@ pub(super) fn build(
         None
     };
     if let Some(mult) = xess_fg_mult {
-        if kind == Kind::Play {
+        if matches!(kind, Kind::Play | Kind::Pipelines) {
             child.env("LARP_XESS_FG", mult);
         }
     } else {
@@ -355,8 +355,9 @@ pub(super) fn build(
         .env("LARP_RT", "hardware")
         .env("LARP_ULTRAWIDE", if launch.ultrawide { "1" } else { "0" });
     // Optional mods never block shader preparation or Play. A missing
-    // custom folder is reported in Mods and can be cleared there.
-    if kind == Kind::Play || !crate::platform::WRAPPED {
+    // custom folder is reported in Mods and can be cleared there. Prepare
+    // Pipelines must match Play's environment on both hosts.
+    if matches!(kind, Kind::Play | Kind::Pipelines) || !crate::platform::WRAPPED {
         if launch.disable_native_mods {
             child.env(NATIVE_MODS_OVERRIDE, "1");
         } else if let Ok(Some(dir)) = crate::mods::extra_dir(config) {
@@ -459,7 +460,7 @@ pub(super) fn build(
         child.env("LARP_DSTORAGE_CACHE_GB", cap.to_string());
     }
 
-    if kind == Kind::Shaders {
+    if matches!(kind, Kind::Shaders | Kind::Pipelines) {
         return Ok(child);
     }
     ctx.play(&mut child, config);

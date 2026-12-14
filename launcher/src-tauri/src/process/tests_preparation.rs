@@ -18,6 +18,34 @@ fn shader_preparation_uses_legacy_flags_where_supported() {
 }
 
 #[test]
+fn prepare_pipelines_results_stay_as_the_final_message() {
+    assert!(pipeline_result_line("prepared     4 pipelines: 4 made"));
+    assert!(pipeline_result_line(
+        "prepare pipelines needs Lazy Pipeline Compilation off"
+    ));
+    assert!(pipeline_result_line(
+        "Error: Prepare Pipelines: 2 pipelines failed; they will compile during play."
+    ));
+    assert!(!pipeline_result_line("PROGRESS 4/9"));
+    assert!(!pipeline_result_line("Preparing pipelines"));
+    assert!(keeps_printed_message(
+        Kind::Pipelines,
+        false,
+        "prepared     4 pipelines"
+    ));
+    assert!(!keeps_printed_message(
+        Kind::Play,
+        false,
+        "prepared     4 pipelines"
+    ));
+    assert!(!keeps_printed_message(
+        Kind::Pipelines,
+        true,
+        "prepared     4 pipelines"
+    ));
+}
+
+#[test]
 fn preparation_can_process_every_container_without_preparing_any_shader() {
     let empty = |kind, source, text: &str| {
         let mut d = Diagnostics::default();

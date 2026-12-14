@@ -593,9 +593,152 @@ fn check_cache_writes(failures: u64) -> Result<()> {
     Ok(())
 }
 
+/// Why Prepare Pipelines refuses to run when Lazy Pipeline Compilation is on.
+pub(crate) fn lazy_refusal(lazy: bool) -> Option<&'static str> {
+    lazy.then_some(
+        "prepare pipelines needs Lazy Pipeline Compilation off: it prepares the full pipeline list. \
+         Turn Lazy Pipeline Compilation off, then run Prepare Pipelines again.",
+    )
+}
+
+/// Prints the result of an offline pipeline replay and fails when pipelines
+/// were refused by the driver.
+pub(crate) fn record_outcome(report: &larp_gpu::pipeline::RecordedCounts) -> Result<()> {
+    if report.listed == 0 {
+        println!("prepared     nothing recorded yet; play once to record the title's pipelines");
+        return Ok(());
+    }
+    println!(
+        "prepared     {} pipelines: {} made, {} passed over, {} skipped, {} failed ({} listed)",
+        report.queued, report.made, report.passed_over, report.skipped, report.failed, report.listed
+    );
+    if report.failed > 0 {
+        anyhow::bail!(
+            "Prepare Pipelines: {} pipelines failed; they will compile during play.",
+            report.failed
+        );
+    }
+    if report.write_failed > 0 {
+        anyhow::bail!(
+            "Prepare Pipelines incomplete: {} cache write errors. Check free space and write access in the cache folder, then retry.",
+            report.write_failed
+        );
+    }
+    Ok(())
+}
+
+/// Reports progress every `poll` and saves the pipeline cache every
+/// `save_every` until `stop` is set, so a canceled run keeps the manifest
+/// entries completed so far.
+fn progress_loop(
+    stop: &std::sync::atomic::AtomicBool,
+    poll: std::time::Duration,
+    save_every: std::time::Duration,
+    mut report: impl FnMut(),
+    mut save: impl FnMut(),
+) {
+    let mut last_save = std::time::Instant::now();
+    while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+        report();
+        if last_save.elapsed() >= save_every {
+            save();
+            last_save = std::time::Instant::now();
+        }
+        std::thread::sleep(poll);
+    }
+}
+
+/// Replays the title's recorded pipelines into the cache without starting the
+/// title (`prepare-pipelines`).
+pub fn prepare_pipelines(jobs: Option<usize>) -> Result<()> {
+    if let Some(message) = lazy_refusal(larp_gpu::pipeline::lazy_compilation()) {
+        println!("{message}");
+        return Ok(());
+    }
+    if let Some(jobs) = jobs {
+        // SAFETY: the command is single-threaded here; the workers read this
+        // variable when they start.
+        unsafe { std::env::set_var("LARP_PIPELINE_WORKERS", jobs.to_string()) };
+    }
+    let paths = crate::default_paths(Vec::new())?;
+    let cfg = larp_core::Config::load()?;
+    larp_hle::settings::prepare_screen_effects(&settings_path(&cfg, &paths));
+    d3d12x::use_shader_cache(cfg.cache_subdir("shaders")?);
+    d3d12x::shader_replace::open().map_err(anyhow::Error::msg)?;
+    let _host = larp_gpu::shader_cache::pipeline_host().map_err(anyhow::Error::msg)?;
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let progress = {
+        let stop = std::sync::Arc::clone(&stop);
+        std::thread::spawn(move || {
+            progress_loop(
+                &stop,
+                std::time::Duration::from_millis(500),
+                std::time::Duration::from_secs(30),
+                || {
+                    let (done, total) = larp_gpu::pipeline::prepare_progress();
+                    if total > 0 {
+                        println!("PROGRESS {done}/{total}");
+                        let _ = std::io::stdout().flush();
+                    }
+                },
+                || larp_gpu::pipeline::save_pipeline_cache(),
+            );
+        })
+    };
+    let report = larp_gpu::pipeline::prepare_recorded();
+    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    let _ = progress.join();
+    record_outcome(&report)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lazy_refusal_stops_the_command() {
+        let message = lazy_refusal(true).expect("lazy on must refuse");
+        assert!(message.contains("Lazy Pipeline Compilation"));
+        assert!(lazy_refusal(false).is_none());
+    }
+
+    #[test]
+    fn failed_pipelines_fail_the_command() {
+        use larp_gpu::pipeline::RecordedCounts;
+        let ok = RecordedCounts { listed: 2, queued: 2, made: 2, ..Default::default() };
+        assert!(record_outcome(&ok).is_ok());
+        let bad = RecordedCounts { listed: 2, queued: 2, made: 1, failed: 1, ..Default::default() };
+        assert!(record_outcome(&bad).is_err());
+        let cache = RecordedCounts { listed: 2, queued: 2, made: 2, write_failed: 1, ..Default::default() };
+        assert!(record_outcome(&cache).is_err());
+    }
+
+    #[test]
+    fn the_progress_loop_saves_while_the_replay_runs() {
+        use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+        let stop = AtomicBool::new(false);
+        let prints = AtomicU64::new(0);
+        let saves = AtomicU64::new(0);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                progress_loop(
+                    &stop,
+                    std::time::Duration::from_millis(1),
+                    std::time::Duration::from_millis(5),
+                    || {
+                        prints.fetch_add(1, Ordering::Relaxed);
+                    },
+                    || {
+                        saves.fetch_add(1, Ordering::Relaxed);
+                    },
+                );
+            });
+            std::thread::sleep(std::time::Duration::from_millis(60));
+            stop.store(true, Ordering::Relaxed);
+        });
+        assert!(prints.load(Ordering::Relaxed) > 0);
+        assert!(saves.load(Ordering::Relaxed) > 0, "the cache must be saved while the replay runs");
+    }
 
     #[test]
     fn fast_requires_hardware_settings_without_creating_a_pipeline_device() {

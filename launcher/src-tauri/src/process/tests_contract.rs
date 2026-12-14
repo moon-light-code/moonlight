@@ -128,6 +128,29 @@ fn default_play_command() {
 }
 
 #[test]
+fn prepare_pipelines_matches_play_environment_and_arguments() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let config = fixture(root);
+    let play = prepare_command(&config, root, Kind::Play).unwrap();
+    let pipelines = action(&config, root, Kind::Pipelines, false);
+    let env = |child: &Command| {
+        child
+            .get_envs()
+            .map(|(key, value)| (key.to_owned(), value.map(|value| value.to_owned())))
+            .collect::<BTreeMap<_, _>>()
+    };
+    assert_eq!(env(&play), env(&pipelines));
+    assert_eq!(
+        pipelines
+            .get_args()
+            .map(|arg| arg.to_owned())
+            .collect::<Vec<_>>(),
+        vec![std::ffi::OsString::from("prepare-pipelines")]
+    );
+}
+
+#[test]
 fn configured_play_and_balanced_have_distinct_environment_contracts() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
@@ -497,6 +520,7 @@ fn every_action_removes_stale_managed_values_and_inherits_user_overrides() {
             let mut config = fixture(root);
             for (kind, mode, translate, set) in [
                 (Kind::Play, "full", false, play()),
+                (Kind::Pipelines, "full", false, play()),
                 (Kind::Shaders, "full", false, basic()),
                 (Kind::Shaders, "fast", false, basic()),
                 (Kind::Shaders, "balanced", false, shared()),

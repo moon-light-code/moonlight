@@ -50,6 +50,9 @@ pub(crate) fn prepare(cmd: &mut Command, c: &Config, translate: bool) {
     })
     .arg(&c.paths.game_dir);
 }
+pub(crate) fn prepare_pipelines(cmd: &mut Command, _: &Config) {
+    cmd.arg("prepare-pipelines");
+}
 pub(crate) fn validate_runtime(_: &Path) -> Result<()> {
     Ok(())
 }

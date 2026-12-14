@@ -1365,6 +1365,12 @@ pub(crate) use make::{
     avail_memory_headroom, drawn_preload_floor, recovering_preloads, resample_drawn_preloads,
 };
 pub use make::with_render_phase_preloads;
+pub use make::{prepare_progress, prepare_recorded, RecordedCounts};
+
+/// Whether Lazy Pipeline Compilation is on (`LARP_LAZY_PIPELINES`).
+pub fn lazy_compilation() -> bool {
+    make::lazy_pipelines()
+}
 
 #[test]
 fn only_a_working_render_phase_barrier_allows_input_during_startup() {
@@ -1504,6 +1510,12 @@ pub(crate) fn prepare_host() {
 pub fn save_pipeline_cache() {
     blobs::end();
     blobs::save_created();
+}
+
+/// Failed pipeline cache saves in this process: blob writes, the creation
+/// list and the warm manifest.
+pub fn store_failures() -> u64 {
+    blobs::store_failures()
 }
 
 /// The diagnostics report's line of the pipeline blobs (`blobs::report`).

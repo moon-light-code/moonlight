@@ -50,6 +50,7 @@ use runtimes::*;
 pub enum Kind {
     Play,
     Shaders,
+    Pipelines,
     Profile,
 }
 
@@ -58,6 +59,7 @@ impl Kind {
         match self {
             Self::Play => "Play",
             Self::Shaders => "Prepare Shaders",
+            Self::Pipelines => "Prepare Pipelines",
             Self::Profile => "NVIDIA Shader Profile",
         }
     }

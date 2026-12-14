@@ -162,12 +162,19 @@ impl Runner {
             // A signal delivery or wait error is a failure even after Stop.
             output.status.cancelled =
                 cancelled && result.as_ref().err().is_none_or(|e| e.is::<Cancelled>());
+            let kept = keeps_printed_message(kind, output.status.cancelled, &output.status.message);
+            let kept_message = output.status.message.clone();
             let message = if output.status.cancelled {
                 if kind == Kind::Play {
                     "Game stopped".into()
                 } else {
                     "Operation canceled".into()
                 }
+            } else if kept {
+                if !result.as_ref().is_ok_and(|report| report.exit.success()) {
+                    output.status.failed = true;
+                }
+                kept_message
             } else {
                 match result {
                     Ok(report)
@@ -281,7 +288,7 @@ impl Runner {
                     ensure_nvprofile(&config.paths.larp_exe, root, output);
                 }
             }
-            Kind::Shaders => warn_foreign_shaders(config, root, output),
+            Kind::Shaders | Kind::Pipelines => warn_foreign_shaders(config, root, output),
             Kind::Profile => {}
         };
         let report = self.execute(
@@ -367,6 +374,8 @@ impl Runner {
             }
         } else if output.status.kind == Kind::Profile {
             output.message("Applying NVIDIA shader profile");
+        } else if output.status.kind == Kind::Pipelines {
+            output.message("Preparing pipelines");
         } else if !output.status.message.starts_with("Translating") {
             output.message("Preparing shaders");
         }
@@ -422,6 +431,15 @@ impl Runner {
                         output.status.total = Some(total);
                         update = Some(line.text.clone());
                     } else if lower.starts_with("containers ") || lower.starts_with("programs ") {
+                        update = Some(line.text.clone());
+                    }
+                }
+                if output.status.kind == Kind::Pipelines {
+                    if let Some((done, total)) = progress(&line.text) {
+                        output.status.done = Some(done);
+                        output.status.total = Some(total);
+                        update = Some(line.text.clone());
+                    } else if pipeline_result_line(&line.text) {
                         update = Some(line.text.clone());
                     }
                 }

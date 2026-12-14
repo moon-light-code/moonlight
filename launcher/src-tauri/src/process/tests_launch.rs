@@ -270,12 +270,17 @@ fn balanced_respects_xess_and_tolerates_missing_play_only_files() {
     fs::create_dir_all(ini.parent().unwrap()).unwrap();
     let saved = b"frame_generator=xess\nframe_generation=2x\n";
     fs::write(&ini, saved).unwrap();
-    for kind in [Kind::Shaders, Kind::Play] {
+    for kind in [Kind::Shaders, Kind::Play, Kind::Pipelines] {
         let child = prepare_command_for_adapter(&cfg, root, kind, None).unwrap();
         assert!(child_env(&child, "LARP_MFG_UNLOCKER").is_none());
         assert_eq!(
             child_env(&child, NATIVE_MODS_OVERRIDE),
             Some(std::ffi::OsStr::new("1"))
+        );
+        assert_eq!(
+            child_env(&child, "LARP_XESS_FG"),
+            (kind != Kind::Shaders).then_some(std::ffi::OsStr::new("2")),
+            "{kind:?}"
         );
     }
     assert_eq!(fs::read(ini).unwrap(), saved);

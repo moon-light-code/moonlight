@@ -1558,5 +1558,11 @@ export default {
   "You're up to date": "최신 버전입니다",
   "Your settings, saves and shader cache are kept.": "설정, 저장 데이터, 셰이더 캐시는 유지됩니다.",
   "{0} {1} + {0} FG 2×": "{0} {1} + {0} 2× 프레임 생성",
-  "{0} · {1} video memory": "{0} · 비디오 메모리 {1}"
+  "{0} · {1} video memory": "{0} · 비디오 메모리 {1}",
+  "Prepare pipelines only": "파이프라인만 준비",
+  "Prepare Pipelines": "파이프라인 준비",
+  "Prepare Pipelines finished": "파이프라인 준비 완료",
+  "Preparing pipelines": "파이프라인 준비 중",
+  "Pipelines{0}": "파이프라인{0}",
+  "Prepare the title's recorded pipelines ahead of play": "플레이 전에 타이틀에 기록된 파이프라인을 준비합니다"
 } satisfies Record<string, string>

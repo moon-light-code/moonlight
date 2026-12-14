@@ -192,6 +192,13 @@ enum Command {
         #[arg(long)]
         jobs: Option<usize>,
     },
+    /// Replay the title's recorded pipelines into the cache (`LARP_CACHE_DIR/pipelines`)
+    /// without starting the title.
+    PreparePipelines {
+        /// Worker threads (default: the runtime's startup count).
+        #[arg(long)]
+        jobs: Option<usize>,
+    },
     /// Prepare, map and bind a title executable; with --execute, run it.
     Run {
         exe: PathBuf,
@@ -327,6 +334,11 @@ fn main() -> Result<()> {
             let mode = prepare_mode.unwrap_or(if pipelines { PrepareMode::Full } else { PrepareMode::Fast });
             translate::prepare_shaders(paths, mode, jobs)
         }
+        Command::PreparePipelines { jobs } => {
+            // Include the faulting module in the launcher's current-run diagnostics.
+            larp_loader::report_unhandled_crashes();
+            translate::prepare_pipelines(jobs)
+        }
         Command::Run {
             exe,
             unimplemented,
@@ -381,6 +393,14 @@ pub(crate) fn default_paths(paths: Vec<PathBuf>) -> Result<Vec<PathBuf>> {
 mod tests {
     use super::*;
     use clap::error::ErrorKind;
+
+    #[test]
+    fn prepare_pipelines_takes_an_optional_job_count() {
+        let cli = Cli::try_parse_from(["vodka", "prepare-pipelines"]).unwrap();
+        assert!(matches!(cli.command, Command::PreparePipelines { jobs: None }));
+        let cli = Cli::try_parse_from(["vodka", "prepare-pipelines", "--jobs", "4"]).unwrap();
+        assert!(matches!(cli.command, Command::PreparePipelines { jobs: Some(4) }));
+    }
 
     #[test]
     fn nvprofile_answers_to_nv_profile_too() {

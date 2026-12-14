@@ -19,6 +19,7 @@ test('Play, shader preparation and driver profile require only their own validat
   const required = {
     play: ['gameDir', 'larpExe', 'dataDir', 'cacheDir'],
     shaders: ['gameDir', 'larpExe', 'cacheDir'],
+    pipelines: ['gameDir', 'larpExe', 'cacheDir'],
     profile: ['larpExe'],
   }
   for (let mask = 0; mask < 16; mask++) {

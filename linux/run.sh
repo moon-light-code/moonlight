@@ -10,7 +10,7 @@ game=
 game_dir=
 while (($#)); do
     case $1 in
-        --dry-run|--config|--prepare|--prepare-shaders|--translate)
+        --dry-run|--config|--prepare|--prepare-shaders|--translate|--prepare-pipelines)
             [[ $mode == play ]] || die 'Choose only one of --dry-run, --config or --prepare.'
             mode=${1#--}
             if [[ $mode == prepare ]]; then
@@ -26,6 +26,7 @@ while (($#)); do
             echo '       bash linux/run.sh [--print-env] --prepare full|balanced|fast GAME_EXE_OR_DIR'
             echo '       bash linux/run.sh [--print-env] --config'
             echo '       bash linux/run.sh [--print-env] --prepare-shaders|--translate GAME_DIR [-- options...]'
+            echo '       bash linux/run.sh [--print-env] --prepare-pipelines GAME_EXE_OR_DIR'
             echo 'Preparation scans the game directory without starting gameplay.'
             echo 'Only --print-env skips Wine/Proton. --dry-run loads the title and stops after import binding.'
             exit 0 ;;
@@ -45,7 +46,7 @@ else
     game=${game:-${LARP_GAME_EXE:-}}
     [[ -n $game ]] || die 'Pass the game executable or folder, or set LARP_GAME_EXE.'
     [[ $game != *$'\r'* && $game != *$'\n'* ]] || die 'Invalid game path.'
-    if [[ $mode == prepare-shaders || $mode == translate ]]; then
+    if [[ $mode == prepare-shaders || $mode == translate || $mode == prepare-pipelines ]]; then
         [[ $game == /* ]] || die 'Use an absolute Linux path for the game.'
     fi
     if [[ -d $game ]]; then
@@ -60,6 +61,8 @@ else
     LARP_GAME_DIR=$(wine_path "$game_dir")
     if [[ $mode == prepare-shaders || $mode == translate ]]; then
         args=("$mode" "$LARP_GAME_DIR" "$@")
+    elif [[ $mode == prepare-pipelines ]]; then
+        args=(prepare-pipelines)
     elif [[ $mode == prepare ]]; then
         # Scan the same directory the Windows launcher uses, including archives
         # alongside the executable, even when passed a parent or the file itself.

@@ -22,6 +22,7 @@ pub(super) fn append_action_args(
             crate::platform::prepare(child, config, translate);
             child.args(prepare_args(&config.launch.prepare_mode));
         }
+        Kind::Pipelines => crate::platform::prepare_pipelines(child, config),
         Kind::Profile => {
             child.arg("nvprofile");
         }
