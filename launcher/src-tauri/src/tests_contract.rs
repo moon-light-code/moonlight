@@ -68,7 +68,8 @@ pub(crate) fn isolated(setup: impl FnOnce(&mut Command, &Path), check: impl FnOn
 #[test]
 #[cfg(windows)]
 fn empty_config_has_the_windows_wire_defaults() {
-    let defaults = json!({
+    let defaults: serde_json::Value = serde_json::from_str(
+        r#"{
         "language": "auto",
         "rememberWindowState": true,
         "theme": {"preset": "ember", "colors": {}},
@@ -87,10 +88,17 @@ fn empty_config_has_the_windows_wire_defaults() {
             "allowTearing": true, "vsync": false, "asyncCompute": true,
             "weatherFix": false, "gpuCrashDiagnostics": false,
             "dsInput": "auto", "dsTriggers": true, "dsTriggerStrength": "strong",
-            "dsLightbar": "dynamic", "dsHaptics": true, "dstorageCacheGb": null,
+            "dsLightbar": "dynamic", "dsHaptics": true,
+            "dsGyro": false, "dsGyroActivation": "l2_hold", "dsGyroDriving": "r3_toggle",
+            "dsGyroSpace": "player", "dsGyroX": 100, "dsGyroY": 100, "dsGyroInvertY": false,
+            "dsGyroSmoothing": 10, "dsGyroTightening": 3.0, "dsGyroDeadzone": 0.5,
+            "dsGyroAccel": 1.0,
+            "dstorageCacheGb": null,
             "useMfgUnlocker": true, "mfgUnlocker": ""
         }
-    });
+    }"#,
+    )
+    .unwrap();
     assert_eq!(to_value(Config::default()).unwrap(), defaults);
     assert_eq!(
         to_value(serde_json::from_str::<Config>("{}").unwrap()).unwrap(),

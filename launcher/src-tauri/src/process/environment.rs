@@ -93,6 +93,17 @@ pub(super) const MANAGED_LARP_ENV_KEYS: &[&str] = &[
     "LARP_WEATHER_FIX",
     "LARP_DS_TRIGGERS",
     "LARP_DS_HAPTICS",
+    "LARP_DS_GYRO",
+    "LARP_DS_GYRO_ACTIVATION",
+    "LARP_DS_GYRO_DRIVING",
+    "LARP_DS_GYRO_SPACE",
+    "LARP_DS_GYRO_X",
+    "LARP_DS_GYRO_Y",
+    "LARP_DS_GYRO_INVERT_Y",
+    "LARP_DS_GYRO_SMOOTHING",
+    "LARP_DS_GYRO_TIGHTENING",
+    "LARP_DS_GYRO_DEADZONE",
+    "LARP_DS_GYRO_ACCEL",
     "LARP_DS_TRIGGER_STRENGTH",
     "LARP_DS_LIGHTBAR",
     "LARP_MIP_BIAS",
@@ -439,6 +450,35 @@ pub(super) fn build(
     // pad is connected (`1` would force the PS5 rumble curve on Xbox pads too).
     if !launch.ds_triggers {
         child.env("LARP_DS_TRIGGERS", "0");
+    }
+    if launch.ds_gyro {
+        child
+            .env("LARP_DS_GYRO", "1")
+            .env("LARP_DS_GYRO_ACTIVATION", &launch.ds_gyro_activation)
+            .env("LARP_DS_GYRO_DRIVING", &launch.ds_gyro_driving)
+            .env("LARP_DS_GYRO_SPACE", &launch.ds_gyro_space)
+            .env("LARP_DS_GYRO_X", launch.ds_gyro_x.unwrap_or(100).to_string())
+            .env("LARP_DS_GYRO_Y", launch.ds_gyro_y.unwrap_or(100).to_string())
+            .env(
+                "LARP_DS_GYRO_INVERT_Y",
+                if launch.ds_gyro_invert_y { "1" } else { "0" },
+            )
+            .env(
+                "LARP_DS_GYRO_SMOOTHING",
+                launch.ds_gyro_smoothing.unwrap_or(10).to_string(),
+            )
+            .env(
+                "LARP_DS_GYRO_TIGHTENING",
+                launch.ds_gyro_tightening.unwrap_or(3.0).to_string(),
+            )
+            .env(
+                "LARP_DS_GYRO_DEADZONE",
+                launch.ds_gyro_deadzone.unwrap_or(0.5).to_string(),
+            )
+            .env(
+                "LARP_DS_GYRO_ACCEL",
+                launch.ds_gyro_accel.unwrap_or(1.0).to_string(),
+            );
     }
     if !launch.ds_haptics {
         child.env("LARP_DS_HAPTICS", "0");

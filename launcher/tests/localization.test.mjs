@@ -85,7 +85,8 @@ test('DLSS preview follows the output resolution on both profiles', () => {
 })
 
 test('PlayStation input uses one localized select and preserves effects while SDL is selected', async () => {
-  const [input, ...effects] = dualsenseFields
+  const [input, ...allEffects] = dualsenseFields
+  const effects = allEffects.filter(key => !key.startsWith('dsGyro'))
   assert.equal(input, 'dsInput')
   assert.deepEqual(effects, ['dsTriggers', 'dsTriggerStrength', 'dsLightbar', 'dsHaptics'])
   const field = key => launchFields.find(f => f.key === key)

@@ -22,7 +22,7 @@ use std::collections::VecDeque;
 use std::ffi::c_void;
 use std::ops::Deref;
 use std::ptr::NonNull;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Condvar, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::thread::ThreadId;
 use std::time::{Duration, Instant};
@@ -36,6 +36,8 @@ mod haptics;
 pub(crate) mod menumouse;
 pub mod mnk;
 pub mod playstation;
+#[cfg(any(windows, test))]
+mod gyro;
 mod ps5_trigger;
 mod taps;
 mod touchpad;
@@ -47,6 +49,43 @@ pub(crate) use mnk::aim_settings;
 pub(crate) fn f10_open() -> bool {
     mnk::MENU_OPEN.load(Ordering::Relaxed)
 }
+static SDL_OWNS_PS: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn gyro_enabled() -> bool {
+    #[cfg(any(windows, test))]
+    {
+        gyro::enabled_from_env()
+    }
+    #[cfg(not(any(windows, test)))]
+    {
+        false
+    }
+}
+
+#[inline]
+fn combine_gyro(hid: [f32; 2], sdl: [f32; 2], sdl_owns_ps: bool) -> [f32; 2] {
+    if sdl_owns_ps {
+        sdl
+    } else {
+        [hid[0] + sdl[0], hid[1] + sdl[1]]
+    }
+}
+
+/// Drain gyro motion from PlayStation HID or SDL3, ignoring HID while any
+/// SDL slot owns a PlayStation controller (`ps_slots.contains(&true)`).
+pub(crate) fn take_gyro() -> [f32; 2] {
+    #[cfg(windows)]
+    {
+        let hid = playstation::take_gyro();
+        let sdl = sdl::take_gyro();
+        combine_gyro(hid, sdl, SDL_OWNS_PS.load(Ordering::Acquire))
+    }
+    #[cfg(not(windows))]
+    {
+        [0.0; 2]
+    }
+}
+
 mod script;
 mod sdl;
 mod stats;
@@ -563,8 +602,18 @@ fn menu_input(mut pad: PadState, mut keys: Vec<KeyState>, back: crate::settings:
     let holding = larp_gpu::pipeline::holding_input();
     larp_gpu::framewarp::set_menu_locked(taken || holding);
     if taken {
+        gyro::set_world_paused(true);
+        gyro::set_driving_seat(false);
+        gyro::set_weapon_held(false);
         (PadState::default(), Vec::new())
     } else {
+        if gyro::enabled_from_env() {
+            gyro::set_weapon_detection_ready(crate::vehicle::weapon_detection_ready_for_gyro());
+            let blocked = holding || crate::vehicle::world_blocked_for_gyro();
+            gyro::set_world_paused(blocked);
+            gyro::set_driving_seat(!blocked && crate::vehicle::in_driving_seat_for_gyro());
+            gyro::set_weapon_held(!blocked && crate::vehicle::holding_weapon_for_gyro());
+        }
         if !holding {
             if larp_gpu::framewarp::active() {
                 larp_gpu::framewarp::set_vehicle(!matches!(crate::vehicle::seat(), crate::vehicle::Seat::None));
@@ -1709,6 +1758,7 @@ impl Hub {
             stats::poll_host(wait, typed.elapsed());
             (pads, host_ids, ps_slots, keys, scripted, script_b)
         };
+        SDL_OWNS_PS.store(ps_slots.contains(&true), Ordering::Release);
         auto.sample_into(mode, &pads, &ps_slots, reports, playstation::pads_into);
         {
             let mut targets = lock(&self.motor_targets);
@@ -2746,5 +2796,12 @@ mod extended_scan_tests {
         ] {
             assert_eq!(extended_scan_code(vk, raw), raw, "vk {vk:#x}");
         }
+    }
+
+    #[test]
+    fn combine_gyro_ignores_hid_when_sdl_owns_playstation() {
+        assert_eq!(super::combine_gyro([0.1, -0.2], [0.1, -0.2], true), [0.1, -0.2]);
+        assert_eq!(super::combine_gyro([0.1, -0.2], [0.0, 0.0], false), [0.1, -0.2]);
+        assert_eq!(super::combine_gyro([0.0, 0.0], [0.25, 0.5], false), [0.25, 0.5]);
     }
 }

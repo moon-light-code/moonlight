@@ -641,6 +641,7 @@ fn optional_overrides_preserve_auto_and_route_playstation_independently_of_effec
         for enabled in [true, false] {
             config.launch.ds_triggers = enabled;
             config.launch.ds_haptics = enabled;
+            config.launch.ds_gyro = enabled;
             config.launch.ds_trigger_strength = "weak".into();
             config.launch.ds_lightbar = "amber".into();
             let child = prepare_command(&config, &root, Kind::Play).unwrap();
@@ -654,6 +655,21 @@ fn optional_overrides_preserve_auto_and_route_playstation_independently_of_effec
             assert_eq!(launch_env(&child, "LARP_DS_LIGHTBAR"), Some("amber".into()));
             for key in ["LARP_DS_TRIGGERS", "LARP_DS_HAPTICS"] {
                 assert_eq!(launch_env(&child, key), (!enabled).then(|| "0".into()));
+            }
+            for key in [
+                "LARP_DS_GYRO",
+                "LARP_DS_GYRO_ACTIVATION",
+                "LARP_DS_GYRO_DRIVING",
+                "LARP_DS_GYRO_SPACE",
+                "LARP_DS_GYRO_X",
+                "LARP_DS_GYRO_Y",
+                "LARP_DS_GYRO_INVERT_Y",
+                "LARP_DS_GYRO_SMOOTHING",
+                "LARP_DS_GYRO_TIGHTENING",
+                "LARP_DS_GYRO_DEADZONE",
+                "LARP_DS_GYRO_ACCEL",
+            ] {
+                assert_eq!(launch_env(&child, key).is_some(), enabled, "{key}");
             }
         }
     }
