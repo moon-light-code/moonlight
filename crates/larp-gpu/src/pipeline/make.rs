@@ -1617,7 +1617,7 @@ fn listed(drawn_only: bool) {
     let listing = Listing::begin(&LISTING);
     set_worker_phase(&HOLD, true);
     let spawned = std::thread::Builder::new().name("larp-pipelines-listed".into()).spawn(move || {
-        let _listing = listing;
+        let listing = listing;
         let began = Instant::now();
         // Before any listed pipeline is queued: those it names with a blob on
         // disk are passed over undescribed (`Pending::make`).
@@ -1646,6 +1646,9 @@ fn listed(drawn_only: bool) {
         let selected = list.len();
         let stored_shaders = containers.len();
         let mut target_sets = HashSet::new();
+        let pretranslate_on = startup_pretranslate_enabled();
+        let mut unique_shaders: Vec<Arc<Shader>> = Vec::new();
+        let mut seen_shaders: HashSet<usize> = HashSet::new();
         let [mut queued, mut variants, mut without_shader, mut drawn_marked] = [0u64; 4];
         let resolved = list.into_iter().filter_map(|listed| {
             let shaders: Option<Vec<Arc<Shader>>> = listed
@@ -1686,6 +1689,16 @@ fn listed(drawn_only: bool) {
             }
             queue(&p);
             queued += 1;
+            if pretranslate_on && !pipeline_skipped_by_manifest(p.key()) {
+                for s in &p.shaders {
+                    if !left_out_on_amd(&s.hash)
+                        && !s.has_translation()
+                        && seen_shaders.insert(Arc::as_ptr(s) as usize)
+                    {
+                        unique_shaders.push(Arc::clone(s));
+                    }
+                }
+            }
             if variant {
                 let q = shared(Pending::quad_of(&p));
                 if drawn_only || drawn_keys.contains(q.key()) {
@@ -1727,6 +1740,17 @@ fn listed(drawn_only: bool) {
             ms = began.elapsed().as_millis() as u64,
             "pipelines: those of the title's creations in earlier runs are queued"
         );
+        // Release `LISTING` as soon as queueing finishes so `phases_pending` and
+        // `end_startup()` never block on pure-CPU pre-translation.
+        drop(listing);
+        if pretranslate_on && !unique_shaders.is_empty() && startup_active() {
+            let spawned = super::worker_builder()
+                .name("larp-pretranslate".into())
+                .spawn(move || maybe_pretranslate_startup(&unique_shaders, true));
+            if let Err(e) = spawned {
+                tracing::warn!(error = %e, "pipelines: pre-translate coordinator not started");
+            }
+        }
     });
     if let Err(e) = spawned {
         tracing::warn!(error = %e, "pipelines: no thread to queue the listed ones");
@@ -2787,23 +2811,269 @@ fn worker_plan(
     }
 }
 
-/// `LARP_PIPELINE_WORKERS` (or `LARP_PRELOAD_THREADS` / `LARP_PRELOAD_CPU`:
-/// `low`, `medium`, `high`, `max`, or a number) overrides both counts.
-fn worker_count() -> WorkerPlan {
-    let logical = std::thread::available_parallelism().map_or(4, |n| n.get());
-    let ram_gib = total_ram_gib();
+/// Physical RAM headroom budgeted per pure-CPU startup pre-translator (~256 MiB:
+/// DXIL is dropped immediately after persisting to the disk shader cache).
+const PRETRANSLATE_PHYS_PER_WORKER: u64 = 256 << 20;
+const PRETRANSLATE_MAX_WORKERS: usize = 16;
+/// Bail out early if disk shader cache hits >= 95% after sampling this many shaders
+/// (warm boot / post-`prepare-shaders` / `LARP_WARM_MANIFEST=off`).
+const PRETRANSLATE_WARM_SAMPLE: u64 = 128;
+
+static STARTUP_WORKERS: AtomicUsize = AtomicUsize::new(0);
+
+fn startup_pretranslate_enabled_from(val: Option<&str>) -> bool {
+    !val.is_some_and(|v| {
+        matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no")
+    })
+}
+
+fn startup_pretranslate_enabled() -> bool {
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    *ENABLED.get_or_init(|| {
+        startup_pretranslate_enabled_from(
+            std::env::var("LARP_STARTUP_PRETRANSLATE").ok().as_deref(),
+        )
+    })
+}
+
+fn pipeline_skipped_by_manifest(key: &str) -> bool {
+    super::manifest::mode() == super::manifest::Mode::On
+        && super::manifest::expected(key).is_some_and(|name| super::blobs::on_disk(&name))
+}
+
+fn explicit_worker_ask(logical: usize) -> Option<usize> {
     let env_val = std::env::var("LARP_PIPELINE_WORKERS")
         .or_else(|_| std::env::var("LARP_PRELOAD_THREADS"))
         .or_else(|_| std::env::var("LARP_PRELOAD_CPU"))
         .ok();
-    let asked = match env_val.as_deref().map(|s| s.trim().to_ascii_lowercase()).as_deref() {
+    match env_val.as_deref().map(|s| s.trim().to_ascii_lowercase()).as_deref() {
         Some("low") => Some((logical / 4).max(1)),
         Some("medium" | "med") => Some((logical / 2).max(2)),
         Some("high") => Some((logical * 3 / 4).clamp(2, 24)),
         Some("max" | "full") => Some(logical.clamp(2, 32)),
         Some(n) => n.parse::<usize>().ok().map(|v| v.clamp(1, 32)),
         None => None,
+    }
+}
+
+/// Computes how many pure-CPU startup shader pre-translation workers can run
+/// alongside active D3D12 `pipeline_workers` without stressing RAM, interactive
+/// OS threads, AMD's driver PSO ceiling, or explicit `LARP_PIPELINE_WORKERS` caps.
+fn pretranslate_worker_count(
+    logical: usize,
+    pipeline_workers: usize,
+    avail_phys: Option<u64>,
+    enabled: bool,
+    user_capped: bool,
+) -> usize {
+    if !enabled || user_capped || logical <= 2 {
+        return 0;
+    }
+    let cpu_budget = if logical <= 4 {
+        logical.saturating_sub(1)
+    } else {
+        logical.saturating_sub(2)
+    }
+    .min(24);
+    let extra = cpu_budget.saturating_sub(pipeline_workers);
+    if extra == 0 {
+        return 0;
+    }
+    let cap = match avail_phys {
+        Some(phys) if phys < COMMIT_LOW_BYTES => return 0,
+        Some(phys) => usize::try_from((phys - COMMIT_LOW_BYTES) / PRETRANSLATE_PHYS_PER_WORKER)
+            .unwrap_or(extra)
+            .min(PRETRANSLATE_MAX_WORKERS),
+        None => PRETRANSLATE_MAX_WORKERS,
     };
+    extra.min(cap)
+}
+
+fn pretranslate_cache_already_warm(hits_delta: u64, misses_delta: u64) -> bool {
+    let total = hits_delta.saturating_add(misses_delta);
+    total >= PRETRANSLATE_WARM_SAMPLE && misses_delta.saturating_mul(20) <= total
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PretranslateStop {
+    Completed,
+    WarmCache,
+    StoppedEarly,
+}
+
+impl PretranslateStop {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Completed => "completed",
+            Self::WarmCache => "warm_cache",
+            Self::StoppedEarly => "stopped_early",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct PretranslateReport {
+    unique: usize,
+    processed: u64,
+    skipped: u64,
+    stop: PretranslateStop,
+}
+
+/// Translates unique containers from the back of `shaders` toward the front so
+/// pure-CPU pre-translators work opposite to front-popping D3D12 pipeline workers.
+/// `translate_one` returns `Some(true)` on a disk hit, `Some(false)` when newly
+/// translated, or `None` when skipped/failed so concurrent workers cannot skew
+/// the pass-local warm-cache check.
+fn run_pretranslate_shaders<S, FInit, FSkip, FTranslate, FContinue>(
+    shaders: &[S],
+    workers_n: usize,
+    on_thread_start: FInit,
+    is_done_or_claimed: FSkip,
+    translate_one: FTranslate,
+    should_continue: FContinue,
+) -> PretranslateReport
+where
+    S: Sync,
+    FInit: Fn() + Sync,
+    FSkip: Fn(&S) -> bool + Sync,
+    FTranslate: Fn(&S) -> Option<bool> + Sync,
+    FContinue: Fn() -> bool + Sync,
+{
+    if shaders.is_empty() || workers_n == 0 {
+        return PretranslateReport {
+            unique: shaders.len(),
+            processed: 0,
+            skipped: 0,
+            stop: PretranslateStop::Completed,
+        };
+    }
+    let local_hits = AtomicU64::new(0);
+    let local_misses = AtomicU64::new(0);
+    let cursor = AtomicUsize::new(0);
+    let processed = AtomicU64::new(0);
+    let skipped = AtomicU64::new(0);
+    let stop_warm = AtomicBool::new(false);
+    let stop_early = AtomicBool::new(false);
+    let spawn_count = workers_n.min(shaders.len());
+
+    std::thread::scope(|scope| {
+        let mut handles = Vec::with_capacity(spawn_count);
+        for i in 0..spawn_count {
+            let spawned = super::worker_builder()
+                .name(format!("larp-pretranslate-{i}"))
+                .spawn_scoped(scope, || {
+                    on_thread_start();
+                    loop {
+                        if stop_warm.load(Ordering::Relaxed) || stop_early.load(Ordering::Relaxed) {
+                            break;
+                        }
+                        if !should_continue() {
+                            stop_early.store(true, Ordering::Relaxed);
+                            break;
+                        }
+                        if pretranslate_cache_already_warm(
+                            local_hits.load(Ordering::Relaxed),
+                            local_misses.load(Ordering::Relaxed),
+                        ) {
+                            stop_warm.store(true, Ordering::Relaxed);
+                            break;
+                        }
+                        let idx = cursor.fetch_add(1, Ordering::Relaxed);
+                        if idx >= shaders.len() {
+                            break;
+                        }
+                        let s = &shaders[shaders.len() - 1 - idx];
+                        if is_done_or_claimed(s) {
+                            skipped.fetch_add(1, Ordering::Relaxed);
+                            continue;
+                        }
+                        match translate_one(s) {
+                            Some(true) => {
+                                local_hits.fetch_add(1, Ordering::Relaxed);
+                            }
+                            Some(false) => {
+                                local_misses.fetch_add(1, Ordering::Relaxed);
+                            }
+                            None => {}
+                        }
+                        processed.fetch_add(1, Ordering::Relaxed);
+                    }
+                });
+            match spawned {
+                Ok(handle) => handles.push(handle),
+                Err(e) => {
+                    tracing::warn!(error = %e, worker = i, "pipelines: pre-translate worker not started");
+                }
+            }
+        }
+        for handle in handles {
+            let _ = handle.join();
+        }
+    });
+
+    let stop = if stop_warm.load(Ordering::Relaxed) {
+        PretranslateStop::WarmCache
+    } else if stop_early.load(Ordering::Relaxed) {
+        PretranslateStop::StoppedEarly
+    } else {
+        PretranslateStop::Completed
+    };
+    PretranslateReport {
+        unique: shaders.len(),
+        processed: processed.load(Ordering::Relaxed),
+        skipped: skipped.load(Ordering::Relaxed),
+        stop,
+    }
+}
+
+fn maybe_pretranslate_startup(unique_shaders: &[Arc<Shader>], enabled: bool) {
+    if !enabled || unique_shaders.is_empty() || !startup_active() {
+        return;
+    }
+    let logical = std::thread::available_parallelism().map_or(4, |n| n.get());
+    let asked = explicit_worker_ask(logical);
+    let pipeline_workers =
+        (WORKERS.load(Ordering::Relaxed) as usize).max(STARTUP_WORKERS.load(Ordering::Relaxed));
+    let avail_phys = memory_status().map(|m| m.ull_avail_phys);
+    let extra_threads =
+        pretranslate_worker_count(logical, pipeline_workers, avail_phys, true, asked.is_some());
+    if extra_threads == 0 {
+        return;
+    }
+    let began = Instant::now();
+    let report = run_pretranslate_shaders(
+        unique_shaders,
+        extra_threads,
+        || {
+            crate::host::disable_thread_power_throttling();
+            let mut current_bulk = None;
+            sync_worker_priority(true, &mut current_bulk);
+        },
+        |s| s.has_translation() || s.compile_bit_started(),
+        |s| s.pretranslate_to_cache(),
+        || {
+            startup_active()
+                && !avail_memory_headroom()
+                    .is_some_and(|(commit, phys)| commit.min(phys) < COMMIT_LOW_BYTES)
+        },
+    );
+    tracing::info!(
+        threads = extra_threads,
+        unique = report.unique,
+        processed = report.processed,
+        skipped = report.skipped,
+        stop = report.stop.as_str(),
+        ms = began.elapsed().as_millis() as u64,
+        "pipelines: startup unique-shader pre-translation finished"
+    );
+}
+
+/// `LARP_PIPELINE_WORKERS` (or `LARP_PRELOAD_THREADS` / `LARP_PRELOAD_CPU`:
+/// `low`, `medium`, `high`, `max`, or a number) overrides both counts.
+fn worker_count() -> WorkerPlan {
+    let logical = std::thread::available_parallelism().map_or(4, |n| n.get());
+    let ram_gib = total_ram_gib();
+    let asked = explicit_worker_ask(logical);
     let avail_phys = memory_status().map(|m| m.ull_avail_phys);
     let in_world = std::env::var("LARP_IN_WORLD_PIPELINE_WORKERS")
         .ok().and_then(|n| n.trim().parse::<usize>().ok());
@@ -3175,6 +3445,7 @@ fn workers() -> bool {
         let _ = crate::host::host();
         crate::drivercache::start();
         let plan = worker_count();
+        STARTUP_WORKERS.store(plan.initial, Ordering::Relaxed);
         let prebind_on_worker = prebind::enabled();
         for _ in 0..plan.spawn {
             // Failed spawns must not leave a hole at worker zero, the only
@@ -4292,5 +4563,98 @@ mod tests {
         assert!(!headroom_allows_preload(Some((3 * GIB, 8 * GIB)), PRELOAD_UNSEEN_FLOOR_BYTES));
         assert!(!headroom_allows_preload(Some((8 * GIB, 3 * GIB)), PRELOAD_UNSEEN_FLOOR_BYTES));
         assert!(headroom_allows_preload(None, PRELOAD_UNSEEN_FLOOR_BYTES));
+    }
+
+    #[test]
+    fn pretranslate_worker_count_adapts_to_hardware_and_overrides() {
+        // Too few cores, disabled, or explicit user worker override -> 0 extra workers.
+        assert_eq!(pretranslate_worker_count(2, 2, Some(8 * GIB), true, false), 0);
+        assert_eq!(pretranslate_worker_count(12, 4, Some(8 * GIB), false, false), 0);
+        assert_eq!(pretranslate_worker_count(12, 4, Some(8 * GIB), true, true), 0);
+
+        // 4c/8GB system with 2 pipeline workers and 4 GiB free -> budget 3, 1 extra worker.
+        assert_eq!(pretranslate_worker_count(4, 2, Some(4 * GIB), true, false), 1);
+        // Tight RAM (< 2 GiB free) suppresses extra pre-translation completely.
+        assert_eq!(pretranslate_worker_count(4, 2, Some(COMMIT_LOW_BYTES - 1), true, false), 0);
+
+        // 12-thread / 16 GB PC with 4 pipeline workers and 4 GiB free -> budget 10, +6 CPU translators.
+        assert_eq!(pretranslate_worker_count(12, 4, Some(4 * GIB), true, false), 6);
+        // 12-thread / 16 GB PC with only 2.5 GiB free -> RAM-capped to (2.5-2.0)/0.25 = 2 translators.
+        assert_eq!(pretranslate_worker_count(12, 4, Some(COMMIT_LOW_BYTES + (512 << 20)), true, false), 2);
+
+        // 16-thread / 64 GB PC already saturates budget (14) with 16 pipeline workers -> 0 extra.
+        assert_eq!(pretranslate_worker_count(16, 16, Some(32 * GIB), true, false), 0);
+        // 32-thread / 64 GB PC (or 16-thread AMD capped at 8 PSO workers) gets extra pure-CPU translators.
+        assert_eq!(pretranslate_worker_count(32, 16, Some(32 * GIB), true, false), 8);
+        assert_eq!(pretranslate_worker_count(16, 8, Some(16 * GIB), true, false), 6);
+    }
+
+    #[test]
+    fn startup_pretranslate_flag_and_warm_cache_threshold() {
+        assert!(startup_pretranslate_enabled_from(None));
+        assert!(startup_pretranslate_enabled_from(Some("")));
+        assert!(startup_pretranslate_enabled_from(Some("1")));
+        assert!(!startup_pretranslate_enabled_from(Some("0")));
+        assert!(!startup_pretranslate_enabled_from(Some(" off ")));
+        assert!(!startup_pretranslate_enabled_from(Some("FALSE")));
+        assert!(!startup_pretranslate_enabled_from(Some("No")));
+
+        assert!(!pretranslate_cache_already_warm(127, 0));
+        assert!(pretranslate_cache_already_warm(128, 0));
+        assert!(pretranslate_cache_already_warm(122, 6));
+        assert!(!pretranslate_cache_already_warm(120, 8));
+        assert!(!pretranslate_cache_already_warm(0, 128));
+    }
+
+    #[test]
+    fn pretranslate_runner_processes_back_to_front_skips_claimed_and_stops_early() {
+        let items: Vec<usize> = (0..10).collect();
+        let seen = std::sync::Mutex::new(Vec::new());
+        let report = run_pretranslate_shaders(
+            &items,
+            1,
+            || {},
+            |&id| id == 3 || id == 7,
+            |&id| {
+                seen.lock().unwrap().push(id);
+                Some(false)
+            },
+            || true,
+        );
+        assert_eq!(report.stop, PretranslateStop::Completed);
+        assert_eq!(report.unique, 10);
+        assert_eq!(report.processed, 8);
+        assert_eq!(report.skipped, 2);
+        assert_eq!(*seen.lock().unwrap(), vec![9, 8, 6, 5, 4, 2, 1, 0]);
+
+        // Stops immediately when startup hold ends or memory headroom drops.
+        let calls = AtomicUsize::new(0);
+        let early = run_pretranslate_shaders(
+            &items,
+            2,
+            || {},
+            |_| false,
+            |_| {
+                calls.fetch_add(1, Ordering::Relaxed);
+                Some(false)
+            },
+            || false,
+        );
+        assert_eq!(early.stop, PretranslateStop::StoppedEarly);
+        assert_eq!(early.processed, 0);
+        assert_eq!(calls.load(Ordering::Relaxed), 0);
+
+        // Uses pass-local hit/miss outcomes (ignoring `None`) and stops once >= 128 samples hit >= 95%.
+        let warm_items: Vec<usize> = (0..300).collect();
+        let warm = run_pretranslate_shaders(
+            &warm_items,
+            1,
+            || {},
+            |_| false,
+            |&id| if id >= 295 { None } else { Some(true) },
+            || true,
+        );
+        assert_eq!(warm.stop, PretranslateStop::WarmCache);
+        assert_eq!(warm.processed, PRETRANSLATE_WARM_SAMPLE + 5);
     }
 }

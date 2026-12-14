@@ -301,11 +301,33 @@ fn build() -> &'static [u8; 32] {
     })
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PretranslateOutcome {
+    Hit,
+    Translated,
+    Failed,
+}
+
 /// The translation of a console shader container, from the cache when
 /// there is one.
 pub(crate) fn host_shader(container: &[u8]) -> Result<HostShader, String> {
     let translate = |c: &[u8]| larp_shader::emit::translate(c).map_err(|e| e.to_string());
     translation(container, false, translate)
+}
+
+/// Translates `container` into the on-disk shader cache if missing,
+/// dropping the resulting `HostShader` immediately, and reports whether
+/// the disk cache already had the entry.
+pub(crate) fn pretranslate_host_shader(container: &[u8]) -> PretranslateOutcome {
+    if CACHE.disk.get().is_none() {
+        return PretranslateOutcome::Failed;
+    }
+    let translate = |c: &[u8]| larp_shader::emit::translate(c).map_err(|e| e.to_string());
+    match translation_outcome(container, false, translate) {
+        (Ok(_), true) => PretranslateOutcome::Hit,
+        (Ok(_), false) => PretranslateOutcome::Translated,
+        (Err(_), _) => PretranslateOutcome::Failed,
+    }
 }
 
 /// The quad mask variant of a pixel program's translation
@@ -346,11 +368,19 @@ fn translation(
     quad: bool,
     translate: impl Fn(&[u8]) -> Result<HostShader, String> + Send + Sync,
 ) -> Result<HostShader, String> {
+    translation_outcome(container, quad, translate).0
+}
+
+fn translation_outcome(
+    container: &[u8],
+    quad: bool,
+    translate: impl Fn(&[u8]) -> Result<HostShader, String> + Send + Sync,
+) -> (Result<HostShader, String>, bool) {
     // Use the same strips for the key and for translation on a miss,
     // including an unreadable entry, or when no cache is available.
     let strips = postfx_strips(container);
     let translate = |c: &[u8]| larp_shader::emit::with_postfx_strips(strips, || translate(c));
-    let out = CACHE.cached(
+    let (out, hit) = CACHE.cached_outcome(
         container,
         || translation_key(container, quad, strips),
         translate,
@@ -358,7 +388,7 @@ fn translation(
     if strips.any() {
         stripped(container, variant_id(quad), strips, &out);
     }
-    out
+    (out, hit)
 }
 
 /// Whether each screen effect is kept, as the settings asked ([`ask_depth_of_field`],
@@ -550,20 +580,32 @@ impl ShaderCache {
         key: impl FnOnce() -> CacheKey,
         translate: impl FnOnce(&[u8]) -> Result<HostShader, String>,
     ) -> Result<HostShader, String> {
+        self.cached_outcome(container, key, translate).0
+    }
+
+    fn cached_outcome(
+        &self,
+        container: &[u8],
+        key: impl FnOnce() -> CacheKey,
+        translate: impl FnOnce(&[u8]) -> Result<HostShader, String>,
+    ) -> (Result<HostShader, String>, bool) {
         let Some(cache) = self.disk.get() else {
-            return translate(container);
+            return (translate(container), false);
         };
         let key = key();
         let path = cache.path_for(&key);
         if let Some(shader) = read_shader(&path, &key) {
             self.hits.fetch_add(1, Ordering::Relaxed);
             tracing::trace!(path = %path.display(), "shader cache: from the cache");
-            return Ok(shader);
+            return (Ok(shader), true);
         }
         // Adapted from Whiskey v0.1.1 by @frizzynero (nerofrizzy), GPL-3.0-or-later.
         // A write error must never make the runtime's OnceLock retain a failed
         // translation, or keep offline preparation from checking the pipeline.
-        let shader = translate(container)?;
+        let shader = match translate(container) {
+            Ok(shader) => shader,
+            Err(error) => return (Err(error), false),
+        };
         self.misses.fetch_add(1, Ordering::Relaxed);
         let bytes = {
             let _zone = larp_tracy::zone!("shader cache: encode");
@@ -581,7 +623,7 @@ impl ShaderCache {
         } else {
             tracing::trace!(path = %path.display(), "shader cache: translated and cached");
         }
-        Ok(shader)
+        (Ok(shader), false)
     }
 }
 
@@ -1147,5 +1189,25 @@ mod tests {
             strips_of(false, false, false, false),
             Strips { vignette: true, gradient: true, dof: true, heat_haze: true }
         );
+    }
+
+    #[test]
+    fn cached_outcome_distinguishes_hit_miss_and_error() {
+        let fixture = Fixture::new("outcome");
+        let (first, hit) = fixture.cache.cached_outcome(b"container", Fixture::key, |_| Ok(shader()));
+        assert_eq!(first.unwrap(), shader());
+        assert!(!hit);
+
+        let (second, hit) =
+            fixture.cache.cached_outcome(b"container", Fixture::key, |_| panic!("expected hit"));
+        assert_eq!(second.unwrap(), shader());
+        assert!(hit);
+
+        let missing_key = || cache_key(variant_id(false), &[9; 32], true, false, &[7; 32], b"bad");
+        let (err, hit) = fixture
+            .cache
+            .cached_outcome(b"bad", missing_key, |_| Err("bad".into()));
+        assert_eq!(err.unwrap_err(), "bad");
+        assert!(!hit);
     }
 }
