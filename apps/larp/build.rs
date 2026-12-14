@@ -246,6 +246,21 @@ fn replacements() {
         }
     }
     compile_pending(jobs, &mut failed);
-    assert!(failed.is_empty(), "replacement shaders:\n{}", failed.join("\n"));
+    assert!(failed.is_empty(), "replacement shaders:\n{}{}", failed.join("\n"), too_old(&failed));
     stage_replacements(&out, &built);
+}
+
+/// `-HV 2021` needs DXC 1.6 or newer. An older one (the Windows SDK's
+/// before 10.0.22621, picked when it is the newest kit installed) says only
+/// that it does not know the version: name the compiler and the way out.
+fn too_old(failed: &[String]) -> String {
+    if !failed.iter().any(|f| f.contains("Unknown HLSL version")) {
+        return String::new();
+    }
+    format!(
+        "\n\n{} is too old for HLSL 2021 (it needs DXC 1.6 or newer). Install Windows SDK \
+         10.0.22621 or newer, or set DXC to a newer dxc.exe, for example from \
+         https://github.com/microsoft/DirectXShaderCompiler/releases",
+        dxc().display()
+    )
 }
