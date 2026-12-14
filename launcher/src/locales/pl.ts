@@ -1190,6 +1190,7 @@ export default {
   "Ultrawide": "Ekran ultrapanoramiczny",
   "Universal FSR": "Uniwersalny FSR",
   "Unknown": "Nieznane",
+  "Unlimited": "Bez limitu",
   "Unlock Native DLSS Frame Generation": "Odblokuj natywne generowanie klatek DLSS",
   "Untested Title Graphics": "Nieprzetestowane ustawienia grafiki w grze",
   "Up": "W górę",

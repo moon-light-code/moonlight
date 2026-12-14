@@ -1190,6 +1190,7 @@ export default {
   "Ultrawide": "شاشة فائقة العرض",
   "Universal FSR": "FSR الشامل",
   "Unknown": "غير معروف",
+  "Unlimited": "غير محدود",
   "Unlock Native DLSS Frame Generation": "تفعيل توليد الإطارات الأصلي بتقنية DLSS",
   "Untested Title Graphics": "إعدادات رسومات اللعبة غير المختبرة",
   "Up": "أعلى",

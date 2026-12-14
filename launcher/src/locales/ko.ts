@@ -1387,6 +1387,7 @@ export default {
   "Ultrawide": "울트라와이드",
   "Universal FSR": "범용 FSR",
   "Unknown": "알 수 없음",
+  "Unlimited": "무제한",
   "Unknown path field": "알 수 없는 경로 항목입니다",
   "Unlock Native DLSS Frame Generation": "네이티브 DLSS 프레임 생성 잠금 해제",
   "Unlocks native Streamline DLSS Frame Generation (2×–4×) on GeForce RTX 20/30/40 series (dashdogy/MFG-Unlocker).": "GeForce RTX 20/30/40 시리즈에서 네이티브 Streamline DLSS 프레임 생성(2×–4×)을 활성화합니다 (dashdogy/MFG-Unlocker).",

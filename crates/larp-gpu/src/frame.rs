@@ -105,9 +105,14 @@ pub fn restore_title_fps(fps: Option<u32>) {
 
 impl FrameClock {
     fn apply(&mut self, configured: Option<u32>, title: Option<u32>, frame: u64) {
+        let was_unlimited = self.configured_fps == Some(0);
         self.configured_fps = configured;
         let Some(fps) = configured.or(title).filter(|&f| f > 0) else {
             self.live = None;
+            if was_unlimited && configured.is_none() {
+                // A synthetic tick can be far ahead of wall time.
+                self.restart(SIXTIETH);
+            }
             return;
         };
         let us = (1_000_000u64 + u64::from(fps) / 2) / u64::from(fps);
@@ -163,18 +168,10 @@ pub(crate) extern "system" fn set_interval(
     S_OK
 }
 
-/// The clock's interval now (a sixtieth before the title set one).
-fn clock_interval() -> Duration {
-    clock().timer.as_ref().map_or(SIXTIETH, |c| c.interval)
-}
-
-// The title can request 16,667 us even with a higher frame_rate override.
-// Measure host headroom without changing its settings or simulation step.
-// Only full waits are synthetic. Polls keep their original timeout and
-// TOKEN_ON_TIMEOUT behavior, and a successful wait still consumes one tick.
-#[cfg(feature = "replay")]
-fn diagnostic_wait(unpaced: bool, blocking: bool, wait: Duration) -> Duration {
-    if unpaced && blocking { Duration::ZERO } else { wait }
+// Keep short polls and their timeout/token behavior. A blocking wait
+// still consumes one tick, even when the host limiter is disabled.
+fn frame_wait(unlimited: bool, blocking: bool, wait: Duration) -> Duration {
+    if unlimited && blocking { Duration::ZERO } else { wait }
 }
 
 #[cfg(feature = "replay")]
@@ -216,8 +213,9 @@ fn last(kind: u32) -> &'static AtomicU64 {
 /// The next tick after now and after the last one a wait for `kind` ended
 /// on (an event happens once per tick: a wait woken a little early must not
 /// let the next one end on the same tick), and how long until it.
-fn next_tick(kind: u32) -> (u64, Duration) {
+fn next_tick(kind: u32) -> (u64, Duration, Duration, bool) {
     let mut clock = clock();
+    let unlimited = clock.configured_fps == Some(0);
     let c = clock.timer.get_or_insert_with(|| Clock {
         start: Instant::now(),
         interval: SIXTIETH,
@@ -231,6 +229,8 @@ fn next_tick(kind: u32) -> (u64, Duration) {
     (
         tick,
         Duration::from_nanos(at.saturating_sub(elapsed) as u64),
+        c.interval,
+        unlimited,
     )
 }
 
@@ -249,10 +249,10 @@ pub(crate) extern "system" fn wait(
     larp_tracy::title_thread_name("title: waits for frame events");
     let _zones = crate::submitzones::enter(crate::submitzones::Place::FrameWait);
     let origin = kind == ORIGIN;
-    let (mut tick, mut wait) = next_tick(kind);
+    let (mut tick, mut wait, interval, unlimited) = next_tick(kind);
     let limit = Duration::from_millis(u64::from(timeout_ms));
     // A poll: its time is up before the clock's next tick can come.
-    let poll = limit < clock_interval();
+    let poll = limit < interval;
     let _timed = crate::framewaits::call(if poll {
         crate::framewaits::Call::EventPoll
     } else {
@@ -270,7 +270,8 @@ pub(crate) extern "system" fn wait(
         wait = Duration::ZERO;
     }
     #[cfg(feature = "replay")]
-    let wait = diagnostic_wait(unpaced(), !poll, wait);
+    let unlimited = unlimited || unpaced();
+    let wait = frame_wait(unlimited, !poll, wait);
     let wait_us = wait.min(limit).as_micros() as u64;
     crate::framewaits::slept(wait_us);
     crate::host::note_hitch_us(crate::host::HITCH_FRAME_WAIT, wait_us);
@@ -337,14 +338,25 @@ pub(crate) extern "system" fn statistics(
 mod tests {
     use super::*;
 
-    #[cfg(feature = "replay")]
     #[test]
-    fn unpaced_probe_leaves_poll_timeouts_and_normal_waits_alone() {
+    fn leaving_unlimited_restarts_pacing_even_without_a_title_cap() {
+        let mut clock = FrameClock::default();
+        clock.apply(Some(0), None, 100);
+        assert!(clock.live.is_none());
+        clock.apply(None, None, 101);
+        assert_eq!(clock.timer.as_ref().unwrap().interval, SIXTIETH);
+        clock.apply(Some(0), None, 102);
+        clock.apply(Some(40), None, 103);
+        assert_eq!(clock.timer.as_ref().unwrap().interval, Duration::from_millis(25));
+    }
+
+    #[test]
+    fn unlimited_leaves_poll_timeouts_and_normal_waits_alone() {
         for wait in [Duration::ZERO, Duration::from_nanos(100), SIXTIETH, Duration::from_secs(2)] {
-            assert_eq!(diagnostic_wait(false, false, wait), wait);
-            assert_eq!(diagnostic_wait(false, true, wait), wait);
-            assert_eq!(diagnostic_wait(true, false, wait), wait);
-            assert_eq!(diagnostic_wait(true, true, wait), Duration::ZERO);
+            assert_eq!(frame_wait(false, false, wait), wait);
+            assert_eq!(frame_wait(false, true, wait), wait);
+            assert_eq!(frame_wait(true, false, wait), wait);
+            assert_eq!(frame_wait(true, true, wait), Duration::ZERO);
         }
     }
 

@@ -1421,6 +1421,7 @@ export default {
   "Ultrawide": "Сверхширокий экран",
   "Universal FSR": "Универсальный FSR",
   "Unknown": "Неизвестно",
+  "Unlimited": "Без ограничений",
   "Unknown path field": "Неизвестный параметр пути",
   "Unknown runtime package": "Неизвестный пакет компонентов",
   "Unknown theme": "Неизвестная тема",

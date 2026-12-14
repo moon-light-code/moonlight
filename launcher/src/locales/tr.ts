@@ -1190,6 +1190,7 @@ export default {
   "Ultrawide": "Ultra geniş ekran",
   "Universal FSR": "Evrensel FSR",
   "Unknown": "Bilinmiyor",
+  "Unlimited": "Sınırsız",
   "Unlock Native DLSS Frame Generation": "Yerleşik DLSS Kare Oluşturma kilidini aç",
   "Untested Title Graphics": "Test edilmemiş oyun grafik ayarları",
   "Up": "Yukarı",

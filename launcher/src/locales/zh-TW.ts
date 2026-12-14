@@ -1403,6 +1403,7 @@ export default {
   "Ultrawide": "超寬螢幕",
   "Universal FSR": "通用 FSR",
   "Unknown": "未知",
+  "Unlimited": "無限制",
   "Unknown path field": "未知的路徑欄位",
   "Unlock Native DLSS Frame Generation": "解鎖原生 DLSS 影格生成",
   "Unlocks native Streamline DLSS Frame Generation (2×–4×) on GeForce RTX 20/30/40 series (dashdogy/MFG-Unlocker).": "為 GeForce RTX 20/30/40 系列解鎖原生 Streamline DLSS 2×–4× 影格生成（dashdogy/MFG-Unlocker）。",

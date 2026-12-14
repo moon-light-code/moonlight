@@ -64,6 +64,20 @@ struct Opt {
 impl Opt {
     /// The number this run writes, if any.
     fn written(&self) -> Option<f64> {
+        // Zero means unpaced host waits. Never set the simulation timer to zero.
+        self.selected_value().filter(|&v| self.def.key != "frame_rate" || v != 0.0)
+    }
+
+    // Only the frame clock needs the effective override and unlimited handling.
+    fn live_block_value(&self) -> Option<f64> {
+        if self.def.key == "frame_rate" {
+            self.written().or(self.title)
+        } else {
+            self.running.map(|i| self.def.choices[i].value).or(self.title)
+        }
+    }
+
+    fn selected_value(&self) -> Option<f64> {
         self.env
             .as_ref()
             .map(|e| e.1)
@@ -198,6 +212,7 @@ fn env(s: &Setting) -> Option<(String, f64)> {
             .parse::<f64>()
             .ok()
             .filter(|v| (0.33..=1.0).contains(v)),
+        Target::Field { .. } if s.key == "frame_rate" && text.trim().eq_ignore_ascii_case("unlimited") => Some(0.0),
         Target::Field { .. } => text
             .trim()
             .parse::<u32>()
@@ -454,7 +469,7 @@ pub fn load(path: PathBuf) {
     for o in &opts {
         ours(o.def.target, o.written());
         if o.def.key == "frame_rate" {
-            larp_gpu::frame::configure_fps(o.written().map(|v| v.round() as u32));
+            larp_gpu::frame::configure_fps(o.selected_value().map(|v| v.round() as u32));
         }
     }
     install(path, file, opts);
@@ -1160,7 +1175,7 @@ pub unsafe fn asking(manager: usize) {
         };
         o.running = pick;
         if o.def.key == "frame_rate" {
-            live_frame_rate = Some((o.written(), o.title));
+            live_frame_rate = Some((o.selected_value(), o.title));
         }
         if o.def.target == Target::DrawScale {
             recalc_draw_scale = true;
@@ -1169,7 +1184,7 @@ pub unsafe fn asking(manager: usize) {
                 pick.map_or("default", |i| o.def.choices[i].text)
             ));
         } else if o.def.target.in_block()
-            && let Some(v) = pick.map(|i| o.def.choices[i].value).or(o.title)
+            && let Some(v) = o.live_block_value()
         {
             // SAFETY: our copy, BLOCK_SIZE bytes.
             unsafe { put(block, o.def.target, v) };
@@ -1246,9 +1261,23 @@ mod tests {
         assert_eq!(rate.written(), Some(40.0));
         rate.env = None;
         rate.title = Some(40.0);
+        rate.running = parse(rate.def, "unlimited").unwrap();
+        assert_eq!(rate.selected_value(), Some(0.0));
+        assert_eq!(rate.written(), None);
+        assert_eq!(rate.live_block_value(), Some(40.0));
         rate.running = parse(rate.def, "default").unwrap();
         assert_eq!(rate.written(), None);
         assert_eq!(rate.title, Some(40.0));
+
+        let other = opts.iter_mut().find(|o| o.def.key != "frame_rate"
+            && o.def.target.in_block() && !o.def.choices.is_empty()).unwrap();
+        let picked = other.def.choices[0].value;
+        other.env = Some(("override".to_owned(), picked + 1.0));
+        other.running = Some(0);
+        assert_eq!(other.live_block_value(), Some(picked));
+        other.running = None;
+        other.title = Some(picked + 2.0);
+        assert_eq!(other.live_block_value(), other.title);
     }
 
     #[test]

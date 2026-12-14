@@ -1407,6 +1407,7 @@ export default {
   "Ultrawide": "Ultra-large",
   "Universal FSR": "FSR universel",
   "Unknown": "Inconnu",
+  "Unlimited": "Illimité",
   "Unknown path field": "Champ de chemin inconnu",
   "Unlock Native DLSS Frame Generation": "Débloquer la génération d’images DLSS native",
   "Unlocks native Streamline DLSS Frame Generation (2×–4×) on GeForce RTX 20/30/40 series (dashdogy/MFG-Unlocker).": "Débloque la génération d’images DLSS native via Streamline (2×–4×) sur les GeForce RTX 20/30/40 (dashdogy/MFG-Unlocker).",
