@@ -180,10 +180,10 @@ pub fn stats() -> (u64, u64) {
 /// the package version, and of the translation settings it runs with (the loop limit, the view heap's null slot and the
 /// end of the title's slots there, the clean-up passes, and every
 /// `LARP_` switch a translation reads, `larp_shader::SWITCHES`).
-/// Feeds a Rust source file into `hash` with comments (`//...`, `/*...*/`) and
+/// Normalize LF source by removing comments (`//...`, `/*...*/`) and
 /// inconsequential whitespace stripped so comment-only edits never invalidate
 /// the translated shader cache.
-fn hash_source_normalized(hash: &mut blake3::Hasher, source: &str) {
+fn normalize_lf(source: &str) -> Vec<u8> {
     let bytes = source.as_bytes();
     let mut norm = Vec::with_capacity(bytes.len());
     let mut i = 0;
@@ -269,9 +269,10 @@ fn hash_source_normalized(hash: &mut blake3::Hasher, source: &str) {
     while norm.last() == Some(&b' ') {
         norm.pop();
     }
-    hash.update(&(norm.len() as u64).to_le_bytes());
-    hash.update(&norm);
+    norm
 }
+
+include!("cache_inputs.rs");
 
 // Shared by the translation cache and the warm pipeline manifest.
 // Include the *effective* kill policy, which varies by Radeon generation
@@ -300,10 +301,7 @@ fn build() -> &'static [u8; 32] {
                 "LARP_SHADER_LOOP_LIMIT: translated loops stop sooner"
             );
         }
-        let mut hash = blake3::Hasher::new();
-        for source in larp_shader::sources().iter().copied().chain([include_str!("shader_cache.rs")]) {
-            hash_source_normalized(&mut hash, source);
-        }
+        let mut hash = source_prefix();
         hash.update(&limit.to_le_bytes());
         // So are the view heap's null slot (it differs by host GPU) and the
         // null slot that ends the title's slots there (it follows from the

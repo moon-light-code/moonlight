@@ -95,11 +95,13 @@ fn files(dir: &Path) -> Vec<PathBuf> {
 
 #[test]
 fn translation_inputs() {
-    // build() hashes both the translator and shader_cache.rs itself.
-    pin(
-        "translator",
-        larp_shader::sources().iter().copied().chain([SHADER]),
-        "aba1603635fa847a1d9eab5da26648e0e869f393133aea6599a73d11b53b8bba",
+    // Pin the actual length-framed BLAKE3 stream from v0.7.3 before
+    // appending host settings. The old raw-text digest also changed on
+    // comment edits even when the runtime key stayed identical.
+    assert_eq!(
+        larp_gpu::shader_cache::source_prefix().finalize().to_hex().as_str(),
+        "3ae5f2567d1d343cc4541f15d5c0f620314187267085ece4a2317fc83fd5dbdf",
+        "translator inputs changed since v0.7.3",
     );
     // Per-program rules are deliberately excluded from sources().
     let src = repo().join("crates/larp-shader/src/emit");
