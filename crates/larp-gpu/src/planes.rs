@@ -116,7 +116,10 @@ impl Pass {
             D3D12_ROOT_PARAMETER {
                 ParameterType: D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE,
                 Anonymous: D3D12_ROOT_PARAMETER_0 {
-                    DescriptorTable: D3D12_ROOT_DESCRIPTOR_TABLE { NumDescriptorRanges: 1, pDescriptorRanges: &range },
+                    DescriptorTable: D3D12_ROOT_DESCRIPTOR_TABLE {
+                        NumDescriptorRanges: 1,
+                        pDescriptorRanges: &range,
+                    },
                 },
                 ShaderVisibility: D3D12_SHADER_VISIBILITY_PIXEL,
             },
@@ -158,14 +161,18 @@ impl Pass {
             let mut blob: Option<windows::Win32::Graphics::Direct3D::ID3DBlob> = None;
             D3D12SerializeRootSignature(&desc, D3D_ROOT_SIGNATURE_VERSION_1, &mut blob, None)?;
             let blob = blob.ok_or_else(windows::core::Error::empty)?;
-            let bytes = std::slice::from_raw_parts(blob.GetBufferPointer().cast::<u8>(), blob.GetBufferSize());
+            let bytes = std::slice::from_raw_parts(
+                blob.GetBufferPointer().cast::<u8>(),
+                blob.GetBufferSize(),
+            );
             let root: ID3D12RootSignature = device.CreateRootSignature(0, bytes)?;
-            let views: ID3D12DescriptorHeap = device.CreateDescriptorHeap(&D3D12_DESCRIPTOR_HEAP_DESC {
-                Type: kind,
-                NumDescriptors: VIEWS,
-                Flags: D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE,
-                NodeMask: 0,
-            })?;
+            let views: ID3D12DescriptorHeap =
+                device.CreateDescriptorHeap(&D3D12_DESCRIPTOR_HEAP_DESC {
+                    Type: kind,
+                    NumDescriptors: VIEWS,
+                    Flags: D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE,
+                    NodeMask: 0,
+                })?;
             Ok(Pass {
                 cpu: views.GetCPUDescriptorHandleForHeapStart().ptr,
                 gpu: views.GetGPUDescriptorHandleForHeapStart().ptr,
@@ -180,7 +187,12 @@ impl Pass {
 
     /// The pipeline that draws into a target of `format`, blending over it
     /// (`blend`) or not.
-    fn pipeline(&self, device: &ID3D12Device, format: DXGI_FORMAT, blend: bool) -> Option<ID3D12PipelineState> {
+    fn pipeline(
+        &self,
+        device: &ID3D12Device,
+        format: DXGI_FORMAT,
+        blend: bool,
+    ) -> Option<ID3D12PipelineState> {
         let mut made = self.made.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((_, _, pipeline)) = made.iter().find(|m| (m.0, m.1) == (format.0, blend)) {
             return pipeline.clone();
@@ -196,11 +208,19 @@ impl Pass {
         pipeline
     }
 
-    fn make(&self, device: &ID3D12Device, format: DXGI_FORMAT, blend: bool) -> windows::core::Result<ID3D12PipelineState> {
+    fn make(
+        &self,
+        device: &ID3D12Device,
+        format: DXGI_FORMAT,
+        blend: bool,
+    ) -> windows::core::Result<ID3D12PipelineState> {
         use windows::core::s;
         let vs = crate::host::compile(SOURCE, s!("corner"), s!("vs_5_1"))?;
         let ps = crate::host::compile(SOURCE, s!("texel"), s!("ps_5_1"))?;
-        let code = |bytes: &[u8]| D3D12_SHADER_BYTECODE { pShaderBytecode: bytes.as_ptr().cast(), BytecodeLength: bytes.len() };
+        let code = |bytes: &[u8]| D3D12_SHADER_BYTECODE {
+            pShaderBytecode: bytes.as_ptr().cast(),
+            BytecodeLength: bytes.len(),
+        };
         let mut blending = D3D12_BLEND_DESC::default();
         blending.RenderTarget[0] = D3D12_RENDER_TARGET_BLEND_DESC {
             BlendEnable: blend.into(),
@@ -233,7 +253,10 @@ impl Pass {
                 PrimitiveTopologyType: D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE,
                 NumRenderTargets: 1,
                 RTVFormats: targets,
-                SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                SampleDesc: DXGI_SAMPLE_DESC {
+                    Count: 1,
+                    Quality: 0,
+                },
                 ..Default::default()
             };
             device.CreateGraphicsPipelineState(&desc)
@@ -257,45 +280,149 @@ pub(crate) fn record(
     viewed: DXGI_FORMAT,
     blend: bool,
 ) -> bool {
-    let Some(pass) = pass(&host.device) else { return false };
-    let Some(pipeline) = pass.pipeline(&host.device, format, blend) else { return false };
+    record_in(host, list, back, size, format, plane, viewed, blend, None)
+}
+
+pub(crate) fn fit_viewport(back: [u32; 2], picture: [u32; 2]) -> Option<D3D12_VIEWPORT> {
+    if back.contains(&0) || picture.contains(&0) {
+        return None;
+    }
+    let back_ar = back[0] as f32 / back[1] as f32;
+    let picture_ar = picture[0] as f32 / picture[1] as f32;
+    if (picture_ar - back_ar).abs() / back_ar < 0.01 {
+        return None;
+    }
+    let (bw, bh) = (back[0] as f32, back[1] as f32);
+    let (x, y, w, h) = if picture_ar > back_ar {
+        let h = bw / picture_ar;
+        (0.0, (bh - h) * 0.5, bw, h)
+    } else {
+        let w = bh * picture_ar;
+        ((bw - w) * 0.5, 0.0, w, bh)
+    };
+    Some(D3D12_VIEWPORT {
+        TopLeftX: x,
+        TopLeftY: y,
+        Width: w,
+        Height: h,
+        MinDepth: 0.0,
+        MaxDepth: 1.0,
+    })
+}
+
+/// As [`record`], drawn in `viewport` of `back` (None: all of it).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn record_in(
+    host: &crate::host::Host,
+    list: &ID3D12GraphicsCommandList,
+    back: &ID3D12Resource,
+    size: [u32; 2],
+    format: DXGI_FORMAT,
+    plane: &ID3D12Resource,
+    viewed: DXGI_FORMAT,
+    blend: bool,
+    viewport: Option<D3D12_VIEWPORT>,
+) -> bool {
+    let target = host.rtv(0, Some(back), None);
+    record_to(
+        host, list, target, size, format, plane, viewed, blend, viewport,
+    )
+}
+
+/// As [`record_in`], with the caller's render target view. Used from the
+/// AMD frame-generation callback, which owns a separate RTV descriptor ring.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn record_to(
+    host: &crate::host::Host,
+    list: &ID3D12GraphicsCommandList,
+    target: D3D12_CPU_DESCRIPTOR_HANDLE,
+    size: [u32; 2],
+    format: DXGI_FORMAT,
+    plane: &ID3D12Resource,
+    viewed: DXGI_FORMAT,
+    blend: bool,
+    viewport: Option<D3D12_VIEWPORT>,
+) -> bool {
+    let Some(pass) = pass(&host.device) else {
+        return false;
+    };
+    let Some(pipeline) = pass.pipeline(&host.device, format, blend) else {
+        return false;
+    };
     let slot = pass.next.fetch_add(1, Ordering::Relaxed) % VIEWS;
     let view = D3D12_SHADER_RESOURCE_VIEW_DESC {
         Format: viewed,
         ViewDimension: D3D12_SRV_DIMENSION_TEXTURE2D,
         Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
         Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
-            Texture2D: D3D12_TEX2D_SRV { MostDetailedMip: 0, MipLevels: 1, ..Default::default() },
+            Texture2D: D3D12_TEX2D_SRV {
+                MostDetailedMip: 0,
+                MipLevels: 1,
+                ..Default::default()
+            },
         },
     };
-    let cpu = D3D12_CPU_DESCRIPTOR_HANDLE { ptr: pass.cpu + (slot * pass.step) as usize };
-    let gpu = D3D12_GPU_DESCRIPTOR_HANDLE { ptr: pass.gpu + u64::from(slot * pass.step) };
-    let target = host.rtv(0, Some(back), None);
+    let cpu = D3D12_CPU_DESCRIPTOR_HANDLE {
+        ptr: pass.cpu + (slot * pass.step) as usize,
+    };
+    let gpu = D3D12_GPU_DESCRIPTOR_HANDLE {
+        ptr: pass.gpu + u64::from(slot * pass.step),
+    };
     // SAFETY: an open list; a slot of our heap; live resources and objects
     // (the pass's own live as long as the process).
     unsafe {
-        host.device.CreateShaderResourceView(plane, Some(&view), cpu);
+        host.device
+            .CreateShaderResourceView(plane, Some(&view), cpu);
         crate::shows::wrote(cpu, Some(plane), "as a pass's view of a plane");
         list.SetDescriptorHeaps(&[Some(pass.views.clone())]);
         list.SetGraphicsRootSignature(&pass.root);
         list.SetPipelineState(&pipeline);
         list.SetGraphicsRootDescriptorTable(0, gpu);
         let hdr = crate::hdr::hdr_active();
-        let flags: u32 = if hdr && blend { 2 } else if hdr { 1 } else { 0 };
+        let flags: u32 = if hdr && blend {
+            2
+        } else if hdr {
+            1
+        } else {
+            0
+        };
         let constants = [crate::hdr::paper_white().to_bits(), flags];
         list.SetGraphicsRoot32BitConstants(1, constants.len() as u32, constants.as_ptr().cast(), 0);
         list.OMSetRenderTargets(1, Some(&target), false, None);
-        list.RSSetViewports(&[D3D12_VIEWPORT {
+        let viewport = viewport.unwrap_or(D3D12_VIEWPORT {
             TopLeftX: 0.0,
             TopLeftY: 0.0,
             Width: size[0] as f32,
             Height: size[1] as f32,
             MinDepth: 0.0,
             MaxDepth: 1.0,
+        });
+        list.RSSetViewports(&[viewport]);
+        list.RSSetScissorRects(&[RECT {
+            left: viewport.TopLeftX.floor() as i32,
+            top: viewport.TopLeftY.floor() as i32,
+            right: (viewport.TopLeftX + viewport.Width).ceil() as i32,
+            bottom: (viewport.TopLeftY + viewport.Height).ceil() as i32,
         }]);
-        list.RSSetScissorRects(&[RECT { left: 0, top: 0, right: size[0] as i32, bottom: size[1] as i32 }]);
-        list.IASetPrimitiveTopology(windows::Win32::Graphics::Direct3D::D3D_PRIMITIVE_TOPOLOGY(4));
+        list.IASetPrimitiveTopology(windows::Win32::Graphics::Direct3D::D3D_PRIMITIVE_TOPOLOGY(
+            4,
+        ));
         list.DrawInstanced(3, 1, 0, 0);
     }
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fit_viewport;
+
+    #[test]
+    fn fits_a_picture_inside_the_back_buffer_without_stretching() {
+        assert!(fit_viewport([3840, 2160], [2560, 1440]).is_none());
+        let viewport = fit_viewport([1920, 1200], [2560, 1440]).unwrap();
+        assert_eq!(viewport.TopLeftX, 0.0);
+        assert!((viewport.Height - 1080.0).abs() < 0.5);
+        assert!((viewport.TopLeftY - 60.0).abs() < 0.5);
+        assert!(fit_viewport([0, 1200], [2560, 1440]).is_none());
+    }
 }

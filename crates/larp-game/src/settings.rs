@@ -33,6 +33,8 @@ pub enum Target {
     /// The driver's low latency mode (`larp_gpu::reflex`): 0 off, 1 on,
     /// 2 on with boost.
     Reflex,
+    /// AMD Anti-Lag 2 (`larp_gpu::antilag`): 0 off, 1 on.
+    AntiLag,
     /// Native experimental Frame Warp & Async Reprojection (`larp_gpu::framewarp`):
     /// 0 off (default), 1 auto (NVIDIA Reflex 2 / Native), 2 nvidia, 3 native, 4 async.
     FrameWarp,
@@ -95,6 +97,7 @@ impl Target {
             Target::RayReconstruction => Some("off"),
             Target::Sharpener => Some("rcas"),
             Target::Reflex => Some("on"),
+            Target::AntiLag => Some("on"),
             Target::FrameWarp => Some("off"),
             Target::FrameGeneration => Some("off"),
             Target::FrameGenerator => Some("DLSS where the card has it, else FSR"),
@@ -115,6 +118,7 @@ impl Target {
             Target::Field { .. } | Target::OutputSize { .. } | Target::DrawScale => true,
             Target::UpscalerScale
             | Target::Reflex
+            | Target::AntiLag
             | Target::FrameWarp
             | Target::Upscaler
             | Target::Sharpening
@@ -538,6 +542,16 @@ pub const SETTINGS: &[Setting] = &[
         choices: &[c("off", 0.0), c("on", 1.0), c("boost", 2.0)],
         when: When::Now,
         env: Some("LARP_REFLEX"),
+    },
+    Setting {
+        key: "anti_lag",
+        page: Page::Picture,
+        label: "AMD Anti-Lag 2",
+        about: "The Radeon driver starts each game tick as late as the card can take its frame, so input shows sooner. Radeon, Adrenalin 24 or newer.",
+        target: Target::AntiLag,
+        choices: &[c("off", 0.0), c("on", 1.0)],
+        when: When::Now,
+        env: Some("LARP_ANTI_LAG"),
     },
     Setting {
         key: "frame_warp",

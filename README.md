@@ -93,7 +93,7 @@ Choose **Performance overlay size** in **Graphics** or **F10 → Picture** to re
 
 **XeSS frame generation** — Install **Intel XeSS** under **Runtimes**, set **Frame generation** to **2x**, then select **XeSS** as the **Frame generator** on NVIDIA or AMD. Restart the game. You can keep DLSS as your upscaler. This selects Intel’s swap chain and skips MFG Unlocker. It does not load a separate XeSS engine from an external SM86 pack.
 
-FSR is also available for both upscaler and frame generator (`frame_generator = fsr`, `frame_generation = 2x`). The benchmark figures below count native rendered frames with frame generation disabled.
+FSR is also available for both upscaler and frame generator (`frame_generator = fsr`, `frame_generation = 2x`). On AMD cards, FSR frame generation uses AMD's native swap-chain proxy when the runtime offers it; set `LARP_FSR_FG_PROXY=0` to use VODKA's presenter instead. Anti-Lag 2 is enabled by default on Radeon cards with Adrenalin 24.x or newer. Change it in **F10 → Picture → AMD Anti-Lag 2** or set `anti_lag = off`; direct launches can also use `LARP_ANTI_LAG=off`. It pauses while frame generation is active unless `LARP_ANTILAG_WITH_FG=1` is set. The benchmark figures below count native rendered frames with frame generation disabled.
 
 ### PC Setup
 
@@ -222,6 +222,10 @@ Optional environment variables for troubleshooting are listed below. Restart the
 | `LARP_LAZY_PIPELINES=1` | Skip replay of the full pipeline list. Compute, bake, cull and previously used graphics pipelines still load at startup. Leave Lazy Pipeline Compilation off for the smoothest first visit to a scene. |
 | `LARP_PIPELINE_BANNER=startup` | Show compilation progress only during startup. The launcher's hide option still takes precedence. |
 | `LARP_KEEP_GRAPHICS_PIPELINES=base` | Keep extra base pipelines in RAM. `all` adds quad variants. Both can increase startup time and memory use. Extra retention stops below 4 GiB of physical or commit headroom. Leave unset for selective preloading. |
+| `LARP_KEEP_SRV_LAYOUT=1` | Preserve shader-resource layouts on title textures to help retain Radeon DCC/HTILE compression. This is opt-in; copies are skipped when the command list's prior subresource layout is unknown. |
+| `LARP_ANTI_LAG=off` | Disable AMD Anti-Lag 2; enabled by default on supported Radeon systems. |
+| `LARP_ANTILAG_WITH_FG=1` | Keep Anti-Lag 2 enabled while frame generation runs; may reduce performance. |
+| `LARP_FSR_FG_PROXY=0` | Disable AMD's native FSR frame-generation swap-chain proxy and use VODKA's presenter. |
 | `LARP_RR_PREWARM_SR=0` | Skip early creation of the fallback upscaler on high-memory GPUs. |
 | `LARP_DLSS_KEEP_SR=0` | Release Super Resolution while Ray Reconstruction is active to conserve VRAM. A transition can take longer. |
 

@@ -793,7 +793,7 @@ fn changed_panel(place: Place, drawn: u64) -> Option<(u64, Panel)> {
     (*number != drawn).then(|| (*number, panel.clone()))
 }
 
-pub(crate) use copy::record;
+pub(crate) use copy::{PreparedPanels, prepare_panels, record};
 use copy::{Output as CornerOutput, Prepared, prepare_corner};
 
 /// The copy of the drawn panel into the back buffer (D3D12).
@@ -836,6 +836,47 @@ mod copy {
         buffer: ID3D12Resource,
         footprint: D3D12_PLACED_SUBRESOURCE_FOOTPRINT,
         inset: u32,
+    }
+
+    #[derive(Clone)]
+    struct PanelCopy {
+        buffer: ID3D12Resource,
+        footprint: D3D12_PLACED_SUBRESOURCE_FOOTPRINT,
+        offset: [u32; 2],
+    }
+
+    /// Immutable overlay uploads used by AMD's asynchronous present callback.
+    #[derive(Clone)]
+    pub(crate) struct PreparedPanels(Vec<PanelCopy>);
+
+    impl PartialEq for PreparedPanels {
+        fn eq(&self, other: &Self) -> bool {
+            self.0.len() == other.0.len()
+                && self.0.iter().zip(&other.0).all(|(a, b)| a.buffer == b.buffer && a.offset == b.offset)
+        }
+    }
+
+    impl PreparedPanels {
+        /// Records the panel copies into an output already in COPY_DEST.
+        pub(crate) fn record(&self, list: &ID3D12GraphicsCommandList, back: &ID3D12Resource) {
+            let to = D3D12_TEXTURE_COPY_LOCATION {
+                // SAFETY: a borrowed pointer the location never releases.
+                pResource: unsafe { std::mem::transmute_copy(back) },
+                Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
+                Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 },
+            };
+            for panel in &self.0 {
+                let from = D3D12_TEXTURE_COPY_LOCATION {
+                    // SAFETY: as above.
+                    pResource: unsafe { std::mem::transmute_copy(&panel.buffer) },
+                    Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
+                    Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { PlacedFootprint: panel.footprint },
+                };
+                let [x, y] = panel.offset;
+                // SAFETY: an open list and a copy destination matching the prepared output.
+                unsafe { list.CopyTextureRegion(&to, x, y, 0, &from, None) };
+            }
+        }
     }
 
     /// Between the corner's panel and the output's edges, before scaling.
@@ -954,6 +995,72 @@ mod copy {
             .filter_map(|&place| record_one(host, list, back, format, texel, width, height, place))
             .collect();
         (!buffers.is_empty()).then_some(buffers)
+    }
+
+    /// Prepares the shown panels for an output without recording GPU work.
+    /// The caller keeps this snapshot until AMD's asynchronous presents drain.
+    pub(crate) fn prepare_panels(
+        host: &crate::host::Host,
+        format: DXGI_FORMAT,
+        width: u32,
+        height: u32,
+    ) -> Option<PreparedPanels> {
+        let texel = texel(format)?;
+        let panels = PLACES
+            .iter()
+            .filter(|&&place| SLOTS[place as usize].shown.load(std::sync::atomic::Ordering::Acquire))
+            .filter_map(|&place| prepare_panel_copy(host, format, texel, width, height, place))
+            .collect::<Vec<_>>();
+        (!panels.is_empty()).then_some(PreparedPanels(panels))
+    }
+
+    fn prepare_panel_copy(
+        host: &crate::host::Host,
+        format: DXGI_FORMAT,
+        texel: Texel,
+        width: u32,
+        height: u32,
+        place: Place,
+    ) -> Option<PanelCopy> {
+        let output = Output::new(place, width, height, format);
+        if place == Place::Corner && perf::off_present() {
+            let ready = perf::drawn(output)?;
+            return panel_copy_from(width, height, place, &ready);
+        }
+        let mut drawn = DRAWN[place as usize].lock().unwrap_or_else(|e| e.into_inner());
+        if drawn.as_ref().is_some_and(|d| d.output != output) {
+            *drawn = None;
+        }
+        let d = drawn.get_or_insert_with(|| Drawn { output, panel: None, number: 0 });
+        let look_of = |panel: &Panel| match place {
+            Place::Middle => {
+                let s = scale(panel, width, height);
+                (s > 0).then(|| Look::menu(s))
+            }
+            Place::Corner | Place::Top => corner_look(panel, output),
+        };
+        if let Some((number, panel)) = changed_panel(place, d.number) {
+            d.panel = None;
+            let look = look_of(&panel)?;
+            let picture = raster(&panel, look);
+            let inset = if place == Place::Middle { 0 } else { look.px(CORNER_INSET) };
+            d.panel = Some(prepare(host, &picture, format, texel, inset)?);
+            d.number = number;
+        }
+        panel_copy_from(width, height, place, d.panel.as_ref()?)
+    }
+
+    fn panel_copy_from(width: u32, height: u32, place: Place, panel: &Prepared) -> Option<PanelCopy> {
+        let inset = panel.inset;
+        let f = panel.footprint.Footprint;
+        if f.Width.saturating_add(inset) > width || f.Height.saturating_add(inset) > height {
+            return None;
+        }
+        let offset = match place {
+            Place::Middle => [(width - f.Width) / 2, (height - f.Height) / 2],
+            Place::Corner | Place::Top => [inset, inset],
+        };
+        Some(PanelCopy { buffer: panel.buffer.clone(), footprint: panel.footprint, offset })
     }
 
     /// [`record`] for the panel at `place`.

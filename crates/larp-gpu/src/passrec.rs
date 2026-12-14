@@ -897,6 +897,11 @@ fn texture(
     copy.pitch = fp.Footprint.RowPitch;
     copy.rows = rows * depth;
     let len = u64::from(copy.pitch) * u64::from(copy.rows);
+    // Under `LARP_KEEP_SRV_LAYOUT=1`, refuse the copy if subresource 0's
+    // layout is not known from this list.
+    let Some(moved) = crate::barriers::read_first_in_list(list, &tex, state, depth_stencil) else {
+        return refuse(copy, "layout unknown under LARP_KEEP_SRV_LAYOUT", at::KIND);
+    };
     let tail = copy.tail(exec);
     let header = copy.header();
     let got = with_alloc(|a| {
@@ -940,7 +945,6 @@ fn texture(
     let l = &list.list;
     // Where the title's use that is recorded has it in a layout a copy
     // does not read, there and back around the copy.
-    let moved = crate::barriers::read_first(&tex.texture, state, depth_stencil);
     // SAFETY: an open list; live resources; the destination range is the
     // copy's own (`alloc`), the box inside the subresource.
     unsafe {

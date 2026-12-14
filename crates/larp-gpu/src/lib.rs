@@ -21,6 +21,7 @@ pub mod framewaits;
 #[cfg(feature = "aftermath")]
 mod aftermath;
 mod allocators;
+pub mod antilag;
 mod askwhy;
 mod texheap;
 mod barriers;
@@ -57,6 +58,7 @@ pub mod bvh;
 pub mod dlss;
 pub mod dlssfg;
 pub mod framewarp;
+mod hudless;
 pub mod rr;
 pub(crate) mod mip_bias;
 pub mod ffx;
