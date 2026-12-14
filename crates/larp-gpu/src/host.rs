@@ -15227,6 +15227,7 @@ impl Meter {
     /// so what shows as uneven motion is the change from
     /// one time to the next.
     fn intervals_line(&mut self) {
+        crate::rt::report_build_activity();
         let mut times = std::mem::take(&mut self.intervals);
         if times.len() >= 2 {
             let mut steps: Vec<u32> = times.windows(2).map(|w| w[0].abs_diff(w[1])).collect();
