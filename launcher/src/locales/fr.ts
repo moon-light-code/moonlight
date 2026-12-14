@@ -705,7 +705,6 @@ export default {
   "Free up 20+ GB on your Windows drive (or add a pagefile on another SSD) and close browsers/heavy apps.": "Libérez au moins 20 Go sur votre disque Windows (ou ajoutez un fichier de pagination sur un autre SSD) et fermez les navigateurs et les applications gourmandes.",
   "Full": "Complet",
   "Fur display quality": "Qualité du rendu de la fourrure",
-  "GPU Driver Reset / Device Removed (0x887A0005): On NVIDIA, run Apply NVIDIA Profile in Settings -> Advanced (sets 2 GB shader heap). On 8 GB GPUs, use Series S and close browsers/overlays.": "Réinitialisation du pilote GPU / périphérique supprimé (0x887A0005) : sur NVIDIA, appliquez le profil NVIDIA dans Paramètres → Avancé (cela règle le tas de shaders à 2 Go). Sur les GPU de 8 Go, utilisez le profil Series S et fermez les navigateurs et les superpositions.",
   "GPU Driver Reset / Device Removed ({0})": "Réinitialisation du pilote GPU / périphérique supprimé ({0})",
   "GPU failure (0x{0})": "Erreur du GPU (0x{0})",
   "GPU preferences are a Windows setting.": "Le choix du GPU se fait dans les paramètres de Windows.",
