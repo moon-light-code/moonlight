@@ -35,7 +35,7 @@
 //! off; `verify` makes each pipeline the manifest would pass over anyway and
 //! warns of an entry whose name differs. Any other value warns and is on.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::io::{self, Read, Write};
@@ -46,6 +46,9 @@ use std::sync::{Mutex, Once, OnceLock};
 use larp_shader::emit::Strips;
 
 const FILE_PREFIX: &str = "warm-manifest-v2-";
+const COMPUTE_PREFIX: &str = "compute-blobs-v2-";
+const SUPERSEDED_FILE: &str = "superseded-blobs-v1.bin";
+const BUILDS_FILE: &str = "manifest-builds.txt";
 /// Keep a few configurations across upgrades without accumulating a file per executable forever.
 const KEEP_MANIFESTS: usize = 8;
 const MAGIC: &[u8; 8] = b"VICMAN02";
@@ -133,6 +136,7 @@ const RUNTIME_ONLY: &[&str] = &[
     "LARP_TRACY_FINE",
     "LARP_TRACY_WAIT",
     "LARP_WARM_MANIFEST",
+    "LARP_PRUNE_CACHE",
     "LARP_STALL_S",
     "LARP_STACKS",
     "LARP_STACKS_AT_KILL",
@@ -261,6 +265,7 @@ struct Loaded {
     identity: [u8; IDENTITY],
     state: Mutex<State>,
     trimmed: Once,
+    prune: Mutex<PruneState>,
 }
 
 struct State {
@@ -269,12 +274,160 @@ struct State {
     dirty: bool,
 }
 
+#[derive(Default)]
+struct PruneState {
+    /// Executable hash for this build; `None` disables cross-version pruning
+    /// and sidecar files (used by retention tests that assert exact dir counts).
+    exe: Option<[u8; 32]>,
+    compute_path: PathBuf,
+    superseded_path: PathBuf,
+    builds_path: PathBuf,
+    compute_entries: Entries,
+    compute_dirty: bool,
+    /// `(title_key -> old_blob)` from manifests produced by a different
+    /// executable build, kept until each key is re-described so unaffected
+    /// blobs stay reusable while replaced blobs are pruned.
+    superseded: Entries,
+    superseded_dirty: bool,
+    /// Manifest files from older executable builds whose entries have been
+    /// absorbed into `superseded` and can be removed once persisted.
+    old_exe_manifests: Vec<PathBuf>,
+    /// Candidate blobs confirmed superseded or evicted by `trim_manifests`.
+    stale_blobs: HashSet<[u8; 16]>,
+    builds_dirty: bool,
+}
+
 static MANIFEST: OnceLock<Loaded> = OnceLock::new();
 /// One save at a time, in the order their contents were taken.
 static FLUSHING: Mutex<()> = Mutex::new(());
 
 fn state(loaded: &Loaded) -> std::sync::MutexGuard<'_, State> {
     loaded.state.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn prune_state(loaded: &Loaded) -> std::sync::MutexGuard<'_, PruneState> {
+    loaded.prune.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn compute_path(dir: &Path, identity: &[u8; IDENTITY]) -> PathBuf {
+    let hex = blake3::Hash::from_bytes(*identity).to_hex();
+    dir.join(format!("{COMPUTE_PREFIX}{hex}.bin"))
+}
+
+fn read_builds(path: &Path) -> HashMap<[u8; IDENTITY], [u8; 32]> {
+    let mut map = HashMap::new();
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return map;
+    };
+    for line in text.lines() {
+        let mut parts = line.split_whitespace();
+        let (Some(id_hex), Some(exe_hex), None) = (parts.next(), parts.next(), parts.next()) else {
+            continue;
+        };
+        if let (Ok(id), Ok(exe)) = (blake3::Hash::from_hex(id_hex), blake3::Hash::from_hex(exe_hex)) {
+            map.insert(*id.as_bytes(), *exe.as_bytes());
+        }
+    }
+    map
+}
+
+fn write_builds(path: &Path, dir: &Path, current_id: [u8; IDENTITY], current_exe: [u8; 32]) -> io::Result<()> {
+    let mut map = read_builds(path);
+    map.insert(current_id, current_exe);
+    // Retain only entries whose warm or compute manifest file still exists in `dir`.
+    map.retain(|id, _| {
+        *id == current_id || manifest_path(dir, id).is_file() || compute_path(dir, id).is_file()
+    });
+    let mut rows: Vec<_> = map.into_iter().collect();
+    rows.sort_unstable_by_key(|(id, _)| *id);
+    let mut out = String::new();
+    for (id, exe) in rows {
+        use std::fmt::Write as _;
+        let _ = writeln!(
+            out,
+            "{} {}",
+            blake3::Hash::from_bytes(id).to_hex(),
+            blake3::Hash::from_bytes(exe).to_hex()
+        );
+    }
+    write_whole(path, out.as_bytes())
+}
+
+fn merge_superseded(
+    superseded: &mut Entries,
+    stale_blobs: &mut HashSet<[u8; 16]>,
+    entries: &Entries,
+    compute_entries: &Entries,
+    incoming: Entries,
+) -> bool {
+    let mut changed = false;
+    for (key, old_blob) in incoming {
+        if let Some(&cur) = entries.get(&key).or_else(|| compute_entries.get(&key)) {
+            changed = true;
+            if cur != old_blob {
+                stale_blobs.insert(old_blob);
+            }
+        } else if let Some(&existing) = superseded.get(&key) {
+            if existing != old_blob {
+                stale_blobs.insert(old_blob);
+                changed = true;
+            }
+        } else {
+            superseded.insert(key, old_blob);
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// Collects every blob name referenced by any sibling `warm-manifest-v2-*.bin`
+/// or `compute-blobs-v2-*.bin` file currently kept in `dir` (excluding
+/// `skip_paths`, which are old-exe manifests already absorbed into `superseded`).
+fn sibling_live_blobs(
+    dir: &Path,
+    current_id: &[u8; IDENTITY],
+    skip_paths: &HashSet<PathBuf>,
+) -> HashSet<[u8; 16]> {
+    let mut live = HashSet::new();
+    let Ok(files) = std::fs::read_dir(dir) else {
+        return live;
+    };
+    for file in files.flatten() {
+        let path = file.path();
+        if skip_paths.contains(&path) {
+            continue;
+        }
+        let name = file.file_name();
+        let Some(name_str) = name.to_str() else {
+            continue;
+        };
+        let hex = name_str
+            .strip_prefix(FILE_PREFIX)
+            .or_else(|| name_str.strip_prefix(COMPUTE_PREFIX))
+            .and_then(|rest| rest.strip_suffix(".bin"));
+        let Some(hex) = hex else {
+            continue;
+        };
+        let Ok(hash) = blake3::Hash::from_hex(hex) else {
+            continue;
+        };
+        let id = *hash.as_bytes();
+        if &id == current_id {
+            continue;
+        }
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if !meta.is_file() || crate::cache_prune::is_linked(&meta) {
+            continue;
+        }
+        if let Ok(bytes) = std::fs::read(&path)
+            && let Some(entries) = decode(&bytes, &id)
+        {
+            live.extend(entries.into_values());
+        }
+    }
+    live
 }
 
 /// Reads the manifest of this build, if it is on (`make::listed`, before
@@ -294,9 +447,10 @@ pub(crate) fn load() {
         return;
     };
     let began = std::time::Instant::now();
-    let Some(identity) = identity_now(dir) else { return };
-    let (loaded, found) = load_from(dir, identity, mode);
+    let Some((identity, exe)) = identity_and_exe_now(dir) else { return };
+    let (loaded, found) = load_from_with_exe(dir, identity, Some(exe), mode);
     let count = state(&loaded).entries.len();
+    let superseded_count = prune_state(&loaded).superseded.len();
     if MANIFEST.set(loaded).is_err() {
         return;
     }
@@ -304,13 +458,20 @@ pub(crate) fn load() {
     if count > 0 {
         tracing::info!(
             entries = count,
+            superseded = superseded_count,
             file = found,
             ?mode,
             ms,
             "pipeline warm manifest: loaded, pipelines with a blob on disk are passed over undescribed"
         );
     } else {
-        tracing::info!(file = found, ?mode, ms, "pipeline warm manifest: no entries");
+        tracing::info!(
+            file = found,
+            superseded = superseded_count,
+            ?mode,
+            ms,
+            "pipeline warm manifest: no entries"
+        );
     }
 }
 
@@ -321,7 +482,17 @@ fn manifest_path(dir: &Path, identity: &[u8; IDENTITY]) -> PathBuf {
 
 /// Rebuild missing or invalid manifests from the usual pipeline descriptions.
 /// Leave both forms of unchecked v1 manifest untouched for downgrades.
+#[cfg(test)]
 fn load_from(dir: &Path, identity: [u8; IDENTITY], mode: Mode) -> (Loaded, &'static str) {
+    load_from_with_exe(dir, identity, None, mode)
+}
+
+fn load_from_with_exe(
+    dir: &Path,
+    identity: [u8; IDENTITY],
+    exe: Option<[u8; 32]>,
+    mode: Mode,
+) -> (Loaded, &'static str) {
     let path = manifest_path(dir, &identity);
     let read = match std::fs::read(&path) {
         Ok(bytes) => decode(&bytes, &identity).ok_or("invalid manifest"),
@@ -345,8 +516,102 @@ fn load_from(dir: &Path, identity: [u8; IDENTITY], mode: Mode) -> (Loaded, &'sta
         }
         Err(reason) => (Entries::new(), reason),
     };
+
+    let mut pstate = PruneState {
+        exe,
+        compute_path: compute_path(dir, &identity),
+        superseded_path: dir.join(SUPERSEDED_FILE),
+        builds_path: dir.join(BUILDS_FILE),
+        ..PruneState::default()
+    };
+
+    if let Some(current_exe) = exe {
+        if let Ok(bytes) = std::fs::read(&pstate.compute_path)
+            && let Some(c) = decode(&bytes, &identity)
+        {
+            pstate.compute_entries = c;
+        }
+        let builds = read_builds(&pstate.builds_path);
+        if builds.get(&identity) != Some(&current_exe) {
+            pstate.builds_dirty = true;
+        }
+        // Only treat sibling manifests known to belong to a *different*
+        // executable as superseded. Sibling manifests from the same executable
+        // (different settings/env) stay intact and protect their blobs.
+        if let Ok(files) = std::fs::read_dir(dir) {
+            for file in files.flatten() {
+                let fpath = file.path();
+                if fpath == path || fpath == pstate.compute_path {
+                    continue;
+                }
+                let name = file.file_name();
+                let Some(name_str) = name.to_str() else {
+                    continue;
+                };
+                let hex = name_str
+                    .strip_prefix(FILE_PREFIX)
+                    .or_else(|| name_str.strip_prefix(COMPUTE_PREFIX))
+                    .and_then(|rest| rest.strip_suffix(".bin"));
+                let Some(hex) = hex else {
+                    continue;
+                };
+                let Ok(hash) = blake3::Hash::from_hex(hex) else {
+                    continue;
+                };
+                let other_id = *hash.as_bytes();
+                if !builds.get(&other_id).is_some_and(|&prev_exe| prev_exe != current_exe) {
+                    continue;
+                }
+                let Ok(meta) = std::fs::symlink_metadata(&fpath) else {
+                    continue;
+                };
+                if !meta.is_file() || crate::cache_prune::is_linked(&meta) {
+                    continue;
+                }
+                if let Ok(bytes) = std::fs::read(&fpath)
+                    && let Some(prev_entries) = decode(&bytes, &other_id)
+                {
+                    pstate.superseded_dirty |= merge_superseded(
+                        &mut pstate.superseded,
+                        &mut pstate.stale_blobs,
+                        &entries,
+                        &pstate.compute_entries,
+                        prev_entries,
+                    );
+                    pstate.old_exe_manifests.push(fpath);
+                }
+            }
+        }
+        if let Ok(bytes) = std::fs::read(&pstate.superseded_path)
+            && let Some(prev_entries) = decode_any_identity(&bytes)
+        {
+            let before = pstate.superseded.len();
+            let before_stale = pstate.stale_blobs.len();
+            let _ = merge_superseded(
+                &mut pstate.superseded,
+                &mut pstate.stale_blobs,
+                &entries,
+                &pstate.compute_entries,
+                prev_entries,
+            );
+            if pstate.superseded.len() != before || pstate.stale_blobs.len() != before_stale {
+                pstate.superseded_dirty = true;
+            }
+        }
+    }
+
     let state = Mutex::new(State { entries, dirty: false });
-    (Loaded { mode, path, identity, state, trimmed: Once::new() }, found)
+    (
+        Loaded {
+            mode,
+            path,
+            identity,
+            state,
+            trimmed: Once::new(),
+            prune: Mutex::new(pstate),
+        },
+        found,
+    )
 }
 
 /// The mode of a loaded manifest; [`Mode::Off`] without one.
@@ -362,6 +627,45 @@ pub(crate) fn expected(key: &str) -> Option<String> {
     Some(to_hex(&name))
 }
 
+fn record_superseded(pstate: &mut PruneState, key: [u8; 16], new_blob: [u8; 16]) {
+    if let Some(old_blob) = pstate.superseded.remove(&key) {
+        pstate.superseded_dirty = true;
+        if old_blob != new_blob {
+            pstate.stale_blobs.insert(old_blob);
+        }
+    }
+}
+
+fn note_loaded(loaded: &Loaded, key: &str, name: Option<String>, run_own: bool) {
+    {
+        let mut state = state(loaded);
+        if described_into(&mut state.entries, key, name.as_deref(), run_own) {
+            state.dirty = true;
+        }
+    }
+    if !run_own
+        && let (Some(key), Some(name)) = (hex16(key), name.as_deref().and_then(hex16))
+    {
+        let mut pstate = prune_state(loaded);
+        record_superseded(&mut pstate, key, name);
+    }
+}
+
+fn note_compute_loaded(loaded: &Loaded, key: &str, name: Option<String>, run_own: bool) {
+    let mut pstate = prune_state(loaded);
+    if pstate.exe.is_none() {
+        return;
+    }
+    if described_into(&mut pstate.compute_entries, key, name.as_deref(), run_own) {
+        pstate.compute_dirty = true;
+    }
+    if !run_own
+        && let (Some(key), Some(name)) = (hex16(key), name.as_deref().and_then(hex16))
+    {
+        record_superseded(&mut pstate, key, name);
+    }
+}
+
 /// The title pipeline with `key` was made, loaded or passed over under the
 /// blob's name `name` (`blobs::take_last_name`). A key or name that is not
 /// 32 lower-case hex digits is not kept. A name that holds this run's own
@@ -370,10 +674,14 @@ pub(crate) fn expected(key: &str) -> Option<String> {
 /// and would pass the pipeline over for an older one of another name.
 pub(crate) fn note(key: &str, name: Option<String>, run_own: bool) {
     let Some(loaded) = MANIFEST.get() else { return };
-    let mut state = state(loaded);
-    if described_into(&mut state.entries, key, name.as_deref(), run_own) {
-        state.dirty = true;
-    }
+    note_loaded(loaded, key, name, run_own);
+}
+
+/// Records a compute pipeline's blob name for cross-version pruning without
+/// adding it to the graphics/mesh warm-skip manifest.
+pub(crate) fn note_compute(key: &str, name: Option<String>, run_own: bool) {
+    let Some(loaded) = MANIFEST.get() else { return };
+    note_compute_loaded(loaded, key, name, run_own);
 }
 
 /// [`note`] in `entries`; whether that changed them.
@@ -420,44 +728,218 @@ pub(crate) fn verified(key: &str, expected: &str, actual: Option<&str>) -> bool 
 /// An executable change can rebuild the manifest entirely from existing
 /// blobs. Neither new blob writes nor new title creations are required.
 pub(super) fn waiting() -> bool {
-    MANIFEST.get().is_some_and(|loaded| state(loaded).dirty)
+    MANIFEST.get().is_some_and(|loaded| {
+        state(loaded).dirty || {
+            let p = prune_state(loaded);
+            p.compute_dirty || p.superseded_dirty || p.builds_dirty || !p.stale_blobs.is_empty()
+        }
+    })
 }
 
 /// Writes the manifest if it changed (`blobs::save_created`): the number of
 /// entries written, `None` without a manifest or a change. A failed write
 /// is tried again at the next save.
 pub(crate) fn flush() -> Option<io::Result<usize>> {
-    flush_loaded(MANIFEST.get()?)
+    flush_loaded_with(
+        MANIFEST.get()?,
+        crate::cache_prune::pruning_enabled(),
+        super::blobs::remove_blobs,
+    )
 }
 
+#[cfg(test)]
 fn flush_loaded(loaded: &Loaded) -> Option<io::Result<usize>> {
+    flush_loaded_with(loaded, false, |blobs| {
+        loaded
+            .path
+            .parent()
+            .map_or((0, 0), |dir| super::blobs::remove_blobs_in_dir(dir, blobs))
+    })
+}
+
+fn flush_loaded_with(
+    loaded: &Loaded,
+    prune: bool,
+    remove_blobs: impl FnOnce(&[[u8; 16]]) -> (u64, u64),
+) -> Option<io::Result<usize>> {
     let _one = FLUSHING.lock().unwrap_or_else(|e| e.into_inner());
-    let entries: Vec<([u8; 16], [u8; 16])> = {
-        let mut state = state(loaded);
-        if !state.dirty {
-            return None;
+    let warm_entries: Option<Vec<([u8; 16], [u8; 16])>> = {
+        let mut st = state(loaded);
+        if st.dirty {
+            st.dirty = false;
+            Some(st.entries.iter().map(|(k, v)| (*k, *v)).collect())
+        } else {
+            None
         }
-        state.dirty = false;
-        state.entries.iter().map(|(k, v)| (*k, *v)).collect()
     };
-    let count = entries.len();
-    let bytes = encode(&loaded.identity, entries);
-    match write_whole(&loaded.path, &bytes) {
-        Ok(()) => {
-            loaded.trimmed.call_once(|| trim_manifests(&loaded.path));
-            tracing::debug!(
-                entries = count,
-                skipped = SKIPPED.load(Ordering::Relaxed),
-                mismatched = MISMATCHED.load(Ordering::Relaxed),
-                "pipeline warm manifest: written"
-            );
-            Some(Ok(count))
-        }
-        Err(e) => {
-            state(loaded).dirty = true;
-            Some(Err(e))
+    let (exe, compute_entries, compute_path, superseded_snapshot, superseded_path, builds_path, builds_dirty, has_stale) = {
+        let mut p = prune_state(loaded);
+        let compute = if p.compute_dirty {
+            p.compute_dirty = false;
+            Some(p.compute_entries.iter().map(|(k, v)| (*k, *v)).collect::<Vec<_>>())
+        } else {
+            None
+        };
+        let superseded = if p.superseded_dirty {
+            p.superseded_dirty = false;
+            Some(p.superseded.iter().map(|(k, v)| (*k, *v)).collect::<Vec<_>>())
+        } else {
+            None
+        };
+        let builds_dirty = p.builds_dirty;
+        p.builds_dirty = false;
+        (
+            p.exe,
+            compute,
+            p.compute_path.clone(),
+            superseded,
+            p.superseded_path.clone(),
+            p.builds_path.clone(),
+            builds_dirty,
+            !p.stale_blobs.is_empty(),
+        )
+    };
+
+    if warm_entries.is_none()
+        && compute_entries.is_none()
+        && superseded_snapshot.is_none()
+        && !builds_dirty
+        && (!prune || !has_stale)
+    {
+        return None;
+    }
+
+    let mut reported_count = None;
+    let mut evicted_blobs: Vec<[u8; 16]> = Vec::new();
+    if let Some(entries) = warm_entries {
+        let count = entries.len();
+        let bytes = encode(&loaded.identity, entries);
+        match write_whole(&loaded.path, &bytes) {
+            Ok(()) => {
+                loaded.trimmed.call_once(|| {
+                    evicted_blobs.extend(trim_manifests(&loaded.path, FILE_PREFIX));
+                    if exe.is_some() {
+                        evicted_blobs.extend(trim_manifests(&compute_path, COMPUTE_PREFIX));
+                    }
+                });
+                tracing::debug!(
+                    entries = count,
+                    skipped = SKIPPED.load(Ordering::Relaxed),
+                    mismatched = MISMATCHED.load(Ordering::Relaxed),
+                    "pipeline warm manifest: written"
+                );
+                reported_count = Some(count);
+            }
+            Err(e) => {
+                state(loaded).dirty = true;
+                let mut p = prune_state(loaded);
+                if compute_entries.is_some() {
+                    p.compute_dirty = true;
+                }
+                if superseded_snapshot.is_some() {
+                    p.superseded_dirty = true;
+                }
+                if builds_dirty {
+                    p.builds_dirty = true;
+                }
+                return Some(Err(e));
+            }
         }
     }
+
+    if let Some(entries) = compute_entries {
+        let bytes = encode(&loaded.identity, entries);
+        if let Err(e) = write_whole(&compute_path, &bytes) {
+            tracing::warn!(error = %e, path = %compute_path.display(), "compute blob manifest: not saved");
+            prune_state(loaded).compute_dirty = true;
+        }
+    }
+
+    let mut superseded_persisted = true;
+    if let Some(entries) = superseded_snapshot {
+        let result = if entries.is_empty() {
+            match std::fs::remove_file(&superseded_path) {
+                Ok(()) => Ok(()),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+                Err(e) => Err(e),
+            }
+        } else {
+            let bytes = encode(&loaded.identity, entries);
+            write_whole(&superseded_path, &bytes)
+        };
+        if let Err(e) = result {
+            tracing::warn!(error = %e, path = %superseded_path.display(), "superseded blob manifest: not saved");
+            prune_state(loaded).superseded_dirty = true;
+            superseded_persisted = false;
+        }
+    }
+
+    if !evicted_blobs.is_empty() {
+        prune_state(loaded).stale_blobs.extend(evicted_blobs);
+    }
+
+    if prune {
+        let (to_remove, old_manifests) = {
+            let st = state(loaded);
+            let mut p = prune_state(loaded);
+            let old_manifests = if superseded_persisted {
+                std::mem::take(&mut p.old_exe_manifests)
+            } else {
+                Vec::new()
+            };
+            let to_remove = if p.stale_blobs.is_empty() {
+                Vec::new()
+            } else {
+                let mut live: HashSet<[u8; 16]> = st
+                    .entries
+                    .values()
+                    .chain(p.compute_entries.values())
+                    .chain(p.superseded.values())
+                    .copied()
+                    .collect();
+                if let Some(dir) = loaded.path.parent() {
+                    let skip: HashSet<PathBuf> = old_manifests
+                        .iter()
+                        .chain(p.old_exe_manifests.iter())
+                        .cloned()
+                        .collect();
+                    live.extend(sibling_live_blobs(dir, &loaded.identity, &skip));
+                }
+                p.stale_blobs
+                    .drain()
+                    .filter(|blob| !live.contains(blob))
+                    .collect()
+            };
+            (to_remove, old_manifests)
+        };
+        for old_path in &old_manifests {
+            if std::fs::symlink_metadata(old_path)
+                .is_ok_and(|m| m.is_file() && !crate::cache_prune::is_linked(&m))
+            {
+                let _ = std::fs::remove_file(old_path);
+            }
+        }
+        if !to_remove.is_empty() {
+            let (removed, bytes) = remove_blobs(&to_remove);
+            if removed > 0 {
+                tracing::info!(
+                    removed,
+                    removed_mb = bytes >> 20,
+                    "pipeline blobs: pruned superseded entries from previous build"
+                );
+            }
+        }
+    }
+
+    if let (Some(current_exe), Some(dir)) = (exe, loaded.path.parent())
+        && (builds_dirty || reported_count.is_some())
+        && let Err(e) = write_builds(&builds_path, dir, loaded.identity, current_exe)
+    {
+        tracing::warn!(error = %e, path = %builds_path.display(), "manifest builds index: not saved");
+        prune_state(loaded).builds_dirty = true;
+    }
+
+    reported_count.map(Ok)
 }
 
 /// Retention only needs to recognize our own files. Reuse also requires the digest.
@@ -473,6 +955,22 @@ fn decode(bytes: &[u8], identity: &[u8; IDENTITY]) -> Option<Entries> {
     if !matches_header(header, identity) || !tail.is_empty() || blake3::hash(body).as_bytes() != digest {
         return None;
     }
+    decode_sorted_records(records)
+}
+
+/// Decodes a checksummed `VICMAN02` file regardless of which identity wrote it
+/// (used for `superseded-blobs-v1.bin` across multi-hop updates).
+fn decode_any_identity(bytes: &[u8]) -> Option<Entries> {
+    let (body, digest) = bytes.split_last_chunk::<{ blake3::OUT_LEN }>()?;
+    let (header, payload) = body.split_first_chunk::<HEADER>()?;
+    let (records, tail) = payload.as_chunks::<RECORD>();
+    if !header.starts_with(MAGIC) || !tail.is_empty() || blake3::hash(body).as_bytes() != digest {
+        return None;
+    }
+    decode_sorted_records(records)
+}
+
+fn decode_sorted_records(records: &[[u8; RECORD]]) -> Option<Entries> {
     let mut entries = Entries::with_capacity(records.len());
     let mut previous = None;
     for record in records {
@@ -521,23 +1019,30 @@ fn write_whole(path: &Path, bytes: &[u8]) -> io::Result<()> {
 }
 
 /// Best effort after the first successful publication. Keep this file and
-/// the most recently used others. Never walk blob buckets or touch the
-/// older formats, temporary files, links or a file whose header doesn't match.
-fn trim_manifests(current: &Path) {
-    let Some(dir) = current.parent() else { return };
-    let Ok(files) = std::fs::read_dir(dir) else { return };
+/// the most recently used others. Returns blob names from any evicted manifests
+/// so orphaned blobs can be pruned when no kept manifest references them.
+/// Never walk blob buckets or touch the older formats, temporary files, links
+/// or a file whose header doesn't match.
+fn trim_manifests(current: &Path, prefix: &str) -> Vec<[u8; 16]> {
+    let mut evicted_blobs = Vec::new();
+    let Some(dir) = current.parent() else { return evicted_blobs };
+    let Ok(files) = std::fs::read_dir(dir) else { return evicted_blobs };
     let mut others: Vec<_> = files.flatten().filter_map(|file| {
         let name = file.file_name();
-        let hex = name.to_str()?.strip_prefix(FILE_PREFIX)?.strip_suffix(".bin")?;
+        let hex = name.to_str()?.strip_prefix(prefix)?.strip_suffix(".bin")?;
         let identity = *blake3::Hash::from_hex(hex).ok()?.as_bytes();
         let path = file.path();
-        if path == current || path != manifest_path(dir, &identity) || !file.file_type().ok()?.is_file() {
+        let expected = dir.join(format!(
+            "{prefix}{}.bin",
+            blake3::Hash::from_bytes(identity).to_hex()
+        ));
+        if path == current || path != expected || !file.file_type().ok()?.is_file() {
             return None;
         }
         Some((file.metadata().ok()?.modified().ok()?, path, identity))
     }).collect();
     if others.len() < KEEP_MANIFESTS {
-        return;
+        return evicted_blobs;
     }
     others.sort_unstable();
     let mut kept = 1;
@@ -552,11 +1057,21 @@ fn trim_manifests(current: &Path) {
             kept += 1;
             continue;
         }
+        // Read evicted manifest's blob list before deleting the manifest file.
+        let blobs: Vec<[u8; 16]> = std::fs::read(&path)
+            .ok()
+            .and_then(|bytes| decode(&bytes, &identity))
+            .map(|entries| entries.into_values().collect())
+            .unwrap_or_default();
         // Another process may have replaced this manifest during the scan.
-        if std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file() && m.modified().ok() == Some(modified)) {
-            let _ = std::fs::remove_file(path);
+        if std::fs::symlink_metadata(&path)
+            .is_ok_and(|m| m.is_file() && !crate::cache_prune::is_linked(&m) && m.modified().ok() == Some(modified))
+            && std::fs::remove_file(&path).is_ok()
+        {
+            evicted_blobs.extend(blobs);
         }
     }
+    evicted_blobs
 }
 
 /// 32 lower-case hex digits as 16 bytes; `None` for anything else.
@@ -640,8 +1155,9 @@ impl Parts {
     }
 }
 
-/// This run's identity, `None` (no manifest) if the executable cannot be read.
-fn identity_now(dir: &Path) -> Option<[u8; IDENTITY]> {
+/// This run's identity and executable hash, `None` (no manifest) if the
+/// executable cannot be read.
+fn identity_and_exe_now(dir: &Path) -> Option<([u8; IDENTITY], [u8; 32])> {
     let exe = match exe_hash() {
         Ok(exe) => exe,
         Err(e) => {
@@ -666,7 +1182,7 @@ fn identity_now(dir: &Path) -> Option<[u8; IDENTITY]> {
         modules: [module("d3d12.dll"), module("D3D12Core.dll")],
         env: blob_env(std::env::vars_os()),
     };
-    Some(parts.identity())
+    Some((parts.identity(), exe))
 }
 
 /// The settings a translation runs with, matching `crate::shader_cache::build`.
@@ -1212,5 +1728,89 @@ mod tests {
         for bogus in ["2", "disabled", "verify-all", "\"0\""] {
             assert_eq!(mode(Some(bogus)), Mode::On, "{bogus:?}");
         }
+    }
+
+    #[test]
+    fn switching_configs_preserves_sibling_blobs_while_exe_update_prunes_superseded_ones() -> io::Result<()> {
+        let dir = fixture("prune-v2")?;
+        let exe_v1 = [0x11u8; 32];
+        let exe_v2 = [0x22u8; 32];
+        let id_v1_cfg_a = [0x01u8; IDENTITY];
+        let id_v1_cfg_b = [0x02u8; IDENTITY];
+        let id_v2_cfg_a = [0x03u8; IDENTITY];
+
+        let k_reused = name(0x10);
+        let b_reused = name(0xa0);
+        let k_changed = name(0x11);
+        let b_changed_old = name(0xa1);
+        let b_changed_new = name(0xb1);
+        let k_shared_a = name(0x12);
+        let k_shared_b = name(0x13);
+        let b_shared_old = name(0xa2);
+        let b_shared_new = name(0xb2);
+        let k_compute = name(0x14);
+        let b_compute_old = name(0xa4);
+        let b_compute_new = name(0xb4);
+        let b_cfg_b_only = name(0xa5);
+
+        let seed_blob = |blob: [u8; 16]| {
+            let hex = to_hex(&blob);
+            let p = dir.join(&hex[..2]).join(&hex[2..]);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(&p, b"old-pso-blob").unwrap();
+        };
+        let blob_exists = |blob: [u8; 16]| {
+            let hex = to_hex(&blob);
+            dir.join(&hex[..2]).join(&hex[2..]).is_file()
+        };
+
+        for blob in [b_reused, b_changed_old, b_shared_old, b_compute_old, b_cfg_b_only] {
+            seed_blob(blob);
+        }
+
+        // Run v1 with Config A and save manifests + builds index.
+        let (v1_a, _) = load_from_with_exe(&dir, id_v1_cfg_a, Some(exe_v1), Mode::On);
+        note_loaded(&v1_a, &to_hex(&k_reused), Some(to_hex(&b_reused)), false);
+        note_loaded(&v1_a, &to_hex(&k_changed), Some(to_hex(&b_changed_old)), false);
+        note_loaded(&v1_a, &to_hex(&k_shared_a), Some(to_hex(&b_shared_old)), false);
+        note_loaded(&v1_a, &to_hex(&k_shared_b), Some(to_hex(&b_shared_old)), false);
+        note_compute_loaded(&v1_a, &to_hex(&k_compute), Some(to_hex(&b_compute_old)), false);
+        flush_loaded_with(&v1_a, true, |blobs| super::super::blobs::remove_blobs_in_dir(&dir, blobs));
+
+        // Switch to Config B on the SAME executable (exe_v1): Config A's blobs must NOT be deleted!
+        let (v1_b, _) = load_from_with_exe(&dir, id_v1_cfg_b, Some(exe_v1), Mode::On);
+        note_loaded(&v1_b, &to_hex(&k_changed), Some(to_hex(&b_cfg_b_only)), false);
+        flush_loaded_with(&v1_b, true, |blobs| super::super::blobs::remove_blobs_in_dir(&dir, blobs));
+        assert!(blob_exists(b_changed_old), "same-exe config switch must never delete sibling config blobs");
+        assert!(blob_exists(b_compute_old), "same-exe config switch must never delete sibling compute blobs");
+
+        // Upgrade to exe_v2 (Config A):
+        // First with pruning disabled (LARP_PRUNE_CACHE=0): nothing deleted.
+        let (v2_s1, _) = load_from_with_exe(&dir, id_v2_cfg_a, Some(exe_v2), Mode::On);
+        note_loaded(&v2_s1, &to_hex(&k_reused), Some(to_hex(&b_reused)), false);
+        note_loaded(&v2_s1, &to_hex(&k_changed), Some(to_hex(&b_changed_new)), false);
+        note_loaded(&v2_s1, &to_hex(&k_shared_a), Some(to_hex(&b_shared_new)), false);
+        note_compute_loaded(&v2_s1, &to_hex(&k_compute), Some(to_hex(&b_compute_new)), false);
+        flush_loaded_with(&v2_s1, false, |blobs| super::super::blobs::remove_blobs_in_dir(&dir, blobs));
+        assert!(blob_exists(b_changed_old), "LARP_PRUNE_CACHE=0 must preserve superseded graphics blob");
+        assert!(blob_exists(b_compute_old), "LARP_PRUNE_CACHE=0 must preserve superseded compute blob");
+
+        // Now flush with pruning enabled: superseded blobs from exe_v1 are pruned, while reused & shared stay.
+        flush_loaded_with(&v2_s1, true, |blobs| super::super::blobs::remove_blobs_in_dir(&dir, blobs));
+        assert!(blob_exists(b_reused), "unaffected blob must be kept");
+        assert!(!blob_exists(b_changed_old), "superseded graphics blob must be deleted");
+        assert!(!blob_exists(b_compute_old), "superseded compute blob must be deleted");
+        assert!(blob_exists(b_shared_old), "shared blob still referenced by unseen key must be kept");
+        assert!(dir.join(SUPERSEDED_FILE).is_file(), "remaining superseded entries must persist");
+
+        // Session 2 on exe_v2: resolve k_shared_b -> b_shared_old is now deleted and superseded file removed.
+        let (v2_s2, _) = load_from_with_exe(&dir, id_v2_cfg_a, Some(exe_v2), Mode::On);
+        note_loaded(&v2_s2, &to_hex(&k_shared_b), Some(to_hex(&b_shared_new)), false);
+        flush_loaded_with(&v2_s2, true, |blobs| super::super::blobs::remove_blobs_in_dir(&dir, blobs));
+        assert!(blob_exists(b_reused), "unaffected blob must still be kept");
+        assert!(!blob_exists(b_shared_old), "shared blob must be deleted once unreferenced");
+        assert!(!dir.join(SUPERSEDED_FILE).exists(), "superseded file must be removed once drained");
+
+        std::fs::remove_dir_all(dir)
     }
 }

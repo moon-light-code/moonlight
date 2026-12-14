@@ -467,12 +467,20 @@ thread_local! {
     /// The last graphics or mesh pipeline name for the warm manifest
     /// on this thread ([`take_last_name`]).
     static LAST_NAME: RefCell<Option<String>> = const { RefCell::new(None) };
+    /// The last compute pipeline name on this thread ([`take_last_compute_name`]).
+    static LAST_COMPUTE_NAME: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
 /// Takes the graphics or mesh pipeline name recorded for the warm manifest
 /// on this thread, whether made, loaded or passed over.
 pub(crate) fn take_last_name() -> Option<String> {
     LAST_NAME.with(|name| name.borrow_mut().take())
+}
+
+/// Takes the compute pipeline name recorded on this thread, so superseded
+/// compute blobs from a previous build can be pruned alongside graphics/mesh.
+pub(crate) fn take_last_compute_name() -> Option<String> {
+    LAST_COMPUTE_NAME.with(|name| name.borrow_mut().take())
 }
 
 /// The folder this run's blobs are kept in, if a cache folder is configured.
@@ -504,6 +512,7 @@ pub(crate) fn passed_over() -> bool {
 /// A compute pipeline always needs its host object and never uses the manifest.
 fn pass_over_if_on_disk(kind: &str, name: &str) -> bool {
     if kind == "compute" {
+        LAST_COMPUTE_NAME.with(|last| *last.borrow_mut() = Some(name.to_owned()));
         return false;
     }
     LAST_NAME.with(|last| *last.borrow_mut() = Some(name.to_owned()));
@@ -512,6 +521,93 @@ fn pass_over_if_on_disk(kind: &str, name: &str) -> bool {
         return true;
     }
     false
+}
+
+/// Removes superseded pipeline blobs from disk and the in-memory disk index,
+/// skipping any blob currently queued for writing, recently modified by a
+/// concurrent process, or behind a linked/non-regular path. Returns
+/// `(removed_files, removed_bytes)`.
+pub(crate) fn remove_blobs(names: &[[u8; 16]]) -> (u64, u64) {
+    if names.is_empty() {
+        return (0, 0);
+    }
+    let Some(dir) = entries() else {
+        return (0, 0);
+    };
+    remove_blobs_in(dir, names, DISK_INDEX.get(), true, crate::cache_prune::RECENT_GRACE)
+}
+
+#[cfg(test)]
+pub(super) fn remove_blobs_in_dir(dir: &Path, names: &[[u8; 16]]) -> (u64, u64) {
+    remove_blobs_in(dir, names, None, false, Duration::ZERO)
+}
+
+fn remove_blobs_in(
+    dir: &Path,
+    names: &[[u8; 16]],
+    index: Option<&DiskIndex>,
+    check_queued: bool,
+    min_age: Duration,
+) -> (u64, u64) {
+    let mut removed_files = 0u64;
+    let mut removed_bytes = 0u64;
+    let mut touched_buckets = HashSet::new();
+    let cutoff = (!min_age.is_zero())
+        .then(|| std::time::SystemTime::now().checked_sub(min_age))
+        .flatten();
+    for key in names {
+        let mut hex = String::with_capacity(32);
+        for byte in key {
+            use std::fmt::Write as _;
+            let _ = write!(&mut hex, "{byte:02x}");
+        }
+        if check_queued
+            && QUEUED
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_ref()
+                .is_some_and(|q| q.contains_key(&hex))
+        {
+            continue;
+        }
+        let path = path_of(dir, &hex);
+        let Some(bucket) = path.parent() else {
+            continue;
+        };
+        let Ok(bucket_meta) = std::fs::symlink_metadata(bucket) else {
+            if let Some(idx) = index {
+                idx.remove(key);
+            }
+            continue;
+        };
+        if !bucket_meta.is_dir() || crate::cache_prune::is_linked(&bucket_meta) {
+            continue;
+        }
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
+            if let Some(idx) = index {
+                idx.remove(key);
+            }
+            continue;
+        };
+        if !meta.is_file()
+            || crate::cache_prune::is_linked(&meta)
+            || crate::cache_prune::is_recent(&meta, cutoff)
+        {
+            continue;
+        }
+        if std::fs::remove_file(&path).is_ok() {
+            removed_files += 1;
+            removed_bytes += meta.len();
+            if let Some(idx) = index {
+                idx.remove(key);
+            }
+            touched_buckets.insert(bucket.to_path_buf());
+        }
+    }
+    for bucket in touched_buckets {
+        let _ = std::fs::remove_dir(&bucket);
+    }
+    (removed_files, removed_bytes)
 }
 
 /// Whether the entry named `name` is queued for the writer or on disk at
@@ -1627,5 +1723,110 @@ mod tests {
         assert!(stopped, "the writer stops once its senders are gone");
         assert_eq!(gate.queued(), 0);
         assert!(peak.load(Relaxed) <= 8 * 1024, "never more queued than the cap");
+    }
+
+    #[test]
+    fn remove_blobs_deletes_entries_updates_index_and_preserves_unrelated_files() -> std::io::Result<()> {
+        let root = std::env::temp_dir().join(format!(
+            "larp-blob-remove-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root)?;
+
+        let stale = "aa000000000000000000000000000001";
+        let keep = "bb000000000000000000000000000002";
+        let stale_key = parse_hex(stale).unwrap();
+        let keep_key = parse_hex(keep).unwrap();
+
+        let stale_path = path_of(&root, stale);
+        let keep_path = path_of(&root, keep);
+        let unrelated = root.join("bb").join("keep-note.txt");
+        std::fs::create_dir_all(stale_path.parent().unwrap())?;
+        std::fs::create_dir_all(keep_path.parent().unwrap())?;
+        std::fs::write(&stale_path, vec![1u8; HEADER + 16])?;
+        std::fs::write(&keep_path, vec![2u8; HEADER + 32])?;
+        std::fs::write(&unrelated, b"user-note")?;
+
+        let index = DiskIndex::scan(&root);
+        assert!(index.contains(&stale_key));
+        assert!(index.contains(&keep_key));
+
+        let (removed, bytes) = remove_blobs_in(&root, &[stale_key], Some(&index), false, Duration::ZERO);
+        assert_eq!(removed, 1);
+        assert_eq!(bytes, (HEADER + 16) as u64);
+        assert!(!stale_path.exists());
+        assert!(!root.join("aa").exists(), "empty bucket directory should be removed");
+        assert!(!index.contains(&stale_key));
+        assert!(keep_path.is_file());
+        assert!(index.contains(&keep_key));
+        assert!(unrelated.is_file());
+
+        let _ = std::fs::remove_dir_all(&root);
+        Ok(())
+    }
+
+    #[test]
+    fn remove_blobs_skips_recent_files_and_linked_buckets() -> std::io::Result<()> {
+        let root = std::env::temp_dir().join(format!(
+            "larp-blob-guard-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root)?;
+
+        let recent = "cc000000000000000000000000000003";
+        let recent_key = parse_hex(recent).unwrap();
+        let recent_path = path_of(&root, recent);
+        std::fs::create_dir_all(recent_path.parent().unwrap())?;
+        std::fs::write(&recent_path, vec![3u8; HEADER + 16])?;
+        let (removed, _) =
+            remove_blobs_in(&root, &[recent_key], None, false, crate::cache_prune::RECENT_GRACE);
+        assert_eq!(removed, 0);
+        assert!(recent_path.is_file(), "freshly written blob must be spared during grace window");
+
+        #[cfg(windows)]
+        {
+            let outside = std::env::temp_dir().join(format!(
+                "larp-blob-outside-{}-{:?}",
+                std::process::id(),
+                std::thread::current().id()
+            ));
+            let _ = std::fs::remove_dir_all(&outside);
+            std::fs::create_dir_all(&outside)?;
+            let linked_name = "dd000000000000000000000000000004";
+            let linked_key = parse_hex(linked_name).unwrap();
+            let target_file = outside.join(&linked_name[2..]);
+            std::fs::write(&target_file, vec![4u8; HEADER + 16])?;
+            let junction = root.join("dd");
+            let status = std::process::Command::new("cmd")
+                .args(["/C", "mklink", "/J"])
+                .arg(&junction)
+                .arg(&outside)
+                .status();
+            if status.is_ok_and(|s| s.success()) {
+                let (removed, _) = remove_blobs_in(&root, &[linked_key], None, false, Duration::ZERO);
+                assert_eq!(removed, 0);
+                assert!(target_file.is_file(), "blob behind NTFS junction must never be deleted");
+                let _ = std::fs::remove_dir(&junction);
+            }
+            let _ = std::fs::remove_dir_all(&outside);
+        }
+
+        let _ = std::fs::remove_dir_all(&root);
+        Ok(())
+    }
+
+    #[test]
+    fn compute_records_last_compute_name_separately_from_warm_manifest() {
+        let _ = take_last_name();
+        let _ = take_last_compute_name();
+        let (skipped, passed) = unless_on_disk(false, || pass_over_if_on_disk("compute", "compname"));
+        assert!(!skipped && !passed);
+        assert_eq!(take_last_name(), None);
+        assert_eq!(take_last_compute_name().as_deref(), Some("compname"));
+        assert_eq!(take_last_compute_name(), None);
     }
 }
