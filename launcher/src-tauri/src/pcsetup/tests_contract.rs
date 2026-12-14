@@ -131,3 +131,14 @@ fn only_system_fix_ids_are_authorized_and_only_two_require_a_runner() {
         ));
     }
 }
+
+#[test]
+fn shader_heap_profile_reports_the_flag_and_only_offers_to_enable_a_missing_flag() {
+    for (code, state, fix) in [(0, "is enabled", false), (2, "is not enabled", true)] {
+        let check = nvprofile_check(Some(code));
+        assert!(check.detail.contains(state));
+        assert_eq!(check.fix.is_some(), fix);
+        assert!(!check.detail.contains("MB") && !check.detail.contains("0x887A0005"));
+    }
+    assert!(nvprofile_check(None).fix.is_none());
+}
