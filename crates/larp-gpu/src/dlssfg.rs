@@ -2265,9 +2265,13 @@ fn streamline_frame(
         let mut last = held(&LAST);
         if last.is_none_or(|t| t.elapsed() >= Duration::from_secs(10)) {
             *last = Some(Instant::now());
+            let (skip_messages, dynamic_mfg_status_1) = crate::streamline::log_counts();
             tracing::info!(
                 status = format_args!("{status:#x}"),
                 presented_each = presented,
+                focused,
+                skip_messages,
+                dynamic_mfg_status_1,
                 most_generated = most,
                 hudless = has_hudless,
                 "DLSS frame generation: running"

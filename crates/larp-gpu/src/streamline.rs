@@ -38,7 +38,7 @@
 
 use std::ffi::{CStr, c_char, c_void};
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
 
 use windows::Win32::Graphics::Direct3D12::{ID3D12Device, ID3D12GraphicsCommandList, ID3D12Resource};
 use windows::Win32::Graphics::Dxgi::IDXGIFactory2;
@@ -536,6 +536,45 @@ fn wide(s: &std::ffi::OsStr) -> Vec<u16> {
     s.encode_wide().chain(Some(0)).collect()
 }
 
+#[derive(Default)]
+struct LogCounts {
+    dynamic_mfg: [AtomicU64; 2],
+    skip_messages: AtomicU64,
+}
+
+impl LogCounts {
+    /// Some drivers repeat this one status on every present (#1059).
+    /// Keep the first few and powers of two separately for each severity.
+    /// Leave other statuses, extra error details and skipped presents visible.
+    fn should_log(&self, kind: u32, text: &str) -> bool {
+        if text.contains("will skip the present") || text.contains("Skipping the present")
+            || text.contains("Skipping present")
+        {
+            self.skip_messages.fetch_add(1, Relaxed);
+            return true;
+        }
+        if matches!(kind, 1 | 2)
+            && text.trim_end_matches('.').ends_with("setDynamicMFGParams failed with status 1")
+        {
+            let n = self.dynamic_mfg[(kind - 1) as usize].fetch_add(1, Relaxed).wrapping_add(1);
+            return n <= 3 || n.is_power_of_two();
+        }
+        true
+    }
+
+    fn totals(&self) -> (u64, u64) {
+        let mfg = self.dynamic_mfg[0].load(Relaxed).wrapping_add(self.dynamic_mfg[1].load(Relaxed));
+        (self.skip_messages.load(Relaxed), mfg)
+    }
+}
+
+static LOG_COUNTS: std::sync::LazyLock<LogCounts> = std::sync::LazyLock::new(LogCounts::default);
+
+/// Cumulative SDK message counts, not a count of lost frames.
+pub(crate) fn log_counts() -> (u64, u64) {
+    LOG_COUNTS.totals()
+}
+
 unsafe extern "C" fn log_message(kind: u32, message: *const c_char) {
     if message.is_null() {
         return;
@@ -543,6 +582,9 @@ unsafe extern "C" fn log_message(kind: u32, message: *const c_char) {
     // SAFETY: Streamline's terminated message, for the call.
     let text = unsafe { CStr::from_ptr(message) }.to_string_lossy();
     let text = text.trim_end();
+    if !LOG_COUNTS.should_log(kind, text) {
+        return;
+    }
     match kind {
         2 => tracing::error!("Streamline: {text}"),
         1 => tracing::warn!("Streamline: {text}"),
@@ -1241,6 +1283,23 @@ pub(crate) fn dlssg_state() -> Option<(u32, u32, u32)> {
 #[cfg(test)]
 mod tests {
     use super::{dlss_int8_ini, dlss_int8_modes};
+
+    #[test]
+    fn only_repeated_dynamic_mfg_status_one_is_sampled() {
+        let counts = super::LogCounts::default();
+        let message = "[sl.dlss_g] setDynamicMFGParams failed with status 1";
+        let kept = (1..=24_248).filter(|_| counts.should_log(2, message)).count();
+        assert_eq!(kept, 16);
+        assert!(counts.should_log(1, message));
+        assert!(counts.should_log(0, message));
+        for suffix in ["0", "7", " (device removed)", " and another error"] {
+            assert!(counts.should_log(2, &format!("{message}{suffix}")));
+        }
+        assert!(counts.should_log(2, "Out of order frame - will skip the present"));
+        assert!(counts.should_log(1, "Skipping the present"));
+        assert!(counts.should_log(2, "Skipping present"));
+        assert_eq!(counts.totals(), (3, 24_249));
+    }
 
     #[test]
     fn support_error_keeps_the_probe_result_and_only_its_remedy() {
