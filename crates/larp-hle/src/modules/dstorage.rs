@@ -582,8 +582,7 @@ impl Scheduler {
     }
 }
 
-/// Keeps BCPack requests' decoded bytes in `dir` (a folder of the cache)
-/// across runs ([`store`]).
+/// Keeps decoded BCPack and optional archive entries in `dir` across runs.
 pub fn use_cache(dir: std::path::PathBuf) {
     store::open(dir);
 }
@@ -1248,7 +1247,27 @@ fn execute(request: &Request, into: Option<&Destination>) -> Result<Served, HRES
         // world's first frame). It is read beside and copied in: our copy
         // faults into the guard like the title's own writes.
         let bytes = if options & MEMORY_SOURCE == 0 {
-            Some(read_file_bytes(request)?)
+            let wanted = store::wanted(request, file_id(request));
+            let stored = wanted.as_ref().and_then(|w| w.get()).filter(|s| s.bytes().len() == size);
+            if let (Some(wanted), Some(stored)) = (&wanted, stored) {
+                if store::check() {
+                    let source = read_file_bytes(request).ok();
+                    wanted.checked(request, stored.bytes(), source.as_deref());
+                }
+                return stats::timed(Phase::Write, || {
+                    into_destination(request, into, size, |out| {
+                        out.copy_from_slice(stored.bytes());
+                        Ok(size)
+                    })
+                })
+                .map(|()| Served::Stored)
+                .map_err(|hr| fail(hr, "copying"));
+            }
+            let bytes = read_file_bytes(request)?;
+            if let Some(wanted) = wanted && let Some(kept) = wanted.keep(&bytes) {
+                wanted.put(kept);
+            }
+            Some(bytes)
         } else {
             None
         };
@@ -1272,8 +1291,8 @@ fn execute(request: &Request, into: Option<&Destination>) -> Result<Served, HRES
         return Ok(Served::Decoded);
     }
     let tables = if bc != 0 { Some(bcpack_tables()?) } else { None };
-    // The store: a BCPack request from a file it holds is written from
-    // there, through the same destination path as a decode.
+    // File-backed BCPack and optional zlib requests outside the RAM cache
+    // use the same destination path as a decode.
     let wanted = store::wanted(request, file_id(request));
     let stored = wanted.as_ref().and_then(|w| stats::timed(Phase::Store, || w.get()));
     if let (Some(wanted), Some(stored)) = (&wanted, stored) {
@@ -1559,7 +1578,13 @@ fn read_from(request: &Request, out: &mut [u8]) -> Result<(), HRESULT> {
         out.copy_from_slice(unsafe { std::slice::from_raw_parts(request.source.cast(), out.len()) });
         return Ok(());
     }
-    // SAFETY: a file object we created; the title keeps it open.
+    read_archive(request, out).map_err(|(done, hr)| fail_with_read(request, hr, "reading the source", Some(done)))
+}
+
+/// A speculative archive read can fail outside the requested range. Let
+/// the caller retry the exact range before reporting a title read failure.
+fn read_archive(request: &Request, out: &mut [u8]) -> Result<(), (usize, HRESULT)> {
+    // SAFETY: callers have checked the file source and the queued read owns a reference.
     let entry = &unsafe { &*request.source.cast::<Instance<File>>() }.state;
     let owned = entry.reader();
     let file = owned.as_ref().unwrap_or(&entry.file);
@@ -1567,7 +1592,7 @@ fn read_from(request: &Request, out: &mut [u8]) -> Result<(), HRESULT> {
     if let Some(reader) = owned {
         entry.readers.lock().unwrap_or_else(|e| e.into_inner()).push(reader);
     }
-    result.map_err(|(done, hr)| fail_with_read(request, hr, "reading the source", Some(done)))
+    result
 }
 
 /// The range has already been checked against the file length. Report the

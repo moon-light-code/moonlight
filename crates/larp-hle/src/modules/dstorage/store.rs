@@ -1,6 +1,9 @@
 //! The decoded-result store: the bytes a BCPack request with a file source
 //! decoded to, kept across runs so that the same request again is a read
 //! of the store and a copy, with no inflate and no BCPack decode.
+//! With LARP_DSTORAGE_ARCHIVES=1 the same store also keeps plain file
+//! reads and successfully decoded zlib blocks. The decoding bits in the
+//! existing key separate these from BCPack and from each other.
 //!
 //! An entry is keyed by what decides its bytes: the file as the title
 //! opened it (its path, size and modification time), the source offset and
@@ -61,6 +64,9 @@ const RECORD_HEAD: usize = 4 + 4 + KEY;
 /// Decoded bytes waiting for the writer.
 const QUEUE_BYTES: u64 = 256 << 20;
 const DEFAULT_CAP_GB: u64 = 256;
+/// Without LARP_DSTORAGE_CACHE_GB, archive caching keeps game data too:
+/// use a cap that fits beside a typical game on one SSD.
+const ARCHIVE_DEFAULT_CAP_GB: u64 = 32;
 /// Payloads up to this size are merged with their record header into one write.
 const WRITE_MERGE_MAX: usize = 16 << 10;
 /// Records read per chunk when loading `index.bin` at startup (~64 KiB).
@@ -189,16 +195,16 @@ struct Entry {
 
 static STORE: OnceLock<Store> = OnceLock::new();
 
-fn parse_cap_bytes(raw: Option<&str>) -> u64 {
+fn parse_cap_bytes(raw: Option<&str>, archives: bool) -> u64 {
     raw.and_then(|v| v.trim().parse::<u64>().ok())
-        .unwrap_or(DEFAULT_CAP_GB)
+        .unwrap_or(if archives { ARCHIVE_DEFAULT_CAP_GB } else { DEFAULT_CAP_GB })
         .saturating_mul(1 << 30)
 }
 
 /// Keeps decoded results in `dir` (a folder of the cache) across runs. The
 /// store is read on a thread of its own; until it is, nothing is served.
 pub(crate) fn open(dir: PathBuf) {
-    let cap = parse_cap_bytes(std::env::var("LARP_DSTORAGE_CACHE_GB").ok().as_deref());
+    let cap = parse_cap_bytes(std::env::var("LARP_DSTORAGE_CACHE_GB").ok().as_deref(), archives());
     let store = Store::new(&dir, cap);
     if STORE.set(store).is_err() {
         return;
@@ -357,6 +363,7 @@ fn load(store: &Store, dir: &Path) -> std::io::Result<Files> {
     DATA_END.store(data_end, Relaxed);
     tracing::info!(
         dir = %dir.display(),
+        archives = ?archive_mode(),
         entries = map.len(),
         mb = data_end >> 20,
         cap_gb = store.cap >> 30,
@@ -495,12 +502,14 @@ fn write(store: &Store, mut files: Files) {
 }
 
 /// A file the title opened, as the store tells it apart: its path as the
-/// title gave it (lower case), its size and its modification time.
+/// title gave it (lower case), its size and its modification time. `slow`:
+/// it lives on a drive where archive caching pays ([`seek_penalty`]).
 pub(crate) struct FileId {
     path: Box<str>,
     path_hash: u64,
     size: u64,
     time: u64,
+    slow: bool,
 }
 
 impl FileId {
@@ -516,6 +525,7 @@ impl FileId {
             path,
             size: meta.file_size(),
             time: meta.last_write_time(),
+            slow: archive_mode() != Archives::SlowDrives || seek_penalty(file),
         })
     }
 }
@@ -560,12 +570,208 @@ pub(crate) struct Wanted<'a> {
     file: &'a FileId,
 }
 
-/// The store's interest in a request: a BCPack request (with or without
-/// zlib) from a file the store can tell apart, while the store is open.
-/// zlib alone is not stored: its inflate is a small part of the requests'
-/// time, and a hit would read more bytes than the source it saves.
+/// Which files LARP_DSTORAGE_ARCHIVES caches beyond BCPack.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Archives {
+    Off,
+    /// `1`: files on drives that report a seek penalty (or cannot say).
+    SlowDrives,
+    /// `all`: every file, wherever it lives.
+    All,
+}
+
+fn parse_archives(value: Option<&str>) -> Archives {
+    match value.map(str::trim) {
+        Some("1") => Archives::SlowDrives,
+        Some(v) if v.eq_ignore_ascii_case("all") => Archives::All,
+        _ => Archives::Off,
+    }
+}
+
+pub(super) fn archive_mode() -> Archives {
+    static MODE: OnceLock<Archives> = OnceLock::new();
+    *MODE.get_or_init(|| parse_archives(std::env::var("LARP_DSTORAGE_ARCHIVES").ok().as_deref()))
+}
+
+/// Opt in when random seeks on the source drive cost more than reading
+/// the (potentially larger) decoded result from a faster cache drive.
+pub(super) fn archives() -> bool {
+    archive_mode() != Archives::Off
+}
+
+/// Whether the volume that holds `file` (after links and junctions, and
+/// for volumes mounted in a folder as well as on a letter) reports a seek
+/// penalty, as a hard disk does. Unknown (a network share, a volume over
+/// several disks, a failed query) counts as slow. Asked once per volume.
+fn seek_penalty(file: &std::fs::File) -> bool {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{GetFinalPathNameByHandleW, VOLUME_NAME_GUID};
+    let mut buf = [0u16; 1024];
+    // SAFETY: an open handle and a buffer of the length we pass.
+    let n = unsafe {
+        GetFinalPathNameByHandleW(file.as_raw_handle(), buf.as_mut_ptr(), buf.len() as u32, VOLUME_NAME_GUID)
+    } as usize;
+    if n == 0 || n >= buf.len() {
+        return true;
+    }
+    let path = String::from_utf16_lossy(&buf[..n]);
+    let Some(volume) = volume_device(&path) else {
+        return true;
+    };
+    static VOLUMES: Mutex<Vec<(Box<str>, bool)>> = Mutex::new(Vec::new());
+    let mut volumes = VOLUMES.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(&(_, slow)) = volumes.iter().find(|(v, _)| v.eq_ignore_ascii_case(volume)) {
+        return slow;
+    }
+    let known = query_seek_penalty(volume);
+    let slow = known.unwrap_or(true);
+    tracing::info!(
+        volume,
+        seek_penalty = ?known,
+        caching = slow,
+        "dstorage store: archive caching for this drive"
+    );
+    volumes.push((volume.into(), slow));
+    slow
+}
+
+/// `\\?\Volume{...}` (no trailing separator, as CreateFileW opens a volume)
+/// for a final path in volume GUID form; none for anything else.
+fn volume_device(final_path: &str) -> Option<&str> {
+    let rest = final_path.strip_prefix(r"\\?\Volume{")?;
+    let close = rest.find('}')?;
+    (close > 0).then(|| &final_path[..r"\\?\Volume{".len() + close + 1])
+}
+
+fn query_seek_penalty(volume: &str) -> Option<bool> {
+    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::Storage::FileSystem::{CreateFileW, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING};
+    use windows_sys::Win32::System::IO::DeviceIoControl;
+    use windows_sys::Win32::System::Ioctl::{
+        DEVICE_SEEK_PENALTY_DESCRIPTOR, IOCTL_STORAGE_QUERY_PROPERTY, PropertyStandardQuery, STORAGE_PROPERTY_QUERY,
+        StorageDeviceSeekPenaltyProperty,
+    };
+    let name: Vec<u16> = volume.encode_utf16().chain([0]).collect();
+    // SAFETY: a NUL-terminated name; no access rights are needed for the query.
+    let device = unsafe {
+        CreateFileW(
+            name.as_ptr(),
+            0,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            std::ptr::null(),
+            OPEN_EXISTING,
+            0,
+            std::ptr::null_mut(),
+        )
+    };
+    if device == INVALID_HANDLE_VALUE {
+        return None;
+    }
+    let query = STORAGE_PROPERTY_QUERY {
+        PropertyId: StorageDeviceSeekPenaltyProperty,
+        QueryType: PropertyStandardQuery,
+        AdditionalParameters: [0],
+    };
+    let mut answer = DEVICE_SEEK_PENALTY_DESCRIPTOR { Version: 0, Size: 0, IncursSeekPenalty: false };
+    let mut got = 0u32;
+    // SAFETY: input and output buffers of the sizes we pass; the handle is ours.
+    let ok = unsafe {
+        let ok = DeviceIoControl(
+            device,
+            IOCTL_STORAGE_QUERY_PROPERTY,
+            (&raw const query).cast(),
+            size_of::<STORAGE_PROPERTY_QUERY>() as u32,
+            (&raw mut answer).cast(),
+            size_of::<DEVICE_SEEK_PENALTY_DESCRIPTOR>() as u32,
+            &mut got,
+            std::ptr::null_mut(),
+        );
+        CloseHandle(device);
+        ok
+    };
+    (ok != 0 && got as usize >= size_of::<DEVICE_SEEK_PENALTY_DESCRIPTOR>()).then_some(answer.IncursSeekPenalty)
+}
+
+/// Optional aligned source windows for nearby zlib requests on a seek-bound
+/// drive. Store them as plain file reads, so no new record format is needed.
+fn window_bytes() -> u64 {
+    static SIZE: OnceLock<u64> = OnceLock::new();
+    *SIZE.get_or_init(|| match std::env::var("LARP_DSTORAGE_READAHEAD_KB").ok().as_deref() {
+        Some("64") => 64 << 10,
+        Some("128") => 128 << 10,
+        Some("256") => 256 << 10,
+        _ => 0,
+    })
+}
+
+static WINDOW_HITS: AtomicU64 = AtomicU64::new(0);
+static WINDOW_READS: AtomicU64 = AtomicU64::new(0);
+
+impl<'a> Wanted<'a> {
+    /// On a decoded miss, assemble just the requested stream from one or
+    /// two windows. A miss when the store is full, an invalid range or a
+    /// failed larger read falls back to the normal exact read and recovery.
+    pub(super) fn read_ahead(&self, request: &Request) -> Option<(Vec<u8>, Vec<(Wanted<'a>, Kept)>)> {
+        let width = window_bytes();
+        let n = u64::from(request.source_size);
+        let end = request.offset.checked_add(n)?;
+        let store = STORE.get()?;
+        if request.options != ZLIB || n == 0 || n > width || end > self.file.size
+            || request.file_source().is_none() || store.state.load(Acquire) != READY || check()
+        {
+            return None;
+        }
+        let mut bytes = Vec::with_capacity(n as usize);
+        let mut pending = Vec::new();
+        let mut start = request.offset / width * width;
+        while start < end {
+            let len = width.min(self.file.size - start);
+            let window = Request {
+                options: 0,
+                offset: start,
+                source_size: len as u32,
+                destination_size: len as u32,
+                ..*request
+            };
+            let wanted = Wanted { key: Key::of(self.file, &window), file: self.file };
+            let from = request.offset.saturating_sub(start) as usize;
+            let to = len.min(end - start) as usize;
+            if let Some(stored) = wanted.get().filter(|s| s.bytes().len() == len as usize) {
+                bytes.extend_from_slice(&stored.bytes()[from..to]);
+                WINDOW_HITS.fetch_add(1, Relaxed);
+            } else {
+                if store.full.load(Relaxed) || !store.writing.load(Acquire) {
+                    return None;
+                }
+                let mut data = vec![0; len as usize];
+                super::stats::timed(super::Phase::Read, || super::read_archive(&window, &mut data)).ok()?;
+                WINDOW_READS.fetch_add(1, Relaxed);
+                bytes.extend_from_slice(&data[from..to]);
+                if let Some(kept) = wanted.keep(&data) {
+                    pending.push((wanted, kept));
+                }
+            }
+            start += len;
+        }
+        Some((bytes, pending))
+    }
+}
+
+/// The new requests share the existing byte cap, CRC and bounded writer.
+/// Skip large sequential reads and empty requests.
+fn archive_candidate(request: &Request) -> bool {
+    let len = match request.options {
+        0 => request.source_size,
+        ZLIB => request.destination_size,
+        _ => return false,
+    };
+    request.source_size != 0 && (1..=(4 << 20)).contains(&len)
+}
+
+/// A file request the store can tell apart, while the store is open.
 pub(crate) fn wanted<'a>(request: &Request, file: Option<&'a FileId>) -> Option<Wanted<'a>> {
-    if request.options & BCPACK == 0 {
+    let archive = archives() && archive_candidate(request) && file.is_some_and(|f| f.slow);
+    if request.options & BCPACK == 0 && !archive {
         return None;
     }
     match STORE.get()?.state.load(Acquire) {
@@ -690,7 +896,28 @@ impl Wanted<'_> {
             UNREADY.fetch_add(1, Relaxed);
             return None;
         }
-        self.get_from(store)
+        if !archives() || cfg!(feature = "diagnostics") {
+            return self.get_from(store);
+        }
+        static LOOKUPS: AtomicU64 = AtomicU64::new(0);
+        let ticket = LOOKUPS.fetch_add(1, Relaxed) + 1;
+        let stored = self.get_from(store);
+        if ticket.is_multiple_of(4096) {
+            // Other readers can finish while this thread reads the record.
+            // Sample the number of started lookups after the hit count.
+            let hits = HITS.load(Relaxed);
+            let lookups = LOOKUPS.load(Relaxed);
+            tracing::info!(
+                lookups,
+                hits,
+                bad = BAD.load(Relaxed),
+                window_hits = WINDOW_HITS.load(Relaxed),
+                window_reads = WINDOW_READS.load(Relaxed),
+                mb = DATA_END.load(Relaxed) >> 20,
+                "dstorage store: archive cache"
+            );
+        }
+        stored
     }
 
     fn get_from(&self, store: &Store) -> Option<Stored> {
@@ -807,7 +1034,7 @@ pub(crate) fn report() {
     });
     let mb = |b: u64| b as f64 / 1e6;
     tracing::debug!(
-        "dstorage store ({state}): BCPack requests served {} ({:.1} MB), not found {}, bad entries {}, \
+        "dstorage store ({state}): requests served {} ({:.1} MB), not found {}, bad entries {}, \
          not looked up: memory source {}, store not read yet {}, file not known {}; stored {} ({:.1} MB), \
          already stored {}, not stored: writer's queue full {}, over the cap {}; in the store {} entries, \
          {:.2} GB; checked {}, different {}",
@@ -873,6 +1100,7 @@ mod tests {
             path: lower,
             size: 123_456,
             time: 789_012,
+            slow: true,
         }
     }
 
@@ -949,12 +1177,202 @@ mod tests {
     }
 
     #[test]
+    fn archive_selection_only_accepts_bounded_plain_and_zlib_files() {
+        let request = Request {
+            options: 0,
+            destination: std::ptr::null_mut(),
+            _page_offset: 0,
+            destination_size: 8192,
+            source: std::ptr::null(),
+            offset: 123,
+            source_size: 4096,
+            intermediate_size: 0,
+            tag: 0,
+            name: std::ptr::null(),
+        };
+        for options in [0, ZLIB] {
+            let file = Request { options, ..request };
+            assert!(archive_candidate(&file));
+            assert!(!archive_candidate(&Request { source_size: 0, ..file }));
+            assert!(!archive_candidate(&Request { options: options | MEMORY_SOURCE, ..file }));
+            assert!(!archive_candidate(&Request { options: options | BCPACK, ..file }));
+            assert!(!archive_candidate(&Request {
+                source_size: (4 << 20) + 1,
+                destination_size: (4 << 20) + 1,
+                ..file
+            }));
+        }
+        let file = fake_file("G:\\archive.rpf");
+        let plain = Key::of(&file, &request);
+        let zlib = Key::of(&file, &Request { options: ZLIB, ..request });
+        let bc = Key::of(&file, &Request { options: BCPACK, ..request });
+        assert!(plain != zlib && zlib != bc && plain != bc);
+        assert!(plain != Key::of(&FileId { time: file.time + 1, ..file }, &request));
+    }
+
+    // Run in a separate process for each pass: the global store has one
+    // writer for its lifetime and the second pass must start with cold RAM.
+    #[test]
+    fn archive_dispatch_survives_restart() {
+        use super::super::{Destination, FILE_VTABLE, File, Instance, Object, execute};
+        use std::time::{Duration, Instant};
+
+        const CHILD: &str = "LARP_TEST_ARCHIVE_PASS";
+        let Some(pass) = std::env::var_os(CHILD) else {
+            let dir = TempDir::new("archive");
+            let mut buf = vec![0; zlib_rs::compress_bound(8192)];
+            let (compressed, code) = zlib_rs::compress_slice(&mut buf, &[0x53; 8192], Default::default());
+            assert_eq!(code, zlib_rs::ReturnCode::Ok);
+            std::fs::write(dir.0.join("source.bin"), &*compressed).unwrap();
+            let mut windows = vec![0; (64 << 10) - 4];
+            windows[16..16 + compressed.len()].copy_from_slice(compressed);
+            windows.extend_from_slice(compressed);
+            std::fs::write(dir.0.join("windows.bin"), windows).unwrap();
+            for pass in ["write", "read", "disabled", "full", "span", "reuse", "drive"] {
+                let windows = matches!(pass, "full" | "span" | "reuse");
+                let status = std::process::Command::new(std::env::current_exe().unwrap())
+                    .current_dir(&dir.0)
+                    .arg("archive_dispatch_survives_restart")
+                    .env(CHILD, pass)
+                    .env(
+                        "LARP_DSTORAGE_ARCHIVES",
+                        match pass {
+                            "disabled" => "0",
+                            // Follows the temp folder's drive; checked below.
+                            "drive" => "1",
+                            _ => "all",
+                        },
+                    )
+                    .env("LARP_DSTORAGE_READAHEAD_KB", if windows { "64" } else { "0" })
+                    .env_remove("LARP_DSTORAGE_CACHE_CHECK")
+                    .env("LARP_DSTORAGE_CACHE_GB", "1")
+                    .env("LARP_INFLATE_CACHE_MB", "64")
+                    .status()
+                    .unwrap();
+                assert!(status.success(), "archive pass {pass}");
+            }
+            return;
+        };
+        let wait = |predicate: fn() -> bool| {
+            let start = Instant::now();
+            while !predicate() {
+                assert!(start.elapsed() < Duration::from_secs(10), "store timed out");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        let store_dir = std::env::current_dir().unwrap();
+        let store_dir = if pass == "drive" { store_dir.join("drive-store") } else { store_dir };
+        std::fs::create_dir_all(&store_dir).unwrap();
+        open(store_dir);
+        wait(|| STORE.get().is_some_and(|s| s.state.load(Acquire) == READY));
+        let windows = pass == "full" || pass == "span" || pass == "reuse";
+        if pass == "full" || pass == "reuse" {
+            // A full store can serve previous windows, but a miss must
+            // fall back to an exact read without speculative I/O.
+            STORE.get().unwrap().full.store(true, Relaxed);
+        }
+        let path = if windows { "windows.bin" } else { "source.bin" };
+        let input = std::fs::read("source.bin").unwrap();
+        let handle = std::fs::File::open(path).unwrap();
+        let id = FileId::of(path, &handle);
+        let file = Instance {
+            base: Object::new("dstorage file", &FILE_VTABLE),
+            refs: std::sync::atomic::AtomicU32::new(1),
+            state: File::new(handle, id),
+        };
+        // The second stream spans two windows and ends exactly at EOF.
+        // The next process can read the unseen first stream without an HDD read.
+        let cases: &[(u64, u64)] = if pass == "full" || pass == "span" {
+            &[(ZLIB, (64 << 10) - 4)]
+        } else if pass == "reuse" {
+            &[(ZLIB, 16), (ZLIB, (64 << 10) - 4), (ZLIB, 16)]
+        } else {
+            &[(0, 0), (ZLIB, 0), (ZLIB, 0)]
+        };
+        for &(options, offset) in cases {
+            let mut out = [0xa5; 8193];
+            let req = Request {
+                options,
+                destination: out.as_mut_ptr().cast(),
+                _page_offset: 0,
+                destination_size: out.len() as u32,
+                source: std::ptr::from_ref(&file).cast(),
+                offset,
+                source_size: input.len() as u32,
+                intermediate_size: 0,
+                tag: 0,
+                name: std::ptr::null(),
+            };
+            execute(&req, Some(&Destination::Title)).unwrap();
+            let expected: &[u8] = if options == 0 { &input } else { &[0x53; 8192] };
+            assert_eq!(&out[..expected.len()], expected);
+            assert!(out[expected.len()..].iter().all(|&v| v == 0xa5));
+        }
+        if pass == "full" {
+            assert_eq!(WINDOW_READS.load(Relaxed), 0);
+            assert_eq!(WINDOW_HITS.load(Relaxed), 0);
+            assert_eq!(ENTRIES.load(Relaxed), 2);
+            return;
+        }
+        if pass == "span" {
+            wait(|| ENTRIES.load(Relaxed) == 4);
+            assert_eq!(WINDOW_READS.load(Relaxed), 2);
+            assert_eq!(WINDOW_HITS.load(Relaxed), 0);
+            return;
+        }
+        if pass == "reuse" {
+            assert_eq!(WINDOW_READS.load(Relaxed), 0);
+            assert_eq!(WINDOW_HITS.load(Relaxed), 3);
+            return;
+        }
+        if pass == "drive" {
+            // `1` keeps entries only for a drive with a seek penalty.
+            let expected = if file.state.id.as_ref().unwrap().slow { 2 } else { 0 };
+            assert_eq!(
+                file.state.id.as_ref().unwrap().slow,
+                seek_penalty(&std::fs::File::open(path).unwrap())
+            );
+            if expected > 0 {
+                wait(|| ENTRIES.load(Relaxed) == 2);
+            } else {
+                std::thread::sleep(Duration::from_millis(200));
+                assert_eq!(ENTRIES.load(Relaxed), 0);
+            }
+            return;
+        }
+        if pass == "write" {
+            wait(|| ENTRIES.load(Relaxed) == 2);
+        }
+        // One plain hit and one zlib hit. The second inflate is a RAM hit.
+        assert_eq!(HITS.load(Relaxed), if pass == "read" { 2 } else { 0 });
+    }
+
+    #[test]
+    fn archive_modes_and_volume_paths_parse() {
+        assert_eq!(parse_archives(None), Archives::Off);
+        assert_eq!(parse_archives(Some("0")), Archives::Off);
+        assert_eq!(parse_archives(Some("1")), Archives::SlowDrives);
+        assert_eq!(parse_archives(Some(" ALL ")), Archives::All);
+        assert_eq!(parse_archives(Some("yes")), Archives::Off);
+        let guid = r"\\?\Volume{0e3f6c2a-1b2c-4d5e-8f90-a1b2c3d4e5f6}";
+        assert_eq!(volume_device(&format!(r"{guid}\Games\levels.rpf")), Some(guid));
+        assert_eq!(volume_device(r"\\?\Volume{}\x"), None);
+        assert_eq!(volume_device(r"\\?\Volume{unterminated\x"), None);
+        assert_eq!(volume_device(r"\\?\E:\Games\levels.rpf"), None);
+        assert_eq!(volume_device(r"\\?\UNC\server\share\x"), None);
+        assert_eq!(volume_device(""), None);
+    }
+
+    #[test]
     fn cap_parsing_saturates_without_overflow() {
-        assert_eq!(parse_cap_bytes(None), DEFAULT_CAP_GB << 30);
-        assert_eq!(parse_cap_bytes(Some("0")), 0);
-        assert_eq!(parse_cap_bytes(Some(" 64 ")), 64 << 30);
-        assert_eq!(parse_cap_bytes(Some("not-a-number")), DEFAULT_CAP_GB << 30);
-        assert_eq!(parse_cap_bytes(Some("18446744073709551615")), u64::MAX);
+        for archives in [false, true] {
+            let default = if archives { ARCHIVE_DEFAULT_CAP_GB } else { DEFAULT_CAP_GB };
+            assert_eq!(parse_cap_bytes(None, archives), default << 30);
+            assert_eq!(parse_cap_bytes(Some("0"), archives), 0);
+            assert_eq!(parse_cap_bytes(Some(" 64 "), archives), 64 << 30);
+            assert_eq!(parse_cap_bytes(Some("not-a-number"), archives), default << 30);
+            assert_eq!(parse_cap_bytes(Some("18446744073709551615"), archives), u64::MAX);
+        }
     }
 
     #[test]

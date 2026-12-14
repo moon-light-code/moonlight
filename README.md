@@ -206,6 +206,39 @@ For a repeatable GPU crash, enable **Settings → Advanced → GPU crash details
 
 Keep the shader cache when updating. The first launch can take longer while VODKA refreshes the pipeline manifest. It loads previously used pipelines and shadow casters while there is enough free RAM and Windows commit space.
 
+If the game is on a mechanical hard drive and your cache is on an SSD, try
+`LARP_DSTORAGE_ARCHIVES=1`. This adds plain file reads and decoded zlib
+blocks up to 4 MiB each to the existing DirectStorage cache, for files on
+drives that report a seek penalty (hard disks; links are followed to the
+volume that holds the file, including volumes mounted in a folder). Files
+already on an SSD are read directly, so they do not use cache space.
+Network shares and volumes that cannot answer are treated as slow and
+cached. `LARP_DSTORAGE_ARCHIVES=all` caches every file. The log names the
+decision for each volume. The first
+visit still reads the archives. Replay the same scene and look for
+`dstorage store: archive cache` in the release log. The counters include
+BCPack, which remains the only default. These options leave the shader
+and pipeline caches unchanged.
+
+On drives with costly seeks, also try `LARP_DSTORAGE_READAHEAD_KB=64`
+(64, 128 or 256 KiB, disabled by default). With archive caching enabled,
+small zlib requests can reuse nearby compressed data. For a stream that
+fits in the selected size and misses both the RAM and decoded caches,
+the RAM cache path reads one or two aligned windows. It saves those bytes
+after a successful inflate. This can reduce seeks at the cost of extra
+bytes read and more cache space. Compare
+`window_hits` and `window_reads` on your route. The overall lookup count
+includes the probes for these windows. Remove the setting if most windows
+are read only once.
+
+Set `LARP_DSTORAGE_CACHE_GB` to a size that fits your SSD (for example,
+`20` for a 20 GiB data file). Without it, archive caching uses a 32 GiB
+limit instead of the usual 256 GiB. These entries share the BCPack limit
+and can fill it faster. Once full, existing hits still work. Removing
+`LARP_DSTORAGE_ARCHIVES` stops using the extra entries and leaves them
+on disk. With VODKA closed, clearing only the `dstorage` cache folder
+reclaims that space and resets the BCPack cache too.
+
 The log reports frame intervals of 65 ms or more after startup. Search for `hitch: frame interval` and `DLSS frame generation: paused`. Times are in milliseconds. The preparation, wait and presentation counters can overlap, so adding them can overstate the delay.
 
 Each hitch report shows the time and volume of data copied from the game's memory during preparation (`copies_ms`, `copies_mb`). `copyback_ms` measures time spent comparing and copying results back, and `copyback_mb` counts the data that changed. Both pairs measure activity between consecutive presents. Worker activity can cross frame boundaries, so compare several reports from the same view before attributing a slowdown to copying or streaming.
