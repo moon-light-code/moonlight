@@ -1366,6 +1366,11 @@ pub(crate) use make::{
 };
 pub use make::with_render_phase_preloads;
 
+/// Prepare recorded pipelines using the current graphics host, without a title.
+pub fn prepare_recorded_pipelines() -> Result<(), String> {
+    make::prepare_recorded()
+}
+
 #[test]
 fn only_a_working_render_phase_barrier_allows_input_during_startup() {
     assert!(gate_menu_input(true, false));

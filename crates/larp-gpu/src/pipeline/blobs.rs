@@ -1255,6 +1255,28 @@ fn request_save() {
     send(Job::Created);
 }
 
+pub(super) fn finish_prepared() -> Result<(), String> {
+    let (lock, done) = &FLUSH;
+    let held = lock.lock().unwrap_or_else(|e| e.into_inner());
+    let (_held, _) = done.wait_timeout_while(held, Duration::from_secs(60), |_| {
+        COUNTS.queue.load(Acquire) > 0
+    }).unwrap_or_else(|e| e.into_inner());
+    let queued = COUNTS.queue.load(Acquire);
+    drop(_held);
+    if let Some(result) = super::manifest::flush() {
+        result.map_err(|e| format!("manifest write failed: {e}"))?;
+    }
+    let failed = COUNTS.write_failed.load(Relaxed);
+    let no_room = COUNTS.no_room.load(Relaxed);
+    let no_blob = COUNTS.blob_failed.load(Relaxed);
+    println!("cache written={} pending={queued} write_failed={failed} no_room={no_room} no_blob={no_blob}",
+        COUNTS.written.load(Relaxed));
+    if queued != 0 || failed != 0 || no_room != 0 || no_blob != 0 || crate::shader_cache::store_failures() != 0 {
+        return Err("cache persistence incomplete".into());
+    }
+    Ok(())
+}
+
 /// At the end (`end_title`): waits up to 2 s for the
 /// writer's queue to be written, then says the counts.
 pub(crate) fn end() {
