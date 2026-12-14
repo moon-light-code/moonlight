@@ -71,6 +71,8 @@ test('DLSS preview follows the output resolution on both profiles', () => {
       balanced: '1120×624', performance: '960×544', 'ultra performance': '640×368', default: '960×544',
     })) assert.equal(renderDimensions(profile, '1920x1080', mode, 'dlss', true), size)
   }
+  assert.equal(renderDimensions('series-x', '2752x2064', 'native', 'dlss', true), '2752×2064')
+  assert.equal(renderDimensions('series-s', '2752x2064', 'native', 'dlss', true), '1840×1376')
   assert.equal(renderDimensions('series-s', '3440x1440', 'balanced', 'dlss', true), '2000×832')
   assert.equal(renderDimensions('series-s', '3440x1440', 'native', 'dlss', true), '2288×960')
   assert.equal(renderDimensions('series-x', '3440x1440', 'native', 'dlss', true), '3440×1440')
