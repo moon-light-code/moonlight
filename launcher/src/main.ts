@@ -7,6 +7,7 @@ import { setLanguage, t } from './i18n'
 import { type ModChange } from './mods'
 import { firstRunProcessChanged, runFirstRunAction } from './pages/first-run'
 import { editShortcut, setWindowPreference } from './pages/settings-launcher-rows'
+import { handleCustomEnvChange, handleCustomEnvClick } from './pages/settings/custom-env'
 import {
   commitCapturedKey,
   domKeyToToken,
@@ -125,6 +126,8 @@ function wireEvents(): void {
         return
       } else if (handleBindingClick(button)) {
         return
+      } else if (handleCustomEnvClick(button)) {
+        return
       } else if (button.dataset.jumpSettings || button.dataset.settingsTab) {
         selectSettingsSection((button.dataset.jumpSettings || button.dataset.settingsTab) as SettingsTab, selectTab, button.dataset.focusPath)
         if (button.hasAttribute('data-show-overrides')) {
@@ -175,7 +178,7 @@ function wireEvents(): void {
           await changePath('mfgUnlocker', '')
         } else {
           const defVal = state.boot.defaultLaunch[key as keyof LaunchOptions]
-          setLaunchOptionValue(key as keyof LaunchOptions, defVal)
+          setLaunchOptionValue(key as keyof LaunchOptions, defVal as string | number | boolean | null)
         }
       } else if (button.dataset.logFilter) {
         state.logFilter = button.dataset.logFilter as LogFilter
@@ -202,7 +205,9 @@ function wireEvents(): void {
   app.addEventListener('change', event => {
     if (state.updateInstalling) return
     const target = event.target as HTMLInputElement | HTMLSelectElement
-    if (target.dataset.runnerField) {
+    if (handleCustomEnvChange(target)) {
+      return
+    } else if (target.dataset.runnerField) {
       void editRunner(target.dataset.runnerField, target.value).catch(error => setNotice(error, true))
     } else if (target.dataset.mod && target instanceof HTMLInputElement) {
       const action: ModChange = JSON.parse(decodeURIComponent(target.dataset.mod))

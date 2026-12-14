@@ -7,7 +7,7 @@ import { launcherScript, statements } from './launcher-source.mjs'
 import { pathFields, gameTabPathKeys } from '../src/controls.ts'
 
 // Run delegated handlers and readiness redraws against deferred IPC, without Tauri.
-const names = ['launchProcess', 'saveConfig', 'wireEvents', 'handleBindingClick', 'handleBindingChange', 'handleBindingRange', 'runAction', 'changePath', 'savePath', 'pickPath', 'setUpdateEditingLocked',
+const names = ['launchProcess', 'saveConfig', 'wireEvents', 'handleBindingClick', 'handleBindingChange', 'handleCustomEnvClick', 'handleCustomEnvChange', 'handleBindingRange', 'runAction', 'changePath', 'savePath', 'pickPath', 'setUpdateEditingLocked',
   'refreshReady', 'pathIndicator', 'renderPathSettingRow', 'replaceContent']
 const handlers = statements.filter(node => ts.isFunctionDeclaration(node) && names.includes(node.name?.text))
 assert.equal(handlers.length, names.length)

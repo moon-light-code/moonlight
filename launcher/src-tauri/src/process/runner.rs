@@ -150,6 +150,27 @@ impl Runner {
                 kind.label(),
                 config.paths.larp_exe.display()
             ));
+            if !config.launch.custom_env.is_empty() {
+                let pairs = config
+                    .launch
+                    .custom_env
+                    .iter()
+                    .map(|(k, v)| {
+                        let upper = k.to_ascii_uppercase();
+                        if upper.starts_with("LARP_") {
+                            if MANAGED_LARP_ENV_KEYS.contains(&upper.as_str()) {
+                                format!("{k}={v} (overrides launcher setting)")
+                            } else {
+                                format!("{k}={v}")
+                            }
+                        } else {
+                            format!("{k}=<redacted>")
+                        }
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                output.note(format!("Custom env: {pairs}"));
+            }
             let result = runner.run(&ctx, first, &config, &root, nvidia, &mut output);
             if kind == Kind::Play
                 && config.launch.auto_minimize

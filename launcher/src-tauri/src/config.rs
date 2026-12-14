@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeMap,
     env, fs,
     path::{Path, PathBuf},
 };
@@ -113,6 +114,8 @@ pub struct LaunchOptions {
     pub dstorage_cache_gb: Option<u64>,
     pub use_mfg_unlocker: bool,
     pub mfg_unlocker: PathBuf,
+    #[serde(default)]
+    pub custom_env: BTreeMap<String, String>,
 }
 
 impl Default for LaunchOptions {
@@ -152,6 +155,7 @@ impl Default for LaunchOptions {
             dstorage_cache_gb: None,
             use_mfg_unlocker: true,
             mfg_unlocker: PathBuf::new(),
+            custom_env: BTreeMap::new(),
         }
     }
 }
@@ -363,6 +367,16 @@ impl Config {
                 .is_none_or(|amount| amount <= (u64::MAX >> 30)),
             "DirectStorage cache cap is too large"
         );
+        let mut seen_upper = std::collections::HashSet::with_capacity(options.custom_env.len());
+        for (key, value) in &options.custom_env {
+            if let Some(error) = custom_env_error(key, value) {
+                anyhow::bail!(error);
+            }
+            ensure!(
+                seen_upper.insert(key.to_ascii_uppercase()),
+                "Duplicate environment variable name (case-insensitive): {key}"
+            );
+        }
         ensure!(
             matches!(
                 self.theme.preset.as_str(),
@@ -527,6 +541,64 @@ pub fn migrate_core_exe(paths: &mut Paths, beside: Option<&Path>) -> bool {
         }
     }
     false
+}
+
+// Variables the user may not set from the launcher: the launcher's own paths,
+// and system or loader variables that change how Windows starts or resolves the game.
+const RESERVED_ENV_KEYS: &[&str] = &[
+    "PATH",
+    "PATHEXT",
+    "SYSTEMROOT",
+    "SYSTEMDRIVE",
+    "WINDIR",
+    "COMSPEC",
+    "COMPUTERNAME",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "PROGRAMDATA",
+    "PROGRAMFILES",
+    "PROGRAMFILES(X86)",
+    "PROGRAMW6432",
+    "USERPROFILE",
+    "TEMP",
+    "TMP",
+    "__COMPAT_LAYER",
+    "_NT_SYMBOL_PATH",
+    "_NT_ALT_SYMBOL_PATH",
+    "LARP_GAME_DIR",
+    "LARP_DATA_DIR",
+    "LARP_CACHE_DIR",
+    "LARP_SHADER_REPLACE",
+    "LARP_MFG_UNLOCKER",
+    "LARP_DLSS_PATH",
+    "LARP_FSR_PATH",
+    "LARP_XESS_PATH",
+    "LARP_STREAMLINE_DIR",
+    "LARP_MNK_BINDINGS",
+];
+// Vulkan loader variables (VK_ICD_FILENAMES, VK_LAYER_PATH, ...) can load arbitrary DLLs.
+const RESERVED_ENV_PREFIXES: &[&str] = &["VK_"];
+
+/// Why a custom environment entry may not be passed to the game, if it may not.
+pub fn custom_env_error(key: &str, value: &str) -> Option<String> {
+    if key.is_empty()
+        || key.len() > 128
+        || !key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    {
+        return Some(format!("Invalid environment variable name: {key}"));
+    }
+    let upper = key.to_ascii_uppercase();
+    if RESERVED_ENV_KEYS.contains(&upper.as_str())
+        || RESERVED_ENV_PREFIXES.iter().any(|p| upper.starts_with(p))
+    {
+        return Some(format!(
+            "Cannot override managed or system environment variable: {key}"
+        ));
+    }
+    if value.contains(['\0', '\r', '\n']) {
+        return Some(format!("Invalid environment variable value for {key}"));
+    }
+    None
 }
 
 #[cfg(test)]
@@ -720,5 +792,60 @@ mod tests {
             None,
             "an unset directory never resolves against the working directory"
         );
+    }
+
+    #[test]
+    fn custom_env_round_trips_and_validates_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = Config::initial(dir.path());
+        config
+            .launch
+            .custom_env
+            .insert("LARP_D3D12_DRED".into(), "1".into());
+        config.save(dir.path()).unwrap();
+        let loaded = Config::load(dir.path()).unwrap();
+        assert_eq!(loaded.launch.custom_env["LARP_D3D12_DRED"], "1");
+
+        config
+            .launch
+            .custom_env
+            .insert("BAD=NAME".into(), "1".into());
+        assert!(config.validate().is_err());
+        config.launch.custom_env.remove("BAD=NAME");
+
+        config
+            .launch
+            .custom_env
+            .insert("PATH".into(), "C:\\evil".into());
+        assert!(config.validate().is_err());
+        config.launch.custom_env.remove("PATH");
+
+        config
+            .launch
+            .custom_env
+            .insert("LARP_GAME_DIR".into(), "D:\\other".into());
+        assert!(config.validate().is_err());
+        config.launch.custom_env.remove("LARP_GAME_DIR");
+
+        config
+            .launch
+            .custom_env
+            .insert("larp_d3d12_dred".into(), "0".into());
+        assert!(config.validate().is_err());
+        config.launch.custom_env.remove("larp_d3d12_dred");
+
+        config
+            .launch
+            .custom_env
+            .insert("LARP_TEST_CTRL".into(), "a\nb".into());
+        assert!(config.validate().is_err());
+        config.launch.custom_env.remove("LARP_TEST_CTRL");
+
+        for key in ["__compat_layer", "VK_ICD_FILENAMES", "vk_layer_path", "SystemDrive"] {
+            config.launch.custom_env.insert(key.into(), "x".into());
+            assert!(config.validate().is_err(), "{key} should be reserved");
+            config.launch.custom_env.remove(key);
+        }
+        config.validate().unwrap();
     }
 }
