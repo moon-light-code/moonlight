@@ -274,3 +274,54 @@ fn wait_for_marker(fence: &ID3D12Fence, value: u64) {
         std::thread::sleep(Duration::from_millis(1));
     }
 }
+
+#[test]
+#[ignore = "requires a D3D12 adapter with tiled buffers and an isolated mapping queue"]
+fn alias_tile_ranges_reach_the_graphics_queue() {
+    use windows::Win32::Graphics::Direct3D12::*;
+    use windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC;
+
+    let host = host().expect("a D3D12 device with enhanced barriers");
+    println!("D3D12 adapter: {}", adapter_name(host));
+    let _submission = host.submitted.lock().unwrap();
+    let tile = D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT as u64;
+    let desc = D3D12_RESOURCE_DESC {
+        Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
+        Width: 8 * tile,
+        Height: 1,
+        DepthOrArraySize: 1,
+        MipLevels: 1,
+        SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+        Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
+        ..Default::default()
+    };
+    let heap_desc = D3D12_HEAP_DESC {
+        SizeInBytes: 16 * tile,
+        Properties: D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() },
+        Flags: D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS,
+        ..Default::default()
+    };
+    let mut heap: Option<ID3D12Heap> = None;
+    // SAFETY: each mapping uses eight distinct tiles within this live heap.
+    unsafe { host.device.CreateHeap(&heap_desc, &mut heap) }.unwrap();
+    let heap = heap.unwrap();
+    let mut resources = Vec::new();
+    // Four inline runs, then eight single-tile runs with spilled arrays.
+    for tiles in [[0, 1, 4, 5, 8, 9, 12, 13], [2, 6, 10, 14, 3, 7, 11, 15]] {
+        let mut resource: Option<ID3D12Resource> = None;
+        // SAFETY: a reserved row-major buffer, kept until the queue fence completes.
+        unsafe { host.device.CreateReservedResource(&desc, D3D12_RESOURCE_STATE_COMMON, None, &mut resource) }.unwrap();
+        let resource = resource.unwrap();
+        assert!(crate::poolheap::map(&resource, &heap, &tiles));
+        resources.push(resource);
+    }
+    let before = host.tiles_sent.load(Ordering::Relaxed);
+    crate::poolheap::send(host);
+    let after = host.tiles_sent.load(Ordering::Relaxed);
+    assert_eq!(after, before + 1);
+    wait_for_marker(&host.tiles_fence, after);
+    // SAFETY: the device remains alive for the lifetime of the host.
+    unsafe { host.device.GetDeviceRemovedReason() }.unwrap();
+    crate::poolheap::send(host);
+    assert_eq!(host.tiles_sent.load(Ordering::Relaxed), after);
+}
