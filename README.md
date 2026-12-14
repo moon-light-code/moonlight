@@ -6,6 +6,8 @@ VODKA (by **skuza**) is a high-performance standalone Windows x64 fork of `larp`
 
 **This repository and its release ZIP contain no original game files, game code, game assets, saves, caches, or proprietary SDK binaries.** Supply your own copy of the Xbox Series title. The project is independent of the game's developer and publisher. The layer uses replacement HLSL written by hand or adapted from the layer's own shader translation output. See `shaders/replace/README.md` in the source tree.
 
+The optional [F10 city driving benchmark](docs/city-drive.md) measures rendered frames on a fixed Ocean Beach route.
+
 ## Community & support
 
 - Chat, help and news: [VODKA on Fluxer](https://fluxer.gg/KWtkSeP9)

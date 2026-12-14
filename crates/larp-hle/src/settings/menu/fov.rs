@@ -101,7 +101,7 @@ pub(super) fn adjust(s: &mut State, o: usize, index: usize, act: u32) {
     }
 }
 
-fn cursor() -> Option<[f32; 2]> {
+pub(super) fn cursor() -> Option<[f32; 2]> {
     let mut pid = 0;
     let mut point = POINT::default();
     let mut rect = RECT::default();

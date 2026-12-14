@@ -73,6 +73,7 @@ const STICK_SENS_STEPS: &[f32] = &[0.045, 0.075, 0.100, 0.135, 0.175, 0.220, 0.2
 
 #[derive(Clone, Copy, Debug)]
 enum ControlRow {
+    CityDrive,
     AimSensitivity,
     StickSensitivity,
     InvertY,
@@ -89,6 +90,7 @@ enum ControlRow {
 
 fn control_rows() -> Vec<ControlRow> {
     let mut rows = vec![
+        ControlRow::CityDrive,
         ControlRow::AimSensitivity,
         ControlRow::StickSensitivity,
         ControlRow::InvertY,
@@ -141,6 +143,7 @@ struct CloseHold {
 #[derive(Default)]
 pub(super) struct Menu {
     open: bool,
+    mouse_down: bool,
     page: usize,
     /// Per page: the option the cursor is on and the first one shown.
     cursor: [usize; PAGE_COUNT],
@@ -336,6 +339,20 @@ fn poll(s: &mut State, held: u32, anything: bool, raw_vks: &[u8]) -> bool {
     }
     let now = Instant::now();
     let mut act = pressed;
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
+    // Read the held bit only, without consuming another handler's press latch.
+    let down = unsafe { GetAsyncKeyState(i32::from(VK_LBUTTON)) } < 0;
+    let previously_down = std::mem::replace(&mut s.menu.mouse_down, down);
+    let clicked = down && !previously_down;
+    if clicked && act == 0 && s.menu.page == CONTROLS_PAGE && s.menu.top[CONTROLS_PAGE] == 0
+        && s.menu.edit.is_none() && s.menu.rebind.is_none() {
+        let output = super::RUN_OUTPUT.lock().unwrap_or_else(|e| e.into_inner()).size;
+        // The first control follows the title, subtitle and divider.
+        if fov::cursor().and_then(|pos| overlay::menu_row_at(output, pos)) == Some(3) {
+            s.menu.cursor[CONTROLS_PAGE] = 0;
+            act = CONFIRM;
+        }
+    }
     match s.menu.repeat {
         _ if pressed & DIRECTIONS != 0 => {
             let d = pressed & DIRECTIONS;
@@ -391,7 +408,7 @@ fn control_choice_count(row: ControlRow) -> usize {
         ControlRow::SprintMode => mnk::SprintMode::ALL.len(),
         ControlRow::VehicleAutoCenter => 3,
         ControlRow::PromptStyle => mnk::PromptMode::ALL.len(),
-        ControlRow::Bind(_) | ControlRow::ResetDefaults => 0,
+        ControlRow::CityDrive | ControlRow::Bind(_) | ControlRow::ResetDefaults => 0,
     }
 }
 
@@ -417,7 +434,7 @@ fn control_current_idx(row: ControlRow) -> usize {
             .iter()
             .position(|&m| m == mnk::prompt_mode())
             .unwrap_or(0),
-        ControlRow::Bind(_) | ControlRow::ResetDefaults => 0,
+        ControlRow::CityDrive | ControlRow::Bind(_) | ControlRow::ResetDefaults => 0,
     }
 }
 
@@ -454,7 +471,7 @@ fn control_choice_text(row: ControlRow, idx: usize) -> String {
             .unwrap_or_default()
             .as_str()
             .to_owned(),
-        ControlRow::Bind(_) | ControlRow::ResetDefaults => String::new(),
+        ControlRow::CityDrive | ControlRow::Bind(_) | ControlRow::ResetDefaults => String::new(),
     }
 }
 
@@ -528,7 +545,7 @@ fn apply_control_choice(s: &mut State, row: ControlRow, idx: usize) {
                 format!("Prompts -> {} (next start, {})", mode.as_str(), file_label(&p))
             })
         }
-        ControlRow::Bind(_) | ControlRow::ResetDefaults => return,
+        ControlRow::CityDrive | ControlRow::Bind(_) | ControlRow::ResetDefaults => return,
     };
     s.menu.note = Some(match res {
         Ok(msg) => msg,
@@ -566,6 +583,13 @@ fn act_on_controls(s: &mut State, act: u32) {
     } else if act & (RIGHT | NEXT_PAGE) != 0 {
         s.menu.page = (s.menu.page + 1) % PAGE_COUNT;
     } else if act & CONFIRM != 0 {
+        if matches!(row, ControlRow::CityDrive) {
+            match larp_gpu::city_drive::request() {
+                Ok(()) => close(s),
+                Err(message) => s.menu.note = Some(message.into()),
+            }
+            return;
+        }
         if !mnk::enabled() {
             s.menu.note = Some("Mouse & Keyboard inactive (check Enabled=1 or bindings.ini syntax).".to_owned());
             return;
@@ -771,6 +795,7 @@ fn title_bar(page: usize) -> Row {
 
 fn control_row_view(r: ControlRow) -> (&'static str, String, &'static str, &'static str) {
     match r {
+        ControlRow::CityDrive => ("City driving benchmark", "Start".into(), "now", "Drive the Ocean Beach route and measure rendered frames."),
         ControlRow::AimSensitivity => (
             "Aim sensitivity",
             format!("{:.4}", mnk::aim_sensitivity()),
@@ -901,6 +926,8 @@ fn show_controls(s: &State) {
 
     let effect_text = if s.menu.rebind.is_some() {
         "Press any keyboard key or Mouse1..Mouse5 to bind. Esc cancels; Delete clears.".to_owned()
+    } else if matches!(list.get(at), Some(ControlRow::CityDrive)) {
+        "Measures from first vehicle movement to arrival. Keeps ambient traffic and pedestrians.".to_owned()
     } else if let Some(ControlRow::Bind(i)) = list.get(at).copied() {
         format!("Default: {}. Applies immediately and saves to bindings.ini.", mnk::CONTROLS[i].default_text)
     } else {

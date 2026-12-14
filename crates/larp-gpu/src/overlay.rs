@@ -498,6 +498,27 @@ fn scale(panel: &Panel, width: u32, height: u32) -> u32 {
     s
 }
 
+/// Hit-test a visible menu row in the same centered layout used to render it.
+pub fn menu_row_at((width, height): (u32, u32), [x, y]: [f32; 2]) -> Option<usize> {
+    let slot = &SLOTS[Place::Middle as usize];
+    if !slot.shown.load(Ordering::Acquire) { return None; }
+    let guard = slot.panel.lock().unwrap_or_else(|e| e.into_inner());
+    let panel = &guard.as_ref()?.1;
+    let s = scale(panel, width, height);
+    if s == 0 { return None; }
+    let look = Look::menu(s);
+    let (w, h) = size(panel, &look);
+    let left = ((width - w * s) / 2) as f32;
+    if !(left..left + (w * s) as f32).contains(&(x * width as f32)) { return None; }
+    let y = (y * height as f32 - ((height - h * s) / 2) as f32) / s as f32;
+    let mut at = top(panel, &look);
+    panel.rows.iter().position(|row| {
+        let start = at;
+        at += row_height(&row.band, &look);
+        (start as f32..at as f32).contains(&y)
+    })
+}
+
 /// The pointer's fractional column on the settings slider row. During a
 /// drag keep tracking horizontally even if the pointer leaves the row.
 /// The cursor is normalized to the client area, which may stretch the output.
