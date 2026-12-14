@@ -1,4 +1,7 @@
 export default {
+  "Miscellaneous": "Diğer",
+  "Auto Enter Game": "Oyuna otomatik gir",
+  "Sends one controller A press at startup (frame 900). Do not confirm manually first. A slow startup may still need manual confirmation.": "Başlangıçta kontrolcüde A düğmesine bir kez basar (900. kare). Önceden elle onaylamayın. Yavaş başlangıçta elle onay gerekebilir.",
   "Apply FSR preset": "FSR ön ayarını uygula",
   "Check setup again after changing the runner or paths.": "Uyumluluk katmanını veya yolları değiştirdikten sonra kurulumu yeniden kontrol edin.",
   "Check the runner in System before playing.": "Oynamadan önce Sistem sekmesinden uyumluluk katmanını kontrol edin.",

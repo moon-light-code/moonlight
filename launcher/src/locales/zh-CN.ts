@@ -1,5 +1,8 @@
 // Simplified Chinese launcher translations — originally contributed by @megumiss (PR #137).
 export default {
+  "Miscellaneous": "其他",
+  "Auto Enter Game": "自动进入游戏",
+  "Sends one controller A press at startup (frame 900). Do not confirm manually first. A slow startup may still need manual confirmation.": "启动时按一次手柄 A 键（第 900 帧）。请勿提前手动确认。启动较慢时可能仍需手动确认。",
   "Apply FSR preset": "应用 FSR 预设",
   "Check setup again after changing the runner or paths.": "更改兼容层或路径后请重新检查配置。",
   "Check the runner in System before playing.": "开始游戏前请在“系统”中检查兼容层。",

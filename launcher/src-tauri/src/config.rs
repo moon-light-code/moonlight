@@ -81,6 +81,7 @@ pub struct LaunchOptions {
     pub console: String,
     pub resolution: String,
     pub skip_intro: bool,
+    pub auto_enter_game: bool,
     pub stream_budget: Option<u64>,
     pub card_budget: Option<u64>,
     pub kept_mips_mb: Option<u64>,
@@ -121,6 +122,7 @@ impl Default for LaunchOptions {
             console: "series-s".into(),
             resolution: DEFAULT.into(),
             skip_intro: true,
+            auto_enter_game: false,
             stream_budget: None,
             card_budget: None,
             kept_mips_mb: None,
@@ -572,6 +574,21 @@ mod tests {
             assert!(saved["launch"].get("dsPreferNative").is_none());
             assert_eq!(serde_json::from_value::<Config>(saved).unwrap(), config);
         }
+    }
+
+    #[test]
+    fn auto_enter_defaults_off_and_round_trips() {
+        let mut config: Config = serde_json::from_str(r#"{"launch":{}}"#).unwrap();
+        assert!(!config.launch.auto_enter_game);
+        config.launch.auto_enter_game = true;
+        let saved = serde_json::to_value(&config).unwrap();
+        assert_eq!(saved["launch"]["autoEnterGame"], true);
+        assert!(
+            serde_json::from_value::<Config>(saved)
+                .unwrap()
+                .launch
+                .auto_enter_game
+        );
     }
 
     #[test]

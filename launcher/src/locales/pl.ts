@@ -1,4 +1,7 @@
 export default {
+  "Miscellaneous": "Różne",
+  "Auto Enter Game": "Automatyczne wejście do gry",
+  "Sends one controller A press at startup (frame 900). Do not confirm manually first. A slow startup may still need manual confirmation.": "Naciska raz A na kontrolerze podczas uruchamiania (klatka 900). Nie potwierdzaj wcześniej ręcznie. Wolny start może wymagać ręcznego potwierdzenia.",
   "Apply FSR preset": "Zastosuj profil FSR",
   "Check setup again after changing the runner or paths.": "Sprawdź konfigurację ponownie po zmianie warstwy zgodności lub ścieżek.",
   "Check the runner in System before playing.": "Sprawdź warstwę zgodności w zakładce System przed rozpoczęciem gry.",

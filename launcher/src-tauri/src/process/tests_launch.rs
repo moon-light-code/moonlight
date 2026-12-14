@@ -1,6 +1,58 @@
 use super::*;
 
 #[test]
+fn auto_enter_only_writes_a_single_play_confirmation() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let path = root.join("launcher-auto-enter.txt");
+    for (kind, enabled, custom, write) in [
+        (Kind::Play, false, false, true),
+        (Kind::Play, true, true, true),
+        (Kind::Play, true, false, false),
+        (Kind::Shaders, true, false, true),
+        (Kind::Profile, true, false, true),
+    ] {
+        let mut child = command("vodka.exe");
+        apply_auto_enter(&mut child, root, kind, enabled, custom, write).unwrap();
+        assert!(!path.exists());
+        assert!(!child.get_envs().any(|(key, _)| key == "LARP_INPUT_SCRIPT"));
+    }
+    let mut child = command("vodka.exe");
+    apply_auto_enter(&mut child, root, Kind::Play, true, false, true).unwrap();
+    assert_eq!(fs::read_to_string(&path).unwrap(), "transient\nf900 press A 500\n");
+    assert_eq!(
+        child
+            .get_envs()
+            .find(|(k, _)| *k == "LARP_INPUT_SCRIPT")
+            .unwrap()
+            .1,
+        Some(path.as_os_str())
+    );
+    fs::write(&path, "old generated script").unwrap();
+    apply_auto_enter(&mut child, root, Kind::Play, true, false, true).unwrap();
+    assert_eq!(fs::read_to_string(path).unwrap(), "transient\nf900 press A 500\n");
+    assert!(!is_managed_larp_env("LARP_INPUT_SCRIPT"));
+}
+
+#[test]
+fn auto_enter_config_reaches_play_command() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let mut cfg = shader_config(root);
+    cfg.launch.auto_enter_game = true;
+    let child = prepare_command_for_adapter(&cfg, root, Kind::Play, None).unwrap();
+    if !std::env::var_os("LARP_INPUT_SCRIPT").is_some_and(|p| !p.is_empty()) {
+        let path = child
+            .get_envs()
+            .find(|(k, _)| *k == "LARP_INPUT_SCRIPT")
+            .unwrap()
+            .1
+            .unwrap();
+        assert_eq!(fs::read_to_string(path).unwrap(), "transient\nf900 press A 500\n");
+    }
+}
+
+#[test]
 fn truekeys_requires_both_loaders_and_the_ini() {
     let temp = tempfile::tempdir().unwrap();
     let game = temp.path();
@@ -467,7 +519,12 @@ fn mfg_unlocker_auto_resolves_and_requires_streamline() {
 }
 
 /// These overrides pass through unless the user explicitly selects a mode.
-const OPTIONAL_OVERRIDES: &[&str] = &["LARP_D3D12_DRED", "LARP_DUALSENSE", "LARP_DS_SDL"];
+const OPTIONAL_OVERRIDES: &[&str] = &[
+    "LARP_D3D12_DRED",
+    "LARP_DUALSENSE",
+    "LARP_DS_SDL",
+    "LARP_INPUT_SCRIPT",
+];
 
 /// Every `"LARP_*"` key literal in `prepare_command`'s source, so a key added there later
 /// without adding it to [`MANAGED_LARP_ENV_KEYS`] fails this test.

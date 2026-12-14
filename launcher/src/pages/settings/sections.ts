@@ -19,6 +19,7 @@ export function settingsSections(definitions: Iterable<Definition>, overrides: r
     folders: [...gameTabPathKeys, 'importSaves', 'driverProfile'],
     advanced: [...advancedEngineFields, ...advancedOverrideFields, 'shaderReplace'],
     experimental: [...definitions].filter(def => def.advanced).map(def => def.key),
+    misc: ['autoEnterGame'],
   }
   return settingsTabs.map(tab => ({ ...tab, keys: sections[tab.id] }))
 }

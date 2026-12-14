@@ -1,4 +1,7 @@
 export default {
+  "Miscellaneous": "متفرقات",
+  "Auto Enter Game": "الدخول التلقائي إلى اللعبة",
+  "Sends one controller A press at startup (frame 900). Do not confirm manually first. A slow startup may still need manual confirmation.": "يضغط زر A في وحدة التحكم مرة واحدة عند بدء التشغيل (الإطار 900). لا تؤكد يدويًا قبل ذلك. قد يتطلب البدء البطيء تأكيدًا يدويًا.",
   "Apply FSR preset": "تطبيق إعداد FSR المسبق",
   "Check setup again after changing the runner or paths.": "افحص الإعداد مجدداً بعد تغيير طبقة التوافق أو المسارات.",
   "Check the runner in System before playing.": "افحص طبقة التوافق في النظام قبل اللعب.",

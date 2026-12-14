@@ -99,7 +99,7 @@ fi
 # Explicit optional runtime folders, bindings and logs use Windows paths
 # inside the CLI. Keep already translated Windows overrides intact.
 extra_paths=()
-for key in LARP_FSR_PATH LARP_DLSS_PATH LARP_DLSS_INT8_DIR LARP_STREAMLINE_DIR LARP_XESS_PATH LARP_SDL_PATH LARP_MODS_DIR LARP_MNK_BINDINGS LARP_MFG_UNLOCKER LARP_LOG_FILE; do
+for key in LARP_FSR_PATH LARP_DLSS_PATH LARP_DLSS_INT8_DIR LARP_STREAMLINE_DIR LARP_XESS_PATH LARP_SDL_PATH LARP_MODS_DIR LARP_MNK_BINDINGS LARP_MFG_UNLOCKER LARP_LOG_FILE LARP_INPUT_SCRIPT; do
     value=${!key:-}
     [[ -n $value ]] || continue
     [[ $value != *$'\n'* && $value != *$'\r'* ]] || die "Invalid path for $key"
@@ -109,7 +109,7 @@ for key in LARP_FSR_PATH LARP_DLSS_PATH LARP_DLSS_INT8_DIR LARP_STREAMLINE_DIR L
         *) die "Use an absolute Linux or Windows path for $key." ;;
     esac
     path=$(linux_path "$value")
-    if [[ $key == LARP_MNK_BINDINGS || $key == LARP_MFG_UNLOCKER || $key == LARP_LOG_FILE ]]; then
+    if [[ $key == LARP_MNK_BINDINGS || $key == LARP_MFG_UNLOCKER || $key == LARP_LOG_FILE || $key == LARP_INPUT_SCRIPT ]]; then
         extra_paths+=("$(dirname -- "$path")")
     else
         extra_paths+=("$path")

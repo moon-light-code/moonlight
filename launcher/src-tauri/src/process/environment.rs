@@ -145,6 +145,27 @@ pub(crate) fn dry_check(mut config: Config) -> Result<String> {
     ctx.preflight(&child, true)
 }
 
+/// Generate a single bounded startup confirmation, not global keyboard input.
+/// A custom input script takes precedence. Dry checks do not create files.
+pub(super) fn apply_auto_enter(
+    child: &mut Command,
+    cache: &Path,
+    kind: Kind,
+    enabled: bool,
+    custom: bool,
+    write: bool,
+) -> Result<()> {
+    if kind != Kind::Play || !enabled || custom || !write {
+        return Ok(());
+    }
+    let path = cache.join("launcher-auto-enter.txt");
+    let mut script = tempfile::NamedTempFile::new_in(cache)?;
+    script.write_all(b"transient\nf900 press A 500\n")?;
+    script.persist(&path).map_err(|error| error.error)?;
+    child.env("LARP_INPUT_SCRIPT", path);
+    Ok(())
+}
+
 pub(super) fn build(
     ctx: &LaunchContext,
     config: &Config,
@@ -472,6 +493,20 @@ pub(super) fn build(
             child.arg(flag).arg(value.to_string());
         }
     }
+    #[cfg(windows)]
+    let custom_input = std::env::var_os("LARP_INPUT_SCRIPT").is_some_and(|p| !p.is_empty());
+    #[cfg(target_os = "linux")]
+    let custom_input = ctx
+        .inherited("LARP_INPUT_SCRIPT")
+        .is_some_and(|p| !p.is_empty());
+    apply_auto_enter(
+        &mut child,
+        &paths.cache_dir,
+        kind,
+        launch.auto_enter_game,
+        custom_input,
+        write,
+    )?;
     child.arg("--");
     if launch.skip_intro {
         child.arg("-skipToIIS");

@@ -212,6 +212,12 @@ export const launchFields: LaunchFieldMeta[] = [
     control: 'toggle',
   },
   {
+    key: 'autoEnterGame',
+    label: 'Auto Enter Game',
+    description: 'Sends one controller A press at startup (frame 900). Do not confirm manually first. A slow startup may still need manual confirmation.',
+    control: 'toggle',
+  },
+  {
     key: 'weatherFix',
     label: 'Dynamic Weather Fix (Experimental)',
     description: 'Try this if the weather stops changing.',
@@ -345,6 +351,7 @@ export const settingsTabs: { id: SettingsTab; label: string }[] = [
   { id: 'folders', label: 'Folders' },
   { id: 'advanced', label: 'Advanced' },
   { id: 'experimental', label: 'Experimental' },
+  { id: 'misc', label: 'Miscellaneous' },
 ]
 
 export interface KeybindActionMeta {

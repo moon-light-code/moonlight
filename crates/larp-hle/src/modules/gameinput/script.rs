@@ -4,10 +4,14 @@
 //! host pad there (buttons added, a stick or trigger the script sets taking
 //! its value), or the script's alone with none there. The steps run in the
 //! poll thread, so a reading is made per change of the merged state.
+//! An optional `transient` first line instead overlays only non-neutral
+//! scripted input. Before a scheduled press and after its release, the
+//! physical host slots are left exactly as sampled.
 //!
 //! One step a line, `#` starts a comment:
 //!
 //! ```text
+//! [transient]                 # optional first line, before any steps
 //! <when> <what>
 //! <when>: <seconds>s since the process started | f<frame> (frames begun)
 //! <what>: press <button> [<ms>]   down, held <ms> (150), up
@@ -152,8 +156,9 @@ fn what(words: &[&str]) -> Result<What, String> {
     })
 }
 
-/// The steps of a script, or the first bad line (from 1) and what is wrong.
-fn parse(text: &str) -> Result<Vec<Step>, (usize, String)> {
+/// The script mode and steps, or the first bad line (from 1) and why.
+fn parse(text: &str) -> Result<(bool, Vec<Step>), (usize, String)> {
+    let mut transient = false;
     let mut steps = Vec::new();
     for (i, line) in text.lines().enumerate() {
         let line = line.split('#').next().unwrap_or_default();
@@ -161,16 +166,21 @@ fn parse(text: &str) -> Result<Vec<Step>, (usize, String)> {
         let Some((first, rest)) = words.split_first() else {
             continue;
         };
+        if words == ["transient"] && !transient && steps.is_empty() {
+            transient = true;
+            continue;
+        }
         let step = when(first).and_then(|when| what(rest).map(|what| Step { when, what }));
         steps.push(step.map_err(|e| (i + 1, e))?);
     }
-    Ok(steps)
+    Ok((transient, steps))
 }
 
 /// The host's input with the script's pad on host slot 0.
 struct Scripted {
     host: Box<dyn Source>,
     started: Instant,
+    transient: bool,
     /// Steps still to happen, in file order.
     pending: Vec<Step>,
     buttons: u32,
@@ -183,8 +193,7 @@ struct Scripted {
 impl Scripted {
     /// Brings the script up to now: releases first, so a press made in this
     /// poll is seen down by at least one reading.
-    fn advance(&mut self) {
-        let now = Instant::now();
+    fn advance(&mut self, now: Instant, frame: u64) {
         let buttons = &mut self.buttons;
         self.releases.retain(|&(at, bit)| {
             let due = at <= now;
@@ -197,7 +206,6 @@ impl Scripted {
             return;
         }
         let elapsed = now.saturating_duration_since(self.started);
-        let frame = larp_gpu::frame::current();
         let due = |s: &Step| match s.when {
             When::Seconds(at) => elapsed >= at,
             When::Frame(at) => frame >= at,
@@ -222,6 +230,20 @@ impl Scripted {
                 What::Trigger(s, v) => self.triggers[s] = (v != 0.0).then_some(v),
             }
         }
+    }
+
+    /// Keep a transient script out of host slot 0 whenever it contributes
+    /// no input. Expiring the last press leaves the physical sample intact;
+    /// the merged gamepad still reports the button release normally.
+    fn apply_at(&mut self, slot_zero: &mut Option<PadState>, now: Instant, frame: u64) -> bool {
+        self.advance(now, frame);
+        let active = self.buttons != 0
+            || self.sticks.iter().any(Option::is_some)
+            || self.triggers.iter().any(Option::is_some);
+        if !self.transient || active {
+            *slot_zero = Some(self.over(slot_zero.unwrap_or_default()));
+        }
+        self.buttons & B != 0
     }
 
     /// The host pad with the script's state on top.
@@ -250,9 +272,12 @@ impl Source for Scripted {
         self.host.pad_is_playstation(slot)
     }
     fn apply_script(&mut self, slot_zero: &mut Option<PadState>) -> bool {
-        self.advance();
-        *slot_zero = Some(self.over(slot_zero.unwrap_or_default()));
-        self.buttons & B != 0
+        let frame = if self.pending.is_empty() {
+            0
+        } else {
+            larp_gpu::frame::current()
+        };
+        self.apply_at(slot_zero, Instant::now(), frame)
     }
     fn keys(&mut self) -> Vec<super::KeyState> {
         self.host.keys()
@@ -318,17 +343,19 @@ pub(super) fn wrap(host: Box<dyn Source>) -> Box<dyn Source> {
         }
     };
     match parse(&text) {
-        Ok(steps) => {
+        Ok((transient, steps)) => {
             let started = process_start();
             tracing::info!(
                 path = %path.display(),
                 steps = steps.len(),
                 process_age_s = format_args!("{:.1}", started.elapsed().as_secs_f64()),
-                "input script: played on pad slot 0, which is connected from now on"
+                transient,
+                "input script: played on pad slot 0"
             );
             Box::new(Scripted {
                 host,
                 started,
+                transient,
                 pending: steps,
                 buttons: 0,
                 releases: Vec::new(),
@@ -340,5 +367,102 @@ pub(super) fn wrap(host: Box<dyn Source>) -> Box<dyn Source> {
             tracing::warn!(path = %path.display(), line, "input script: refused, none is played: {e}");
             host
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct NoHost;
+    impl Source for NoHost {
+        fn pad(&mut self, _: usize) -> Option<(PadState, u32)> {
+            None
+        }
+        fn keys(&mut self) -> Vec<super::super::KeyState> {
+            Vec::new()
+        }
+        fn rumbler(&self) -> super::super::Rumbler {
+            Box::new(|_, _| {})
+        }
+    }
+
+    fn script(text: &str, started: Instant) -> Scripted {
+        let (transient, pending) = parse(text).unwrap();
+        Scripted {
+            host: Box::new(NoHost),
+            started,
+            transient,
+            pending,
+            buttons: 0,
+            releases: Vec::new(),
+            sticks: [None; 2],
+            triggers: [None; 2],
+        }
+    }
+
+    #[test]
+    fn transient_confirmation_only_overlays_during_the_press() {
+        let start = Instant::now();
+        let mut script = script("transient\nf900 press A 500\n", start);
+        for (frame, ms, expected) in [
+            (899, 0, None),
+            (900, 1, Some(A)),
+            (901, 500, Some(A)),
+            (902, 501, None),
+            (5000, 9000, None),
+        ] {
+            let mut slot = None;
+            assert!(!script.apply_at(&mut slot, start + Duration::from_millis(ms), frame));
+            assert_eq!(slot.map(|pad| pad.buttons), expected);
+        }
+    }
+
+    #[test]
+    fn transient_confirmation_preserves_physical_input_and_disconnects() {
+        let start = Instant::now();
+        let mut script = script("transient\nf900 press A 500\n", start);
+        let physical = PadState {
+            buttons: B | X,
+            left_x: 0.7,
+            right_trigger: 0.4,
+            ..PadState::default()
+        };
+        let mut slot = Some(physical);
+        assert!(!script.apply_at(&mut slot, start, 899));
+        assert_eq!(slot, Some(physical));
+        assert!(!script.apply_at(&mut slot, start, 900));
+        assert_eq!(
+            slot,
+            Some(PadState {
+                buttons: A | B | X,
+                ..physical
+            })
+        );
+        let mut slot = Some(physical);
+        assert!(!script.apply_at(&mut slot, start + Duration::from_millis(500), 901));
+        assert_eq!(slot, Some(physical));
+        let mut slot = None;
+        assert!(!script.apply_at(&mut slot, start + Duration::from_secs(2), 902));
+        assert_eq!(slot, None);
+    }
+
+    #[test]
+    fn legacy_scripts_keep_their_existing_connected_slot() {
+        let start = Instant::now();
+        let mut script = script("f900 press A 500\n", start);
+        for (frame, ms, expected) in [(899, 0, 0), (900, 1, A), (901, 501, 0), (999, 1000, 0)] {
+            let mut slot = None;
+            script.apply_at(&mut slot, start + Duration::from_millis(ms), frame);
+            assert_eq!(slot.map(|pad| pad.buttons), Some(expected));
+        }
+    }
+
+    #[test]
+    fn transient_directive_is_explicit_and_precedes_steps() {
+        assert!(parse("# startup\ntransient\nf900 press A 500").unwrap().0);
+        assert!(!parse("# transient\nf900 press A 500").unwrap().0);
+        assert_eq!(parse("f900 press A 500\ntransient").unwrap_err().0, 2);
+        assert_eq!(parse("transient\ntransient").unwrap_err().0, 2);
     }
 }

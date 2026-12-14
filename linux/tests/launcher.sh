@@ -44,6 +44,7 @@ printf '%s\n' "$PWD" "$WINEDLLOVERRIDES" "$LARP_DATA_DIR" "$LARP_CACHE_DIR" \
     "$LARP_SHADER_REPLACE" "${PRESSURE_VESSEL_FILESYSTEMS_RW:-}" "${PROTONPATH:-}" "$WINEPREFIX" > "$RECORD.env"
 printf '%s\n' "${LARP_FSR_PATH:-}" "${LARP_DLSS_PATH:-}" "${LARP_MNK_BINDINGS:-}" > "$RECORD.paths"
 printf '%s\n' "${LARP_LOG_FILE:-}" > "$RECORD.log-path"
+printf '%s\n' "${LARP_INPUT_SCRIPT:-}" > "$RECORD.input-script"
 exit "${STATUS:-0}"
 STUB
 cp "$scratch/bin/umu-run" "$scratch/bin/wine"
@@ -52,7 +53,7 @@ export HOME="$scratch/home" PATH="$scratch/bin:/usr/bin:/bin" RECORD="$scratch/a
 export PROTONPATH="$scratch/Proton" VODKA_RUNNER=proton WINEPREFIX="$scratch/prefix"
 export LARP_LINUX_DATA="$scratch/saves" LARP_LINUX_CACHE="$scratch/cache"
 export WINEDLLOVERRIDES='test=n' PRESSURE_VESSEL_FILESYSTEMS_RW='/existing'
-unset CARGO_TARGET_DIR WINE LARP_GAME_EXE LARP_LOG_FILE
+unset CARGO_TARGET_DIR WINE LARP_GAME_EXE LARP_LOG_FILE LARP_INPUT_SCRIPT
 cd -- "$scratch"
 
 reject() {
@@ -222,6 +223,15 @@ grep -Fxq 'Z:\run\media\deck\External Drive\fsr' "$RECORD.paths"
 grep -Fxq 'C:\native\dlss' "$RECORD.paths"
 grep -Fxq "Z:${scratch//\//\\}\\my keys.ini" "$RECORD.paths"
 grep -Fq '/run/media/deck/External Drive/fsr' "$RECORD.env"
+
+# The optional launcher startup confirmation is a file, not a directory.
+mkdir -p "$scratch/input scripts"
+printf 'f900 press A 500\n' > "$scratch/input scripts/start.txt"
+LARP_INPUT_SCRIPT="$scratch/input scripts/start.txt" bash "$run" --config
+grep -Fxq "Z:${scratch//\//\\}\\input scripts\\start.txt" "$RECORD.input-script"
+grep -Fq "$scratch/input scripts" "$RECORD.env"
+LARP_INPUT_SCRIPT='C:\input\custom.txt' bash "$run" --config
+grep -Fxq 'C:\input\custom.txt' "$RECORD.input-script"
 
 # Native launcher compatibility modes use the same normalization as --prepare.
 reject 'absolute Linux path' bash "$run" --translate 'Title %1'

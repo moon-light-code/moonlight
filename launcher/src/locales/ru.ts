@@ -1,5 +1,8 @@
 // English keys are also the fallback strings used by the launcher.
 export default {
+  "Miscellaneous": "Разное",
+  "Auto Enter Game": "Автоматический вход в игру",
+  "Sends one controller A press at startup (frame 900). Do not confirm manually first. A slow startup may still need manual confirmation.": "Один раз нажимает кнопку A контроллера при запуске (кадр 900). Не подтверждайте вручную заранее. При медленном запуске может потребоваться ручное подтверждение.",
   "Apply FSR preset": "Применить профиль FSR",
   "Check setup again after changing the runner or paths.": "Проверьте конфигурацию снова после смены слоя совместимости или путей.",
   "Check the runner in System before playing.": "Проверьте слой совместимости в разделе «Система» перед игрой.",
