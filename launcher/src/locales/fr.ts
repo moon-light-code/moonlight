@@ -1320,6 +1320,8 @@ export default {
   "Text": "Texte",
   "Texture Detail": "Détail des textures",
   "Texture Mip Bias": "Niveau de netteté des textures",
+  "Automatic mip bias (auto-soft)": "Biais MIP automatique (auto-soft)",
+  "Uses the upscaling ratio in place of the saved launcher value. Adds to the game’s mip bias and may increase shimmer.": "Utilise le facteur de mise à l’échelle à la place de la valeur enregistrée dans le lanceur. Ce réglage s’ajoute au biais MIP du jeu et peut accentuer le scintillement.",
   "Texture Retention Cache Budget": "Budget du cache de conservation des textures",
   "Texture cache": "Cache des textures",
   "Texture detail": "Détail des textures",

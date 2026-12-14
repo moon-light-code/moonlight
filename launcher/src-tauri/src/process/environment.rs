@@ -363,7 +363,9 @@ pub(super) fn build(
             child.env("LARP_MODS_DIR", dir);
         }
     }
-    if let Some(bias) = launch.mip_bias {
+    if launch.auto_mip_bias {
+        child.env("LARP_MIP_BIAS", "auto-soft");
+    } else if let Some(bias) = launch.mip_bias {
         child.env("LARP_MIP_BIAS", bias.to_string());
     }
     // GPU crash diagnostics: the engine's device-removed data (DRED) switch,

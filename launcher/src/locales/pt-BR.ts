@@ -1134,6 +1134,8 @@ export default {
   "Text": "Texto",
   "Texture Detail": "Detalhes das texturas",
   "Texture Mip Bias": "Ajuste de MIP das texturas",
+  "Automatic mip bias (auto-soft)": "Ajuste automático de MIP (auto-soft)",
+  "Uses the upscaling ratio in place of the saved launcher value. Adds to the game’s mip bias and may increase shimmer.": "Usa o fator de ampliação no lugar do valor salvo no launcher. Soma-se ao ajuste de MIP do jogo e pode aumentar a cintilação.",
   "Texture cache": "Cache de texturas",
   "Texture detail": "Detalhes das texturas",
   "Texture distance, HD models": "Distância das texturas, modelos HD",

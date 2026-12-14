@@ -79,6 +79,7 @@ function setLaunchOptionValue(key: keyof LaunchOptions, value: string | boolean 
 }
 
 function handleLaunchInput(target: HTMLInputElement | HTMLSelectElement, key: keyof LaunchOptions): void {
+  if (key === 'mipBias' && state.config.launch.autoMipBias) return
   if (!target.reportValidity()) return
   const field = launchFields.find(f => f.key === key)
   let value: string | boolean | number | null = target.value

@@ -203,6 +203,7 @@ function runtimeNote(id: 'dlss' | 'xess'): string {
 
 /** Contextual dimming rules inspired by Downhill Revived (`when` + `offHint`). */
 function getFieldDimState(key: string): { disabled: boolean; offHint?: string } {
+  if (key === 'mipBias' && state.config.launch.autoMipBias) return { disabled: true }
   if (state.config?.linux?.pins && Object.hasOwn(state.config.linux.pins, key)) {
     return { disabled: true, offHint: t('Pinned in Settings → Game & Launcher') }
   }

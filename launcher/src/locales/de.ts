@@ -1134,6 +1134,8 @@ export default {
   "Text": "Text",
   "Texture Detail": "Texturdetails",
   "Texture Mip Bias": "Mip-Bias für Texturen",
+  "Automatic mip bias (auto-soft)": "Automatischer Mip-Bias (auto-soft)",
+  "Uses the upscaling ratio in place of the saved launcher value. Adds to the game’s mip bias and may increase shimmer.": "Ersetzt den gespeicherten Launcher-Wert vorübergehend durch einen vom Skalierungsfaktor abhängigen Wert. Dieser kommt zum Mip-Bias des Spiels hinzu und kann das Flimmern verstärken.",
   "Texture cache": "Textur-Cache",
   "Texture detail": "Texturdetails",
   "Texture distance, HD models": "Texturreichweite, HD-Modelle",

@@ -272,11 +272,17 @@ export const launchFields: LaunchFieldMeta[] = [
     ],
   },
   {
+    key: 'autoMipBias',
+    label: 'Automatic mip bias (auto-soft)',
+    description: 'Uses the upscaling ratio in place of the saved launcher value. Adds to the game’s mip bias and may increase shimmer.',
+    control: 'toggle',
+  },
+  {
     key: 'mipBias',
     label: 'Texture Mip Bias',
     description: 'Lower values sharpen textures but may cause shimmer.',
     control: 'decimal',
-    placeholder: 'Auto',
+    placeholder: 'Default',
   },
   {
     key: 'streamBudget',
@@ -522,6 +528,7 @@ export const advancedEngineFields: string[] = [
   'lazyPipelines',
   'gpuCrashDiagnostics',
   'subrenderWorkers',
+  'autoMipBias',
   'mipBias',
   'streamBudget',
   'cardBudget',

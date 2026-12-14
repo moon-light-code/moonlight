@@ -1134,6 +1134,8 @@ export default {
   "Text": "النص",
   "Texture Detail": "تفاصيل الخامات",
   "Texture Mip Bias": "انحياز مستوى تفاصيل الخامات (Mip)",
+  "Automatic mip bias (auto-soft)": "انحياز Mip تلقائي (auto-soft)",
+  "Uses the upscaling ratio in place of the saved launcher value. Adds to the game’s mip bias and may increase shimmer.": "يستخدم نسبة رفع الدقة بدلًا من القيمة المحفوظة في المشغّل. يُضاف إلى انحياز Mip الخاص باللعبة وقد يزيد الوميض.",
   "Texture cache": "التخزين المؤقت للخامات",
   "Texture detail": "تفاصيل الخامات",
   "Texture distance, HD models": "مدى عرض الخامات (نماذج HD)",

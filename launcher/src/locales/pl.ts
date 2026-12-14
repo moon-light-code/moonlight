@@ -1134,6 +1134,8 @@ export default {
   "Text": "Tekst",
   "Texture Detail": "Szczegółowość tekstur",
   "Texture Mip Bias": "Przesunięcie poziomu mipmap",
+  "Automatic mip bias (auto-soft)": "Automatyczne przesunięcie mipmap (auto-soft)",
+  "Uses the upscaling ratio in place of the saved launcher value. Adds to the game’s mip bias and may increase shimmer.": "Używa współczynnika skalowania zamiast wartości zapisanej w launcherze. Dodaje się do przesunięcia mipmap w grze i może nasilić migotanie.",
   "Texture cache": "Pamięć podręczna tekstur",
   "Texture detail": "Szczegółowość tekstur",
   "Texture distance, HD models": "Zasięg tekstur, modele HD",

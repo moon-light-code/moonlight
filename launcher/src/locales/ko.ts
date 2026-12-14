@@ -1300,6 +1300,8 @@ export default {
   "Text": "텍스트",
   "Texture Detail": "텍스처 세부 묘사",
   "Texture Mip Bias": "텍스처 밉 바이어스",
+  "Automatic mip bias (auto-soft)": "자동 밉 바이어스 (auto-soft)",
+  "Uses the upscaling ratio in place of the saved launcher value. Adds to the game’s mip bias and may increase shimmer.": "런처에 저장된 값 대신 업스케일링 비율에 따라 조정합니다. 게임 자체의 밉 바이어스에 더해지며 반짝임이 심해질 수 있습니다.",
   "Texture Retention Cache Budget": "텍스처 보존 캐시 예산",
   "Texture cache": "텍스처 캐시",
   "Texture detail": "텍스처 세부 묘사",

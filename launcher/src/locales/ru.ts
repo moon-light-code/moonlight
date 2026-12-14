@@ -1332,6 +1332,8 @@ export default {
   "Text": "Текст",
   "Texture Detail": "Детализация текстур",
   "Texture Mip Bias": "Смещение MIP-уровня текстур",
+  "Automatic mip bias (auto-soft)": "Автосмещение MIP-уровня (auto-soft)",
+  "Uses the upscaling ratio in place of the saved launcher value. Adds to the game’s mip bias and may increase shimmer.": "Вместо сохранённого в лаунчере значения рассчитывает смещение по коэффициенту масштабирования. Оно суммируется со смещением MIP-уровня в игре и может усилить мерцание.",
   "Texture Retention Cache Budget": "Лимит кэша удержания текстур",
   "Texture cache": "Кэш текстур",
   "Texture detail": "Детализация текстур",

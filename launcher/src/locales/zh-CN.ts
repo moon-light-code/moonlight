@@ -1288,6 +1288,8 @@ export default {
   "Text": "文字",
   "Texture Detail": "纹理细节",
   "Texture Mip Bias": "纹理 Mip 偏移",
+  "Automatic mip bias (auto-soft)": "自动 Mip 偏移（auto-soft）",
+  "Uses the upscaling ratio in place of the saved launcher value. Adds to the game’s mip bias and may increase shimmer.": "根据超分辨率缩放比例计算偏移，暂时替代启动器中保存的数值。该偏移会与游戏自身的 Mip 偏移相加，可能加重闪烁。",
   "Texture cache": "纹理缓存",
   "Texture detail": "纹理细节",
   "Texture detail distance scale, all textures.": "所有纹理的细节距离比例。",

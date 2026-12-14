@@ -1134,6 +1134,8 @@ export default {
   "Text": "Metin",
   "Texture Detail": "Doku ayrıntısı",
   "Texture Mip Bias": "Doku MIP sapması",
+  "Automatic mip bias (auto-soft)": "Otomatik MIP sapması (auto-soft)",
+  "Uses the upscaling ratio in place of the saved launcher value. Adds to the game’s mip bias and may increase shimmer.": "Başlatıcıda kayıtlı değer yerine ölçeklendirme oranını kullanır. Oyunun MIP sapmasına eklenir ve parıldamayı artırabilir.",
   "Texture cache": "Doku önbelleği",
   "Texture detail": "Doku ayrıntısı",
   "Texture distance, HD models": "Doku mesafesi, HD modeller",

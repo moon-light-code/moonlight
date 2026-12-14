@@ -1316,6 +1316,8 @@ export default {
   "Text": "文字",
   "Texture Detail": "材質細節",
   "Texture Mip Bias": "材質 Mip 偏移",
+  "Automatic mip bias (auto-soft)": "自動 Mip 偏移（auto-soft）",
+  "Uses the upscaling ratio in place of the saved launcher value. Adds to the game’s mip bias and may increase shimmer.": "依升頻比例計算偏移，暫時取代啟動器中儲存的數值。此偏移會與遊戲本身的 Mip 偏移相加，可能使閃爍更明顯。",
   "Texture Retention Cache Budget": "紋理保留快取預算",
   "Texture cache": "材質快取",
   "Texture detail": "材質細節",
