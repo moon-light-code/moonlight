@@ -2242,7 +2242,12 @@ impl Module {
                             && matches!(self.types[inst.ty.0 as usize], TypeDef::Float)
                             && matches!(op, Bin::Add | Bin::Sub | Bin::Mul | Bin::SDiv)
                         {
-                            w.record(2, &[rel(*a), rel(*b), op.code(), 0x1f]);
+                            // `SAFE_FP` (RX 6000/7000 by default): `0x19` = `UnsafeAlgebra |
+                            // nsz | arcp`, without `nnan` (0x02) and `ninf` (0x04), so
+                            // `amdxc64.dll` keeps NaN/Inf guards and does not spread black
+                            // patches through indirect lighting (VODKA #1157).
+                            let fmf = if super::shader_opt() & super::SAFE_FP != 0 { 0x19 } else { 0x1f };
+                            w.record(2, &[rel(*a), rel(*b), op.code(), fmf]);
                         } else {
                             w.record(2, &[rel(*a), rel(*b), op.code()]);
                         }
