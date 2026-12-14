@@ -1,7 +1,7 @@
 //! AMD's FidelityFX runtime on the host: the loader
 //! `amd_fidelityfx_loader_dx12.dll` and the effect libraries beside it
 //! (`amd_fidelityfx_upscaler_dx12.dll`, `amd_fidelityfx_framegeneration_dx12.dll`),
-//! from the folder `LARP_FSR_PATH` names. FSR upscaling ([`crate::dlss`])
+//! from `LARP_FSR_PATH` or the adjacent `fsr` folder. FSR upscaling ([`crate::dlss`])
 //! and FSR frame generation ([`crate::dlssfg`]) call it through [`api`].
 //!
 //! The runtime is loaded and called by function pointer, not linked:
@@ -286,8 +286,41 @@ pub fn backend() -> Option<BackendDx12> {
     Some(BackendDx12 { header: Header::new(CREATE_BACKEND_DX12), device: host.device.as_raw() })
 }
 
-fn wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(Some(0)).collect()
+const LOADER: &str = "amd_fidelityfx_loader_dx12.dll";
+
+fn loader_path(
+    configured: Option<std::ffi::OsString>,
+    executable: impl FnOnce() -> Option<std::path::PathBuf>,
+) -> Option<std::path::PathBuf> {
+    if let Some(folder) = configured {
+        // Explicit overrides, including an empty one, always take precedence.
+        return (!folder.to_string_lossy().trim().is_empty())
+            .then(|| std::path::PathBuf::from(folder).join(LOADER));
+    }
+    let exe = executable()?;
+    let path = exe.parent()?.join("fsr").join(LOADER);
+    path.is_file().then_some(path)
+}
+
+#[test]
+fn cli_fsr_respects_overrides_and_only_probes_the_adjacent_package() {
+    // A run that failed before cleaning up can leave this folder behind,
+    // and a later process may get the same id: start from an empty one.
+    let dir = std::env::temp_dir().join(format!("vodka-fsr-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir(&dir).unwrap();
+    let exe = || Some(dir.join("vodka.exe"));
+    assert_eq!(loader_path(None, || None), None);
+    std::fs::write(dir.join(LOADER), []).unwrap();
+    assert_eq!(loader_path(None, exe), None);
+    let fsr = dir.join("fsr");
+    std::fs::create_dir(&fsr).unwrap();
+    std::fs::write(fsr.join(LOADER), []).unwrap();
+    assert_eq!(loader_path(None, exe), Some(fsr.join(LOADER)));
+    assert_eq!(loader_path(Some("  ".into()), || panic!()), None);
+    let other = dir.join("other");
+    assert_eq!(loader_path(Some(other.clone().into_os_string()), || panic!()), Some(other.join(LOADER)));
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 fn export(module: usize, name: &std::ffi::CStr) -> Result<usize, String> {
@@ -351,7 +384,7 @@ pub fn provider(context: &mut Context) -> Option<String> {
     Some(unsafe { std::ffi::CStr::from_ptr(q.name.cast()) }.to_string_lossy().into_owned())
 }
 
-/// Loads the runtime from `LARP_FSR_PATH` once the host device is made.
+/// Loads the configured or packaged runtime once the host device is made.
 /// Ok: the line to print, with the versions offered on this device; Err:
 /// why FSR is not there. Calling again returns the first answer.
 pub fn prepare() -> Result<String, String> {
@@ -362,12 +395,11 @@ pub fn prepare() -> Result<String, String> {
 fn load() -> Result<String, String> {
     use windows_sys::Win32::System::LibraryLoader::{LOAD_WITH_ALTERED_SEARCH_PATH, LoadLibraryExW};
     crate::host::host().ok_or("no host D3D12 device")?;
-    let folder = std::env::var("LARP_FSR_PATH")
-        .ok()
-        .filter(|p| !p.trim().is_empty())
-        .ok_or("LARP_FSR_PATH unset (the folder of amd_fidelityfx_loader_dx12.dll)")?;
-    let path = format!(r"{}\amd_fidelityfx_loader_dx12.dll", folder.trim_end_matches(['\\', '/']));
-    let w = wide(&path);
+    use std::os::windows::ffi::OsStrExt;
+    let path = loader_path(std::env::var_os("LARP_FSR_PATH"), || std::env::current_exe().ok())
+        .ok_or("no packaged FidelityFX loader selected. Set LARP_FSR_PATH to its folder")?;
+    let w: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    let path = path.display();
     // SAFETY: a terminated path. The altered search finds the effect
     // libraries the loader loads from its own folder.
     let module = unsafe { LoadLibraryExW(w.as_ptr(), std::ptr::null_mut(), LOAD_WITH_ALTERED_SEARCH_PATH) };
