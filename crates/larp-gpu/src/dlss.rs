@@ -387,8 +387,8 @@ pub fn render_size(width: i32, height: i32) -> (i32, i32) {
 fn scaled_size(width: i32, height: i32, scale: f32, backend: u32) -> (i32, i32) {
     // Scaled render targets must agree with the number of full 16x16 tiles.
     // For example, 3440x1440 Balanced rounded to 1995x835 in 0.6.2 (#807).
-    // Native DLAA uses the output rectangle itself, including 1080-line modes.
-    let unit = if backend == DLSS && scale == 1.0 { 1 } else { GRID };
+    // DLAA and FSR Native AA use the exact output rectangle, including 1080-line modes.
+    let unit = if matches!(backend, DLSS | FSR) && scale == 1.0 { 1 } else { GRID };
     let side = |output: i32| {
         let lines = (f64::from(output) * f64::from(scale) / f64::from(unit)).round() as i32;
         lines.min(output / unit).max(1) * unit
@@ -2256,6 +2256,20 @@ mod tests {
         for backend in [FSR, XESS] {
             assert_eq!(scaled_size(1920, 1080, 0.5, backend), (960, 544));
         }
+    }
+
+    #[test]
+    fn fsr_native_preserves_the_output_only_at_exact_scale() {
+        let render = |console, scale| {
+            let scale = resolved_scale(scale, console, FSR, Some((1920, 1080)));
+            scaled_size(1920, 1080, scale, FSR)
+        };
+        assert_eq!(render(Console::SeriesX, 1.0), (1920, 1080));
+        assert_eq!(render(Console::SeriesX, 1.0_f32.next_down()), (1920, 1072));
+        assert_eq!(render(Console::SeriesX, 0.77), (1472, 832));
+        assert_eq!(render(Console::SeriesX, QUALITY), (1280, 720));
+        assert_eq!(render(Console::SeriesS, 1.0), (1280, 720));
+        assert_eq!(scaled_size(1920, 1080, 1.0, XESS), (1920, 1072));
     }
 
     #[test]

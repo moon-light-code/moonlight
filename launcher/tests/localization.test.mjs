@@ -64,6 +64,15 @@ test('Series S native mode matches supported DLSS output sizes', () => {
   assert.ok(allowsNative('series-x', '3840x2160', 'dlss', true))
 })
 
+test('FSR preview keeps exact Native AA dimensions only on Series X', () => {
+  for (const backend of ['fsr', 'default']) {
+    assert.equal(renderDimensions('series-x', '1920x1080', 'native', backend, false), '1920×1080')
+    assert.equal(renderDimensions('series-s', '1920x1080', 'native', backend, false), '1280×720')
+  }
+  assert.equal(renderDimensions('series-x', '1920x1080', 'ultra quality', 'fsr', true), '1472×832')
+  assert.equal(renderDimensions('series-x', '1920x1080', 'native', 'xess', true), '1920×1072')
+})
+
 test('DLSS preview follows the output resolution on both profiles', () => {
   for (const profile of ['series-s', 'series-x']) {
     for (const [mode, size] of Object.entries({
