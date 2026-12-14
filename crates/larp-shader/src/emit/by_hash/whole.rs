@@ -14,10 +14,11 @@
     // whole console wave's with no exchange.
     (0x804b342cb4b9d1e9, Rule::LanePairs),
 
-    // These ten unreplaced tile writers have independent console waves and no guest LDS.
-    // Keep paired lanes for their 64-lane ballots without block-wide rendezvous.
-    // Preserve the guarded stripped fallback if pairing is ever refused. The six
-    // previously changed by #432 deliberately retain their separate policy.
+    // These unreplaced tile writers (and the translated fallback path for plain
+    // Cascades when no shipped replacement/Blackwell nvidia-od sidecar is active)
+    // have independent console waves and no guest LDS. Keep paired lanes for
+    // their 64-lane ballots without block-wide rendezvous, preserving the guarded
+    // stripped fallback if pairing is ever refused.
     (0xab5455fc6abb804f, Rule::LanePairs), // CS_ShadowRenderTiledCascadesAlpha
     (0x31d703207b51549a, Rule::LanePairs), // CS_ShadowRenderTiledMiscAlpha
     (0x1d44a723bdebbf27, Rule::LanePairs), // CS_ShadowRenderTiledMiscHairAlpha
@@ -28,6 +29,13 @@
     (0xb4b0427232707598, Rule::LanePairs), // CS_ShadowRenderTiledMiscHairPPPC
     (0xabd7a22106898c66, Rule::LanePairs), // CS_ShadowRenderTiledMiscHairAlphaPPPC
     (0xd7db57731ada919b, Rule::LanePairs), // CS_ShadowRenderTiledCascadesAlphaPPPC
+    (0x191ecaed66eea3b1, Rule::LanePairs), // CS_ShadowRenderTiledCascades
+    (0xbe6ce5d849d51127, Rule::LanePairs), // CS_ShadowRenderTiledCascadesCB
+    (0x922e1d0ee1e19a85, Rule::LanePairs), // CS_ShadowRenderTiledCascadesAlphaCB
+    (0xce79e9eba7ae0348, Rule::LanePairs), // CS_ShadowRenderTiledCascadesPPPC
+    (0x20b78ee12ecdb57d, Rule::LanePairs), // CS_ShadowRenderTiledCascadesCBPPPC
+    (0xf133e35efed2a48a, Rule::LanePairs), // CS_ShadowRenderTiledCascadesAlphaCBPPPC
+    (0xfa0bd10a35bfef3c, Rule::LanePairs), // CS_ShadowRenderTiledMiscAlphaPPPC
 
     // CS_GenerateShadowMasks_HairOnly (8 x 8 threads: one 8 x 8-pixel tile per console wave).
     // The wave is the tile, and its 64 lanes are also 64 workers on a list:
