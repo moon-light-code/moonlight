@@ -24,6 +24,7 @@
 
 mod file;
 mod menu;
+mod zh;
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;

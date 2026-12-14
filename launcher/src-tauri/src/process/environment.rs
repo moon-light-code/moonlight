@@ -73,6 +73,7 @@ pub(super) const MANAGED_LARP_ENV_KEYS: &[&str] = &[
     "LARP_STREAMLINE_DIR",
     "LARP_MNK_BINDINGS",
     "LARP_OVERLAY_THEME",
+    "LARP_OVERLAY_LANG",
     "LARP_XESS_FG",
     "LARP_MFG_UNLOCKER",
     "LARP_DLSS_PRESET",
@@ -261,6 +262,11 @@ pub(super) fn build(
             child.env("LARP_MNK_BINDINGS", bindings);
         }
         child.env("LARP_OVERLAY_THEME", overlay_theme_env(&config.theme));
+        if !config.launch.overlay_language.is_empty() && config.launch.overlay_language != "auto" {
+            child.env("LARP_OVERLAY_LANG", &config.launch.overlay_language);
+        } else if config.language.len() >= 2 && config.language[..2].eq_ignore_ascii_case("zh") {
+            child.env("LARP_OVERLAY_LANG", &config.language);
+        }
     }
 
     // Balanced looks up Play's warm manifest before checking previously drawn shaders.
