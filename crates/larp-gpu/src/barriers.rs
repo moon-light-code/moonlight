@@ -527,26 +527,39 @@ pub(crate) fn read_first(texture: &ID3D12Resource, last: u32, depth: bool) -> Op
     Some(around(texture, [0, 0, 0, 0, 0, 0], layout, ACCESS_COPY_SOURCE))
 }
 
-/// One `Barrier` call of the texture barriers `barriers` into `list`, a
-/// list of the layer's own (nothing for none).
-pub(crate) fn record_textures(list: &ID3D12GraphicsCommandList, barriers: &[Texture]) {
+/// Empty brackets need neither a query nor a Barrier call. Keep a standalone
+/// list's queried interface alive through the call, or borrow the host's.
+#[inline]
+fn record_texture_batch<L: std::borrow::Borrow<ID3D12GraphicsCommandList7>>(
+    barriers: &[Texture],
+    list7: impl FnOnce() -> L,
+) {
     if barriers.is_empty() {
         return;
     }
-    match list.cast::<ID3D12GraphicsCommandList7>() {
-        Ok(list7) => {
-            // Helper lists have no HostList or saved title batch.
-            let compute = crate::queues::async_compute()
-                && unsafe { list7.GetType() } == windows::Win32::Graphics::Direct3D12::D3D12_COMMAND_LIST_TYPE_COMPUTE;
-            if compute {
-                let textures: Vec<_> = barriers.iter().map(sanitize_compute_texture).collect();
-                record(&list7, &[], &textures);
-            } else {
-                record(&list7, &[], barriers);
-            }
-        }
-        Err(e) => crate::host::fail(format_args!("a host list is no ID3D12GraphicsCommandList7 ({e})")),
+    let interface = list7();
+    let list7 = interface.borrow();
+    let compute = crate::queues::async_compute()
+        && unsafe { list7.GetType() } == windows::Win32::Graphics::Direct3D12::D3D12_COMMAND_LIST_TYPE_COMPUTE;
+    if compute {
+        let textures: Vec<_> = barriers.iter().map(sanitize_compute_texture).collect();
+        record(list7, &[], &textures);
+    } else {
+        record(list7, &[], barriers);
     }
+}
+
+/// A standalone list, with no cached barrier interface.
+pub(crate) fn record_textures(list: &ID3D12GraphicsCommandList, barriers: &[Texture]) {
+    record_texture_batch(barriers, || {
+        list.cast::<ID3D12GraphicsCommandList7>()
+            .unwrap_or_else(|e| crate::host::fail(format_args!("a host list is no ID3D12GraphicsCommandList7 ({e})")))
+    });
+}
+
+/// HostList construction already obtained List7 for this command list.
+pub(crate) fn record_host_textures(list: &HostList, barriers: &[Texture]) {
+    record_texture_batch(barriers, || &list.list7);
 }
 
 /// The barriers that take the whole of a depth texture from the common
@@ -2630,6 +2643,11 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn empty_texture_brackets_do_not_request_a_command_list_interface() {
+        record_texture_batch(&[], || -> ID3D12GraphicsCommandList7 { panic!("unexpected List7 query") });
     }
 
     #[test]
