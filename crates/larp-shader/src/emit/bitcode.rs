@@ -531,6 +531,43 @@ impl Module {
                     {
                         self.may_be_non_finite(*b, depth - 1)
                     }
+                    Op::Bin(op @ (Bin::And | Bin::Or | Bin::Xor), a, b) if depth > 0 => {
+                        const EXP_MASK: u32 = 0x7f80_0000;
+                        match (self.int_value(*a), self.int_value(*b)) {
+                            (Some(ka), Some(kb)) => {
+                                let bits = match op {
+                                    Bin::And => (ka as u32) & (kb as u32),
+                                    Bin::Or => (ka as u32) | (kb as u32),
+                                    Bin::Xor => (ka as u32) ^ (kb as u32),
+                                    _ => unreachable!(),
+                                };
+                                (bits & EXP_MASK) == EXP_MASK
+                            }
+                            (Some(k), None) | (None, Some(k)) => {
+                                let x = if self.int_value(*a).is_some() { *b } else { *a };
+                                let k = k as u32;
+                                match op {
+                                    // Clearing any exponent bit makes Inf/NaN impossible; keeping all
+                                    // exponent bits (e.g. fabs mask 0x7fff_ffff) preserves non-finiteness.
+                                    Bin::And => {
+                                        (k & EXP_MASK) == EXP_MASK
+                                            && self.may_be_non_finite(x, depth - 1)
+                                    }
+                                    // Setting or flipping any exponent bit can synthesize Inf/NaN from a
+                                    // finite float (e.g. x | 0x7f80_0000); sign/mantissa-only masks preserve finiteness.
+                                    Bin::Or | Bin::Xor => {
+                                        (k & EXP_MASK) != 0
+                                            || self.may_be_non_finite(x, depth - 1)
+                                    }
+                                    _ => unreachable!(),
+                                }
+                            }
+                            (None, None) => {
+                                self.may_be_non_finite(*a, depth - 1)
+                                    || self.may_be_non_finite(*b, depth - 1)
+                            }
+                        }
+                    }
                     Op::Select(_, t, f) if depth > 0 => {
                         self.may_be_non_finite(*t, depth - 1)
                             || self.may_be_non_finite(*f, depth - 1)
@@ -1838,5 +1875,48 @@ mod tests {
         m.single_latches();
         let bytes = m.write();
         assert!(bytes.starts_with(b"BC\xC0\xDE"));
+    }
+
+    #[test]
+    fn may_be_non_finite_handles_bitwise_masks_and_inf_synthesis() {
+        let mut m = Module::default();
+        let f32t = m.float();
+        let i32t = m.int(32);
+        let ptr = m.global("x", f32t, 3);
+        let b = m.new_block();
+
+        let fin = m.load(b, ptr);
+        let fin_i = m.cast(b, Cast::Bitcast, fin, i32t);
+        let two = m.f32(2.0f32.to_bits());
+        let div = m.bin(b, Bin::SDiv, fin, two);
+        let div_i = m.cast(b, Cast::Bitcast, div, i32t);
+
+        let abs_mask = m.i32(0x7fff_ffff);
+        let mant_mask = m.i32(0x007f_ffff);
+        let inf_mask = m.i32(0x7f80_0000);
+        let sign_mask = m.i32(0x8000_0000);
+
+        let r1 = m.bin(b, Bin::And, div_i, abs_mask);
+        let div_fabs = m.cast(b, Cast::Bitcast, r1, f32t);
+        let r2 = m.bin(b, Bin::And, div_i, mant_mask);
+        let div_masked_exp = m.cast(b, Cast::Bitcast, r2, f32t);
+        let r3 = m.bin(b, Bin::Or, fin_i, inf_mask);
+        let fin_or_inf = m.cast(b, Cast::Bitcast, r3, f32t);
+        let r4 = m.bin(b, Bin::Or, fin_i, sign_mask);
+        let fin_or_sign = m.cast(b, Cast::Bitcast, r4, f32t);
+        let r5 = m.bin(b, Bin::Xor, div_i, sign_mask);
+        let div_neg = m.cast(b, Cast::Bitcast, r5, f32t);
+        let r6 = m.bin(b, Bin::Xor, fin_i, sign_mask);
+        let fin_neg = m.cast(b, Cast::Bitcast, r6, f32t);
+        let r7 = m.bin(b, Bin::Xor, fin_i, inf_mask);
+        let fin_xor_exp = m.cast(b, Cast::Bitcast, r7, f32t);
+
+        assert!(m.may_be_non_finite(div_fabs, 4));
+        assert!(!m.may_be_non_finite(div_masked_exp, 4));
+        assert!(m.may_be_non_finite(fin_or_inf, 4));
+        assert!(!m.may_be_non_finite(fin_or_sign, 4));
+        assert!(m.may_be_non_finite(div_neg, 4));
+        assert!(!m.may_be_non_finite(fin_neg, 4));
+        assert!(m.may_be_non_finite(fin_xor_exp, 4));
     }
 }
