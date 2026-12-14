@@ -48,9 +48,22 @@ fn tk(bytes: &[u8], mut config: Config) -> Result<Config> {
             config.launch.resolution = r.into();
         }
     }
+    // Validate numeric caps against the same choices as the native launcher.
+    if let Some(rate) = read("frame_rate")? {
+        if rate == "Inherit" {
+            config.linux.pins.remove("frame_rate");
+        } else {
+            ensure!(
+                crate::settings::SETTINGS.iter().any(|d| {
+                    d.key == "frame_rate" && d.choices.iter().any(|c| c.text == rate)
+                }),
+                "Invalid setting for frame_rate"
+            );
+            config.linux.pins.insert("frame_rate".into(), rate.into());
+        }
+    }
     for (key, allowed) in [
-        ("frame_rate", &["Inherit", "20", "30", "40", "60"][..]),
-        ("display_mode", &["Inherit", "Borderless", "Windowed"]),
+        ("display_mode", &["Inherit", "Borderless", "Windowed"][..]),
         ("upscaler", &["Inherit", "Off", "FSR", "DLSS", "XeSS"]),
         (
             "upscaler_scale",
@@ -170,6 +183,15 @@ pub(crate) fn ready(base: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn import_custom_frame_rate() {
+        let c = tk(br#"{"frame_rate":"28"}"#, Config::default()).unwrap();
+        assert_eq!(c.linux.pins["frame_rate"], "28");
+        let c = tk(br#"{"frame_rate":"Inherit"}"#, c).unwrap();
+        assert!(!c.linux.pins.contains_key("frame_rate"));
+        assert!(tk(br#"{"frame_rate":"61"}"#, c).is_err());
+    }
+
     #[test]
     fn schema_and_exact_scale() {
         let c=tk(br#"{"upscaler_scale":"Quality","frame_generation":"Inherit","runner":"Wine","console":"Series X","mode":"Balanced","fsr":"~/custom","future":true}"#,Config::default()).unwrap();

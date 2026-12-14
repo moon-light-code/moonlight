@@ -309,6 +309,16 @@ mod tests {
     }
 
     #[test]
+    fn whole_frame_caps_round_trip() {
+        let rates = definitions().into_iter().find(|d| d.key == "frame_rate").unwrap();
+        assert_eq!(rates.choices, (20..=60).map(|fps| fps.to_string()).collect::<Vec<_>>());
+        let temp = tempfile::tempdir().unwrap();
+        let edits = Values::from([("frame_rate".into(), "28".into())]);
+        save(temp.path(), &edits).unwrap();
+        assert_eq!(load(temp.path()).unwrap()["frame_rate"], "28");
+    }
+
+    #[test]
     fn round_trip_preserves_comments_sections_and_f10_edits() {
         let temp = tempfile::tempdir().unwrap();
         let original = concat!(

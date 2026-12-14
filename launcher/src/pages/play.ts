@@ -194,6 +194,17 @@ function renderPresetRow(): { hint: string; control: string } {
   }
 }
 
+function frameRateSelect(): string {
+  const current = settingValue('frame_rate')
+  const choices = state.definitions.get('frame_rate')?.choices ?? ['20', '30', '40', '60']
+  return `<div class="select-wrap">
+    <select class="select-native" id="quick-frame-rate" aria-label="${tx('FPS cap')}" data-setting="frame_rate">
+      <option value="default"${current === 'default' ? ' selected' : ''}>${tx('Auto')}</option>
+      ${choices.map(rate => `<option value="${esc(rate)}"${current === rate ? ' selected' : ''}>${esc(rate)}</option>`).join('')}
+    </select><span class="select-chevron">${icons.chevron}</span>
+  </div>`
+}
+
 function generatorSelect(disabled: boolean): string {
   const options = segmentedTitleControls.frame_generator.filter(option => option.value !== 'dlss' || isNvidiaGpu())
   const current = settingValue('frame_generator')
@@ -241,7 +252,7 @@ function renderQuickGraphicsInner(): string {
     ${row(t('Frame generation'), pins?.frame_generation ? pinned : '',
       renderSegmentedHtml('setting', 'frame_generation', fg, frameGenerationOptions()) + generatorSelect(generatorDisabled),
       wantsXessFg ? runtimeNote('xess') : runtimeNote('dlss'))}
-    ${row(t('FPS cap'), pins?.frame_rate ? pinned : '', renderSegmentedHtml('setting', 'frame_rate', settingValue('frame_rate'), segmentedTitleControls.frame_rate))}
+    ${row(t('FPS cap'), pins?.frame_rate ? pinned : '', frameRateSelect())}
   </div>`
 }
 
