@@ -135,6 +135,8 @@ if ((print_env)); then
     if [[ $runner == proton ]]; then printf 'PROTONPATH=%s\n' "$PROTONPATH"; fi
     if [[ -n ${LARP_LOG_FILE:-} ]]; then printf 'LARP_LOG_FILE=%s\n' "$LARP_LOG_FILE"; fi
     if [[ -n ${LARP_FSR_PATH:-} ]]; then printf 'LARP_FSR_PATH=%s\n' "$LARP_FSR_PATH"; fi
+    if [[ -n ${LARP_DLSS_PATH:-} ]]; then printf 'LARP_DLSS_PATH=%s\n' "$LARP_DLSS_PATH"; fi
+    if [[ -n ${LARP_STREAMLINE_DIR:-} ]]; then printf 'LARP_STREAMLINE_DIR=%s\n' "$LARP_STREAMLINE_DIR"; fi
     printf '%q ' "${cmd[@]}"
     printf '\n'
     exit 0

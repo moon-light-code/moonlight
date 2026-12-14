@@ -216,6 +216,14 @@ grep -Fxq 'C:\logs\session.log' "$RECORD.log-path"
 
 # Absolute Linux overrides pass through the same Z: mapping as the game.
 # The paths need not exist for --print-env. No access to /run/media is needed.
+LARP_DLSS_PATH='/media/DLSS models' LARP_STREAMLINE_DIR='/media/Streamline plugins' \
+    bash "$run" --print-env --config > "$scratch/preview"
+grep -Fxq 'LARP_DLSS_PATH=Z:\media\DLSS models' "$scratch/preview"
+grep -Fxq 'LARP_STREAMLINE_DIR=Z:\media\Streamline plugins' "$scratch/preview"
+
+reject 'Invalid path for LARP_DLSS_PATH' env LARP_DLSS_PATH=$'/media/models\n' bash "$run" --print-env --config
+reject 'Invalid path for LARP_STREAMLINE_DIR' env LARP_STREAMLINE_DIR=$'C:\\plugins\rpreview' bash "$run" --print-env --config
+
 LARP_FSR_PATH='/run/media/deck/External Drive/fsr' LARP_DLSS_PATH='C:\native\dlss' \
     LARP_MNK_BINDINGS="$scratch/my keys.ini" bash "$run" --config
 grep -Fxq 'Z:\run\media\deck\External Drive\fsr' "$RECORD.paths"

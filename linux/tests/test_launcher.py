@@ -50,6 +50,31 @@ class SettingsTests(unittest.TestCase):
             launcher.commands("play", self.values)
         self.assertEqual(launcher.commands("compiler", self.values)[0][0][-1], "--install-compiler")
 
+    def test_nvidia_runtime_paths_and_generator(self):
+        launcher.save(self.path, {"game": self.values["game"], "fsr": "/old/fsr"})
+        values = launcher.settings(self.path)
+        with patch.dict(os.environ, {"LARP_DLSS_PATH": "/old/dlss", "LARP_FRAME_GENERATOR": "fsr"}):
+            env = launcher.commands("play", values)[1]
+            self.assertEqual(env["LARP_FSR_PATH"], "/old/fsr")
+            self.assertEqual(env["LARP_DLSS_PATH"], "/old/dlss")
+            self.assertEqual(env["LARP_FRAME_GENERATOR"], "fsr")
+            values.update(dlss="/GPU models/DLSS", streamline="/GPU plugins", frame_generator="DLSS")
+            launcher.save(self.path, values)
+            for action in ("check", "prepare", "play"):
+                env = launcher.commands(action, launcher.settings(self.path))[1]
+                self.assertEqual(env["LARP_DLSS_PATH"], values["dlss"])
+                self.assertEqual(env["LARP_STREAMLINE_DIR"], values["streamline"])
+                self.assertEqual(env["LARP_FRAME_GENERATOR"], "dlss")
+                self.assertEqual(env["LARP_FRAME_GENERATION"], "off")
+            with self.assertRaisesRegex(ValueError, "absolute path"):
+                launcher.commands("play", dict(values, streamline="relative"))
+
+    def test_runtime_paths_stay_on_one_line(self):
+        for key in ("dlss", "streamline", "fsr"):
+            for path in ("/models\n", "/models\rplugins"):
+                with self.subTest(key=key, path=path), self.assertRaisesRegex(ValueError, "single line"):
+                    launcher.commands("check", dict(self.values, **{key: path}))
+
     def test_prefix_is_scoped_to_original_runner(self):
         for current, other in (("wine", "Proton"), ("proton", "Wine")):
             with patch.dict(os.environ, {"VODKA_RUNNER": current, "WINEPREFIX": "/prefix"}):

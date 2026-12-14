@@ -69,7 +69,9 @@ export LARP_FSR_PATH="$HOME/.local/share/vodka/fsr"
 bash linux/run.sh --print-env "/path/to/title"
 ```
 
-The preview shows the translated path. Check the runtime log for the actual upscaler. The wrapper also converts absolute Linux paths in `LARP_DLSS_PATH`, `LARP_STREAMLINE_DIR`, `LARP_XESS_PATH`, `LARP_SDL_PATH`, `LARP_MODS_DIR` and `LARP_MNK_BINDINGS`. The last names a file. The others name directories. Windows paths in these variables pass through unchanged.
+For DLSS, open **Runtimes** and select the folder containing `nvngx_dlss.dll`. For DLSS frame generation, also select the complete Streamline folder containing `sl.interposer.dll`, its plugins and `nvngx_dlssg.dll`. Use trusted Windows x64 runtimes. Choose **DLSS** as the frame generator and set **Frame generation** to **2x** on **Game** before launching. The multiplier defaults to **Off**. Leave the folders blank to preserve existing environment overrides.
+
+**Check setup** previews translated paths for the selected folders. This does not verify driver support or DLL loading. Check the runtime log for the actual upscaler. The wrapper also converts absolute Linux paths in `LARP_DLSS_PATH`, `LARP_STREAMLINE_DIR`, `LARP_XESS_PATH`, `LARP_SDL_PATH`, `LARP_MODS_DIR` and `LARP_MNK_BINDINGS`. The last names a file. The others name directories. Windows paths in these variables pass through unchanged.
 
 The graphics driver must expose Shader Model 6.6 and enhanced barriers through vkd3d-proton. Steam Deck and other integrated GPUs are unverified. For a game on removable storage, use its full path under `/run/media/` and confirm the drive is mounted before launching.
 

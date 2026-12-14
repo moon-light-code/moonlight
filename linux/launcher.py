@@ -26,12 +26,14 @@ OPTIONS = {
     "display_mode": (DEFAULT, "Borderless", "Windowed"),
     "upscaler": (DEFAULT, "Off", "FSR", "DLSS", "XeSS"),
     "upscaler_scale": (DEFAULT, *SCALES),
+    "frame_generator": (DEFAULT, "DLSS", "FSR", "XeSS"),
     "frame_generation": ("Off", DEFAULT, "2x", "3x", "4x"),
 }
 PATHS = {
     "game": "Game folder", "proton": "Proton folder", "wine": "Wine executable",
     "proton_prefix": "Proton prefix", "wine_prefix": "Wine prefix",
     "data": "Save folder", "cache": "Cache folder", "fsr": "FSR runtime folder",
+    "dlss": "DLSS model folder", "streamline": "Streamline folder",
 }
 
 
@@ -82,14 +84,18 @@ def commands(action, values):
     inherited = os.environ.get("VODKA_RUNNER") or "proton"
     if runner != inherited:
         env.pop("WINEPREFIX", None)
-    for key in ("resolution", "frame_rate", "display_mode", "upscaler", "upscaler_scale", "frame_generation"):
+    for key in ("resolution", "frame_rate", "display_mode", "upscaler", "upscaler_scale",
+                "frame_generation", "frame_generator"):
         choice = values[key]
         if choice != DEFAULT:
             env["LARP_" + key.upper()] = SCALES[choice] if key == "upscaler_scale" else choice.lower()
     paths = {"data": "LARP_LINUX_DATA", "cache": "LARP_LINUX_CACHE", "fsr": "LARP_FSR_PATH",
+             "dlss": "LARP_DLSS_PATH", "streamline": "LARP_STREAMLINE_DIR",
              runner + "_prefix": "WINEPREFIX", runner: "WINE" if runner == "wine" else "PROTONPATH"}
     for key, variable in paths.items():
         if values[key]:
+            if any(c in values[key] for c in "\r\n"):
+                raise ValueError(f"Keep {PATHS[key]} on a single line.")
             env[variable] = os.path.expanduser(values[key])
     setup = ["bash", str(HERE / "setup.sh")]
     run = ["bash", str(HERE / "run.sh")]
@@ -238,8 +244,8 @@ class Launcher:
         ttk.Label(heading, text="LINUX", foreground=orange).pack(side="left", padx=12)
         self.tabs = ttk.Notebook(page)
         self.tabs.pack(fill="both", expand=True)
-        game, paths, self.logtab = (ttk.Frame(self.tabs, padding=(4, 12)) for _ in range(3))
-        for tab, title in [(game, "Game"), (paths, "Setup"), (self.logtab, "Log")]:
+        game, paths, runtimes, self.logtab = (ttk.Frame(self.tabs, padding=(4, 12)) for _ in range(4))
+        for tab, title in [(game, "Game"), (paths, "Setup"), (runtimes, "Runtimes"), (self.logtab, "Log")]:
             self.tabs.add(tab, text=title)
 
         def browse(key):
@@ -288,7 +294,15 @@ class Launcher:
                   foreground=muted).grid(row=7, columnspan=4, sticky="w", pady=(12, 6))
         ttk.Label(game, text="First launch? Install the shader compiler in Setup, then prepare shaders.",
                   foreground=muted).grid(row=8, columnspan=4, sticky="w")
-        for row, key in enumerate(list(PATHS)[1:]):
+        runtimes.columnconfigure(1, weight=1)
+        for row, key in enumerate(("dlss", "streamline")):
+            entry(runtimes, row, key)
+        choice(runtimes, 2, 0, "Frame generator", "frame_generator")
+        ttk.Label(runtimes, text="Select the folder with nvngx_dlss.dll for DLSS upscaling.\n"
+                  "DLSS frame generation also needs Streamline. Set the multiplier on Game.\n"
+                  "Leave folders blank to use environment variables or automatic discovery.",
+                  foreground=muted, justify="left").grid(row=3, columnspan=4, sticky="w", pady=8)
+        for row, key in enumerate(("proton", "wine", "proton_prefix", "wine_prefix", "data", "cache", "fsr")):
             entry(paths, row, key)
         ttk.Label(paths, text="Blank paths use your environment or automatic defaults. Set only the runner you use.",
                   foreground=muted).grid(row=7, columnspan=4, sticky="w", pady=8)
