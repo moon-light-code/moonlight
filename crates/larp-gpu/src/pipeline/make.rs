@@ -453,6 +453,18 @@ impl Pending {
         self.preload_tier.load(Ordering::Relaxed)
     }
 
+    // A target-set match can enqueue speculative variants. Only exact
+    // history warrants the drawn tier during full replay.
+    fn mark_listed_quad(&self, lazy: bool, drawn: &HashSet<String>, quads: &HashSet<String>) -> bool {
+        if lazy || drawn.contains(self.key())
+            || self.base.as_ref().is_some_and(|base| quads.contains(base.key()))
+        {
+            self.mark_preload_drawn();
+            return true;
+        }
+        false
+    }
+
     fn mark_preload_drawn(&self) {
         if !self.computes() {
             self.preload_tier.store(TIER_DRAWN, Ordering::Relaxed);
@@ -1877,8 +1889,7 @@ fn listed(lazy: bool, replay_drawn: bool, plan: Predictions) {
             queued += 1;
             if variant {
                 let q = shared(Pending::quad_of(&p));
-                if lazy || drawn_keys.contains(q.key()) {
-                    q.mark_preload_drawn();
+                if q.mark_listed_quad(lazy, drawn_keys, with_variant) {
                     drawn_marked += 1;
                 }
                 queue(&q);
@@ -3480,6 +3491,21 @@ fn say_drained() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn full_replay_promotes_only_exact_quad_history_after_an_interrupted_flush() {
+        let base = Arc::new(Pending::new(Vec::new(), None));
+        let quad = Pending::quad_of(&base);
+        let empty = HashSet::new();
+        let quads = HashSet::from([base.key().to_owned()]);
+        assert!(!quad.mark_listed_quad(false, &quads, &empty));
+        assert_eq!(quad.preload_tier(), TIER_NONE);
+        assert!(quad.mark_listed_quad(false, &empty, &quads));
+        assert_eq!(quad.preload_tier(), TIER_DRAWN);
+        let legacy = Pending::quad_of(&base);
+        assert!(legacy.mark_listed_quad(false, &HashSet::from([quad.key().to_owned()]), &empty));
+        assert_eq!(legacy.preload_tier(), TIER_DRAWN);
+    }
 
     #[cfg(feature = "diagnostics")]
     #[test]
