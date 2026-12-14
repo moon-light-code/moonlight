@@ -38,6 +38,7 @@ export function searchAliases(key: string, def?: Definition): string[] {
   if (key === 'version') parts.push('Other versions', 'Previous versions')
   if (key === 'desktopShortcut') parts.push('Desktop shortcut', 'Create shortcut', 'Remove shortcut')
   if (key === 'rememberWindowState') parts.push('Remember window size and maximized state')
+  if (key === 'frame_rate') parts.push('FPS limit', 'framerate')
   return [key, ...parts.flatMap(part => part ? [part, t(part)] : [])]
 }
 

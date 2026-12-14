@@ -80,6 +80,9 @@ test('search combines translated and source hints, keys, raw settings, and safel
   assert.ok(matchesTerms(searchAliases('console'), searchTerms(translated + ' Series S')))
   const rawSetting = { key: 'bvh_quality', label: 'Ray-tracing structure quality', description: 'Ray detail', choices: ['high'] }
   assert.ok(matchesTerms(searchAliases(rawSetting.key, rawSetting), searchTerms('BVH_ detail high')))
+  for (const query of ['30 fps', 'fps limit', '60 fps', 'framerate', 'frame rate']) {
+    assert.ok(matchesTerms(searchAliases('frame_rate'), searchTerms(query)), query)
+  }
   assert.ok(!matchesTerms(searchAliases('Horn'), searchTerms('headlights')))
   assert.equal(highlighted('A+B <b> a+b', searchTerms('a+b')), '<mark>A+B</mark> &lt;b&gt; <mark>a+b</mark>')
   assert.equal(highlighted('<script>', searchTerms('<')), '<mark>&lt;</mark>script&gt;')
