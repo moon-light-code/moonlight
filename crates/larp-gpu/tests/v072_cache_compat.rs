@@ -235,9 +235,17 @@ fn sha256(dir: &Path, names: &[String]) -> Vec<String> {
             "-NonInteractive",
             "-Command",
             r#"$ErrorActionPreference = 'Stop'
-            foreach ($name in $env:VODKA_HASH_FILES.Split('|')) {
-                (Get-FileHash -LiteralPath $name -Algorithm SHA256).Hash.ToLowerInvariant()
-            }"#,
+            # The parent can supply a PowerShell Core module path that hides
+            # Get-FileHash from Windows PowerShell. Use the same SHA256 directly.
+            $sha = [System.Security.Cryptography.SHA256]::Create()
+            try {
+                foreach ($name in $env:VODKA_HASH_FILES.Split('|')) {
+                    $file = [System.IO.File]::OpenRead([System.IO.Path]::Combine($PWD.Path, $name))
+                    try {
+                        [BitConverter]::ToString($sha.ComputeHash($file)).Replace('-', '').ToLowerInvariant()
+                    } finally { $file.Dispose() }
+                }
+            } finally { $sha.Dispose() }"#,
         ])
         .env("VODKA_HASH_FILES", names.join("|"))
         .output()
