@@ -1,6 +1,20 @@
 // Full Korean (ko) launcher translations for VODKA.
 // English source text is the fallback and the lookup key. Keep numbered placeholders ({0}, {1}, ...) intact.
 export default {
+  "Quality preset": "품질 프리셋",
+  "Sets resolution, upscaler and blur effects. Low VRAM is for 6 to 8 GB cards.": "해상도, 업스케일러, 흐림 효과를 설정합니다. 낮은 VRAM은 6~8GB 카드용입니다.",
+  "Smooth city": "부드러운 도시",
+  "Fewer pedestrians and cars, shorter detail distance. Eases the processor load.": "보행자와 차량, 세부 표시 거리를 줄여 프로세서 부담을 낮춥니다.",
+  "My profiles": "내 프로필",
+  "Save your current settings, then load them later.": "현재 설정을 저장하고 나중에 불러옵니다.",
+  "Load {0}": "{0} 불러오기",
+  "Save {0}": "{0} 저장",
+  "Low VRAM": "낮은 VRAM",
+  "Profile {0} saved.": "프로필 {0}을(를) 저장했습니다.",
+  "Could not save the profile.": "프로필을 저장할 수 없습니다.",
+  "Profile {0} is empty.": "프로필 {0}이(가) 비어 있습니다.",
+  "Profile {0}": "프로필 {0}",
+  "Could not load the profile.": "프로필을 불러올 수 없습니다.",
   "Automatic controller layout": "컨트롤러 레이아웃 자동 적용",
   "Match on-foot keyboard controls to the in-game controller layout. Turn off to use your button bindings directly.": "도보 이동 시 키보드 조작을 게임 내 컨트롤러 레이아웃에 맞춥니다. 끄면 지정한 키를 그대로 사용합니다.",
   "Bindings changed on disk. Your edit was not saved. Reload and try again.": "디스크의 키 설정이 변경되어 수정 사항을 저장하지 못했습니다. 키 설정을 다시 불러온 후 다시 시도하세요.",

@@ -1,6 +1,20 @@
 // Traditional Chinese launcher translations.
 // Adapted from the Simplified Chinese catalog with OpenCC and Taiwan-specific wording.
 export default {
+  "Quality preset": "畫質預設",
+  "Sets resolution, upscaler and blur effects. Low VRAM is for 6 to 8 GB cards.": "設定解析度、超解析度和模糊效果。低顯示記憶體適用於 6 至 8 GB 顯示卡。",
+  "Smooth city": "流暢城市",
+  "Fewer pedestrians and cars, shorter detail distance. Eases the processor load.": "減少行人和車輛，縮短細節距離，減輕處理器負擔。",
+  "My profiles": "我的設定檔",
+  "Save your current settings, then load them later.": "儲存目前設定，之後再載入。",
+  "Load {0}": "載入 {0}",
+  "Save {0}": "儲存 {0}",
+  "Low VRAM": "低顯示記憶體",
+  "Profile {0} saved.": "已儲存設定檔 {0}。",
+  "Could not save the profile.": "無法儲存設定檔。",
+  "Profile {0} is empty.": "設定檔 {0} 是空的。",
+  "Profile {0}": "設定檔 {0}",
+  "Could not load the profile.": "無法載入設定檔。",
   "Automatic controller layout": "自動套用控制器配置",
   "Match on-foot keyboard controls to the in-game controller layout. Turn off to use your button bindings directly.": "讓步行時的鍵盤操作符合遊戲中的控制器配置。關閉後將直接使用你設定的按鍵綁定。",
   "Bindings changed on disk. Your edit was not saved. Reload and try again.": "磁碟上的按鍵綁定已變更。你的修改尚未儲存。請重新載入後再試。",

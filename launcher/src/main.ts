@@ -1348,6 +1348,25 @@ function renderQuickGraphicsInner(): string {
           { value: 'series-x', label: 'Series X' },
         ]),
       )}
+      ${row(
+        t('Quality preset'),
+        t('Sets resolution, upscaler and blur effects. Low VRAM is for 6 to 8 GB cards.'),
+        (Object.keys(qualityPresets) as QualityPreset[])
+          .map(level => `<button type="button" class="btn sm" data-action="quality-preset" data-level="${level}">${tx(qualityPresets[level].label)}</button>`)
+          .join(''),
+      )}
+      ${row(
+        t('Smooth city'),
+        t('Fewer pedestrians and cars, shorter detail distance. Eases the processor load.'),
+        `<button type="button" class="btn sm" data-action="smooth-city">${tx('Apply')}</button>`,
+      )}
+      ${row(
+        t('My profiles'),
+        t('Save your current settings, then load them later.'),
+        ['1', '2', '3']
+          .map(slot => `<button type="button" class="btn sm" data-action="profile-load" data-level="${slot}">${tx('Load {0}', slot)}</button><button type="button" class="btn sm ghost" data-action="profile-save" data-level="${slot}">${tx('Save {0}', slot)}</button>`)
+          .join(''),
+      )}
       ${row(t('Resolution'), t('Size of the game window.'), renderResolutionSelectHtml('quick-resolution'))}
       ${row(
         t('Upscaler'),
@@ -3577,6 +3596,86 @@ function applyBestPreset(): void {
   refreshSettingsViewPreservingFocus()
 }
 
+type QualityPreset = 'low' | 'medium' | 'high' | 'low-vram'
+
+const qualityPresets: Record<QualityPreset, { label: string; resolution: string; mode: string; effects: 'on' | 'off' }> = {
+  low: { label: 'Low', resolution: '1280x720', mode: 'performance', effects: 'off' },
+  medium: { label: 'Medium', resolution: '1920x1080', mode: 'balanced', effects: 'on' },
+  high: { label: 'High', resolution: '2560x1440', mode: 'quality', effects: 'on' },
+  'low-vram': { label: 'Low VRAM', resolution: '1280x720', mode: 'performance', effects: 'off' },
+}
+
+function applyQualityPreset(level: QualityPreset): void {
+  const preset = qualityPresets[level]
+  if (!preset) return
+  const edits: Record<string, string> = {
+    upscaler: isNvidiaGpu() ? 'dlss' : 'fsr',
+    upscaler_mode: preset.mode,
+    motion_blur: preset.effects,
+    depth_of_field: preset.effects,
+  }
+  if (level === 'low-vram') {
+    // Frame generation and the Series X profile both cost video memory.
+    edits.frame_generation = 'off'
+    edits.ray_reconstruction = 'off'
+    config.launch.console = 'series-s'
+  }
+  config.launch.resolution = preset.resolution
+  void saveConfig(t(preset.label)).catch(() => undefined)
+  Object.assign(pendingSettingWrites, edits)
+  Object.assign(values, edits)
+  void flushSettingWrites(t(preset.label))
+  refreshSettingsViewPreservingFocus()
+}
+
+const PROFILE_KEYS = [
+  'upscaler', 'upscaler_mode', 'ray_reconstruction', 'frame_generation', 'frame_generator',
+  'motion_blur', 'depth_of_field', 'draw_scale', 'crowd_density', 'traffic_density',
+]
+const profileStorageKey = (slot: string) => `vodka.profile.${slot}`
+
+function applySettingEdits(edits: Values, label: string): void {
+  Object.assign(pendingSettingWrites, edits)
+  Object.assign(values, edits)
+  void flushSettingWrites(label)
+  refreshSettingsViewPreservingFocus()
+}
+
+function applySmoothCity(): void {
+  applySettingEdits({ draw_scale: '70%', crowd_density: '50%', traffic_density: '50%' }, t('Smooth city'))
+}
+
+function saveProfile(slot: string): void {
+  const settings: Record<string, string> = {}
+  for (const key of PROFILE_KEYS) settings[key] = String(values[key] ?? 'default')
+  const { resolution, console: profile } = config.launch
+  try {
+    localStorage.setItem(profileStorageKey(slot), JSON.stringify({ settings, resolution, console: profile }))
+    setNotice(t('Profile {0} saved.', slot))
+  } catch {
+    setNotice(t('Could not save the profile.'), true)
+  }
+}
+
+function loadProfile(slot: string): void {
+  try {
+    const saved = JSON.parse(localStorage.getItem(profileStorageKey(slot)) ?? 'null')
+    if (!saved) {
+      setNotice(t('Profile {0} is empty.', slot), true)
+      return
+    }
+    config.launch.resolution = saved.resolution
+    config.launch.console = saved.console
+    void saveConfig(t('Profile {0}', slot)).catch(() => undefined)
+    const edits: Values = { ...saved.settings }
+    applySettingEdits(edits, t('Profile {0}', slot))
+    for (const key of PROFILE_KEYS) if (edits[key] === 'default') delete values[key]
+    refreshSettingsViewPreservingFocus()
+  } catch {
+    setNotice(t('Could not load the profile.'), true)
+  }
+}
+
 async function resetActiveSettingsTab(): Promise<void> {
   if (settingsTab === 'keybinds') {
     capturingBind = null
@@ -4000,6 +4099,18 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
       drawSettingsTabContent()
       break
     }
+    case 'quality-preset':
+      applyQualityPreset(triggerBtn?.dataset.level as QualityPreset)
+      break
+    case 'smooth-city':
+      applySmoothCity()
+      break
+    case 'profile-save':
+      saveProfile(triggerBtn?.dataset.level ?? '1')
+      break
+    case 'profile-load':
+      loadProfile(triggerBtn?.dataset.level ?? '1')
+      break
     case 'apply-best-preset':
       applyBestPreset()
       break
