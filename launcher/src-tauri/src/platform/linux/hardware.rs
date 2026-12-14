@@ -87,9 +87,10 @@ fn describe(hardware: &mut Hardware, root: &Path, nvidia: &str) -> usize {
         ));
     }
     let count = cards.len();
-    if let [(_, _, vendor, vram)] = cards.as_slice() {
-        hardware.vendor_id = *vendor;
-        hardware.vram_bytes = *vram;
+    if let Some((vendor, vram)) = primary(cards.iter().map(|(_, _, vendor, vram)| (*vendor, *vram)))
+    {
+        hardware.vendor_id = Some(vendor);
+        hardware.vram_bytes = vram;
     }
     if !cards.is_empty() {
         cards.sort();
@@ -99,6 +100,112 @@ fn describe(hardware: &mut Hardware, root: &Path, nvidia: &str) -> usize {
         hardware.driver = Some(drivers.join(", "));
     }
     count
+}
+
+const NVIDIA: u32 = 0x10de;
+
+/// The vendor and VRAM the launcher's options follow. One card is used as is.
+/// With several cards (an active integrated GPU beside a discrete one, #2317),
+/// an NVIDIA card decides, as the game selects it for DLSS and Reflex; cards of
+/// a single vendor report the largest VRAM. Mixed non-NVIDIA vendors stay unknown.
+fn primary(
+    cards: impl Iterator<Item = (Option<u32>, Option<usize>)>,
+) -> Option<(u32, Option<usize>)> {
+    let cards: Vec<_> = cards.collect();
+    if let [(vendor, vram)] = cards.as_slice() {
+        return vendor.map(|v| (v, *vram));
+    }
+    let largest = |vendor: u32| {
+        cards
+            .iter()
+            .filter(|(v, _)| *v == Some(vendor))
+            .filter_map(|(_, vram)| *vram)
+            .max()
+    };
+    if cards.iter().any(|(v, _)| *v == Some(NVIDIA)) {
+        return Some((NVIDIA, largest(NVIDIA)));
+    }
+    let (first, _) = *cards.first()?;
+    let vendor = first?;
+    cards
+        .iter()
+        .all(|(v, _)| *v == Some(vendor))
+        .then(|| (vendor, largest(vendor)))
+}
+
+#[test]
+fn hybrid_systems_follow_the_nvidia_card() {
+    const AMD: u32 = 0x1002;
+    const INTEL: u32 = 0x8086;
+    let gib = |n: usize| Some(n << 30);
+    assert_eq!(primary([].into_iter()), None);
+    assert_eq!(
+        primary([(Some(AMD), gib(2))].into_iter()),
+        Some((AMD, gib(2)))
+    );
+    // #2317: Radeon 610M iGPU beside an RTX 5080 (before nvidia-smi, no VRAM).
+    assert_eq!(
+        primary([(Some(AMD), gib(2)), (Some(NVIDIA), None)].into_iter()),
+        Some((NVIDIA, None))
+    );
+    assert_eq!(
+        primary([(Some(INTEL), None), (Some(NVIDIA), gib(16))].into_iter()),
+        Some((NVIDIA, gib(16)))
+    );
+    // AMD iGPU and AMD dGPU: the larger VRAM pool is the discrete card.
+    assert_eq!(
+        primary([(Some(AMD), gib(24)), (Some(AMD), gib(2))].into_iter()),
+        Some((AMD, gib(24)))
+    );
+    // Different non-NVIDIA vendors: the guest's choice is unknown.
+    assert_eq!(
+        primary([(Some(INTEL), None), (Some(AMD), gib(16))].into_iter()),
+        None
+    );
+}
+
+#[test]
+fn nvidia_card_beside_an_integrated_gpu_sets_the_vendor() {
+    let t = tempfile::tempdir().unwrap();
+    for (name, uevent, vram) in [
+        (
+            "card1",
+            "DRIVER=amdgpu\nPCI_ID=1002:164E\nPCI_SLOT_NAME=0000:7a:00.0\n",
+            Some("536870912\n"),
+        ),
+        (
+            "card2",
+            "DRIVER=nvidia\nPCI_ID=10DE:2C02\nPCI_SLOT_NAME=0000:01:00.0\n",
+            None,
+        ),
+    ] {
+        let d = t.path().join("sys/class/drm").join(name).join("device");
+        fs::create_dir_all(&d).unwrap();
+        fs::write(d.join("uevent"), uevent).unwrap();
+        if let Some(vram) = vram {
+            fs::write(d.join("mem_info_vram_total"), vram).unwrap();
+        }
+    }
+    let mut h = Hardware {
+        gpu: None,
+        vendor_id: None,
+        vram_bytes: None,
+        logical_cores: 1,
+        os: String::new(),
+        driver: None,
+    };
+    assert_eq!(describe(&mut h, t.path(), ""), 2);
+    assert_eq!((h.vendor_id, h.vram_bytes), (Some(NVIDIA), None));
+    describe(
+        &mut h,
+        t.path(),
+        "00000000:01:00.0, NVIDIA GeForce RTX 5080, 16303",
+    );
+    assert_eq!(
+        (h.vendor_id, h.vram_bytes),
+        (Some(NVIDIA), Some(16303 << 20))
+    );
+    assert!(h.gpu.unwrap().contains("card2 NVIDIA GeForce RTX 5080"));
 }
 
 #[test]
@@ -148,7 +255,8 @@ fn probe() -> (Hardware, usize) {
     };
     let root = Path::new("/");
     let mut count = describe(&mut hardware, root, "");
-    if hardware.vendor_id == Some(0x10de) {
+    // Also with an active integrated GPU beside the NVIDIA card (#2317).
+    if hardware.vendor_id == Some(NVIDIA) {
         let mut cmd = std::process::Command::new("/usr/bin/nvidia-smi");
         cmd.args([
             "--query-gpu=pci.bus_id,name,memory.total",
