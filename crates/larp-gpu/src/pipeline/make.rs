@@ -3530,6 +3530,7 @@ mod tests {
     fn glass_prepass_defaults_to_known_rdna3_devices() {
         for id in [0x744C, 0x747E, 0x73F0, 0x7480, 0x7483, 0x7499, 0x749F] {
             assert!(glass_safe_device(id), "{id:#06x}");
+            assert!(!larp_shader::emit::rdna2_device(id), "{id:#06x}");
         }
         // Navi 21–24 were previously enabled. The compiler can hang during preparation.
         for id in [0x73A5, 0x73AF, 0x73BF, 0x73DF, 0x73EF, 0x73FF, 0x7424, 0x743F] {
