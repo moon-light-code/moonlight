@@ -308,6 +308,20 @@ impl Bools {
         let mask = self.buckets.len() - 1;
         let mut cur = self.buckets[h & mask];
         while cur != u32::MAX {
+            // A chain holds node indices and u32::MAX, nothing else. An index
+            // outside the table means the table was corrupted from outside
+            // (`#2067`: 0xEFFFFFFF three times, at three table lengths), and
+            // panicking here aborts the process that owns the worker. Setting
+            // `overflow` fails this one pipeline instead: every caller checks
+            // it and refuses the translation.
+            if cur as usize >= self.nodes.len() {
+                eprintln!(
+                    "lane conditions: a bucket chain left the table (index {cur}, {} nodes)",
+                    self.nodes.len()
+                );
+                self.overflow = true;
+                return Bool::FALSE;
+            }
             let entry = self.nodes[cur as usize];
             if entry.0 == v && entry.1 == lo && entry.2 == hi {
                 return Bool(cur);
@@ -1888,5 +1902,36 @@ mod worker_unwind {
 
         fail_translation();
         assert!(LIVE_QUADS.get());
+    }
+}
+
+#[cfg(test)]
+mod arena_tests {
+    use super::*;
+
+    // #2067: three panics at `self.nodes[cur as usize]` with the index
+    // 4026531839 (0xEFFFFFFF) across three table lengths. No constant here
+    // produces that value, so a chain entry was corrupted from outside; the
+    // abort took the whole process with it. A broken chain must instead set
+    // `overflow`, which the callers already turn into a refused pipeline.
+    #[test]
+    fn a_corrupt_bucket_chain_fails_the_pipeline_instead_of_panicking() {
+        let mut bools = Bools::new();
+        let (var, lo, hi) = (0u32, Bool::FALSE, Bool::TRUE);
+        let bucket = hash_node(var, lo, hi) & (bools.buckets.len() - 1);
+        bools.buckets[bucket] = 0xEFFF_FFFF;
+        assert_eq!(bools.mk(var, lo, hi), Bool::FALSE);
+        assert!(bools.overflow, "the caller refuses the pipeline once the table overflowed");
+    }
+
+    // The guard must not fire on a chain it did not corrupt: a node made once
+    // is found by its second request, and the table stays usable.
+    #[test]
+    fn a_valid_chain_still_finds_its_node() {
+        let mut bools = Bools::new();
+        let first = bools.mk(0, Bool::FALSE, Bool::TRUE);
+        assert!(!bools.overflow);
+        assert_eq!(bools.mk(0, Bool::FALSE, Bool::TRUE), first);
+        assert!(!bools.overflow);
     }
 }
