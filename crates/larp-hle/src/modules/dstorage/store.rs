@@ -64,6 +64,9 @@ const RECORD_HEAD: usize = 4 + 4 + KEY;
 /// Decoded bytes waiting for the writer.
 const QUEUE_BYTES: u64 = 256 << 20;
 const DEFAULT_CAP_GB: u64 = 256;
+/// Without LARP_DSTORAGE_CACHE_GB, archive caching keeps game data too:
+/// use a cap that fits beside a typical game on one SSD.
+const ARCHIVE_DEFAULT_CAP_GB: u64 = 32;
 /// Payloads up to this size are merged with their record header into one write.
 const WRITE_MERGE_MAX: usize = 16 << 10;
 /// Records read per chunk when loading `index.bin` at startup (~64 KiB).
@@ -192,16 +195,16 @@ struct Entry {
 
 static STORE: OnceLock<Store> = OnceLock::new();
 
-fn parse_cap_bytes(raw: Option<&str>) -> u64 {
+fn parse_cap_bytes(raw: Option<&str>, archives: bool) -> u64 {
     raw.and_then(|v| v.trim().parse::<u64>().ok())
-        .unwrap_or(DEFAULT_CAP_GB)
+        .unwrap_or(if archives { ARCHIVE_DEFAULT_CAP_GB } else { DEFAULT_CAP_GB })
         .saturating_mul(1 << 30)
 }
 
 /// Keeps decoded results in `dir` (a folder of the cache) across runs. The
 /// store is read on a thread of its own; until it is, nothing is served.
 pub(crate) fn open(dir: PathBuf) {
-    let cap = parse_cap_bytes(std::env::var("LARP_DSTORAGE_CACHE_GB").ok().as_deref());
+    let cap = parse_cap_bytes(std::env::var("LARP_DSTORAGE_CACHE_GB").ok().as_deref(), archives());
     let store = Store::new(&dir, cap);
     if STORE.set(store).is_err() {
         return;
@@ -596,47 +599,51 @@ pub(super) fn archives() -> bool {
     archive_mode() != Archives::Off
 }
 
-/// Whether the volume that holds `file` (after links and junctions) reports
-/// a seek penalty, as a hard disk does. Unknown (a network share, a volume
-/// over several disks, a failed query) counts as slow. Asked once per drive.
+/// Whether the volume that holds `file` (after links and junctions, and
+/// for volumes mounted in a folder as well as on a letter) reports a seek
+/// penalty, as a hard disk does. Unknown (a network share, a volume over
+/// several disks, a failed query) counts as slow. Asked once per volume.
 fn seek_penalty(file: &std::fs::File) -> bool {
     use std::os::windows::io::AsRawHandle;
-    use windows_sys::Win32::Storage::FileSystem::{GetFinalPathNameByHandleW, VOLUME_NAME_DOS};
+    use windows_sys::Win32::Storage::FileSystem::{GetFinalPathNameByHandleW, VOLUME_NAME_GUID};
     let mut buf = [0u16; 1024];
     // SAFETY: an open handle and a buffer of the length we pass.
     let n = unsafe {
-        GetFinalPathNameByHandleW(file.as_raw_handle(), buf.as_mut_ptr(), buf.len() as u32, VOLUME_NAME_DOS)
+        GetFinalPathNameByHandleW(file.as_raw_handle(), buf.as_mut_ptr(), buf.len() as u32, VOLUME_NAME_GUID)
     } as usize;
     if n == 0 || n >= buf.len() {
         return true;
     }
-    let Some(letter) = drive_letter(&String::from_utf16_lossy(&buf[..n])) else {
+    let path = String::from_utf16_lossy(&buf[..n]);
+    let Some(volume) = volume_device(&path) else {
         return true;
     };
-    static DRIVES: Mutex<[Option<bool>; 26]> = Mutex::new([None; 26]);
-    let mut drives = DRIVES.lock().unwrap_or_else(|e| e.into_inner());
-    *drives[usize::from(letter as u8 - b'A')].get_or_insert_with(|| {
-        let known = query_seek_penalty(letter);
-        let slow = known.unwrap_or(true);
-        tracing::info!(
-            drive = %format_args!("{letter}:"),
-            seek_penalty = ?known,
-            caching = slow,
-            "dstorage store: archive caching for this drive"
-        );
-        slow
-    })
+    static VOLUMES: Mutex<Vec<(Box<str>, bool)>> = Mutex::new(Vec::new());
+    let mut volumes = VOLUMES.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(&(_, slow)) = volumes.iter().find(|(v, _)| v.eq_ignore_ascii_case(volume)) {
+        return slow;
+    }
+    let known = query_seek_penalty(volume);
+    let slow = known.unwrap_or(true);
+    tracing::info!(
+        volume,
+        seek_penalty = ?known,
+        caching = slow,
+        "dstorage store: archive caching for this drive"
+    );
+    volumes.push((volume.into(), slow));
+    slow
 }
 
-/// `C` for `\\?\C:\...` or `C:\...`; none for UNC and volume GUID paths.
-fn drive_letter(final_path: &str) -> Option<char> {
-    let rest = final_path.strip_prefix(r"\\?\").unwrap_or(final_path);
-    let mut chars = rest.chars();
-    let letter = chars.next()?.to_ascii_uppercase();
-    (letter.is_ascii_uppercase() && chars.next() == Some(':')).then_some(letter)
+/// `\\?\Volume{...}` (no trailing separator, as CreateFileW opens a volume)
+/// for a final path in volume GUID form; none for anything else.
+fn volume_device(final_path: &str) -> Option<&str> {
+    let rest = final_path.strip_prefix(r"\\?\Volume{")?;
+    let close = rest.find('}')?;
+    (close > 0).then(|| &final_path[..r"\\?\Volume{".len() + close + 1])
 }
 
-fn query_seek_penalty(letter: char) -> Option<bool> {
+fn query_seek_penalty(volume: &str) -> Option<bool> {
     use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::Storage::FileSystem::{CreateFileW, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING};
     use windows_sys::Win32::System::IO::DeviceIoControl;
@@ -644,7 +651,7 @@ fn query_seek_penalty(letter: char) -> Option<bool> {
         DEVICE_SEEK_PENALTY_DESCRIPTOR, IOCTL_STORAGE_QUERY_PROPERTY, PropertyStandardQuery, STORAGE_PROPERTY_QUERY,
         StorageDeviceSeekPenaltyProperty,
     };
-    let name: Vec<u16> = format!(r"\\.\{letter}:").encode_utf16().chain([0]).collect();
+    let name: Vec<u16> = volume.encode_utf16().chain([0]).collect();
     // SAFETY: a NUL-terminated name; no access rights are needed for the query.
     let device = unsafe {
         CreateFileW(
@@ -1341,26 +1348,31 @@ mod tests {
     }
 
     #[test]
-    fn archive_modes_and_drive_letters_parse() {
+    fn archive_modes_and_volume_paths_parse() {
         assert_eq!(parse_archives(None), Archives::Off);
         assert_eq!(parse_archives(Some("0")), Archives::Off);
         assert_eq!(parse_archives(Some("1")), Archives::SlowDrives);
         assert_eq!(parse_archives(Some(" ALL ")), Archives::All);
         assert_eq!(parse_archives(Some("yes")), Archives::Off);
-        assert_eq!(drive_letter(r"\\?\E:\Games\levels.rpf"), Some('E'));
-        assert_eq!(drive_letter(r"c:\x"), Some('C'));
-        assert_eq!(drive_letter(r"\\?\UNC\server\share\x"), None);
-        assert_eq!(drive_letter(r"\\?\Volume{0000}\x"), None);
-        assert_eq!(drive_letter(""), None);
+        let guid = r"\\?\Volume{0e3f6c2a-1b2c-4d5e-8f90-a1b2c3d4e5f6}";
+        assert_eq!(volume_device(&format!(r"{guid}\Games\levels.rpf")), Some(guid));
+        assert_eq!(volume_device(r"\\?\Volume{}\x"), None);
+        assert_eq!(volume_device(r"\\?\Volume{unterminated\x"), None);
+        assert_eq!(volume_device(r"\\?\E:\Games\levels.rpf"), None);
+        assert_eq!(volume_device(r"\\?\UNC\server\share\x"), None);
+        assert_eq!(volume_device(""), None);
     }
 
     #[test]
     fn cap_parsing_saturates_without_overflow() {
-        assert_eq!(parse_cap_bytes(None), DEFAULT_CAP_GB << 30);
-        assert_eq!(parse_cap_bytes(Some("0")), 0);
-        assert_eq!(parse_cap_bytes(Some(" 64 ")), 64 << 30);
-        assert_eq!(parse_cap_bytes(Some("not-a-number")), DEFAULT_CAP_GB << 30);
-        assert_eq!(parse_cap_bytes(Some("18446744073709551615")), u64::MAX);
+        for archives in [false, true] {
+            let default = if archives { ARCHIVE_DEFAULT_CAP_GB } else { DEFAULT_CAP_GB };
+            assert_eq!(parse_cap_bytes(None, archives), default << 30);
+            assert_eq!(parse_cap_bytes(Some("0"), archives), 0);
+            assert_eq!(parse_cap_bytes(Some(" 64 "), archives), 64 << 30);
+            assert_eq!(parse_cap_bytes(Some("not-a-number"), archives), default << 30);
+            assert_eq!(parse_cap_bytes(Some("18446744073709551615"), archives), u64::MAX);
+        }
     }
 
     #[test]

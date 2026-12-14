@@ -210,9 +210,11 @@ If the game is on a mechanical hard drive and your cache is on an SSD, try
 `LARP_DSTORAGE_ARCHIVES=1`. This adds plain file reads and decoded zlib
 blocks up to 4 MiB each to the existing DirectStorage cache, for files on
 drives that report a seek penalty (hard disks; links are followed to the
-drive that holds the file). Files already on an SSD are read directly, so
-they do not use cache space. `LARP_DSTORAGE_ARCHIVES=all` caches every
-file. The log names the decision for each drive. The first
+volume that holds the file, including volumes mounted in a folder). Files
+already on an SSD are read directly, so they do not use cache space.
+Network shares and volumes that cannot answer are treated as slow and
+cached. `LARP_DSTORAGE_ARCHIVES=all` caches every file. The log names the
+decision for each volume. The first
 visit still reads the archives. Replay the same scene and look for
 `dstorage store: archive cache` in the release log. The counters include
 BCPack, which remains the only default. These options leave the shader
@@ -230,8 +232,9 @@ includes the probes for these windows. Remove the setting if most windows
 are read only once.
 
 Set `LARP_DSTORAGE_CACHE_GB` to a size that fits your SSD (for example,
-`20` for a 20 GiB data file). These entries share the BCPack limit and
-can fill it faster. Once full, existing hits still work. Removing
+`20` for a 20 GiB data file). Without it, archive caching uses a 32 GiB
+limit instead of the usual 256 GiB. These entries share the BCPack limit
+and can fill it faster. Once full, existing hits still work. Removing
 `LARP_DSTORAGE_ARCHIVES` stops using the extra entries and leaves them
 on disk. With VODKA closed, clearing only the `dstorage` cache folder
 reclaims that space and resets the BCPack cache too.
