@@ -34,7 +34,7 @@
 //! one-dimensional mesh dispatches, the budget) cut legitimate work beyond them; raise them if
 //! the title needs more.
 
-use windows::Win32::Graphics::Direct3D::Fxc::D3DCompile;
+use windows::Win32::Graphics::Direct3D::Fxc::{D3DCOMPILE_OPTIMIZATION_LEVEL3, D3DCompile};
 use windows::Win32::Graphics::Direct3D::ID3DBlob;
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::core::s;
@@ -413,7 +413,7 @@ fn make_from(device: &ID3D12Device, source: &str) -> windows::core::Result<Clamp
             None,
             s!("main"),
             s!("cs_5_1"),
-            0,
+            D3DCOMPILE_OPTIMIZATION_LEVEL3,
             0,
             &mut code,
             Some(&mut errors),
@@ -1443,7 +1443,7 @@ mod tests {
                 None,
                 s!("main"),
                 s!("cs_5_1"),
-                0,
+                D3DCOMPILE_OPTIMIZATION_LEVEL3,
                 0,
                 &mut code,
                 Some(&mut errors),

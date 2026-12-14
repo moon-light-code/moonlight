@@ -2471,18 +2471,20 @@ fn check_barrier_support(query: windows::core::Result<bool>) -> Result<(), Devic
 }
 
 /// Places of a list's `held_lately`.
-const HELD_LATELY: usize = 32;
+const HELD_LATELY: usize = 256;
 /// Places of a list's `used_lately` texture-use fast cache.
-const USED_LATELY: usize = 8;
+const USED_LATELY: usize = 64;
 
 #[inline(always)]
 fn held_lately_slot(copy: usize) -> usize {
-    ((copy as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 59) as usize
+    const _: () = assert!(HELD_LATELY == 1 << (64 - 56));
+    ((copy as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 56) as usize
 }
 
 #[inline(always)]
 fn used_lately_slot(copy: usize) -> usize {
-    ((copy as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 61) as usize
+    const _: () = assert!(USED_LATELY == 1 << (64 - 58));
+    ((copy as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 58) as usize
 }
 
 /// Dirty-field bitmask on [`HostList`] so [`HostList::clear`], submission
@@ -2884,7 +2886,7 @@ pub(crate) fn compile(
     entry: windows::core::PCSTR,
     target: windows::core::PCSTR,
 ) -> windows::core::Result<Vec<u8>> {
-    use windows::Win32::Graphics::Direct3D::Fxc::D3DCompile;
+    use windows::Win32::Graphics::Direct3D::Fxc::{D3DCOMPILE_OPTIMIZATION_LEVEL3, D3DCompile};
     use windows::Win32::Graphics::Direct3D::ID3DBlob;
     let mut code: Option<ID3DBlob> = None;
     let mut errors: Option<ID3DBlob> = None;
@@ -2898,7 +2900,7 @@ pub(crate) fn compile(
             None,
             entry,
             target,
-            0,
+            D3DCOMPILE_OPTIMIZATION_LEVEL3,
             0,
             &mut code,
             Some(&mut errors),
@@ -7824,9 +7826,9 @@ impl Host {
                 list7,
                 compute: is_compute,
                 deferred: Mutex::default(),
-                held_lately: Default::default(),
-                used_lately_copy: Default::default(),
-                used_lately_wanted: Default::default(),
+                held_lately: [const { std::sync::atomic::AtomicUsize::new(0) }; HELD_LATELY],
+                used_lately_copy: [const { std::sync::atomic::AtomicUsize::new(0) }; USED_LATELY],
+                used_lately_wanted: [const { std::sync::atomic::AtomicU32::new(0) }; USED_LATELY],
                 scratch: Mutex::default(),
                 named: Mutex::default(),
                 entries: Mutex::default(),
@@ -9099,7 +9101,7 @@ impl Host {
     }
 
     fn make_card_work(&self) -> windows::core::Result<CardWork> {
-        use windows::Win32::Graphics::Direct3D::Fxc::D3DCompile;
+        use windows::Win32::Graphics::Direct3D::Fxc::{D3DCOMPILE_OPTIMIZATION_LEVEL3, D3DCompile};
         use windows::Win32::Graphics::Direct3D::ID3DBlob;
         let mut code: Option<ID3DBlob> = None;
         let mut errors: Option<ID3DBlob> = None;
@@ -9115,7 +9117,7 @@ impl Host {
                 None,
                 windows::core::s!("main"),
                 windows::core::s!("cs_5_1"),
-                0,
+                D3DCOMPILE_OPTIMIZATION_LEVEL3,
                 0,
                 &mut code,
                 Some(&mut errors),
@@ -9170,7 +9172,7 @@ impl Host {
     /// [`CardInflight`] for `results` bytes of the compare's results; `None`
     /// (and the old fetch) if the shader or the memory cannot be had.
     fn make_card_inflight(&self, results: u64) -> Option<CardInflight> {
-        use windows::Win32::Graphics::Direct3D::Fxc::D3DCompile;
+        use windows::Win32::Graphics::Direct3D::Fxc::{D3DCOMPILE_OPTIMIZATION_LEVEL3, D3DCompile};
         use windows::Win32::Graphics::Direct3D::ID3DBlob;
         let made = (|| -> windows::core::Result<CardInflight> {
             let mut code: Option<ID3DBlob> = None;
@@ -9185,7 +9187,7 @@ impl Host {
                     None,
                     windows::core::s!("main"),
                     windows::core::s!("cs_5_1"),
-                    0,
+                    D3DCOMPILE_OPTIMIZATION_LEVEL3,
                     0,
                     &mut code,
                     None,
@@ -18524,6 +18526,15 @@ mod borderless_tests {
             }
             let after = GetThreadDpiAwarenessContext();
             assert_ne!(AreDpiAwarenessContextsEqual(before, after), 0);
+        }
+    }
+
+    #[test]
+    fn list_cache_slots_stay_within_bounds() {
+        use super::{HELD_LATELY, USED_LATELY, held_lately_slot, used_lately_slot};
+        for ptr in [0usize, 1, 0x1000, 0x7FFF_DEAD_BEEF_CAFE, usize::MAX] {
+            assert!(held_lately_slot(ptr) < HELD_LATELY);
+            assert!(used_lately_slot(ptr) < USED_LATELY);
         }
     }
 }

@@ -637,6 +637,7 @@ pub(crate) struct TablePlan {
     /// `every_slot`: every entry of the table. At the others a buffer
     /// view's bytes may be named by their place.
     pub(crate) slot_bits: Vec<u64>,
+    pub(crate) slot_named_bits: Vec<u64>,
     pub(crate) every_slot: bool,
     /// The constant views in the table the shader reads (`constant_reads`):
     /// dword of the view, end of its reads at fixed offsets, reads at
@@ -692,6 +693,18 @@ impl Plan {
                 let mut halves: Vec<u32> = half_dwords.iter().map(|d| d / 8).collect();
                 halves.sort_unstable();
                 halves.dedup();
+                let slot_bits = {
+                    let mut bits = Vec::new();
+                    for v in host.slot_views.iter().filter(|v| v.0 == slot && v.1 != larp_shader::emit::EVERY_ENTRY) {
+                        let at = v.1 as usize / 64;
+                        if bits.len() <= at {
+                            bits.resize(at + 1, 0u64);
+                        }
+                        bits[at] |= 1 << (v.1 % 64);
+                    }
+                    bits
+                };
+                let slot_named_bits: Vec<u64> = slot_bits.iter().zip(&named_bits).map(|(&s, &n)| s & n).collect();
                 TablePlan {
                     slot,
                     used,
@@ -700,17 +713,8 @@ impl Plan {
                     indexed: host.root_indexed_views.iter().filter(|v| v.table_slot == slot).copied().collect(),
                     halves,
                     half_dwords,
-                    slot_bits: {
-                        let mut bits = Vec::new();
-                        for v in host.slot_views.iter().filter(|v| v.0 == slot && v.1 != larp_shader::emit::EVERY_ENTRY) {
-                            let at = v.1 as usize / 64;
-                            if bits.len() <= at {
-                                bits.resize(at + 1, 0u64);
-                            }
-                            bits[at] |= 1 << (v.1 % 64);
-                        }
-                        bits
-                    },
+                    slot_bits,
+                    slot_named_bits,
                     every_slot: host.slot_views.contains(&(slot, larp_shader::emit::EVERY_ENTRY)),
                     #[cfg(feature = "diagnostics")]
                     constant_reads: host

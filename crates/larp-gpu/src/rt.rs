@@ -99,7 +99,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use windows::Win32::Graphics::Direct3D::Fxc::D3DCompile;
+use windows::Win32::Graphics::Direct3D::Fxc::{D3DCOMPILE_OPTIMIZATION_LEVEL3, D3DCompile};
 use windows::Win32::Graphics::Direct3D::ID3DBlob;
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
@@ -880,6 +880,9 @@ struct Structure {
     /// A bottom level's copy of its positions, a top level's instance
     /// array (none for a bottom level whose copy was refused, or with no triangles).
     range: Option<Arc<Range>>,
+    /// Tracks active [`MAP`] structure ownership of `range` for copy-on-write
+    /// reuse (independent of [`LIVE`], TLAS, and `HostList` references).
+    range_owner: Option<Arc<()>>,
     /// A top level: the copies of the bottom levels alive when it was built.
     ranges: Option<Arc<Vec<Arc<Range>>>>,
     /// Built with `ALLOW_COMPACTION` (a clone keeps the flag; a compacted structure is not
@@ -2670,13 +2673,24 @@ pub(crate) fn copied(list: usize, dest: u64, source: u64, mode: u32) {
         for held in from.lease.iter().chain(lease.iter()) {
             l.hold(Box::new(held.clone()));
         }
-        // The copy's positions: the destination's own range again where it holds them, else a
-        // new one.
-        let fits = |s: &Structure| s.range.as_ref().zip(from_range.as_ref()).is_some_and(|(d, f)| d.len >= f.len);
-        let range = from_range.as_ref().and_then(|f| {
-            let own = m.get(&dest).filter(|s| s.top == top && fits(s)).and_then(|s| s.range.clone());
-            own.or_else(|| allocate(f.len, f.triangles, f.array))
-        });
+        // Static BLAS copies share their source's immutable positions directly without GPU copy;
+        // mutable/TLAS copies copy into an unshared owned range or fresh pool allocation.
+        let share_positions = can_share_positions(top, updatable);
+        let (range, range_owner) = if share_positions {
+            (from_range.clone(), from.range_owner.clone())
+        } else if let Some(source_range) = &from_range {
+            let own = m
+                .get(&dest)
+                .filter(|s| s.top == top)
+                .and_then(|s| reusable_owned_range(s.range.as_ref(), s.range_owner.as_ref(), source_range.len));
+            own.or_else(|| {
+                allocate(source_range.len, source_range.triangles, source_range.array)
+                    .map(|range| (range, Arc::new(())))
+            })
+            .unzip()
+        } else {
+            (None, None)
+        };
         if top && from_range.is_some() && range.is_none() {
             // No room for the instance array: no host structure.
             gone(m, dest);
@@ -2692,7 +2706,8 @@ pub(crate) fn copied(list: usize, dest: u64, source: u64, mode: u32) {
         // `from`, `dest` when distinct from `from` (ordering against prior reads/writes
         // to a reused destination buffer on the same list), and `pool` when the positions
         // copy dispatch runs (RAW/WAR on `ready.copies._pool`).
-        let copy_positions = from_range.is_some() && range.is_some();
+        let positions_copy = from_range.as_ref().zip(range.as_ref()).filter(|_| !share_positions);
+        let copy_positions = positions_copy.is_some();
         let (pre_targets, pre_len) = pre_copy_uav_targets(
             &from_resource,
             &resource,
@@ -2706,7 +2721,7 @@ pub(crate) fn copied(list: usize, dest: u64, source: u64, mode: u32) {
             l4.ResourceBarrier(&pre_barriers[..pre_len]);
             l4.CopyRaytracingAccelerationStructure(gpu, from_gpu, how);
         }
-        if let (Some(f), Some(r)) = (&from_range, &range) {
+        if let Some((f, r)) = positions_copy {
             let copies = &ready.copies;
             copies.copy.bind(l);
             let quads = (f.len / 16) as u32;
@@ -2722,6 +2737,8 @@ pub(crate) fn copied(list: usize, dest: u64, source: u64, mode: u32) {
             l.hold(Box::new([f.clone(), r.clone()]));
             state.host_compute_lost();
             POS[X_COPIED].fetch_add(1, Ordering::Relaxed);
+        } else if let Some(r) = &range {
+            l.hold(Box::new(r.clone()));
         }
         // SAFETY: an open list; targeted UAV barriers on the written AS (and positions pool if copied).
         unsafe {
@@ -2750,6 +2767,7 @@ pub(crate) fn copied(list: usize, dest: u64, source: u64, mode: u32) {
                 geom_sig,
                 holds,
                 range,
+                range_owner,
                 ranges,
                 compactable,
                 compacted,
@@ -3094,6 +3112,20 @@ fn resolved_build_flags(
 /// its original build flags, but must never be compacted a second time.
 fn compactable_after_build(flags: u32, updating: bool, prev_compactable: bool) -> bool {
     if updating { prev_compactable } else { flags & ALLOW_COMPACTION != 0 }
+}
+
+fn can_share_positions(top: bool, updatable: bool) -> bool {
+    !top && !updatable
+}
+
+fn reusable_owned_range(
+    range: Option<&Arc<Range>>,
+    owner: Option<&Arc<()>>,
+    min_len: u64,
+) -> Option<(Arc<Range>, Arc<()>)> {
+    let range = range?;
+    let owner = owner?;
+    (range.len >= min_len && Arc::strong_count(owner) == 1).then(|| (range.clone(), owner.clone()))
 }
 
 // Tequila v0.2.0 (vaststudios, VODKA #669). Only allocate for an actual size query.
@@ -3952,27 +3984,26 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
             // top level built before keeps the range it was built with, so a structure built
             // in place whose copy moved is read through its old copy until the next top-level
             // build: positions of before, bounded by that copy's own counts.
-            let range = if job.top {
-                job.array.clone()
+            let (range, range_owner) = if job.top {
+                (job.array.clone(), job.array.as_ref().map(|_| Arc::new(())))
             } else {
                 let (len, triangles) = copy_len(&job.geometries);
                 let own = m
                     .get(&job.dest)
-                    .filter(|s| s.gpu == gpu)
-                    .and_then(|s| s.range.clone())
-                    .filter(|r| r.len >= len);
-                let range = if triangles == 0 {
+                    .filter(|s| !s.top && s.gpu == gpu)
+                    .and_then(|s| reusable_owned_range(s.range.as_ref(), s.range_owner.as_ref(), len));
+                let pair = if triangles == 0 {
                     None
                 } else if let Some(own) = own {
                     POS[X_IN_PLACE].fetch_add(1, Ordering::Relaxed);
                     Some(own)
                 } else {
-                    allocate(len, triangles, false)
+                    allocate(len, triangles, false).map(|range| (range, Arc::new(())))
                 };
-                if let Some(r) = &range {
-                    writes.push((k, r.clone()));
+                if let Some((range, _)) = &pair {
+                    writes.push((k, range.clone()));
                 }
-                range
+                pair.unzip()
             };
             // Its compacted size's qword.
             let slot = post_for_job.map(|p| {
@@ -4010,6 +4041,7 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
                     geom_sig,
                     holds,
                     range,
+                    range_owner,
                     ranges,
                     compactable: stored_compactable,
                     compacted,
@@ -4824,7 +4856,7 @@ fn pass(device: &ID3D12Device, what: &str, source: &str, shape: &RootShape) -> O
             None,
             s!("main"),
             s!("cs_5_1"),
-            0,
+            D3DCOMPILE_OPTIMIZATION_LEVEL3,
             0,
             &mut code,
             Some(&mut errors),
@@ -4887,9 +4919,8 @@ uint u16at(uint o) {
     uint w = ib.Load(a & ~3u);
     return (w >> ((a & 2u) * 8u)) & 0xFFFFu;
 }
-uint3 corners(uint t, uint first, uint words, uint blocks, uint at) {
-    if (t >= triangles || t >= words) return uint3(0u, 0u, 0u);
-    uint tri = ib.Load(bias + first + 4u * t);
+uint3 corners_tri(bool active, uint tri, uint blocks, uint at, uint stream_lim) {
+    if (!active) return uint3(0u, 0u, 0u);
     uint id = tri >> 21;
     if (id >= blocks) return uint3(0u, 0u, 0u);
     uint2 rec = ib.Load2(bias + 12u + 16u * id);
@@ -4898,10 +4929,8 @@ uint3 corners(uint t, uint first, uint words, uint blocks, uint at) {
     uint c1 = (tri >> 7) & 0x7Fu;
     uint c2 = (tri >> 14) & 0x7Fu;
     if (swap != 0u) { uint c = c0; c0 = c2; c2 = c; }
-    uint max_c = max(c0, max(c1, c2));
-    uint max_off = 2u * (base + max_c);
-    uint stream_bytes = ib_bytes - at;
-    if (stream_bytes < 4u || (max_off & ~3u) > stream_bytes - 4u) return uint3(0u, 0u, 0u);
+    uint max_off = 2u * (base + max(c0, max(c1, c2)));
+    if ((max_off & ~3u) > stream_lim) return uint3(0u, 0u, 0u);
     uint3 v = uint3(u16at(at + 2u * (base + c0)), u16at(at + 2u * (base + c1)), u16at(at + 2u * (base + c2)));
     if (v.x >= vertex_count || v.y >= vertex_count || v.z >= vertex_count) {
         return uint3(0u, 0u, 0u);
@@ -4911,17 +4940,34 @@ uint3 corners(uint t, uint first, uint words, uint blocks, uint at) {
 [numthreads(64, 1, 1)]
 void main(uint3 id : SV_DispatchThreadID) {
     uint p = id.x;
-    if (2u * p >= triangles) return;
-    uint blocks = ib.Load(bias) & 0x1FFFFu;
-    uint words = ib.Load(bias + 4u);
+    uint t0 = 2u * p;
+    if (t0 >= triangles) return;
+    uint2 hdr = ib.Load2(bias);
+    uint blocks = hdr.x & 0x1FFFFu;
+    uint words = hdr.y;
     uint first = 12u + 16u * blocks;
     if (vertex_count == 0u || first > ib_bytes || words > ((ib_bytes - first) >> 2)) {
         outb.Store3(12u * p, uint3(0u, 0u, 0u));
         return;
     }
     uint at = first + 4u * words;
-    uint3 a = corners(2u * p, first, words, blocks, at);
-    uint3 b = corners(2u * p + 1u, first, words, blocks, at);
+    uint stream_bytes = ib_bytes - at;
+    if (stream_bytes < 4u) {
+        outb.Store3(12u * p, uint3(0u, 0u, 0u));
+        return;
+    }
+    uint stream_lim = stream_bytes - 4u;
+    uint t1 = t0 + 1u;
+    bool has_b = t1 < triangles && t1 < words;
+    uint2 tris = uint2(0u, 0u);
+    uint tri_at = bias + first + 4u * t0;
+    if (has_b) {
+        tris = ib.Load2(tri_at);
+    } else if (t0 < words) {
+        tris.x = ib.Load(tri_at);
+    }
+    uint3 a = corners_tri(t0 < words, tris.x, blocks, at, stream_lim);
+    uint3 b = corners_tri(has_b, tris.y, blocks, at, stream_lim);
     outb.Store3(12u * p, uint3(a.x | (a.y << 16), a.z | (b.x << 16), b.y | (b.z << 16)));
 }
 ";
@@ -5059,58 +5105,85 @@ ByteAddressBuffer vb : register(t0);
 ByteAddressBuffer ib : register(t1);
 ByteAddressBuffer tf : register(t2);
 RWByteAddressBuffer outb : register(u0);
-uint byte_at(uint a) { return (vb.Load(a & ~3u) >> ((a & 3u) * 8u)) & 0xFFu; }
-uint half_at(uint a) { return (vb.Load(a & ~3u) >> ((a & 2u) * 8u)) & 0xFFFFu; }
-// Three consecutive halfwords always touch exactly two aligned dwords.
-// Keep both addresses in 32-bit byte arithmetic, as in the scalar loads.
-uint3 halves3(uint a, uint lo, uint hi) {
-    return (a & 2u) == 0u
-        ? uint3(lo & 0xFFFFu, lo >> 16u, hi & 0xFFFFu)
-        : uint3(lo >> 16u, hi & 0xFFFFu, hi >> 16u);
+groupshared uint smem[576];
+uint2 half2_at(uint a) {
+    if ((a & 2u) == 0u) {
+        uint w = vb.Load(a & ~3u);
+        return uint2(w & 0xFFFFu, w >> 16u);
+    }
+    uint2 w = vb.Load2(a & ~3u);
+    return uint2(w.x >> 16u, w.y & 0xFFFFu);
 }
-float unorm16(uint h) { return float(h) / 65535.0; }
-float snorm16(uint h) { return max(float(asint(h << 16u) >> 16) / 32767.0, -1.0); }
-float unorm8(uint b) { return float(b) / 255.0; }
-float snorm8(uint b) { return max(float(asint(b << 24u) >> 24) / 127.0, -1.0); }
+uint3 half3_at(uint a) {
+    uint2 w = vb.Load2(a & ~3u);
+    return (a & 2u) == 0u
+        ? uint3(w.x & 0xFFFFu, w.x >> 16u, w.y & 0xFFFFu)
+        : uint3(w.x >> 16u, w.y & 0xFFFFu, w.y >> 16u);
+}
+uint bytes2_at(uint a) {
+    uint s = (a & 3u) * 8u;
+    if ((a & 3u) <= 2u) return vb.Load(a & ~3u) >> s;
+    uint2 w = vb.Load2(a & ~3u);
+    return (w.x >> 24u) | (w.y << 8u);
+}
+uint bytes3_at(uint a) {
+    uint s = (a & 3u) * 8u;
+    if ((a & 3u) <= 1u) return vb.Load(a & ~3u) >> s;
+    uint2 w = vb.Load2(a & ~3u);
+    return (w.x >> s) | (w.y << (32u - s));
+}
+float3 unorm16x3(uint3 h) { return float3(h) / 65535.0; }
+float3 snorm16x3(uint3 h) { return max(float3(asint(h << 16u) >> 16) / 32767.0, -1.0); }
+float2 unorm16x2(uint2 h) { return float2(h) / 65535.0; }
+float2 snorm16x2(uint2 h) { return max(float2(asint(h << 16u) >> 16) / 32767.0, -1.0); }
+float3 unorm8x3(uint p) { return float3(float(p & 0xFFu), float((p >> 8u) & 0xFFu), float((p >> 16u) & 0xFFu)) / 255.0; }
+float3 snorm8x3(uint p) {
+    int3 b = int3(asint(p << 24u) >> 24, asint(p << 16u) >> 24, asint(p << 8u) >> 24);
+    return max(float3(b) / 127.0, -1.0);
+}
+float2 unorm8x2(uint p) { return float2(float(p & 0xFFu), float((p >> 8u) & 0xFFu)) / 255.0; }
+float2 snorm8x2(uint p) {
+    int2 b = int2(asint(p << 24u) >> 24, asint(p << 16u) >> 24);
+    return max(float2(b) / 127.0, -1.0);
+}
 float3 vertex(uint v) {
     uint a = vbias + stride * min(v, vertices - 1u);
-    if (format == 6u) return asfloat(vb.Load3(a));
-    if (format == 10u || format == 13u || format == 11u) {
-        uint aligned = a & ~3u;
-        uint3 h = halves3(a, vb.Load(aligned), vb.Load(aligned + 4u));
-        if (format == 10u) return f16tof32(h);
-        if (format == 13u) return float3(snorm16(h.x), snorm16(h.y), snorm16(h.z));
-        return float3(unorm16(h.x), unorm16(h.y), unorm16(h.z));
+    [branch] switch (format) {
+        case 6u: return asfloat(vb.Load3(a));
+        case 10u: return f16tof32(half3_at(a));
+        case 34u: return float3(f16tof32(half2_at(a)), 0.0);
+        case 13u: return snorm16x3(half3_at(a));
+        case 37u: return float3(snorm16x2(half2_at(a)), 0.0);
+        case 11u: return unorm16x3(half3_at(a));
+        case 35u: return float3(unorm16x2(half2_at(a)), 0.0);
+        case 24u: {
+            uint w = vb.Load(a);
+            return float3(float(w & 0x3FFu), float((w >> 10u) & 0x3FFu), float((w >> 20u) & 0x3FFu)) / 1023.0;
+        }
+        case 28u: return unorm8x3(bytes3_at(a));
+        case 31u: return snorm8x3(bytes3_at(a));
+        case 49u: return float3(unorm8x2(bytes2_at(a)), 0.0);
+        case 51u: return float3(snorm8x2(bytes2_at(a)), 0.0);
+        default: return float3(0.0, 0.0, 0.0);
     }
-    if (format == 34u) return float3(f16tof32(uint2(half_at(a), half_at(a + 2u))), 0.0);
-    if (format == 37u) return float3(snorm16(half_at(a)), snorm16(half_at(a + 2u)), 0.0);
-    if (format == 35u) return float3(unorm16(half_at(a)), unorm16(half_at(a + 2u)), 0.0);
-    if (format == 24u) {
-        uint w = vb.Load(a);
-        return float3(float(w & 0x3FFu), float((w >> 10) & 0x3FFu), float((w >> 20) & 0x3FFu)) / 1023.0;
-    }
-    if (format == 28u) return float3(unorm8(byte_at(a)), unorm8(byte_at(a + 1u)), unorm8(byte_at(a + 2u)));
-    if (format == 31u) return float3(snorm8(byte_at(a)), snorm8(byte_at(a + 1u)), snorm8(byte_at(a + 2u)));
-    if (format == 49u) return float3(unorm8(byte_at(a)), unorm8(byte_at(a + 1u)), 0.0);
-    if (format == 51u) return float3(snorm8(byte_at(a)), snorm8(byte_at(a + 1u)), 0.0);
-    return float3(0.0, 0.0, 0.0);
 }
-uint3 indices_of(uint k) {
-    if (index_size == 0u) return uint3(k, k + 1u, k + 2u);
+uint3 indices_of(uint t) {
+    if (index_size == 0u) return uint3(3u * t, 3u * t + 1u, 3u * t + 2u);
     if (index_size == 2u) {
-        uint a = ibias + 2u * k;
-        uint aligned = a & ~3u;
-        return halves3(a, ib.Load(aligned), ib.Load(aligned + 4u));
+        uint a = ibias + 6u * t;
+        uint2 w = ib.Load2(a & ~3u);
+        return (a & 2u) == 0u
+            ? uint3(w.x & 0xFFFFu, w.x >> 16u, w.y & 0xFFFFu)
+            : uint3(w.x >> 16u, w.y & 0xFFFFu, w.y >> 16u);
     }
-    uint start = ibias + 4u * k;
-    return uint3(ib.Load(start), ib.Load(start + 4u), ib.Load(start + 8u));
+    return ib.Load3(ibias + 12u * t);
 }
 float3 placed(float3 p, float4 r0, float4 r1, float4 r2) {
     if (transform == 0u) return p;
     return float3(dot(r0.xyz, p) + r0.w, dot(r1.xyz, p) + r1.w, dot(r2.xyz, p) + r2.w);
 }
 [numthreads(64, 1, 1)]
-void main(uint3 id : SV_DispatchThreadID) {
+void main(uint3 id : SV_DispatchThreadID, uint3 gid : SV_GroupID, uint gtid : SV_GroupIndex) {
     if (id.x == 0u) {
         if (geometry == 0u) outb.Store(0u, geometries);
         outb.Store(4u + 4u * geometry, first);
@@ -5125,15 +5198,33 @@ void main(uint3 id : SV_DispatchThreadID) {
         r2 = asfloat(tf.Load4(tbias + 32u));
     }
     uint area = 4u * (geometries + 2u);
-    for (uint t = id.x; t < triangles; t += threads) {
-        uint3 idx = indices_of(3u * t);
-        float3 p0 = placed(vertex(idx.x), r0, r1, r2);
-        float3 p1 = placed(vertex(idx.y), r0, r1, r2);
-        float3 p2 = placed(vertex(idx.z), r0, r1, r2);
-        uint at = area + 36u * (first + t);
-        outb.Store3(at, asuint(p0));
-        outb.Store3(at + 12u, asuint(p1));
-        outb.Store3(at + 24u, asuint(p2));
+    for (uint base_t = gid.x * 64u; base_t < triangles; base_t += threads) {
+        uint t = base_t + gtid;
+        if (t < triangles) {
+            uint3 idx = indices_of(t);
+            float3 p0 = placed(vertex(idx.x), r0, r1, r2);
+            float3 p1 = placed(vertex(idx.y), r0, r1, r2);
+            float3 p2 = placed(vertex(idx.z), r0, r1, r2);
+            uint s = gtid * 9u;
+            smem[s]      = asuint(p0.x); smem[s + 1u] = asuint(p0.y); smem[s + 2u] = asuint(p0.z);
+            smem[s + 3u] = asuint(p1.x); smem[s + 4u] = asuint(p1.y); smem[s + 5u] = asuint(p1.z);
+            smem[s + 6u] = asuint(p2.x); smem[s + 7u] = asuint(p2.y); smem[s + 8u] = asuint(p2.z);
+        }
+        GroupMemoryBarrierWithGroupSync();
+        uint count = min(64u, triangles - base_t);
+        uint total_dwords = count * 9u;
+        uint base_out = area + 36u * (first + base_t);
+        uint total_quads = total_dwords >> 2u;
+        for (uint q = gtid; q < total_quads; q += 64u) {
+            uint i = q << 2u;
+            outb.Store4(base_out + (i << 2u), uint4(smem[i], smem[i + 1u], smem[i + 2u], smem[i + 3u]));
+        }
+        uint rem = total_quads << 2u;
+        if (rem + gtid < total_dwords) {
+            uint i = rem + gtid;
+            outb.Store(base_out + (i << 2u), smem[i]);
+        }
+        GroupMemoryBarrierWithGroupSync();
     }
 }
 ";
@@ -6213,7 +6304,7 @@ fn geom_signature(top: bool, count: u32, geometries: &[D3D12_RAYTRACING_GEOMETRY
 mod meshlet_bounds_tests {
     #[test]
     fn decode_and_positions_shaders_compile() {
-        use super::{D3DCompile, DECODE, ID3DBlob, PCSTR, POSITIONS, s};
+        use super::{D3DCOMPILE_OPTIMIZATION_LEVEL3, D3DCompile, DECODE, ID3DBlob, PCSTR, POSITIONS, s};
 
         for (name, src) in [("DECODE", DECODE), ("POSITIONS", POSITIONS)] {
             let mut code: Option<ID3DBlob> = None;
@@ -6228,7 +6319,7 @@ mod meshlet_bounds_tests {
                     None,
                     s!("main"),
                     s!("cs_5_1"),
-                    0,
+                    D3DCOMPILE_OPTIMIZATION_LEVEL3,
                     0,
                     &mut code,
                     Some(&mut errors),
@@ -6601,34 +6692,71 @@ mod triangles_shader_tests {
 
     #[test]
     fn triangles_shader_hoists_transform_loads_and_compiles() {
-        let loop_pos = TRIANGLES.find("for (uint t = id.x;").expect("triangle loop present");
+        let loop_pos = TRIANGLES.find("for (uint base_t = gid.x * 64u;").expect("triangle loop present");
         let (before_loop, in_loop) = TRIANGLES.split_at(loop_pos);
         assert!(before_loop.contains("if (transform != 0u && id.x < triangles)"));
         assert_eq!(before_loop.matches("tf.Load4(").count(), 3);
         assert_eq!(in_loop.matches("tf.Load4(").count(), 0);
 
-        let mut code: Option<ID3DBlob> = None;
-        let mut errors: Option<ID3DBlob> = None;
-        // SAFETY: static source string and entry/target literals live for the call.
-        let res = unsafe {
-            D3DCompile(
-                TRIANGLES.as_ptr().cast(),
-                TRIANGLES.len(),
-                PCSTR::null(),
-                None,
-                None,
-                s!("main"),
-                s!("cs_5_1"),
-                0,
-                0,
-                &mut code,
-                Some(&mut errors),
-            )
-        };
-        assert!(res.is_ok(), "TRIANGLES shader failed to compile: {res:?}");
-        let blob = code.expect("compiled DXBC blob");
-        // SAFETY: valid COM blob returned by D3DCompile.
-        assert!(unsafe { blob.GetBufferSize() } > 0);
+        for (name, source) in [
+            ("INSTANCES", INSTANCES),
+            ("TRIANGLES", TRIANGLES),
+            ("COPY", COPY),
+        ] {
+            let mut code: Option<ID3DBlob> = None;
+            let mut errors: Option<ID3DBlob> = None;
+            // SAFETY: static source string and entry/target literals live for the call.
+            let res = unsafe {
+                D3DCompile(
+                    source.as_ptr().cast(),
+                    source.len(),
+                    PCSTR::null(),
+                    None,
+                    None,
+                    s!("main"),
+                    s!("cs_5_1"),
+                    D3DCOMPILE_OPTIMIZATION_LEVEL3,
+                    0,
+                    &mut code,
+                    Some(&mut errors),
+                )
+            };
+            let err_msg = errors
+                .map(|error| {
+                    // SAFETY: valid COM blob returned by D3DCompile.
+                    let bytes = unsafe {
+                        std::slice::from_raw_parts(error.GetBufferPointer().cast::<u8>(), error.GetBufferSize())
+                    };
+                    String::from_utf8_lossy(bytes).into_owned()
+                })
+                .unwrap_or_default();
+            assert!(res.is_ok(), "{name} shader failed to compile: {res:?} ({err_msg})");
+            let blob = code.expect("compiled DXBC blob");
+            // SAFETY: valid COM blob returned by D3DCompile.
+            assert!(unsafe { blob.GetBufferSize() } > 0);
+        }
+    }
+
+    #[test]
+    fn static_blas_positions_share_and_reuse_only_unshared_owner() {
+        assert!(can_share_positions(false, false));
+        assert!(!can_share_positions(false, true));
+        assert!(!can_share_positions(true, false));
+        assert!(!can_share_positions(true, true));
+
+        let range = Arc::new(Range { at: 0, len: 1024, triangles: 24, array: false, span: None });
+        let live_ref = range.clone();
+        let owner = Arc::new(());
+        assert_eq!(Arc::strong_count(&range), 2);
+        assert!(reusable_owned_range(Some(&range), Some(&owner), 1024).is_some());
+        assert!(reusable_owned_range(Some(&range), Some(&owner), 2048).is_none());
+        assert!(reusable_owned_range(Some(&range), None, 512).is_none());
+
+        let shared_owner = Arc::clone(&owner);
+        assert!(reusable_owned_range(Some(&range), Some(&owner), 512).is_none());
+        drop(shared_owner);
+        assert!(reusable_owned_range(Some(&range), Some(&owner), 512).is_some());
+        drop(live_ref);
     }
 
     #[test]
