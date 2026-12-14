@@ -1150,6 +1150,21 @@ pub struct FenceWait {
     pub default_compare: usize,
 }
 
+/// The title's `SysDependency` job workers (`LARP_JOB_FUTEX`, apps/larp
+/// `hooks::job_futex`): `wake` is `SysDependency::WakeWorkers(pool, count)`,
+/// detoured to wake sleeping workers by address; `wait_site` is the worker's
+/// sleep, `mov rcx, [rsi+0x18]; call WaitForSingleObject` (`wait_old`),
+/// replaced by a call to a stub that spins and then waits on the slot's
+/// awake word (`slot + 0x10`).
+#[derive(Debug, Clone, Copy)]
+pub struct JobFutex {
+    pub wake: Function,
+    pub wait_site: usize,
+    pub wait_old: &'static [u8],
+    /// The `WaitForSingleObject` thunk the site calls.
+    pub wait_for_single_object: usize,
+}
+
 /// The title's spatial audio endpoint initializer (`title+0x1E7_F580` on
 /// 1.0.2.1), called from `aud_engine_init_devices_q` (`title+0x43A_EA20`)
 /// with the selected `IMMDevice*`. It runs `IMMDevice::Activate(IID_ISpatialAudioClient)`
@@ -1196,6 +1211,7 @@ pub struct Hooks {
     /// and the item makes no device call.
     pub post_frame_token: Option<Function>,
     pub fence_wait: Option<FenceWait>,
+    pub job_futex: Option<JobFutex>,
     pub global_tables: Option<GlobalTables>,
     pub descriptor_tables: Option<DescriptorTables>,
     pub wcheap: Option<WcHeapWrites>,
@@ -1290,6 +1306,16 @@ const HOOKS: &[Hooks] = &[Hooks {
             rip_relative: &[],
         },
         default_compare: 0x10_A330,
+    }),
+    job_futex: Some(JobFutex {
+        wake: Function {
+            rva: 0x4DA_4240,
+            entry: &[0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x8B, 0x71, 0x14, 0x48, 0x85, 0xF6],
+            rip_relative: &[],
+        },
+        wait_site: 0x221_C3B9,
+        wait_old: &[0x48, 0x8B, 0x4E, 0x18, 0xE8, 0x0E, 0xC1, 0xF5, 0xFD],
+        wait_for_single_object: 0x17_84D0,
     }),
     constant_alignments: &[0x4D9_F530, 0x4EE_CCD0, 0x3_78DD, 0x4_C11D, 0x248_D6ED, 0x248_D79D],
     pieces: Some(Pieces {

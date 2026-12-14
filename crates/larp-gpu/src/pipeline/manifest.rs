@@ -176,6 +176,8 @@ const RUNTIME_ONLY: &[&str] = &[
     "LARP_INFLATE_CACHE_MB",
     "LARP_INFLATE_STATS",
     "LARP_ARENA_KEEP",
+    // Title job-worker wake/sleep (apps/larp hooks::job_futex).
+    "LARP_JOB_FUTEX",
     "LARP_SUBRENDER_WORKERS",
     "LARP_ASYNC_COMPUTE",
     "LARP_HEAP_DIRECT",

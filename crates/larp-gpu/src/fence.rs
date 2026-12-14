@@ -212,7 +212,15 @@ fn address_wait() -> &'static AddressWait {
     })
 }
 
-pub(crate) fn wake_address(addr: *const c_void) {
+/// Whether `WaitOnAddress` and `WakeByAddressAll` resolved, so that
+/// [`wait_on_address`] does not fall back to sleeping out its timeout.
+pub fn address_waits_available() -> bool {
+    let api = address_wait();
+    api.wake.is_some() && api.wait.is_some()
+}
+
+/// Wake every thread blocked in [`wait_on_address`] on `addr`.
+pub fn wake_address(addr: *const c_void) {
     if let Some(wake) = address_wait().wake {
         // SAFETY: the live address is a key for waking blocked threads.
         unsafe { wake(addr) };
