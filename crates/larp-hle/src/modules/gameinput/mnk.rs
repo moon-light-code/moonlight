@@ -568,6 +568,10 @@ struct Bindings {
     prompts: PromptMode,
     /// Follow the game's on-foot button layout unless the user mapped it directly.
     auto_pad_layout: bool,
+    /// `LmbMelee` (default 0). 1: on foot, a trigger key held without LT
+    /// (not aiming) presses pad X (melee on the game's Standard layout)
+    /// instead of RT. Holding LT keeps RT, so aimed fire is unchanged.
+    lmb_melee: bool,
     /// 1-button Focus / Special (`LS + RS` simultaneously; default CapsLock).
     focus: Vec<u8>,
     /// Land-vehicle handbrake key (`Seat::Driver` -> `A`; default Space; yields to `X`
@@ -926,6 +930,7 @@ fn decode_bindings(file: &str) -> Result<(Bindings, bool), String> {
         native_actions: NativeActionSettings::default(),
         prompts: PromptMode::default(),
         auto_pad_layout: true,
+        lmb_melee: false,
         focus: vec![0x14],
         handbrake: 0x20,
         land_literals: Vec::new(),
@@ -987,6 +992,10 @@ fn decode_bindings(file: &str) -> Result<(Bindings, bool), String> {
         }
         if out.eq_ignore_ascii_case("AutoPadLayout") || out.eq_ignore_ascii_case("auto_pad_layout") {
             b.auto_pad_layout = flag(input).ok_or_else(err)?;
+            continue;
+        }
+        if out.eq_ignore_ascii_case("LmbMelee") || out.eq_ignore_ascii_case("lmb_melee") {
+            b.lmb_melee = flag(input).ok_or_else(err)?;
             continue;
         }
         if out.eq_ignore_ascii_case("KeyboardDriving") || out.eq_ignore_ascii_case("keyboard_driving") {
@@ -2010,6 +2019,8 @@ struct GameplayControls {
     shoulder_bound: bool,
     blocked_triggers: [bool; 2],
     sprint_tap_release: bool,
+    /// On foot outside minigames and scripted trigger prompts: `LmbMelee` may apply.
+    lmb_melee_ok: bool,
 }
 
 impl GameplayControls {
@@ -2169,6 +2180,11 @@ fn eval_pad(
         (buttons, left_trigger, right_trigger) =
             gameplay_controls.route(buttons | (sprint_buttons & A), lt_base, rt_base);
         buttons |= sprint_buttons & !A;
+        // `LmbMelee = 1`: fire without aiming is melee (X); with LT held it stays RT.
+        if b.lmb_melee && gameplay_controls.lmb_melee_ok && rt_base > 0.0 && lt_base == 0.0 {
+            right_trigger = 0.0;
+            buttons |= X;
+        }
     } else {
         buttons |= sprint_buttons;
     }
@@ -2461,6 +2477,9 @@ pub(super) fn sample(keys: &[KeyState], taps: &mut Taps) -> Option<Sample> {
         gameplay_controls.layout = layout;
         gameplay_controls.shoulder_bound = crate::native_actions::shoulder_bound();
         gameplay_controls.sprint_tap_release = sprint_tap_release && !unlocked && !positional_stick;
+        gameplay_controls.lmb_melee_ok = !unlocked
+            && context != StickContext::Minigame
+            && !crate::native_actions::minigame_triggers_active();
         caps
     } else if in_world && driving && !radial_wheel && !quick_nav && !any_cinematic {
         gameplay_controls.layout = crate::native_actions::pad_layout(seat);
@@ -3728,6 +3747,28 @@ mod tests {
             assert_eq!(sprint.sample(&b, held, true, start + SPRINT_TAP_ON), expected);
             assert_eq!(sprint.sample(&b, held, false, start + SPRINT_TAP_ON), (0, false));
         }
+    }
+
+    #[test]
+    fn lmb_melee_presses_x_unless_aiming() {
+        let file = "AutoPadLayout = 0\nLmbMelee = 1\nRT = Mouse1\nLT = Mouse2\nA = Space\nX = R\nMoveUp = W\n";
+        let b = parse(file).expect("parses");
+        assert!(b.lmb_melee);
+        let press = |vks: &[u8], ok: bool| {
+            let keys: Vec<KeyState> = vks.iter().map(|&vk| ks(vk)).collect();
+            let controls = GameplayControls { lmb_melee_ok: ok, ..Default::default() };
+            let pad = eval_pad(
+                &b, |key| key_held(&keys, key), &keys, Seat::None, false, false,
+                UiMode::None, PadState::default(), 0, [0.0; 2], controls,
+            );
+            (pad.buttons, pad.left_trigger, pad.right_trigger)
+        };
+        assert_eq!(press(&[1], true), (X, 0.0, 0.0));
+        assert_eq!(press(&[1, 2], true), (0, 1.0, 1.0));
+        assert_eq!(press(&[1], false), (0, 0.0, 1.0));
+        assert_eq!(press(&[0x20], true).0, A);
+        assert_eq!(press(&[b'R'], true).0, X);
+        assert!(!parse("RT = Mouse1\nMoveUp = W\n").expect("parses").lmb_melee);
     }
 
     #[test]
