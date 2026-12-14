@@ -1,0 +1,4 @@
+# These Rust sources are embedded with include_str! for the shader cache key.
+# Match release builds even on checkouts with core.autocrlf enabled.
+crates/larp-shader/src/**/*.rs text eol=lf
+crates/larp-gpu/src/shader_cache.rs text eol=lf
