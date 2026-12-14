@@ -36,7 +36,7 @@ function fixture() {
     drawSettingsTabContent() { button.isConnected = false },
     updateChrome() {}, setNotice(message) { state.notice = message },
     started: [], starting: false, runtimeBusy: false, modsBusy: false, telemetry: {},
-    setPlayWhenDone() {}, resetLiveMetrics() {}, isBusyProcess: () => state.starting, flushPendingWrites: () => state.configQueue,
+    requestPreparation() {}, setPlayWhenDone() {}, resetLiveMetrics() {}, isBusyProcess: () => state.starting, flushPendingWrites: () => state.configQueue,
     cacheWrite: undefined, structuredClone, configQueue: Promise.resolve(), savingCount: 0,
     updateSyncPill() {}, flashSaved() {}, reportSaveFailure(error) { state.notice = error },
     open: () => state.pick,
@@ -320,4 +320,18 @@ test('Apply NV Profile needs only the executable even after a rejected cache edi
   await tick()
   await s.launchProcess('profile')
   assert.equal(s.started.length, 1)
+})
+
+test('automatic Play rechecks the prepared cache after pending writes', async () => {
+  const s = fixture(), write = Promise.withResolvers()
+  s.configQueue = write.promise
+  s.preparationInputs = () => s.config.paths.cacheDir
+  const launch = s.launchProcess('play', false, s.preparationInputs())
+  s.config.paths.cacheDir = 'F:/changed'
+  write.resolve()
+  await launch
+  assert.deepEqual(s.started, [])
+  assert.equal(s.starting, false)
+  await s.launchProcess('play')
+  assert.deepEqual(s.started, ['F:/changed'])
 })

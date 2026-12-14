@@ -1,7 +1,7 @@
 import { requiredSetupFailure, syncRunnerControls } from './runner-settings'
 import { actionbar, requestPlayAfterFocus, updateActionbar, updateTopbarLiveChip } from './actionbar'
 import { applyGraphicsPreset } from './graphics-presets'
-import { setPlayWhenDone } from './preparation'
+import { preparationInputs, requestPreparation, setPlayWhenDone } from './preparation'
 import { checkForUpdates, dismissUpdate, drawUpdateUi, guardRepeat, showPreviousVersions, showUpdate, updateLocksClose, updateMenu } from './updates'
 import { icons, pathsReady } from './controls'
 import { flashCopied, renderNotice, setNotice, updateSyncPill } from './feedback'
@@ -339,7 +339,7 @@ function renderPane(): void {
   updateChrome()
 }
 
-async function launchProcess(kind: ProcessKind, playAfter = false): Promise<void> {
+async function launchProcess(kind: ProcessKind, playAfter = false, prepared?: string): Promise<void> {
   if (isBusyProcess() || state.setupBusy || state.runtimeBusy || state.modsBusy || state.updateInstalling) return
   if (state.boot?.platform?.importPath || (kind !== 'profile' && requiredSetupFailure())) return
   if (kind === 'profile' && state.boot?.platform?.profile === false) return
@@ -362,14 +362,16 @@ async function launchProcess(kind: ProcessKind, playAfter = false): Promise<void
     if (needsCache && edit !== state.cacheEdit) return
     if (revision !== state.updateRevision || state.updateInstalling || !pathsReady(kind, state.pathStates)) return
     if (kind !== 'profile' && requiredSetupFailure()) return
+    // A folder or shader setting can change while automatic Play waits for saves.
+    if (prepared !== undefined && prepared !== preparationInputs()) return
     // A rejected blur can finish before this click. Preserve its error and the
     // previous run's counters until launch passes validation. The first active
     // status resets the counters for the new child.
     setNotice()
-    if (kind === 'shaders') setPlayWhenDone(playAfter)
+    if (kind === 'shaders') requestPreparation(playAfter)
     await invoke<void>('start_process', { config: state.config, kind, changes: {} })
   } catch (error) {
-    if (kind === 'shaders') setPlayWhenDone(false)
+    if (kind === 'shaders') requestPreparation(undefined)
     state.telemetry.startedAt = null
     setNotice(error, true)
   } finally {

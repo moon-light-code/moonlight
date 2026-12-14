@@ -9,7 +9,7 @@ import { launcherScript, statements } from './launcher-source.mjs'
 // Exercise the actual page logic, mocking only the host, storage and queues.
 const names = ['getFieldDimState', 'runAction', 'upscalingPresetLabel', 'applyGraphicsPreset', 'applyBestPreset', 'applyPreset', 'presetOverrides', 'upscalingPreset', 'graphicsPresets',
   'showFirstRun', 'requiredSetupFailure', 'firstRunReady', 'firstRunPlayHint', 'firstRunSubtitle',
-  'matchesPreset', 'graphicsSnapshot', 'settingValue', 'formatChoiceLabel', 'beginPreparation', 'finishPreparation',
+  'matchesPreset', 'graphicsSnapshot', 'settingValue', 'formatChoiceLabel', 'requestPreparation', 'beginPreparation', 'finishPreparation',
   'setPlayWhenDone', 'playWhenDone', 'preparationInputs', 'preparationPaths', 'shadersReady', 'isPlaying',
   'playHeading', 'statusText', 'updateTopbarLiveChip', 'updateActionbar', 'updateShaderDrawer', 'runtimeNote', 'dlssFgStackState',
   'requestPlayAfterFocus', 'renderFactsBarInner']
@@ -278,4 +278,42 @@ test('N05 presets describe, write and match the effective values with pinned fra
     assert.equal(s.settingValue('frame_generation'), '2x')
     assert.match(feedback.at(-1), /2×/)
   }
+})
+
+test('automatic Play only uses the prepared mode and shader effects', () => {
+  for (const change of [
+    s => { s.config.launch.prepareMode = 'fast' },
+    s => { s.values.depth_of_field = 'off' },
+  ]) {
+    const s = fixture()
+    s.beginPreparation()
+    s.setPlayWhenDone(true)
+    s.process = { kind: 'shaders', active: false }
+    s.shaderStats.ingest('prepared 5/5 shaders (3 cached, 2 newly translated, 3 pipelines, 0 skipped)')
+    change(s)
+    assert.equal(s.finishPreparation(), false)
+    assert.equal(s.playWhenDone(), false)
+    assert.equal(s.shadersReady(), false)
+  }
+})
+
+test('preparation belongs to the request even if the first active status arrives late', () => {
+  const s = fixture()
+  s.requestPreparation(true)
+  s.config.paths.cacheDir = 'other'
+  s.beginPreparation()
+  s.process = { kind: 'shaders', active: false }
+  s.shaderStats.ingest('prepared 5/5 shaders (5 cached, 0 newly translated, 3 pipelines, 0 skipped)')
+  assert.equal(s.finishPreparation(), false)
+  assert.equal(s.shadersReady(), false)
+  assert.equal(s.playWhenDone(), false)
+  s.requestPreparation(true)
+  s.beginPreparation()
+  s.values.frame_rate = '60'
+  assert.equal(s.finishPreparation(), true)
+  assert.equal(s.shadersReady(), true)
+  s.requestPreparation(true)
+  s.requestPreparation(undefined)
+  assert.equal(s.shadersReady(), true)
+  assert.equal(s.playWhenDone(), false)
 })

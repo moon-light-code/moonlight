@@ -13,7 +13,7 @@ function preparationInputs(): string {
     ...effects.map(key => state.values[key])])
 }
 
-let activeInputs: { paths: string; settings: string } | undefined
+let activeInputs: string | undefined
 let preparedInputs: string | undefined
 let launchAfter = false
 
@@ -29,8 +29,16 @@ function setPlayWhenDone(value: boolean): void {
   launchAfter = value
 }
 
+// Capture the inputs passed to start_process, before its first status event.
+// A rejected request must leave the previous successful run intact.
+function requestPreparation(playAfter: boolean | undefined): void {
+  activeInputs = playAfter === undefined ? undefined : preparationInputs()
+  launchAfter = playAfter ?? false
+}
+
 function beginPreparation(): void {
-  activeInputs = { paths: preparationPaths(), settings: preparationInputs() }
+  // A launcher attaching to an already active process has no local request.
+  activeInputs ??= preparationInputs()
   preparedInputs = undefined
 }
 
@@ -46,9 +54,9 @@ function finishPreparation(): boolean {
       status.message === 'Shader translation finished in compatibility mode') return false
   const { done, total } = state.shaderStats
   if (total != null && (!total || done == null || done < total)) return false
-  if (inputs.paths !== preparationPaths()) return false
-  if (state.shaderStats.newlyTranslated != null) preparedInputs = inputs.settings
+  if (inputs !== preparationInputs()) return false
+  if (state.shaderStats.newlyTranslated != null) preparedInputs = inputs
   return requested && state.ready && !state.cacheWrite && (!state.cacheEdit || state.cacheEdit.value === state.config.paths.cacheDir)
 }
 
-export { beginPreparation, finishPreparation, playWhenDone, setPlayWhenDone, shadersReady }
+export { preparationInputs, requestPreparation, beginPreparation, finishPreparation, playWhenDone, setPlayWhenDone, shadersReady }

@@ -54,7 +54,7 @@ import {
 import { changePath, pickPath, refreshReady } from './paths'
 import { refreshSettings, saveConfig, saveTitleSetting } from './persistence'
 import { el, formatTimestamp } from './render'
-import { beginPreparation, finishPreparation } from './preparation'
+import { beginPreparation, finishPreparation, preparationInputs } from './preparation'
 import { applyUiScale, writeUiScale } from './scale'
 import {
   app,
@@ -446,6 +446,7 @@ function handleProcessStatus(payload: DiagnosticStatus): void {
     if (state.process.kind === 'shaders') beginPreparation()
   }
   const autoPlay = wasActive && !state.process.active && state.process.kind === 'shaders' && finishPreparation()
+    ? preparationInputs() : undefined
   if (!state.process.active) {
     state.stopping = false
     if (state.process.kind === 'shaders') {
@@ -464,7 +465,7 @@ function handleProcessStatus(payload: DiagnosticStatus): void {
   }
   if (state.firstRunPending && wasActive !== state.process.active) firstRunProcessChanged()
   updateChrome()
-  if (autoPlay) void launchProcess('play')
+  if (autoPlay) void launchProcess('play', false, autoPlay)
 }
 
 async function main(): Promise<void> {
