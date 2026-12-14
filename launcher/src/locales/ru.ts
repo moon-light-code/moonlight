@@ -352,6 +352,7 @@ export default {
   "Dynamic Weather Fix (Experimental)": "Исправление динамической погоды (экспериментально)",
   "Dynamic changes color with the game.": "В режиме «По игре» цвет меняется в зависимости от событий в игре.",
   "Dynamic follows the game (police lights flash red and blue, as on PS5).": "Динамическая подсветка повторяет эффекты игры. Например, мигает красным и синим при погоне, как на PS5.",
+  "About {0} left": "Осталось около {0}",
   "Elapsed": "Прошло",
   "Ember": "Угли",
   "Enable DLSS FG 2×": "Включить генерацию кадров DLSS 2×",

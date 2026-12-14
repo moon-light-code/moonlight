@@ -337,6 +337,7 @@ export default {
   "Dynamic Weather Fix (Experimental)": "동적 날씨 수정 (실험적)",
   "Dynamic changes color with the game.": "동적 모드에서는 게임 상황에 따라 색상이 바뀝니다.",
   "Dynamic follows the game (police lights flash red and blue, as on PS5).": "동적 모드는 게임 상황에 연동됩니다 (PS5처럼 경찰 추격 시 빨강/파랑 점멸).",
+  "About {0} left": "약 {0} 남음",
   "Elapsed": "경과 시간",
   "Ember": "엠버 (Ember)",
   "Enable DLSS FG 2×": "DLSS FG 2× 활성화",

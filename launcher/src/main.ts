@@ -1158,7 +1158,9 @@ function updateShaderDrawer(): void {
 
   if (msgEl) {
     if (hasDeterminate) {
-      msgEl.textContent = t('Translating shaders · {0} / {1}', done.toLocaleString(getLanguage()), total.toLocaleString(getLanguage()))
+      const remaining = shaderStats.remainingMs(done, total, Date.now())
+      const eta = remaining == null ? '' : ' · ' + t('About {0} left', formatDuration(Math.ceil(remaining / 1000) * 1000))
+      msgEl.textContent = t('Translating shaders · {0} / {1}', done.toLocaleString(getLanguage()), total.toLocaleString(getLanguage())) + eta
     } else if (!process.message || /^preparing shaders$/i.test(process.message.trim()) || /^starting/i.test(process.message.trim())) {
       msgEl.textContent = t('Scanning game shader archives (~1–2 min on first pass)…')
     } else {

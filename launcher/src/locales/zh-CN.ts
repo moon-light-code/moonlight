@@ -332,6 +332,7 @@ export default {
   "Dynamic Weather Fix (Experimental)": "动态天气修复（实验性）",
   "Dynamic changes color with the game.": "选择「动态」后，灯条颜色会随游戏变化。",
   "Dynamic follows the game (police lights flash red and blue, as on PS5).": "「动态」会跟随游戏变化，例如像 PS5 版一样以红蓝交替闪烁模拟警灯。",
+  "About {0} left": "预计剩余 {0}",
   "Elapsed": "耗时",
   "Ember": "余烬",
   "Enable DLSS FG 2×": "启用 DLSS 2× 帧生成",

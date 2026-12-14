@@ -342,6 +342,7 @@ export default {
   "Dynamic Weather Fix (Experimental)": "動態天氣修復（實驗性）",
   "Dynamic changes color with the game.": "選擇「動態」後，燈條顏色會隨遊戲變化。",
   "Dynamic follows the game (police lights flash red and blue, as on PS5).": "「動態」會跟隨遊戲變化，例如像 PS5 版一樣以紅藍交替閃爍模擬警燈。",
+  "About {0} left": "預計剩餘 {0}",
   "Elapsed": "耗時",
   "Ember": "餘燼",
   "Enable": "啟用",

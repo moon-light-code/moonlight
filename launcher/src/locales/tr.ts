@@ -302,6 +302,7 @@ export default {
   "Dynamic (game)": "Dinamik (oyun)",
   "Dynamic Weather Fix (Experimental)": "Dinamik hava durumu düzeltmesi (deneysel)",
   "Dynamic changes color with the game.": "Dinamik modda renk oyuna göre değişir.",
+  "About {0} left": "Yaklaşık {0} kaldı",
   "Elapsed": "Geçen süre",
   "Ember": "Kor",
   "Enable DLSS FG 2×": "DLSS FG 2× özelliğini aç",

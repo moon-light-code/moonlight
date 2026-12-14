@@ -10,6 +10,31 @@ export class ShaderStats {
   compatibility = false
   compileLimit: { reason: 'commit' | 'ram', workers: number } | null = null
 
+  private sample?: { total: number, start: number, first: number, last: number, updated: number }
+
+  // Start at the first positive count so archive scanning is excluded.
+  // The drawer can repaint many times between progress reports.
+  remainingMs(done: number | null, total: number | null, now: number): number | null {
+    if (done == null || total == null || done <= 0 || done >= total) {
+      this.sample = undefined
+      return null
+    }
+    const s = this.sample
+    const stalled = s && now - s.updated >= 30000
+    if (stalled && s.total === total && s.last === done) return null
+    if (!s || s.total !== total || done < s.last || now < s.updated || stalled) {
+      this.sample = { total, start: now, first: done, last: done, updated: now }
+      return null
+    }
+    if (done > s.last) {
+      s.updated = now
+      s.last = done
+    }
+    const elapsed = s.updated - s.start
+    if (elapsed < 5000 || done === s.first) return null
+    return Math.ceil((total - done) * elapsed / (done - s.first))
+  }
+
   ingest(text: string): boolean {
     // This is the cap for new work, independent of progress and the size of the worker pool.
     if (text === 'COMPILE_LIMIT none 0') {

@@ -78,3 +78,26 @@ test('a final prepared report supersedes compatibility progress and can be relab
   assert.equal(stats.label, 'Processed')
   assert.ok(stats.summary(false).includes('Processed 5 / 5'))
 })
+
+test('estimate excludes scanning, duplicate samples, stalls and completed runs', () => {
+  const stats = new ShaderStats()
+  assert.equal(stats.remainingMs(null, null, 0), null)
+  assert.equal(stats.remainingMs(0, 100, 1000), null)
+  assert.equal(stats.remainingMs(10, 100, 60100), null)
+  assert.equal(stats.remainingMs(15, 100, 62600), null)
+  assert.equal(stats.remainingMs(20, 100, 65100), 40000)
+  assert.equal(stats.remainingMs(20, 100, 66100), 40000)
+  assert.equal(stats.remainingMs(20, 100, 96100), null)
+  assert.equal(stats.remainingMs(20, 100, 96600), null)
+  assert.equal(stats.remainingMs(25, 100, 97100), null)
+  assert.equal(stats.remainingMs(50, 100, 102100), 10000)
+  assert.equal(stats.remainingMs(100, 100, 112100), null)
+})
+
+test('estimate resets on a new total, backwards counter or clock change', () => {
+  const stats = new ShaderStats()
+  for (const [done, total, time] of [[5, 20, 0], [10, 30, 6000], [1, 30, 12000], [2, 30, 500]]) {
+    assert.equal(stats.remainingMs(done, total, time), null)
+  }
+  assert.equal(stats.remainingMs(16, 30, 7500), 7000)
+})

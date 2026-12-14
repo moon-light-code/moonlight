@@ -327,6 +327,7 @@ export default {
   "Dynamic (game)": "Dynamiczny (gra)",
   "Dynamic Weather Fix (Experimental)": "Poprawka dynamicznej pogody (eksperymentalna)",
   "Dynamic changes color with the game.": "W trybie dynamicznym kolor zmienia się wraz z wydarzeniami w grze.",
+  "About {0} left": "Pozostało około {0}",
   "Elapsed": "Upłynęło",
   "Ember": "Żar",
   "Enable DLSS FG 2×": "Włącz DLSS FG 2×",
