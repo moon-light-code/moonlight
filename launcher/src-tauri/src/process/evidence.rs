@@ -1,5 +1,13 @@
 use super::*;
 
+#[derive(Default, PartialEq)]
+enum LlvmAbort {
+    #[default]
+    None,
+    Header,
+    InvalidCast,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) enum StartupError {
@@ -99,6 +107,7 @@ impl ArchiveFailure {
 
 #[derive(Default)]
 pub(super) struct Diagnostics {
+    llvm_abort: LlvmAbort,
     /// The most recent Rust panic. Earlier panics may have been caught.
     pub(super) panic: Option<String>,
     /// The latest runtime fault header and any following title output.
@@ -114,6 +123,10 @@ pub(super) struct Diagnostics {
 }
 
 impl Diagnostics {
+    pub(super) fn llvm_invalid_cast(&self) -> bool {
+        self.llvm_abort == LlvmAbort::InvalidCast
+    }
+
     pub(super) fn observe(&mut self, kind: Kind, line: &Line, lower: &str) {
         if kind == Kind::Shaders {
             self.preparation.observe(line);
@@ -123,6 +136,17 @@ impl Diagnostics {
         if line.source != "stderr" {
             return;
         }
+        // #1156 ends with exactly these two stderr lines. Do not match a
+        // quoted error or carry a previous compiler failure past later output.
+        self.llvm_abort = match lower.trim() {
+            "program aborted due to an unhandled error:" => LlvmAbort::Header,
+            "invalid cast (producer: 'llvm7.0.1' reader: 'llvm 7.0.1')"
+                if self.llvm_abort == LlvmAbort::Header =>
+            {
+                LlvmAbort::InvalidCast
+            }
+            _ => LlvmAbort::None,
+        };
         if let Some(at) = lower.find("panicked at ") {
             self.panic = Some(line.text[at..].trim().to_owned());
         }

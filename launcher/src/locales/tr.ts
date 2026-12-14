@@ -154,6 +154,7 @@ export default {
   "Include your CPU model in the report.": "Raporunuza işlemci modelini ekleyin.",
   "Open Logs and check the last error before the game closed.": "Günlükler bölümünü açıp oyun kapanmadan önceki son hatayı kontrol edin.",
   "Review the PC checks in System.": "Sistem bölümündeki PC denetimlerini inceleyin.",
+  "LLVM aborted after an invalid cast (0xC0000409). Include launcher.log in your report.": "LLVM, geçersiz bir tür dönüştürme işleminden sonra durdu (0xC0000409). Raporunuza launcher.log dosyasını ekleyin.",
   "The compiler ran out of memory.": "Derleyici için yeterli bellek kalmadı.",
   "The crash occurred in a graphics driver or frame generation component.": "Çökme, grafik sürücüsünde veya kare oluşturma bileşeninde meydana geldi.",
   "The crash occurred in the AMD shader compiler.": "AMD shader derleyicisi çöktü.",

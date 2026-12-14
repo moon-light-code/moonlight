@@ -46,6 +46,7 @@ struct Evidence<'a> {
     code: u32,
     module: Option<&'a str>,
     header: &'a str,
+    llvm_cast: bool,
     import: Option<&'a str>,
     startup: Option<StartupError>,
     image: Option<ImageError>,
@@ -80,6 +81,7 @@ const RULES: &[Rule] = &[
     Rule("import", |e| e.import.is_some(), Likely, "A function required by the game was unavailable.", &[LOGS, VERIFY, UPDATE]),
     Rule("gpu", |e| matches!(e.code, 0x887a_0005..=0x887a_0007) || e.header.starts_with("host gpu failure:"), Likely, "The graphics device stopped responding or became unavailable.", &[SYSTEM, PROFILE]),
     Rule("commit-limit", |e| e.header.starts_with("windows commit limit reached"), Likely, "Virtual memory ran out.", &["Close memory-intensive apps.", if crate::platform::WRAPPED { "Check available RAM and swap in System." } else { "Check that Windows manages the paging file and has free disk space." }]),
+    Rule("llvm-cast", |e| e.llvm_cast, Likely, "LLVM aborted after an invalid cast (0xC0000409). Include launcher.log in your report.", &[LOGS]),
     Rule("llvm-memory", |e| e.header.starts_with("llvm error: out of memory"), Likely, "The compiler ran out of memory.", &["Close memory-intensive apps.", SYSTEM]),
     Rule("agility", |e| e.startup == Some(StartupError::Agility), Likely, "Direct3D reported an invalid SDK configuration.", &[if crate::platform::WRAPPED { "Check the runner and vkd3d-proton in System." } else { "Check the Agility SDK under Components in System." }]),
     Rule("d3d12", |e| matches!(e.startup, Some(StartupError::D3d12(_) | StartupError::EnhancedBarriers)), Likely, "Direct3D 12 could not start with the required features.", &[SYSTEM, LOGS]),
@@ -123,6 +125,10 @@ pub(super) fn classify(
     });
     let evidence = Evidence {
         code: hex,
+        llvm_cast: hex == 0xc000_0409
+            && tail.is_empty()
+            && diagnostics.panic.is_none()
+            && diagnostics.llvm_invalid_cast(),
         module,
         header: lower_header.strip_prefix("larp: ").unwrap_or(&lower_header),
         import,
@@ -228,6 +234,46 @@ mod tests {
             )
             .id,
             "watchdog"
+        );
+    }
+
+    #[test]
+    fn llvm_cast_requires_the_terminal_pair_and_a_matching_fast_fail() {
+        let header = "Program aborted due to an unhandled Error:";
+        let cast = "Invalid cast (Producer: 'LLVM7.0.1' Reader: 'LLVM 7.0.1')";
+        let code = 0xc000_0409;
+        let pair = [header, cast];
+        assert_eq!(card(code, &pair, None).id, "llvm-cast");
+        assert_ne!(card(1, &pair, None).id, "llvm-cast");
+        for lines in [
+            vec![header],
+            vec![cast],
+            vec![header, "progress", cast],
+            vec![header, cast, "progress"],
+            vec![header, "title said: Invalid cast"],
+            vec!["panicked at src/lib.rs:5", header, cast],
+            vec![
+                "larp: unhandled exception 0xc0000409 at other.dll+0x1234",
+                header,
+                cast,
+            ],
+        ] {
+            assert_ne!(card(code, &lines, None).id, "llvm-cast", "{lines:?}");
+        }
+        let mut d = Diagnostics::default();
+        for text in pair {
+            d.observe(
+                Kind::Play,
+                &Line {
+                    source: "stdout",
+                    text: text.into(),
+                },
+                &text.to_ascii_lowercase(),
+            );
+        }
+        assert_ne!(
+            classify(Some(code as i32), &d, "", None, None).id,
+            "llvm-cast"
         );
     }
 

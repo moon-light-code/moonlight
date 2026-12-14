@@ -154,6 +154,7 @@ export default {
   "Include your CPU model in the report.": "اذكر طراز المعالج في التقرير.",
   "Open Logs and check the last error before the game closed.": "افتح «السجلات» وراجع آخر خطأ قبل إغلاق اللعبة.",
   "Review the PC checks in System.": "راجع فحوصات الكمبيوتر في «النظام».",
+  "LLVM aborted after an invalid cast (0xC0000409). Include launcher.log in your report.": "توقف LLVM بسبب تحويل غير صالح للنوع (0xC0000409). أرفق ملف launcher.log ببلاغك.",
   "The compiler ran out of memory.": "نفدت الذاكرة المتاحة للمترجم.",
   "The crash occurred in a graphics driver or frame generation component.": "وقع العطل في برنامج تشغيل الرسومات أو أحد مكونات توليد الإطارات.",
   "The crash occurred in the AMD shader compiler.": "تعطّل مترجم المظللات من AMD.",

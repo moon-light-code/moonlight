@@ -155,6 +155,7 @@ export default {
   "Include your CPU model in the report.": "请在报告中注明 CPU 型号。",
   "Open Logs and check the last error before the game closed.": "请打开“日志”，查看游戏退出前的最后一条错误。",
   "Review the PC checks in System.": "请在“系统”中查看电脑检查项目。",
+  "LLVM aborted after an invalid cast (0xC0000409). Include launcher.log in your report.": "LLVM 因无效的类型转换而中止（0xC0000409）。请在问题报告中附上 launcher.log。",
   "The compiler ran out of memory.": "编译器内存不足。",
   "The crash occurred in a graphics driver or frame generation component.": "崩溃发生在显卡驱动程序或帧生成组件中。",
   "The crash occurred in the AMD shader compiler.": "AMD 着色器编译器崩溃。",

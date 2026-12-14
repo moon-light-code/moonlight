@@ -152,6 +152,7 @@ export default {
   "Include your CPU model in the report.": "Укажите модель процессора в отчёте.",
   "Open Logs and check the last error before the game closed.": "Откройте «Журналы» и проверьте последнюю ошибку перед закрытием игры.",
   "Review the PC checks in System.": "Просмотрите результаты проверок ПК в разделе «Система».",
+  "LLVM aborted after an invalid cast (0xC0000409). Include launcher.log in your report.": "LLVM завершил работу из-за недопустимого приведения типа (0xC0000409). Приложите файл launcher.log к отчёту.",
   "The compiler ran out of memory.": "Компилятору не хватило памяти.",
   "The crash occurred in a graphics driver or frame generation component.": "Сбой в видеодрайвере или компоненте генерации кадров.",
   "The crash occurred in the AMD shader compiler.": "Сбой компилятора шейдеров AMD.",

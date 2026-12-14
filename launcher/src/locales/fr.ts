@@ -153,6 +153,7 @@ export default {
   "Include your CPU model in the report.": "Indiquez le modèle de votre processeur dans le rapport.",
   "Open Logs and check the last error before the game closed.": "Ouvrez « Journaux » et vérifiez la dernière erreur avant la fermeture du jeu.",
   "Review the PC checks in System.": "Consultez les contrôles du PC dans Système.",
+  "LLVM aborted after an invalid cast (0xC0000409). Include launcher.log in your report.": "LLVM s’est arrêté après une conversion de type invalide (0xC0000409). Joins le fichier launcher.log à ton rapport.",
   "The compiler ran out of memory.": "Le compilateur a manqué de mémoire.",
   "The crash occurred in a graphics driver or frame generation component.": "Le plantage s’est produit dans un pilote graphique ou un composant de génération d’images.",
   "The crash occurred in the AMD shader compiler.": "Le compilateur de shaders AMD a planté.",
