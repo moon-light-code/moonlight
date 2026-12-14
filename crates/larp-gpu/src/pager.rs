@@ -2355,6 +2355,28 @@ mod tests {
     }
 
     #[test]
+    fn registration_rechecks_partial_and_full_releases_before_parking() {
+        let signal = FreeSignal::<3>::new();
+        let would_park = |idx, epoch| {
+            let mut entered = false;
+            signal.wait_timeout_with_hook(idx, epoch, Duration::ZERO, || entered = true);
+            entered
+        };
+        // A release between the retry loop's sample and registration
+        // cannot notify this thread. The locked recheck must catch it.
+        let before = signal.epoch(1);
+        signal.notify_up_to(1);
+        assert!(would_park(1, before));
+        signal.notify_up_to(2);
+        assert!(!would_park(1, before));
+        let after_partial = signal.epoch(1);
+        assert!(would_park(1, after_partial));
+        signal.notify_up_to(3);
+        assert!(!would_park(1, after_partial));
+        assert!(would_park(1, signal.epoch(1)));
+    }
+
+    #[test]
     fn refusal_backoff_wakes_promptly_at_wait_boundary() {
         let _serial = TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         assert_all_waiters_zero();
