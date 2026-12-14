@@ -13,6 +13,7 @@ function actionbar(): string {
       <span class="dot" id="rail-status-dot"></span>
       <span class="rail-status-text" id="rail-status-text"></span>
     </button>
+    <div class="gamepad-hints" id="gamepad-hints" aria-hidden="true"></div>
     <div class="shader-progress" id="shader-progress" hidden>
       <div><span id="shader-pct" class="shader-pct">…</span><span id="shader-eta"></span></div>
       <div class="progress-track indeterminate" id="shader-track" role="progressbar" aria-label="${tx('Shader preparation progress')}">

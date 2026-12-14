@@ -1,0 +1,490 @@
+/* ============================================================================
+ * Gamepad Mode UI (Xbox & PlayStation)
+ *
+ * Activates automatically via `html[data-input-mode="gamepad"]` and vanishes
+ * completely when returning to mouse or keyboard. Built strictly on VODKA's
+ * theme tokens with high-contrast dark physical controller caps so every
+ * preset (dark and light) stays crisp and legible.
+ * ============================================================================ */
+
+/* ---------------------------------------------------------------------------
+ * Focus Rings & Active Row Elevation
+ * ------------------------------------------------------------------------ */
+
+html[data-input-mode="gamepad"] :is(button, input, select, textarea, summary, a[href], [tabindex]):focus {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
+html[data-input-mode="gamepad"] .nav-item:focus {
+  outline-offset: -2px;
+  background: color-mix(in srgb, var(--accent) 14%, var(--raise));
+  color: var(--fg);
+  box-shadow: inset calc(var(--inline-sign) * 3px) 0 0 var(--accent);
+}
+
+html[data-input-mode="gamepad"] .settings-sections [role="tab"]:focus {
+  outline-offset: -2px;
+  background: color-mix(in srgb, var(--accent) 14%, var(--raise));
+  color: var(--fg);
+  box-shadow: inset calc(var(--inline-sign) * 3px) 0 0 var(--accent);
+}
+
+html[data-input-mode="gamepad"] .seg-btn:focus {
+  position: relative;
+  z-index: 1;
+  outline: 2px solid var(--fg);
+  outline-offset: 0;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 28%, transparent);
+}
+
+html[data-input-mode="gamepad"] .switch input:focus {
+  outline: none;
+  box-shadow: none;
+}
+
+html[data-input-mode="gamepad"] .switch input:focus + .switch-track {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+  box-shadow: 0 0 0 6px color-mix(in srgb, var(--accent) 20%, transparent);
+}
+
+/* Console-style active row illumination */
+html[data-input-mode="gamepad"] :is(.setting-row, .quick-item, .runtime-row, .setup-step, .mod-row):focus-within {
+  background: color-mix(in srgb, var(--accent) 7%, var(--raise));
+  border-radius: var(--r);
+  box-shadow: inset calc(var(--inline-sign) * 3px) 0 0 var(--accent);
+  transition: background 120ms var(--ease), box-shadow 120ms var(--ease);
+}
+
+html[data-input-mode="gamepad"] :is(.setting-row, .quick-item):focus-within {
+  padding-inline: 12px;
+  margin-inline: -12px;
+}
+
+html[data-input-mode="gamepad"] :is(.setting-row, .quick-item, .runtime-row):focus-within :is(.setting-label, .quick-label, .runtime-title) {
+  color: var(--fg);
+}
+
+/* ---------------------------------------------------------------------------
+ * Sculpted Physical Controller Keycaps (Xbox & PlayStation)
+ * ------------------------------------------------------------------------ */
+
+.gp-bumper-pair {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.gp-key {
+  display: inline-grid;
+  place-items: center;
+  min-width: 22px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 5px;
+  background: #1a1817;
+  color: #f3f0ec;
+  border: 1px solid rgb(255 255 255 / 16%);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 12%), 0 1px 2px rgb(0 0 0 / 28%);
+  font-family: var(--font-sans);
+  font-size: 10.5px;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: 0.03em;
+  flex: none;
+}
+
+.gp-key svg {
+  width: 11px;
+  height: 11px;
+}
+
+.gp-key.gp-lr svg {
+  width: 13px;
+  height: 10px;
+}
+
+.gp-key.gp-face {
+  width: 22px;
+  min-width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 999px;
+  font-size: 11px;
+}
+
+.gp-key.gp-bumper {
+  height: 19px;
+  padding: 0 6px;
+  border-radius: 7px 7px 3px 3px;
+  font-size: 10px;
+}
+
+.gp-key.gp-trigger {
+  height: 19px;
+  padding: 0 6px;
+  border-radius: 3px 3px 8px 8px;
+  font-size: 10px;
+}
+
+.gp-key.gp-menu {
+  width: 22px;
+  min-width: 22px;
+  height: 20px;
+  padding: 0;
+  border-radius: 999px;
+}
+
+/* Iconic high-contrast Xbox face button accents */
+.gp-key.gp-xb-a {
+  color: #4ade80;
+  border-color: rgb(74 222 128 / 42%);
+}
+
+.gp-key.gp-xb-b {
+  color: #f87171;
+  border-color: rgb(248 113 113 / 42%);
+}
+
+.gp-key.gp-xb-x {
+  color: #60a5fa;
+  border-color: rgb(96 165 250 / 42%);
+}
+
+.gp-key.gp-xb-y {
+  color: #facc15;
+  border-color: rgb(250 204 21 / 42%);
+}
+
+/* Iconic high-contrast PlayStation face button accents */
+.gp-key.gp-ps-cross {
+  color: #7dd3fc;
+  border-color: rgb(125 211 252 / 42%);
+}
+
+.gp-key.gp-ps-circle {
+  color: #fb7185;
+  border-color: rgb(251 113 133 / 42%);
+}
+
+.gp-key.gp-ps-square {
+  color: #f472b6;
+  border-color: rgb(244 114 182 / 42%);
+}
+
+.gp-key.gp-ps-triangle {
+  color: #34d399;
+  border-color: rgb(52 211 153 / 42%);
+}
+
+/* ---------------------------------------------------------------------------
+ * Inline Bumper & Controller Indicator Bars (Rail + Settings Categories)
+ * ------------------------------------------------------------------------ */
+
+.gp-rail-bar,
+.gp-sections-bar {
+  display: none;
+}
+
+html[data-input-mode="gamepad"] .gp-rail-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: -10px 0 12px;
+  padding: 6px 9px;
+  border-radius: var(--r);
+  background: color-mix(in srgb, var(--accent) 10%, var(--raise));
+  border: 1px solid color-mix(in srgb, var(--accent) 26%, var(--line));
+  color: var(--fg);
+  font-size: 11.5px;
+  font-weight: 700;
+  flex: none;
+}
+
+.gp-rail-pad {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--fg);
+}
+
+.gp-rail-pad svg {
+  width: 16px;
+  height: 13px;
+  color: var(--accent);
+}
+
+html[data-input-mode="gamepad"] .gp-sections-bar {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 6px;
+  padding: 5px 8px;
+  border-radius: var(--r-in);
+  background: var(--raise);
+  border: 1px solid var(--line);
+  color: var(--fg-muted);
+  font-size: 11.5px;
+  font-weight: 700;
+}
+
+/* Inline button hints directly on Play and More Launch Options */
+html[data-input-mode="gamepad"] #topbar-launch:not(:disabled):not(.is-running)::after {
+  content: "≡";
+  display: inline-grid;
+  place-items: center;
+  min-width: 22px;
+  height: 20px;
+  padding: 0 5px;
+  margin-inline-start: 2px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent-fg) 18%, transparent);
+  color: var(--accent-fg);
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1;
+}
+
+html[data-input-mode="gamepad"][data-gamepad-family="playstation"] #topbar-launch:not(:disabled):not(.is-running)::after {
+  content: "OPT";
+  font-size: 9.5px;
+  letter-spacing: 0.04em;
+  padding: 0 6px;
+}
+
+html[data-input-mode="gamepad"] #launch-more:not(:disabled) {
+  position: relative;
+}
+
+html[data-input-mode="gamepad"] #launch-more:not(:disabled)::after {
+  content: "Y";
+  position: absolute;
+  top: -7px;
+  inset-inline-end: -6px;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  background: #1a1817;
+  color: #facc15;
+  border: 1px solid rgb(250 204 21 / 55%);
+  box-shadow: 0 2px 6px rgb(0 0 0 / 36%);
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 1;
+  pointer-events: none;
+}
+
+html[data-input-mode="gamepad"][data-gamepad-family="playstation"] #launch-more:not(:disabled)::after {
+  content: "△";
+  color: #34d399;
+  border-color: rgb(52 211 153 / 55%);
+  font-size: 9.5px;
+}
+
+/* ---------------------------------------------------------------------------
+ * Contextual Footer HUD Bar (.gamepad-hints)
+ * ------------------------------------------------------------------------ */
+
+.gamepad-hints {
+  display: none;
+  align-items: center;
+  gap: 13px;
+  min-width: 0;
+  overflow: hidden;
+  padding: 7px 13px;
+  border-radius: var(--r);
+  background: color-mix(in srgb, var(--raise) 82%, transparent);
+  border: 1px solid var(--line);
+  color: var(--fg-muted);
+  font-size: 12.5px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+html[data-input-mode="gamepad"] .gamepad-hints {
+  display: inline-flex;
+}
+
+/* Keep shader preparation progress uncluttered, and keep hints compact beside status text. */
+html[data-input-mode="gamepad"] .actionbar:has(#shader-progress:not([hidden])) .gamepad-hints {
+  display: none;
+}
+
+.foot-status:not([hidden]) + .gamepad-hints {
+  flex: 0 1 auto;
+  padding: 5px 10px;
+  gap: 10px;
+}
+
+.foot-status:not([hidden]) + .gamepad-hints :is(.gp-hint-tabs, .gp-hint-sections, .gp-hint-more, .gp-hint-launch, .gp-hint-secondary) {
+  display: none;
+}
+
+.gp-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.gp-hint > span:last-child {
+  color: var(--fg);
+}
+
+/* ---------------------------------------------------------------------------
+ * Controller-Friendly <select> Option Picker Modal
+ * ------------------------------------------------------------------------ */
+
+.gamepad-select-dialog {
+  margin: auto;
+  width: min(440px, 90vw);
+  max-height: min(74vh, 540px);
+  padding: 0;
+  border: 1px solid color-mix(in srgb, var(--accent) 28%, var(--line));
+  border-radius: var(--radius-md);
+  background: var(--page);
+  color: var(--fg);
+  font: inherit;
+  box-shadow: 0 20px 56px rgb(0 0 0 / 52%);
+  overflow: hidden;
+}
+
+.gamepad-select-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.gamepad-select-dialog::backdrop {
+  background: rgb(0 0 0 / 62%);
+  backdrop-filter: blur(3px);
+}
+
+.gamepad-select-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 20px 13px;
+  background: var(--frame);
+  border-bottom: 1px solid var(--line);
+}
+
+.gamepad-select-head h2 {
+  font-size: 16px;
+  font-weight: 800;
+  margin: 0;
+}
+
+.gamepad-select-count {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--fg-muted);
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  background: var(--raise);
+  font-variant-numeric: tabular-nums;
+}
+
+.gamepad-select-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.gamepad-select-opt {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  min-height: 40px;
+  padding: 8px 13px;
+  border: 0;
+  border-radius: var(--r-in);
+  background: transparent;
+  color: var(--fg);
+  font-size: 13.5px;
+  font-weight: 600;
+  text-align: start;
+  transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
+}
+
+.gamepad-select-opt:hover {
+  background: var(--raise);
+}
+
+.gamepad-select-opt[aria-selected="true"] {
+  background: var(--accent-soft);
+  color: var(--fg);
+  font-weight: 750;
+}
+
+.gamepad-select-opt-check {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  color: var(--accent);
+  opacity: 0;
+  flex: none;
+}
+
+.gamepad-select-opt[aria-selected="true"] .gamepad-select-opt-check {
+  opacity: 1;
+}
+
+.gamepad-select-foot {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 14px;
+  padding: 10px 18px;
+  background: var(--frame);
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+  font-weight: 650;
+}
+
+@media (max-width: 960px) {
+  .gp-hint-launch,
+  .gp-hint-more {
+    display: none;
+  }
+}
+
+@media (max-width: 860px) {
+  .gp-hint-sections,
+  .gp-hint-secondary {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-input-mode="gamepad"] :is(.setting-row, .quick-item, .runtime-row, .setup-step, .mod-row):focus-within,
+  .gamepad-select-opt {
+    transition: none;
+  }
+}
+
+@media (forced-colors: active) {
+  html[data-input-mode="gamepad"] :is(button, input, select, textarea, summary, a[href], [tabindex]):focus {
+    outline: 2px solid Highlight;
+    box-shadow: none;
+  }
+  .gp-key {
+    outline: 1px solid ButtonText;
+    box-shadow: none;
+  }
+}

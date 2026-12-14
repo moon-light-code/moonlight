@@ -3,6 +3,7 @@ import type { DiagnosticLogLine, DiagnosticStatus } from './api/diagnostics'
 import { listenForProcessStatus } from './api/launcherShell'
 import { fovSetting, percentageKeys, titleSwitchOff } from './controls'
 import { setNotice } from './feedback'
+import { initGamepadNavigation } from './gamepad-nav'
 import { setLanguage, t } from './i18n'
 import { type ModChange } from './mods'
 import { firstRunProcessChanged, runFirstRunAction } from './pages/first-run'
@@ -96,6 +97,7 @@ import './mods.css'
 import './theme.css'
 import './style.css'
 import './shell.css'
+import './gamepad.css'
 
 function wireEvents(): void {
   app.addEventListener('click', async event => {
@@ -423,6 +425,15 @@ function wireEvents(): void {
   }, 1000)
 }
 
+function wireGamepad(): void {
+  initGamepadNavigation({
+    selectTab,
+    selectSettingsSection: section => selectSettingsSection(section, selectTab),
+    setPaletteOpen,
+    drawSettingsTabContent,
+  })
+}
+
 async function refreshSetup(): Promise<void> {
   const redraw = () => {
     if (!state.firstRunPending || state.tab !== 'Play') return
@@ -500,6 +511,7 @@ async function main(): Promise<void> {
 
   applyThemeToDocument(state.config.theme)
   wireEvents()
+  wireGamepad()
   renderPane()
   void syncWindowMaxState()
   void applyUiScale()
