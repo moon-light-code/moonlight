@@ -40,8 +40,7 @@ async function flushPendingWrites(): Promise<void> {
   if (state.lastSaveFailure && state.lastSaveFailure !== previousFailure) throw state.lastSaveFailure.error
 }
 
-function syncSliderInPlace(key: string): void {
-  const current = settingValue(key)
+function syncSliderInPlace(key: string, current = settingValue(key)): void {
   const slider = document.querySelector<HTMLInputElement>(`input[data-slider="${CSS.escape(key)}"]`)
   if (!slider) return
   const sl = formatSliderReadout(key, current)

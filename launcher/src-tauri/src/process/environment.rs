@@ -83,6 +83,7 @@ pub(super) const MANAGED_LARP_ENV_KEYS: &[&str] = &[
     "LARP_SUBRENDER_WORKERS",
     "LARP_LAZY_PIPELINES",
     "LARP_PERF_OVERLAY",
+    "LARP_PERF_OVERLAY_OPACITY",
     "LARP_HIDE_PIPELINE_BANNER",
     "LARP_GAME_LANGUAGE",
     "LARP_ULTRAWIDE",
@@ -416,7 +417,8 @@ pub(super) fn build(
         .env(
             "LARP_PERF_OVERLAY",
             if launch.perf_overlay { "1" } else { "0" },
-        );
+        )
+        .env("LARP_PERF_OVERLAY_OPACITY", launch.perf_overlay_opacity.to_string());
     if launch.hide_pipeline_banner {
         child.env("LARP_HIDE_PIPELINE_BANNER", "1");
     }

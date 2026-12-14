@@ -290,6 +290,10 @@ function formatSliderReadout(
     const def = state.definitions.get(key)
     return percentageSlider(def?.choices ?? [], val, def?.defaultDetail ?? '100%')
   }
+  if (key === 'perfOverlayOpacity') {
+    const index = Math.min(100, Math.max(50, Math.round(Number(val) * 100)))
+    return { text: `${index}%`, isDefault: index === 100, index, min: 50, max: 100, pct: (index - 50) * 2 }
+  }
   if (key === 'first_person_fov') {
     return fovSlider(state.definitions.get(key)?.choices ?? [], val, t('Default'))
   }
@@ -387,6 +391,17 @@ function renderUpscalerModeSelectHtml(id: string, disabled = false): string {
     </div>`
 }
 
+function renderSlider(id: string, key: string, label: string, value: string, disabled: boolean): string {
+  const sl = formatSliderReadout(key, value)
+  return `
+    <div class="slider-control">
+      <input type="range" id="${id}" class="slider-input ${sl.isDefault ? 'is-default' : ''}"
+        data-slider="${esc(key)}" min="${sl.min}" max="${sl.max}" step="1" value="${sl.index}"
+        style="--fill:${sl.pct}%" aria-label="${esc(label)}" aria-valuetext="${esc(sl.text)}"${disabled ? ' disabled' : ''}>
+      <span class="slider-readout ${sl.isDefault ? 'is-default' : ''}" id="slider-readout-${esc(key)}">${esc(sl.text)}</span>
+    </div>`
+}
+
 function renderTitleSettingRow(def: Definition): string {
   const isRes = def.launchOnly && def.key === 'resolution'
   const current = isRes ? state.config.launch.resolution : displayChoice(def.key)
@@ -402,14 +417,7 @@ function renderTitleSettingRow(def: Definition): string {
   let cellClass = 'setting-control-cell'
 
   if (!isRes && (def.key === 'upscaler_sharpening' || def.key === 'gamma' || def.key === 'first_person_fov' || percentageKeys.has(def.key))) {
-    const sl = formatSliderReadout(def.key, current)
-    controlHtml = `
-      <div class="slider-control">
-        <input type="range" id="${id}" class="slider-input ${sl.isDefault ? 'is-default' : ''}"
-          data-slider="${esc(def.key)}" min="${sl.min}" max="${sl.max}" step="1" value="${sl.index}"
-          style="--fill:${sl.pct}%" aria-label="${tx(def.label)}" aria-valuetext="${esc(sl.text)}"${dim.disabled ? ' disabled' : ''}>
-        <span class="slider-readout ${sl.isDefault ? 'is-default' : ''}" id="slider-readout-${esc(def.key)}">${esc(sl.text)}</span>
-      </div>`
+    controlHtml = renderSlider(id, def.key, t(def.label), current, dim.disabled)
   } else if (def.key === 'upscaler_mode') {
     cellClass += ' wide'
     controlHtml = renderUpscalerModeSelectHtml(id, dim.disabled)
@@ -536,6 +544,8 @@ function renderLaunchFieldRow(field: LaunchFieldMeta): string {
       </div>`
   } else if (field.control === 'toggle') {
     controlHtml = renderSwitch('option', field.key, field.label, Boolean(val), dim.disabled)
+  } else if (field.key === 'perfOverlayOpacity') {
+    controlHtml = renderSlider(id, field.key, t(field.label), String(val), dim.disabled)
   } else {
     cellClass += ' num-cell'
     controlHtml = `

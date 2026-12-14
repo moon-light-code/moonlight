@@ -971,7 +971,7 @@ mod copy {
         let output = Output::new(place, width, height, format);
         if place == Place::Corner && perf::off_present() {
             let ready = perf::drawn(output)?;
-            return record_prepared(list, back, width, height, place, &ready);
+            return record_prepared(host, list, back, width, height, place, &ready);
         }
         let mut drawn = DRAWN[place as usize].lock().unwrap_or_else(|e| e.into_inner());
         if drawn.as_ref().is_some_and(|d| d.output != output) {
@@ -995,10 +995,11 @@ mod copy {
             d.panel = Some(prepare(host, &picture, format, texel, inset)?);
             d.number = number;
         }
-        record_prepared(list, back, width, height, place, d.panel.as_ref()?)
+        record_prepared(host, list, back, width, height, place, d.panel.as_ref()?)
     }
 
     fn record_prepared(
+        host: &crate::host::Host,
         list: &ID3D12GraphicsCommandList,
         back: &ID3D12Resource,
         width: u32,
@@ -1017,6 +1018,11 @@ mod copy {
             Place::Corner => (inset, inset),
             Place::Top => ((width - f.Width) / 2, inset),
         };
+        let opacity = if place == Place::Corner { perf::opacity() } else { 1.0 };
+        if opacity < 1.0 {
+            crate::planes::record_overlay(host, list, back, buffer, f, [x, y], opacity);
+            return Some(buffer.clone());
+        }
         let from = D3D12_TEXTURE_COPY_LOCATION {
             // SAFETY: a borrowed pointer the location never releases.
             pResource: unsafe { std::mem::transmute_copy(buffer) },

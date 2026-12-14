@@ -51,6 +51,7 @@ export interface LaunchOptions {
   lazyPipelines: boolean
   prepareMode: 'full' | 'balanced' | 'fast'
   perfOverlay: boolean
+  perfOverlayOpacity: number
   hidePipelineBanner: boolean
   autoMinimize: boolean
   gameLanguage: string

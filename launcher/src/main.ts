@@ -232,6 +232,8 @@ function wireEvents(): void {
     } else if (target.dataset.setting) {
       saveTitleSetting(target.dataset.setting, target.value)
       refreshSettingsViewPreservingFocus()
+    } else if (target.dataset.slider === 'perfOverlayOpacity') {
+      setLaunchOptionValue('perfOverlayOpacity', Number(target.value) / 100)
     } else if (target.dataset.option) {
       handleLaunchInput(target, target.dataset.option as keyof LaunchOptions)
     } else if (handleBindingChange(target)) {
@@ -274,6 +276,8 @@ function wireEvents(): void {
         const choice = state.definitions.get(key)?.choices[idx]
         if (choice) saveTitleSetting(key, choice, undefined, 180)
         syncSliderInPlace(key)
+      } else if (key === 'perfOverlayOpacity') {
+        syncSliderInPlace(key, String(idx / 100))
       } else if (key === 'gamma') {
         saveTitleSetting(key, String(idx), undefined, 180)
         syncSliderInPlace(key)
