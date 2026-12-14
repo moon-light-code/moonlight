@@ -271,6 +271,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn first_person_key_round_trips_independently_of_the_camera() {
+        let key = "first_person_key";
+        let change = |value: &str| Values::from([(key.into(), value.into())]);
+        let text = "[picture]\nfirst_person = on\n";
+        for value in ["off", "F2", "F7", "F12"] {
+            let saved = rewrite(text, &change(value)).unwrap();
+            assert_eq!(parse(&saved)[key], value);
+            assert_eq!(parse(&saved)["first_person"], "on");
+            assert!(!parse(&rewrite(&saved, &change("default")).unwrap()).contains_key(key));
+        }
+        assert!(rewrite(text, &change("F10")).is_err());
+    }
+
+    #[test]
     fn first_person_fov_has_a_distinct_default_and_preserves_camera_mode() {
         let key = "first_person_fov";
         let def = definitions().into_iter().find(|d| d.key == key).unwrap();

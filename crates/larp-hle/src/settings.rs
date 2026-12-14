@@ -132,6 +132,12 @@ static STATE: Mutex<Option<State>> = Mutex::new(None);
 /// hook reads while none does.
 static QUEUED: AtomicBool = AtomicBool::new(false);
 
+static FIRST_PERSON_KEY: AtomicU8 = AtomicU8::new(0x76);
+
+pub(crate) fn first_person_key() -> u8 {
+    FIRST_PERSON_KEY.load(Ordering::Relaxed)
+}
+
 // Whole degrees, with zero reserved for the game's own camera. The camera
 // reads this on its hot path, including during an uncommitted F10 preview.
 static FIRST_PERSON_FOV: AtomicU8 = AtomicU8::new(0);
@@ -261,7 +267,7 @@ fn env(s: &Setting) -> Option<(String, f64)> {
             }
             _ => None,
         },
-        Target::FirstPersonFov => None,
+        Target::FirstPersonKey | Target::FirstPersonFov => None,
         Target::DrawScale => parse_scale_env(&text, 0.20, 1.50),
         Target::CrowdDensity | Target::TrafficDensity => parse_scale_env(&text, 0.0, 1.50),
         Target::PanelScale => parse_panel_scale_env(&text),
@@ -299,6 +305,7 @@ fn ours(target: Target, value: Option<f64>) {
         Target::FrameGenerator => larp_gpu::dlssfg::ask_generator(value.map(|v| v as u32)),
         Target::TextureDetail => larp_gpu::cardmem::ask_texture_drop(value.unwrap_or(0.0) as u32),
         Target::FirstPerson => crate::firstperson::set(value == Some(1.0)),
+        Target::FirstPersonKey => FIRST_PERSON_KEY.store(value.unwrap_or(118.0) as u8, Ordering::Relaxed),
         Target::FirstPersonFov => FIRST_PERSON_FOV.store(value.unwrap_or(0.0) as u8, Ordering::Relaxed),
         // Read once, at the first translation; the aim vignette by `apps/larp` through
         // [`screen_effect_kept`].
@@ -339,6 +346,7 @@ fn ours_status(target: Target) -> String {
         Target::CrowdDensity => crate::population::crowd_status(),
         Target::TrafficDensity => crate::population::traffic_status(),
         Target::FirstPerson
+        | Target::FirstPersonKey
         | Target::FirstPersonFov
         | Target::ScreenEffect(_)
         | Target::DrawScale
@@ -747,6 +755,7 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             | Target::FrameGenerator
             | Target::TextureDetail
             | Target::FirstPerson
+            | Target::FirstPersonKey
             | Target::FirstPersonFov
             | Target::ScreenEffect(_)
             | Target::DisplayMode
@@ -785,6 +794,7 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             | Target::FrameGenerator
             | Target::TextureDetail
             | Target::FirstPerson
+            | Target::FirstPersonKey
             | Target::FirstPersonFov
             | Target::ScreenEffect(_)
             | Target::DisplayMode

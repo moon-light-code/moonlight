@@ -59,6 +59,8 @@ pub enum Target {
     FirstPerson,
     /// Horizontal field of view in whole degrees at 16:9. Default leaves the camera alone.
     FirstPersonFov,
+    /// Virtual key for first-person view, or zero to disable the shortcut.
+    FirstPersonKey,
     /// One of the title's screen effects ([`ScreenEffect`]): 0 left out, 1 kept (the
     /// title's own look).
     ScreenEffect(ScreenEffect),
@@ -101,6 +103,7 @@ impl Target {
             Target::TextureDetail => Some("full"),
             Target::FirstPerson => Some("off"),
             Target::FirstPersonFov => Some("game"),
+            Target::FirstPersonKey => Some("F7"),
             Target::ScreenEffect(_) => Some("on"),
             Target::DisplayMode => Some("borderless"),
             Target::Hdr => Some("off"),
@@ -125,6 +128,7 @@ impl Target {
             | Target::TextureDetail
             | Target::FirstPerson
             | Target::FirstPersonFov
+            | Target::FirstPersonKey
             | Target::ScreenEffect(_)
             | Target::DisplayMode
             | Target::Hdr
@@ -573,7 +577,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "first_person",
         page: Page::Picture,
         label: "First-person view",
-        about: "Switches to the character's view on foot and while driving. F7 also toggles it. Game build 1.0.2.1 only.",
+        about: "Switches to the character's view on foot and while driving. Default hotkey: F7. Game build 1.0.2.1 only.",
         target: Target::FirstPerson,
         choices: SWITCH,
         when: When::Now,
@@ -591,6 +595,19 @@ pub const SETTINGS: &[Setting] = &[
             90, 91, 92, 93, 94, 95, 96, 97, 98, 99,
             100, 101, 102, 103, 104, 105, 106, 107, 108, 109,
             110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120,
+        ],
+        when: When::Now,
+        env: None,
+    },
+    Setting {
+        key: "first_person_key",
+        page: Page::Picture,
+        label: "First-person hotkey",
+        about: "Default is F7. Off keeps the F10 menu available.",
+        target: Target::FirstPersonKey,
+        choices: &[
+            c("off", 0.0), c("F1", 112.0), c("F2", 113.0), c("F3", 114.0),
+            c("F7", 118.0), c("F11", 122.0), c("F12", 123.0),
         ],
         when: When::Now,
         env: None,
@@ -926,6 +943,20 @@ mod tests {
         }
         assert!(mode.choices.iter().any(|c| c.text == "native" && c.value == 1.0));
         assert!(mode.choices.iter().any(|c| c.text == "quality" && c.value == 2.0 / 3.0));
+    }
+
+    #[test]
+    fn first_person_hotkey_avoids_reserved_keys() {
+        let def = SETTINGS.iter().find(|s| s.key == "first_person_key").unwrap();
+        assert_eq!(def.target.layer_default(), Some("F7"));
+        assert!(!def.at_launch() && !def.ini_only());
+        assert_eq!(def.choices[0].text, "off");
+        assert_eq!(def.choices[0].value, 0.0);
+        for choice in &def.choices[1..] {
+            let number = choice.text.strip_prefix('F').unwrap().parse::<u8>().unwrap();
+            assert!(matches!(number, 1..=3 | 7 | 11 | 12));
+            assert_eq!(choice.value, f64::from(0x6f + number));
+        }
     }
 
     #[test]

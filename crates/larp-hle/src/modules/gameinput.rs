@@ -421,10 +421,9 @@ fn record_keys(mut keys: Vec<KeyState>) -> Vec<KeyState> {
 /// Menu inputs held on the host's pads (joined) and keyboard.
 fn menu_held(pad: &PadState, keys: &[KeyState], back: u32) -> u32 {
     use crate::settings as menu;
-    // Virtual keys: F10, F7, the arrows, Enter, Escape, Tab, Page Up, Page Down.
-    const KEYS: [(u8, u32); 11] = [
+    // Virtual keys: F10, the arrows, Enter, Escape, Tab, Page Up, Page Down.
+    const KEYS: [(u8, u32); 10] = [
         (0x79, menu::TOGGLE),
-        (0x76, menu::FIRST_PERSON),
         (0x26, menu::UP),
         (0x28, menu::DOWN),
         (0x25, menu::LEFT),
@@ -541,13 +540,33 @@ fn menu_back_sources_remain_distinct() {
     assert_eq!(menu_back_buttons(&pads, None), menu::PAD_BACK << 2);
 }
 
+// Read the binding once per poll. Only the chosen key is consumed.
+fn take_first_person_key(keys: &mut Vec<KeyState>, vk: u8) -> bool {
+    let count = keys.len();
+    keys.retain(|key| vk == 0 || key.virtual_key != vk);
+    keys.len() != count
+}
+
+#[test]
+fn remapping_first_person_releases_f7() {
+    let mut keys = vec![KeyState { virtual_key: 0x76, ..KeyState::default() }, KeyState { virtual_key: 0x71, ..KeyState::default() }];
+    assert!(!take_first_person_key(&mut keys, 0));
+    assert!(take_first_person_key(&mut keys, 0x71));
+    assert_eq!(keys.len(), 1);
+    assert!(!take_first_person_key(&mut keys, 0x71));
+    assert!(take_first_person_key(&mut keys, 0x76));
+    assert!(keys.is_empty());
+}
+
 /// While the settings menu takes the input the title gets a pad at rest and no keys.
 fn menu_input(pad: PadState, mut keys: Vec<KeyState>, back: crate::settings::BackPads) -> (PadState, Vec<KeyState>) {
-    let held = menu_held(&pad, &keys, back.held);
+    let mut held = menu_held(&pad, &keys, back.held);
     let anything = !keys.is_empty() || pad.pressed();
     let raw_vks: Vec<u8> = keys.iter().map(|k| k.virtual_key).collect();
+    if take_first_person_key(&mut keys, crate::settings::first_person_key()) {
+        held |= crate::settings::FIRST_PERSON;
+    }
     let taken = crate::settings::input_with_pad_ids(held, anything, &raw_vks, back.ids);
-    keys.retain(|key| key.virtual_key != 0x76);
     mnk::MENU_OPEN.store(taken, Ordering::Relaxed);
     mnk::update_pad_cursor(pad.pressed(), !raw_vks.is_empty());
     let holding = larp_gpu::pipeline::holding_input();

@@ -469,6 +469,7 @@ export const graphicsTabFields: string[] = [
   'gamma',
   'first_person',
   'first_person_fov',
+  'first_person_key',
   'perfOverlay',
   'panel_scale',
   'hidePipelineBanner',
