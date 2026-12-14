@@ -31,12 +31,10 @@ const SIXTIETH: Duration = Duration::from_micros(16_667);
 /// frame pacing.
 const SPIN_MARGIN: Duration = Duration::from_micros(1500);
 
-/// Splits a wait duration into `(coarse_sleep, spin_tail)`: sleeps up to
+/// Splits the time left into `(coarse_sleep, spin_tail)`: sleeps up to
 /// [`SPIN_MARGIN`] before the deadline and spins the remaining tail.
-fn sleep_spin_split(wait: Duration) -> (Duration, Duration) {
-    if wait.is_zero() {
-        return (Duration::ZERO, Duration::ZERO);
-    }
+fn sleep_spin_split(now: Instant, deadline: Instant) -> (Duration, Duration) {
+    let wait = deadline.saturating_duration_since(now);
     if wait > SPIN_MARGIN {
         (wait - SPIN_MARGIN, SPIN_MARGIN)
     } else {
@@ -44,20 +42,23 @@ fn sleep_spin_split(wait: Duration) -> (Duration, Duration) {
     }
 }
 
-/// Hybrid sleep + `SPIN_MARGIN` spin tail wait; returns immediately when
-/// `wait` is zero.
-fn sleep_then_spin(wait: Duration) {
-    if wait.is_zero() {
-        return;
+/// Measure the actual wait, including scheduler overshoot. Time spent
+/// setting up the wait already counts against the tick's deadline.
+fn sleep_then_spin(deadline: Option<Instant>) -> Duration {
+    let Some(deadline) = deadline else { return Duration::ZERO };
+    let start = Instant::now();
+    let (coarse, tail) = sleep_spin_split(start, deadline);
+    if tail.is_zero() {
+        return Duration::ZERO;
     }
-    let Some(deadline) = Instant::now().checked_add(wait) else {
-        return;
-    };
-    let (coarse, _) = sleep_spin_split(wait);
     if !coarse.is_zero() {
         std::thread::sleep(coarse);
     }
-    while Instant::now() < deadline {
+    loop {
+        let now = Instant::now();
+        if now >= deadline {
+            return now.duration_since(start);
+        }
         std::hint::spin_loop();
     }
 }
@@ -163,18 +164,16 @@ pub(crate) extern "system" fn set_interval(
     S_OK
 }
 
-/// The clock's interval now (a sixtieth before the title set one).
-fn clock_interval() -> Duration {
-    clock().timer.as_ref().map_or(SIXTIETH, |c| c.interval)
-}
-
 // The title can request 16,667 us even with a higher frame_rate override.
 // Measure host headroom without changing its settings or simulation step.
 // Only full waits are synthetic. Polls keep their original timeout and
 // TOKEN_ON_TIMEOUT behavior, and a successful wait still consumes one tick.
 #[cfg(feature = "replay")]
-fn diagnostic_wait(unpaced: bool, blocking: bool, wait: Duration) -> Duration {
-    if unpaced && blocking { Duration::ZERO } else { wait }
+fn diagnostic_wait(unpaced: bool, blocking: bool, plan: &mut FrameWait) {
+    if unpaced && blocking {
+        plan.deadline = None;
+        plan.timeout = false;
+    }
 }
 
 #[cfg(feature = "replay")]
@@ -213,25 +212,40 @@ fn last(kind: u32) -> &'static AtomicU64 {
     &LAST[(kind as usize).min(LAST.len() - 1)]
 }
 
-/// The next tick after now and after the last one a wait for `kind` ended
-/// on (an event happens once per tick: a wait woken a little early must not
-/// let the next one end on the same tick), and how long until it.
-fn next_tick(kind: u32) -> (u64, Duration) {
-    let mut clock = clock();
-    let c = clock.timer.get_or_insert_with(|| Clock {
-        start: Instant::now(),
-        interval: SIXTIETH,
-        first: 0,
-    });
-    let elapsed = c.start.elapsed().as_nanos();
-    let interval = c.interval.as_nanos().max(1);
-    let tick =
-        (c.first + (elapsed / interval + 1) as u64).max(last(kind).load(Ordering::Relaxed) + 1);
-    let at = u128::from(tick - c.first) * interval;
-    (
-        tick,
-        Duration::from_nanos(at.saturating_sub(elapsed) as u64),
-    )
+struct FrameWait {
+    tick: u64,
+    timeout: bool,
+    deadline: Option<Instant>,
+}
+
+impl Clock {
+    /// Choose a tick strictly after both now and the last tick of this kind.
+    /// Anchor both the tick and a shorter timeout to the same clock reading.
+    fn plan(&self, now: Instant, last: u64, limit: Duration) -> FrameWait {
+        let elapsed = now.saturating_duration_since(self.start).as_nanos();
+        let interval = self.interval.as_nanos().max(1);
+        let passed = u64::try_from(elapsed / interval).unwrap_or(u64::MAX);
+        let tick = self.first.saturating_add(passed).max(last).saturating_add(1);
+        let at = u128::from(tick - self.first).saturating_mul(interval);
+        let left = at.saturating_sub(elapsed);
+        let timeout = left > limit.as_nanos();
+        // The title specifies its timeout in u32 milliseconds, so the
+        // shorter duration always fits in u64 nanoseconds.
+        let delay = Duration::from_nanos(left.min(limit.as_nanos()) as u64);
+        FrameWait { tick, timeout, deadline: if delay.is_zero() { None } else { now.checked_add(delay) } }
+    }
+}
+
+impl FrameWait {
+    /// A frame longer than a tick can take the most recent missed event
+    /// immediately. A poll that timed out has no event to take. Recheck
+    /// the last issued tick after wait setup, as another wait may have ended.
+    fn catch_up(&mut self, last: u64) {
+        if !self.timeout && self.tick > last.saturating_add(1) {
+            self.tick -= 1;
+            self.deadline = None;
+        }
+    }
 }
 
 /// Device method: blocks until the next tick (or the time-out); an origin
@@ -249,44 +263,36 @@ pub(crate) extern "system" fn wait(
     larp_tracy::title_thread_name("title: waits for frame events");
     let _zones = crate::submitzones::enter(crate::submitzones::Place::FrameWait);
     let origin = kind == ORIGIN;
-    let (mut tick, mut wait) = next_tick(kind);
     let limit = Duration::from_millis(u64::from(timeout_ms));
-    // A poll: its time is up before the clock's next tick can come.
-    let poll = limit < clock_interval();
+    let (mut plan, interval) = {
+        let mut clock = clock();
+        let now = Instant::now();
+        let c = clock.timer.get_or_insert(Clock { start: now, interval: SIXTIETH, first: 0 });
+        (c.plan(now, last(kind).load(Ordering::Relaxed), limit), c.interval)
+    };
+    let poll = limit < interval;
     let _timed = crate::framewaits::call(if poll {
         crate::framewaits::Call::EventPoll
     } else {
         crate::framewaits::Call::EventWait
     });
-    // A blocking wait for an event that has happened since the last wait
-    // for it ended (a frame took longer than a tick) ends at once, on the
-    // tick that passed: sleeping on to the next one cost 17 ms of every
-    // 730 ms frame (one run: "2.0 frame waits sleeping 16.8 ms"). Polls (a
-    // time-out shorter than a tick) answer as before.
-    if limit >= wait
-        && tick > last(kind).load(Ordering::Relaxed) + 1
-    {
-        tick -= 1;
-        wait = Duration::ZERO;
-    }
+    plan.catch_up(last(kind).load(Ordering::Relaxed));
     #[cfg(feature = "replay")]
-    let wait = diagnostic_wait(unpaced(), !poll, wait);
-    let wait_us = wait.min(limit).as_micros() as u64;
+    diagnostic_wait(unpaced(), !poll, &mut plan);
+    let wait_us = sleep_then_spin(plan.deadline).as_micros() as u64;
     crate::framewaits::slept(wait_us);
     crate::host::note_hitch_us(crate::host::HITCH_FRAME_WAIT, wait_us);
-    let hr = if wait > limit {
-        sleep_then_spin(limit);
+    let hr = if plan.timeout {
         TIMEOUT
     } else {
-        sleep_then_spin(wait);
-        last(kind).fetch_max(tick, Ordering::Relaxed);
+        last(kind).fetch_max(plan.tick, Ordering::Relaxed);
         S_OK
     };
     #[cfg(feature = "diagnostics")]
     {
         use crate::copystat::{C, add};
         add(C::PaceWaits, 1);
-        add(C::PaceUs, wait.min(limit).as_micros() as u64);
+        add(C::PaceUs, wait_us);
     }
     // A frame begun on a time-out takes no tick: its flip still does.
     if origin && (hr == S_OK || flags & TOKEN_ON_TIMEOUT != 0) {
@@ -310,8 +316,8 @@ pub(crate) extern "system" fn wait(
         timeout_ms,
         flags,
         hr,
-        tick,
-        wait_us = wait.as_micros() as u64,
+        tick = plan.tick,
+        wait_us,
         frame = current(),
         "frame wait: returned"
     );
@@ -340,39 +346,91 @@ mod tests {
     #[cfg(feature = "replay")]
     #[test]
     fn unpaced_probe_leaves_poll_timeouts_and_normal_waits_alone() {
-        for wait in [Duration::ZERO, Duration::from_nanos(100), SIXTIETH, Duration::from_secs(2)] {
-            assert_eq!(diagnostic_wait(false, false, wait), wait);
-            assert_eq!(diagnostic_wait(false, true, wait), wait);
-            assert_eq!(diagnostic_wait(true, false, wait), wait);
-            assert_eq!(diagnostic_wait(true, true, wait), Duration::ZERO);
+        let deadline = Some(Instant::now());
+        for (unpaced, blocking) in [(false, false), (false, true), (true, false), (true, true)] {
+            for timeout in [false, true] {
+                let mut plan = FrameWait { tick: 42, timeout, deadline };
+                diagnostic_wait(unpaced, blocking, &mut plan);
+                let bypass = unpaced && blocking;
+                assert_eq!(plan.deadline, if bypass { None } else { deadline });
+                assert_eq!(plan.timeout, timeout && !bypass);
+                assert_eq!(plan.tick, 42);
+            }
         }
     }
 
     #[test]
     fn sleep_spin_split_keeps_zero_overhead_and_caps_spin_tail_at_1500us() {
-        assert_eq!(sleep_spin_split(Duration::ZERO), (Duration::ZERO, Duration::ZERO));
+        let start = Instant::now();
+        let split = |wait: Duration| sleep_spin_split(start, start + wait);
+        assert_eq!(split(Duration::ZERO), (Duration::ZERO, Duration::ZERO));
         assert_eq!(
-            sleep_spin_split(Duration::from_micros(500)),
+            split(Duration::from_micros(500)),
             (Duration::ZERO, Duration::from_micros(500))
         );
         assert_eq!(
-            sleep_spin_split(Duration::from_micros(1500)),
+            split(Duration::from_micros(1500)),
             (Duration::ZERO, Duration::from_micros(1500))
         );
         assert_eq!(
-            sleep_spin_split(Duration::from_micros(1501)),
+            split(Duration::from_micros(1501)),
             (Duration::from_micros(1), Duration::from_micros(1500))
         );
         assert_eq!(
-            sleep_spin_split(SIXTIETH),
+            split(SIXTIETH),
             (Duration::from_micros(16_667 - 1500), Duration::from_micros(1500))
         );
+        assert_eq!(sleep_then_spin(None), Duration::ZERO);
+        assert_eq!(sleep_then_spin(Some(start)), Duration::ZERO);
+    }
 
-        let t0 = Instant::now();
-        sleep_then_spin(Duration::ZERO);
-        assert!(t0.elapsed() < Duration::from_millis(5));
+    #[test]
+    fn setup_time_counts_towards_the_tick_even_after_an_interval_change() {
+        let start = Instant::now();
+        let ms = Duration::from_millis;
+        let clock = Clock { start, interval: ms(25), first: 40 };
+        let mut next = clock.plan(start + ms(3), 40, ms(30));
+        next.catch_up(40);
+        assert!(!next.timeout);
+        assert_eq!(next.tick, 41);
+        let deadline = next.deadline.unwrap();
+        assert_eq!(deadline, start + ms(25));
+        let (sleep, spin) = sleep_spin_split(start + ms(22), deadline);
+        assert_eq!((sleep, spin), (SPIN_MARGIN, SPIN_MARGIN));
+        assert_eq!(sleep_spin_split(start + ms(26), deadline), (Duration::ZERO, Duration::ZERO));
 
-        sleep_then_spin(Duration::MAX);
+        // Even a slightly early return cannot reissue tick 41.
+        let next = clock.plan(start + ms(24), 41, ms(30));
+        assert_eq!(next.tick, 42);
+        assert_eq!(next.deadline, Some(start + ms(50)));
+    }
+
+    #[test]
+    fn timeout_precedes_catch_up_and_respects_the_original_poll_deadline() {
+        let start = Instant::now();
+        let ms = Duration::from_millis;
+        let clock = Clock { start, interval: ms(10), first: 40 };
+        let now = start + ms(25);
+        let mut immediate = clock.plan(now, 40, Duration::ZERO);
+        immediate.catch_up(40);
+        assert!(immediate.timeout && immediate.deadline.is_none());
+        let mut poll = clock.plan(now, 40, ms(4));
+        poll.catch_up(40);
+        assert!(poll.timeout);
+        assert_eq!(poll.deadline, Some(start + ms(29)));
+        assert_eq!(sleep_spin_split(now + ms(3), poll.deadline.unwrap()), (Duration::ZERO, ms(1)));
+
+        // Exactly enough time until the next tick allows immediate catch-up.
+        let mut missed = clock.plan(now, 40, ms(5));
+        missed.catch_up(40);
+        assert!(!missed.timeout && missed.deadline.is_none());
+        assert_eq!(missed.tick, 42);
+        // Another waiter already consumed the missed tick during setup.
+        let mut concurrent = clock.plan(now, 40, ms(5));
+        concurrent.catch_up(42);
+        assert!(!concurrent.timeout);
+        assert_eq!(concurrent.tick, 43);
+        assert_eq!(concurrent.deadline, Some(start + ms(30)));
     }
 
     #[test]
