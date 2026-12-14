@@ -44,6 +44,8 @@ impl Default for HostPolicy {
             "ole32.dll",
             "advapi32.dll",
             "iphlpapi.dll",
+            // RPC runtime: the title's init depends on it (refused → stub → int3).
+            "rpcrt4.dll",
             // The title's crash handler writes minidumps with it (loaded by name).
             "dbghelp.dll",
             // Same APIs as the console's (XAudio2 ordinal 1 is XAudio2Create
