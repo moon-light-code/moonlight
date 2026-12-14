@@ -198,6 +198,13 @@ const RUNTIME_ONLY: &[&str] = &[
     "LARP_ALIAS_WHOLE",
     "LARP_ALIAS_SHARE_MIN",
     "LARP_LATEWARP_PATH",
+    // Keyboard and mouse input (bindings.ini work, PR #1084): input and
+    // diagnostics only, nothing a pipeline is described from.
+    "LARP_KBM_DIAG",
+    "LARP_MOUSE_AXES",
+    "LARP_MOUSE_AXIS_COUNTS",
+    "LARP_NATIVE_KEYS",
+    "LARP_NATIVE_MOUSE",
 ];
 /// Nor do those with these prefixes.
 const RUNTIME_ONLY_PREFIXES: [&str; 3] = ["LARP_PRELOAD_", "LARP_LOG_", "LARP_FRAME_WARP"];

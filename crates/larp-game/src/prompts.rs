@@ -13,7 +13,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use larp_core::pad::{
     PadControl, VK_BACK, VK_DOWN, VK_ESCAPE, VK_LEFT, VK_RETURN, VK_RIGHT, VK_TAB, VK_UP,
@@ -396,14 +396,18 @@ fn labels_for(
     controls: &[PadControl],
 ) -> Option<Vec<&'static str>> {
     if let Some(bound) = bound {
+        // A D-pad direction alone (D-Pad Right held: the character switch)
+        // shows a letter bound to it before its arrow key, which the menus'
+        // pairs (Left / Right together) keep.
+        let lone_pad = matches!(controls, [PadControl::Up | PadControl::Down | PadControl::Left | PadControl::Right]);
         let direct: Option<Vec<&'static str>> = controls
             .iter()
             .map(|&control| {
-                bound
-                    .iter()
-                    .filter(|(bound_to, _)| *bound_to == control)
-                    .flat_map(|(_, keys)| keys)
-                    .find_map(|&key| key_label(key))
+                let keys = || bound.iter().filter(|(bound_to, _)| *bound_to == control).flat_map(|(_, keys)| keys);
+                lone_pad
+                    .then(|| keys().filter(|&&key| !matches!(key, VK_LEFT | VK_UP | VK_RIGHT | VK_DOWN)).find_map(|&key| key_label(key)))
+                    .flatten()
+                    .or_else(|| keys().find_map(|&key| key_label(key)))
             })
             .collect();
         if direct.is_some() {
@@ -722,6 +726,88 @@ fn draw_key_caps(
         return Err(Refusal::NothingDrawn);
     }
     movie.replace_shapes(&bodies).ok_or(Refusal::Unreadable)
+}
+
+/// The icon picturing D-pad Up and Down together.
+const ZOOM_ICON: u32 = 10;
+
+static WHEEL_ZOOM_ICON: AtomicBool = AtomicBool::new(false);
+
+/// Has the key caps show a mouse with up and down arrows for D-pad Up / Down,
+/// which the wheel presses while aiming. Called before the hook is placed.
+pub fn use_wheel_zoom_icon() {
+    WHEEL_ZOOM_ICON.store(true, Ordering::Relaxed);
+}
+
+/// `movie` with the zoom icon drawn as a mouse, when asked for; else, or when
+/// it cannot be drawn, `movie` itself.
+#[cfg_attr(
+    not(any(windows, test)),
+    expect(dead_code, reason = "only the Windows hook redraws the movie")
+)]
+pub(crate) fn with_zoom_icon(movie: Vec<u8>) -> Vec<u8> {
+    if !WHEEL_ZOOM_ICON.load(Ordering::Relaxed) {
+        return movie;
+    }
+    mouse_zoom_icon(&movie).unwrap_or(movie)
+}
+
+fn mouse_zoom_icon(movie: &[u8]) -> Option<Vec<u8>> {
+    let Icons { movie, icons } = read_icons(movie).ok()?;
+    let (_, shapes) = icons.iter().find(|&&(number, _)| number == ZOOM_ICON)?;
+    let [back, front, rest @ ..] = shapes.as_slice() else {
+        return None;
+    };
+    let mut bodies = vec![
+        gfx::shape(*back, WHITE, &[cap()])?,
+        gfx::shape(*front, BLACK, &mouse_with_arrows())?,
+    ];
+    for &shape in rest {
+        bodies.push(gfx::shape(shape, BLACK, &[])?);
+    }
+    movie.replace_shapes(&bodies)
+}
+
+/// A mouse outline with its wheel, and an up and a down triangle beside it.
+fn mouse_with_arrows() -> Vec<Contour> {
+    let point = |x, y| Point { x, y };
+    // Clockwise, or the other way round for a hole.
+    let rounded = |left: i32, top: i32, right: i32, bottom: i32, r: i32, hole: bool| {
+        // Each side's end, then the corner's control point and end.
+        let sides = [
+            (point(right - r, top), point(right, top), point(right, top + r)),
+            (point(right, bottom - r), point(right, bottom), point(right - r, bottom)),
+            (point(left + r, bottom), point(left, bottom), point(left, bottom - r)),
+            (point(left, top + r), point(left, top), point(left + r, top)),
+        ];
+        let start = point(left + r, top);
+        let edges = if hole {
+            let mut edges = Vec::new();
+            for (i, &(line, control, _)) in sides.iter().enumerate().rev() {
+                edges.push(Edge::Curve { control, to: line });
+                let to = if i == 0 { start } else { sides[i - 1].2 };
+                edges.push(Edge::Line(to));
+            }
+            edges
+        } else {
+            sides
+                .iter()
+                .flat_map(|&(line, control, to)| [Edge::Line(line), Edge::Curve { control, to }])
+                .collect()
+        };
+        Contour { start, edges }
+    };
+    let triangle = |a: Point, b: Point, c: Point| Contour {
+        start: a,
+        edges: vec![Edge::Line(b), Edge::Line(c), Edge::Line(a)],
+    };
+    vec![
+        rounded(240, 240, 740, 1040, 240, false),
+        rounded(320, 320, 660, 960, 170, true),
+        rounded(450, 380, 530, 580, 40, false),
+        triangle(point(940, 310), point(1080, 560), point(800, 560)),
+        triangle(point(940, 970), point(800, 720), point(1080, 720)),
+    ]
 }
 
 /// The start of the class name of each icon of the title's icon movie; the
@@ -1223,8 +1309,24 @@ mod tests {
     use std::collections::HashMap;
     use std::time::{Duration, Instant};
 
-    use larp_core::pad::{PadControl, VK_BACK, VK_RETURN, fallback_key};
+    use larp_core::pad::{PadControl, VK_BACK, VK_LEFT, VK_RETURN, VK_RIGHT, VK_UP, fallback_key};
     use larp_formats::gfx::{Contour, Edge, Point};
+
+    #[test]
+    fn the_zoom_icon_becomes_a_mouse_and_other_icons_stay() {
+        let original = icon_movie(&known_icons());
+
+        let redrawn = super::mouse_zoom_icon(&original).unwrap();
+
+        let zoom = 100 * u16::try_from(super::ZOOM_ICON).unwrap();
+        let changed: Vec<u16> = shape_bodies(&redrawn)
+            .into_iter()
+            .zip(shape_bodies(&original))
+            .filter(|(new, old)| new.1 != old.1)
+            .map(|(new, _)| new.0)
+            .collect();
+        assert_eq!(changed, [zoom, zoom + 1, zoom + 2]);
+    }
 
     use super::fixtures::{
         DEFINE_SHAPE_3, PLACE_OBJECT_3, SHOW_FRAME, icon_movie, known_icons, mask, parts, picture,
@@ -1672,6 +1774,26 @@ mod tests {
         assert_eq!(labels_for(Some(&bound), &[PadControl::View]), None);
         // Without bindings, the stand-in pad's keys.
         assert_eq!(labels_for(None, &[PadControl::A]), Some(vec!["\u{21B5}"]));
+    }
+
+    #[test]
+    fn a_lone_d_pad_direction_shows_its_letter_and_the_menu_pair_its_arrows() {
+        use super::labels_for;
+        let bound = vec![
+            (PadControl::Left, vec![VK_LEFT, b'X']),
+            (PadControl::Right, vec![VK_RIGHT, b'V']),
+            (PadControl::Up, vec![VK_UP]),
+        ];
+        // D-Pad Right held is the character switch (V), D-Pad Left the radio (X).
+        assert_eq!(labels_for(Some(&bound), &[PadControl::Right]), Some(vec!["V"]));
+        assert_eq!(labels_for(Some(&bound), &[PadControl::Left]), Some(vec!["X"]));
+        // Only an arrow bound: the arrow.
+        assert_eq!(labels_for(Some(&bound), &[PadControl::Up]), Some(vec!["\u{2191}"]));
+        // The menus' Left / Right pair keeps the arrows.
+        assert_eq!(
+            labels_for(Some(&bound), &[PadControl::Left, PadControl::Right]),
+            Some(vec!["\u{2190}", "\u{2192}"])
+        );
     }
 
     fn line(x: i32, y: i32) -> Edge {

@@ -56,6 +56,78 @@ const MODEL_TYPE_VEHICLE: u8 = 5;
 const VEH_MODEL_TYPE_OFF: u64 = 0x1dc;
 const VEH_TYPE_AIRCRAFT_MASK: u32 = 0x62;
 const VEH_TYPE_BOAT_MASK: u32 = 0x0e00;
+/// `eVehicleType` 7 (motorbike, moped) and 8 (bicycle).
+const VEH_TYPE_TWO_WHEELER_MASK: u32 = 0x0180;
+
+/// The player drives a two-wheeler, as of the last [`seat`].
+static TWO_WHEELER: AtomicBool = AtomicBool::new(false);
+/// `eVehicleType` 7: motorbike or moped (no bicycle).
+const VEH_TYPE_MOTORBIKE: u32 = 7;
+/// The player drives a motorbike or moped, as of the last [`seat`].
+static MOTORBIKE: AtomicBool = AtomicBool::new(false);
+
+/// Whether the player drives a motorbike or moped (not a bicycle; updated by [`seat`]).
+pub fn motorbike() -> bool {
+    MOTORBIKE.load(Ordering::Relaxed)
+}
+
+fn is_two_wheeler_type(veh_type: Option<u32>) -> bool {
+    matches!(veh_type, Some(t) if t <= 31 && (VEH_TYPE_TWO_WHEELER_MASK >> t) & 1 != 0)
+}
+
+/// Whether the player drives a motorbike, moped or bicycle (updated by [`seat`]).
+pub fn two_wheeler() -> bool {
+    TWO_WHEELER.load(Ordering::Relaxed)
+}
+
+/// The first words of the driven vehicle's model info (`[veh + 0x20]`),
+/// to tell one model from another (`ArmVehicles` in `bindings.ini`).
+const MODEL_WORDS: usize = 64;
+/// The driven vehicle's model words, as of the last [`seat`]; empty on foot.
+static DRIVEN_MODEL: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
+
+/// The `u32` at byte `offset` of the driven vehicle's model info (a multiple
+/// of 4 below `0x100`), or `None` when not driving.
+pub fn driven_model_word(offset: u32) -> Option<u32> {
+    let words = DRIVEN_MODEL.lock().unwrap_or_else(|e| e.into_inner());
+    words.get(usize::try_from(offset / 4).ok()?).copied().filter(|_| offset % 4 == 0)
+}
+
+/// Reads the model words of `veh`; logs them once per model the player drives.
+unsafe fn note_driven_model(base: usize, veh: Option<u64>) {
+    static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let model_info = veh
+        .map(|v| v & !0x0f)
+        .filter(|&v| ptr_ok(v))
+        // SAFETY: pointer-checked vehicle.
+        .map(|v| unsafe { ((v + 0x20) as *const u64).read_unaligned() })
+        .filter(|&m| ptr_ok(m))
+        .unwrap_or(0);
+    if LAST.swap(model_info, Ordering::Relaxed) == model_info {
+        return;
+    }
+    let mut words = DRIVEN_MODEL.lock().unwrap_or_else(|e| e.into_inner());
+    words.clear();
+    if model_info == 0 {
+        return;
+    }
+    // SAFETY: `CVehicleModelInfo` is far larger than 0x100 bytes (`+0x1dc` is read above).
+    words.extend((0..MODEL_WORDS).map(|i| unsafe { ((model_info + (i * 4) as u64) as *const u32).read_unaligned() }));
+    // The model name hash and flags; with `LARP_KBM_DIAG` every word, to find a rule for `ArmVehicles`.
+    let all = std::env::var_os("LARP_KBM_DIAG").is_some_and(|v| v != "0");
+    let dump = words
+        .iter()
+        .enumerate()
+        .filter(|&(i, _)| all || i * 4 == 0x18 || i * 4 == 0x68)
+        .map(|(i, w)| format!("{:#04x}:{w:08x}", i * 4))
+        .collect::<Vec<_>>()
+        .join(" ");
+    tracing::info!(
+        model_info = format_args!("{model_info:#x}"),
+        image_offset = format_args!("{:#x}", model_info.wrapping_sub(base as u64)),
+        "vehicle controls: driving model (ArmVehicles = offset:value): {dump}"
+    );
+}
 
 const PED_COMP_STRIDE: usize = 0x0abb_eecc;
 const PED_COMP_MAP: usize = 0x0abb_eed8;
@@ -245,7 +317,7 @@ pub fn install_for(blake3_hex: &str, base: usize) {
     if cfg.keyboard_driving {
         KEYBOARD_DRIVING.store(true, Ordering::Relaxed);
         tracing::info!(
-            "vehicle controls: keyboard driving on (W/S gas/brake, Space handbrake / boat jump, Q/E aircraft yaw, F5 on-foot toggle)"
+            "vehicle controls: keyboard driving on (W/S gas/brake, Space handbrake / boat jump, Q/E aircraft yaw, Ctrl+F5 on-foot toggle)"
         );
     }
     // SAFETY: image of build 1.0.2.1 before title threads start.
@@ -398,6 +470,7 @@ pub fn seat() -> Seat {
     static LAST: AtomicU8 = AtomicU8::new(0);
     static LAST_WHEELCHAIR: AtomicBool = AtomicBool::new(false);
     let base = BASE.load(Ordering::Acquire);
+    let mut driven = None;
     let (seat, veh_type, wheelchair) = if base == 0 || !in_play(base) {
         (Seat::None, None, false)
     } else {
@@ -411,6 +484,7 @@ pub fn seat() -> Seat {
                 match vehicle_ped_is_in(base, player, handle) {
                     None => (Seat::None, None, false),
                     Some(veh) if is_driver_of(base, veh, player) => {
+                        driven = Some(veh);
                         let vt = vehicle_model_type(veh);
                         // Wheelchairs keep the player in seat 0 while using on-foot
                         // LT/RT aim & shoot controls (matching `0x144efb330`); report
@@ -426,7 +500,16 @@ pub fn seat() -> Seat {
             }
         }
     };
+    if base != 0 {
+        // SAFETY: as above; `None` unless driving a land vehicle.
+        unsafe { note_driven_model(base, driven.filter(|_| seat == Seat::Driver)) };
+    }
     let code = seat as u8;
+    let two = seat == Seat::Driver && is_two_wheeler_type(veh_type);
+    MOTORBIKE.store(two && veh_type == Some(VEH_TYPE_MOTORBIKE), Ordering::Relaxed);
+    if TWO_WHEELER.swap(two, Ordering::Relaxed) != two {
+        tracing::info!(two_wheeler = two, ?veh_type, "vehicle controls: two-wheeler (Shift / Ctrl lean only)");
+    }
     if LAST.swap(code, Ordering::Relaxed) != code {
         tracing::debug!(?seat, ?veh_type, wheelchair, "vehicle controls: seat changed");
     }
@@ -781,6 +864,10 @@ mod tests {
         }
         assert_eq!(classify_driver_seat(None), Seat::Driver);
         assert_eq!(classify_driver_seat(Some(99)), Seat::Driver);
+        assert!(is_two_wheeler_type(Some(7)) && is_two_wheeler_type(Some(8)));
+        for other in [None, Some(0), Some(2), Some(5), Some(9), Some(99)] {
+            assert!(!is_two_wheeler_type(other));
+        }
     }
 
     #[test]

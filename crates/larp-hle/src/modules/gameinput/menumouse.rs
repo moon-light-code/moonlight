@@ -2,7 +2,8 @@
 //! `gameinput.rs` (v2026.12.04.01): the system cursor shows and points.
 //!
 //! On a menu the item under the cursor is selected (`mouselook`'s screen
-//! hook), left click is A, right click B, the wheel the d-pad's up and
+//! hook), left click is A on an item (off every item, or where no screen
+//! takes focus, it is RT: the dealership's "Rev" is RT and its A buys), right click B, the wheel the d-pad's up and
 //! down, the side buttons the shoulders. On the map the cursor is the map's
 //! own: dragging with the left (or middle) button pans it 1:1, the wheel
 //! zooms about the cursor, a left click (no drag) is A (a waypoint), right
@@ -12,14 +13,47 @@
 //! it makes (`pad`), the title's map and menu threads take the cursor, drag
 //! and zoom (`mouselook`).
 
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering};
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Foundation::RECT;
 use windows_sys::Win32::UI::WindowsAndMessaging as wm;
 
-use super::{A, B, DOWN, LEFT_SHOULDER, PadState, RIGHT_SHOULDER, UP, X};
+use super::{A, B, DOWN, LEFT_SHOULDER, PadState, RIGHT_SHOULDER, RIGHT_STICK, UP, X};
+
+/// Whether the cursor is on a menu item: not known yet, on one, on none.
+const OVER_UNKNOWN: u8 = 0;
+const OVER_ITEM: u8 = 1;
+const OVER_NOTHING: u8 = 2;
+/// With no answer from the screens' hook this long after a menu opened, no
+/// screen takes focus there: a left click is RT, not A.
+const NO_SCREENS_AFTER: Duration = Duration::from_millis(300);
+
+static OVER: AtomicU8 = AtomicU8::new(OVER_UNKNOWN);
+static PROBE_SEQ: AtomicU64 = AtomicU64::new(0);
+static PROBE_TAKEN: AtomicU64 = AtomicU64::new(0);
+
+/// The screens' hook found an item under the cursor, or none.
+pub fn note_over_item(found: bool) {
+    OVER.store(if found { OVER_ITEM } else { OVER_NOTHING }, Ordering::Relaxed);
+}
+
+/// A look under the cursor was asked for (a menu opened) and not yet taken.
+pub fn take_probe() -> bool {
+    let seq = PROBE_SEQ.load(Ordering::Acquire);
+    PROBE_TAKEN.swap(seq, Ordering::AcqRel) != seq
+}
+
+/// A left click on a menu: A on an item, RT off every item.
+fn left_click_is_a(over: u8, since_open: Duration) -> bool {
+    match over {
+        OVER_ITEM => true,
+        OVER_NOTHING => false,
+        _ => since_open < NO_SCREENS_AFTER,
+    }
+}
 
 /// What the mouse is for now.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -44,6 +78,10 @@ const PULSE: Duration = Duration::from_millis(80);
 /// A wheel notch on a menu: pressed this long, then let go this long.
 const WHEEL_PULSE: Duration = Duration::from_millis(70);
 const WHEEL_GAP: Duration = Duration::from_millis(40);
+/// Notches waiting behind the one pressed, at most: a fast spin plays no long tail.
+const WHEEL_QUEUE_MAX: usize = 2;
+/// A notch that waited longer than this is dropped (two press-and-gap cycles, with slack).
+const WHEEL_STALE: Duration = Duration::from_millis(2 * (70 + 40) + 30);
 
 /// One drag step since the map last took one: where the cursor was and is
 /// (normalized to the client area), and by how many pixels it moved.
@@ -167,12 +205,17 @@ struct Ui {
     mode: UiMode,
     last_xy: Option<(i32, i32)>,
     lmb: Held,
+    /// The left button went down off every menu item: RT while held.
+    lmb_rt: bool,
+    /// When this mode began.
+    since: Option<Instant>,
     mmb: Held,
     rmb: bool,
     xb1: bool,
     xb2: bool,
     pulses: Vec<(u32, Instant)>,
-    wheel_steps: i32,
+    /// Notches waiting: up or down, and when each came.
+    wheel_queue: VecDeque<(bool, Instant)>,
     wheel_rest: i32,
     /// The wheel's press: up or down, and since when; then a gap until.
     wheel_now: Option<(bool, Instant)>,
@@ -183,18 +226,63 @@ static UI: Mutex<Ui> = Mutex::new(Ui {
     mode: UiMode::None,
     last_xy: None,
     lmb: Held { down: false, origin: (0, 0), last: (0, 0), origin_norm: [0.5; 2], last_norm: [0.5; 2], dragged: false },
+    lmb_rt: false,
+    since: None,
     mmb: Held { down: false, origin: (0, 0), last: (0, 0), origin_norm: [0.5; 2], last_norm: [0.5; 2], dragged: false },
     rmb: false,
     xb1: false,
     xb2: false,
     pulses: Vec::new(),
-    wheel_steps: 0,
+    wheel_queue: VecDeque::new(),
     wheel_rest: 0,
     wheel_now: None,
     wheel_free_at: None,
 });
 
 impl Ui {
+    /// A wheel delta on the menus: whole notches wait (at most
+    /// [`WHEEL_QUEUE_MAX`]); a turn the other way drops what was left.
+    fn wheel_scroll(&mut self, delta: i32, now: Instant) {
+        if delta == 0 {
+            return;
+        }
+        if self.wheel_rest != 0 && (delta < 0) != (self.wheel_rest < 0) {
+            self.wheel_rest = 0;
+        }
+        let up = delta > 0;
+        if self.wheel_queue.front().is_some_and(|&(queued, _)| queued != up) {
+            self.wheel_queue.clear();
+        }
+        self.wheel_rest += delta;
+        let notches = (self.wheel_rest / 120).unsigned_abs();
+        self.wheel_rest %= 120;
+        for _ in 0..notches {
+            if self.wheel_queue.len() < WHEEL_QUEUE_MAX {
+                self.wheel_queue.push_back((up, now));
+            }
+        }
+    }
+
+    /// The wheel's press at `now`: up or down, one per notch, a gap between.
+    fn wheel_press(&mut self, now: Instant) -> Option<bool> {
+        if let Some((_, since)) = self.wheel_now
+            && now.duration_since(since) >= WHEEL_PULSE
+        {
+            self.wheel_now = None;
+            self.wheel_free_at = Some(now + WHEEL_GAP);
+        }
+        while self.wheel_queue.front().is_some_and(|&(_, at)| now.duration_since(at) > WHEEL_STALE) {
+            self.wheel_queue.pop_front();
+        }
+        if self.wheel_now.is_none()
+            && self.wheel_free_at.is_none_or(|t| now >= t)
+            && let Some((up, _)) = self.wheel_queue.pop_front()
+        {
+            self.wheel_now = Some((up, now));
+        }
+        self.wheel_now.map(|(up, _)| up)
+    }
+
     fn poll_buttons(&mut self, buttons_held: u32) {
         let held = |vk: u32| buttons_held & (1 << vk) != 0;
         // A map click is emitted on button-up. The physical poll can see
@@ -252,7 +340,9 @@ impl Ui {
     /// the change is never a click in it).
     fn sync(&mut self, mode: UiMode) {
         if self.mode != mode {
-            *self = Ui { mode, ..Default::default() };
+            *self = Ui { mode, since: Some(Instant::now()), ..Default::default() };
+            OVER.store(OVER_UNKNOWN, Ordering::Relaxed);
+            PROBE_SEQ.fetch_add(1, Ordering::AcqRel);
             clear_map_inputs();
             if mode != UiMode::Map {
                 set_map_cursor_active(false);
@@ -344,10 +434,24 @@ pub(super) fn window_message(mode: UiMode, hwnd: *mut std::ffi::c_void, message:
                 ui.last_xy = Some(at);
                 set_map_cursor_active(true);
             } else {
-                ui.pulse(A);
+                let over = OVER.load(Ordering::Relaxed);
+                let since = ui.since.map_or(Duration::MAX, |t| t.elapsed());
+                if left_click_is_a(over, since) {
+                    ui.pulse(A);
+                } else {
+                    ui.lmb = Held::default();
+                    ui.lmb_rt = true;
+                }
+                tracing::info!(
+                    reason = crate::mouselook::menu_or_paused().unwrap_or("-"),
+                    over,
+                    a = !ui.lmb_rt,
+                    "menu mouse: left click"
+                );
             }
         }
         wm::WM_LBUTTONUP => {
+            ui.lmb_rt = false;
             if ui.lmb.release() && map {
                 ui.pulse(A);
             }
@@ -363,7 +467,13 @@ pub(super) fn window_message(mode: UiMode, hwnd: *mut std::ffi::c_void, message:
                 ui.pulse(X);
             }
         }
-        wm::WM_MBUTTONDOWN | wm::WM_MBUTTONUP => {}
+        // Menus: the middle button is RS (its prompt shows the middle mouse),
+        // e.g. a shop's stats pages.
+        wm::WM_MBUTTONDOWN => {
+            ui.mmb.press(at, norm);
+            ui.pulse(RIGHT_STICK);
+        }
+        wm::WM_MBUTTONUP => ui.mmb = Held::default(),
         wm::WM_RBUTTONDOWN => {
             if map {
                 set_map_cursor_active(true);
@@ -387,10 +497,7 @@ pub(super) fn window_message(mode: UiMode, hwnd: *mut std::ffi::c_void, message:
                 set_map_cursor_active(true);
                 ZOOM_WHEEL.fetch_add(delta, Ordering::Relaxed);
             } else {
-                ui.wheel_rest += delta;
-                let notches = ui.wheel_rest / 120;
-                ui.wheel_rest %= 120;
-                ui.wheel_steps = (ui.wheel_steps + notches).clamp(-16, 16);
+                ui.wheel_scroll(delta, Instant::now());
             }
         }
         _ => return false,
@@ -408,6 +515,9 @@ pub(super) fn pad(mode: UiMode, buttons_held: u32) -> PadState {
         return PadState::default();
     }
     ui.poll_buttons(buttons_held);
+    if buttons_held & (1 << 1) == 0 {
+        ui.lmb_rt = false;
+    }
     let now = Instant::now();
     ui.pulses.retain(|(_, at)| now.duration_since(*at) < PULSE);
     let mut buttons = ui.pulses.iter().fold(0, |v, (b, _)| v | b);
@@ -424,19 +534,12 @@ pub(super) fn pad(mode: UiMode, buttons_held: u32) -> PadState {
         buttons |= RIGHT_SHOULDER;
     }
     // The wheel: one press per notch, a gap between.
-    if let Some((_, since)) = ui.wheel_now
-        && now.duration_since(since) >= WHEEL_PULSE
-    {
-        ui.wheel_now = None;
-        ui.wheel_free_at = Some(now + WHEEL_GAP);
-    }
-    if ui.wheel_now.is_none() && ui.wheel_steps != 0 && ui.wheel_free_at.is_none_or(|t| now >= t) {
-        let up = ui.wheel_steps > 0;
-        ui.wheel_steps -= if up { 1 } else { -1 };
-        ui.wheel_now = Some((up, now));
-    }
+    let wheel = ui.wheel_press(now);
     let mut pad = PadState { buttons, ..Default::default() };
-    if let Some((up, _)) = ui.wheel_now {
+    if mode == UiMode::Menu && ui.lmb_rt {
+        pad.right_trigger = 1.0;
+    }
+    if let Some(up) = wheel {
         match mode {
             UiMode::Menu => pad.buttons |= if up { UP } else { DOWN },
             // The map without the zoom hook: the triggers zoom.
@@ -455,6 +558,16 @@ pub(super) fn pad(mode: UiMode, buttons_held: u32) -> PadState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_left_click_is_a_on_an_item_and_rt_off_every_item() {
+        let ms = Duration::from_millis;
+        assert!(left_click_is_a(OVER_ITEM, ms(5_000)));
+        assert!(!left_click_is_a(OVER_NOTHING, ms(0)));
+        // Not looked yet: A just after the menu opened, RT once no screen answered.
+        assert!(left_click_is_a(OVER_UNKNOWN, ms(50)));
+        assert!(!left_click_is_a(OVER_UNKNOWN, NO_SCREENS_AFTER));
+    }
 
     #[test]
     fn a_poll_before_the_map_receives_button_up_must_not_lose_the_click() {
@@ -503,6 +616,44 @@ mod tests {
         for other in [wm::WM_LBUTTONUP, wm::WM_RBUTTONUP, wm::WM_MBUTTONUP, wm::WM_XBUTTONUP, wm::WM_MOUSEMOVE] {
             assert!(!ignored_while_held(other));
         }
+    }
+
+    #[test]
+    fn the_middle_button_is_rs_on_the_menus() {
+        let null = std::ptr::null_mut();
+        assert!(window_message(UiMode::Menu, null, wm::WM_MBUTTONDOWN, 0, 0));
+        assert_ne!(pad(UiMode::Menu, 1 << 4).buttons & RIGHT_STICK, 0);
+        assert!(window_message(UiMode::Menu, null, wm::WM_MBUTTONUP, 0, 0));
+        // Off the menus the mouse is the bindings' again (RS = Mouse3 there).
+        assert_eq!(pad(UiMode::None, 0).buttons, 0);
+    }
+
+    #[test]
+    fn menu_wheel_keeps_no_long_backlog() {
+        let t0 = Instant::now();
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+        // Ten notches at once: the press now, then the two that wait.
+        let mut ui = Ui::default();
+        ui.wheel_scroll(-1200, t0);
+        assert_eq!(ui.wheel_queue.len(), WHEEL_QUEUE_MAX);
+        let (mut presses, mut was) = (0, None);
+        for ms in 0..2000 {
+            let now = ui.wheel_press(at(ms));
+            if now.is_some() && was.is_none() {
+                presses += 1;
+            }
+            was = now;
+        }
+        assert_eq!(presses, 2);
+        // A turn the other way drops the notches left the first way.
+        let mut ui = Ui::default();
+        ui.wheel_scroll(-240, t0);
+        ui.wheel_scroll(120, t0);
+        assert_eq!(ui.wheel_queue.iter().map(|&(up, _)| up).collect::<Vec<_>>(), vec![true]);
+        // A notch that waited too long is dropped.
+        let mut ui = Ui::default();
+        ui.wheel_scroll(120, t0);
+        assert_eq!(ui.wheel_press(t0 + WHEEL_STALE + Duration::from_millis(1)), None);
     }
 
     #[test]

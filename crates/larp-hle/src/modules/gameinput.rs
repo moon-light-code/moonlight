@@ -60,6 +60,7 @@ const E_NOINTERFACE: HRESULT = 0x8000_4002_u32 as i32;
 
 /// Input kinds (bits) our devices have.
 const KEYBOARD_KIND: u32 = 0x10;
+const MOUSE_KIND: u32 = 0x20;
 const GAMEPAD_KIND: u32 = 0x4_0000;
 /// Device status of a connected device: connected, input enabled.
 const STATUS_CONNECTED: u32 = 0x3;
@@ -86,7 +87,9 @@ const PADS: usize = 4;
 /// The title's devices: the gamepad, the keyboard.
 const PAD: usize = 0;
 const KEYBOARD: usize = 1;
-const DEVICES: usize = 2;
+/// The mouse, for the title's own keyboard-and-mouse device (`LARP_NATIVE_MOUSE=1`; off by default).
+const MOUSE: usize = 2;
+const DEVICES: usize = 3;
 
 /// Readings kept per device for next/previous lookups.
 const HISTORY: usize = 32;
@@ -1423,6 +1426,8 @@ const _: () = assert!(std::mem::offset_of!(DeviceInfo, id) == 0x20);
 fn kind(index: usize) -> u32 {
     if index == KEYBOARD {
         KEYBOARD_KIND
+    } else if index == MOUSE {
+        MOUSE_KIND
     } else {
         GAMEPAD_KIND
     }
@@ -1466,6 +1471,42 @@ impl Device {
 enum Value {
     Pad(PadState),
     Keys(Vec<KeyState>),
+    Mouse(MouseState),
+}
+
+/// `GameInputMouseState`: buttons (left 1, right 2, middle 4, 4th 8, 5th
+/// 0x10), running relative position and wheel (120 a notch).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct MouseState {
+    buttons: u32,
+    position_x: i64,
+    position_y: i64,
+    wheel_x: i64,
+    wheel_y: i64,
+}
+
+const _: () = assert!(size_of::<MouseState>() == 40);
+
+/// Whether the title gets a GameInput mouse (`LARP_NATIVE_MOUSE=1`; off by default).
+fn native_mouse_enabled() -> bool {
+    static ON: LazyLock<bool> = LazyLock::new(|| std::env::var("LARP_NATIVE_MOUSE").map_or(false, |v| v.trim() == "1"));
+    *ON
+}
+
+/// The mouse now: raw totals from `mouselook`, buttons while the game has the cursor.
+fn mouse_now() -> MouseState {
+    let [x, y, wx, wy] = crate::mouselook::native_mouse_totals();
+    let mut buttons = 0;
+    if crate::mouselook::captured() && !mnk::menu_open() {
+        for (vk, bit) in [(0x01, 1), (0x02, 2), (0x04, 4), (0x05, 8), (0x06, 0x10)] {
+            // SAFETY: plain query.
+            if unsafe { windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(vk) } as u16 & 0x8000 != 0 {
+                buttons |= bit;
+            }
+        }
+    }
+    MouseState { buttons, position_x: x, position_y: y, wheel_x: wx, wheel_y: wy }
 }
 
 #[repr(C)]
@@ -1483,6 +1524,7 @@ impl Reading {
         match self.value {
             Value::Pad(_) => GAMEPAD_KIND,
             Value::Keys(_) => KEYBOARD_KIND,
+            Value::Mouse(_) => MOUSE_KIND,
         }
     }
 }
@@ -1812,6 +1854,8 @@ impl State {
         let typed = self.taps.poll(typed, retain_taps, now);
         self.update(devices, PAD, Some(Value::Pad(with_keys(pad, &typed))), now, &mut events);
         self.update(devices, KEYBOARD, Some(Value::Keys(keys)), now, &mut events);
+        let mouse = native_mouse_enabled().then(|| Value::Mouse(mouse_now()));
+        self.update(devices, MOUSE, mouse, now, &mut events);
         events
     }
 
@@ -1970,7 +2014,7 @@ extern "system" fn current_reading(
     counted(&state, hub.index(device), found, true);
     let seen = found.and_then(|reading| match reading.value {
         Value::Pad(pad) => Some(pad),
-        Value::Keys(_) => None,
+        Value::Keys(_) | Value::Mouse(_) => None,
     });
     let result = hand(out, found);
     if result == S_OK && let Some(pad) = seen {
@@ -2419,7 +2463,7 @@ extern "system" fn reading_device(this: *const Reading, out: *mut *const Device)
 extern "system" fn key_count(this: *const Reading) -> u32 {
     match &reading(this).value {
         Value::Keys(keys) => keys.len() as u32,
-        Value::Pad(_) => 0,
+        Value::Pad(_) | Value::Mouse(_) => 0,
     }
 }
 extern "system" fn key_state(this: *const Reading, count: u32, out: *mut KeyState) -> u32 {
@@ -2438,6 +2482,16 @@ extern "system" fn gamepad_state(this: *const Reading, out: *mut PadState) -> bo
     match &reading(this).value {
         Value::Pad(state) if !out.is_null() => {
             // SAFETY: checked non-null.
+            unsafe { out.write(*state) };
+            true
+        }
+        _ => false,
+    }
+}
+extern "system" fn mouse_state(this: *const Reading, out: *mut MouseState) -> bool {
+    match &reading(this).value {
+        Value::Mouse(state) if !out.is_null() => {
+            // SAFETY: checked non-null; the title passes a `GameInputMouseState`.
             unsafe { out.write(*state) };
             true
         }
@@ -2466,7 +2520,7 @@ static READING: Table<25> = Table([
     nothing as *const (),           // 0x68
     key_count as *const (),         // 0x70
     key_state as *const (),         // 0x78
-    nothing as *const (),           // 0x80 mouse
+    mouse_state as *const (),       // 0x80 mouse
     nothing as *const (),           // 0x88 touch
     nothing as *const (),           // 0x90
     nothing as *const (),           // 0x98 motion

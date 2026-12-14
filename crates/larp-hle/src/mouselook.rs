@@ -23,7 +23,7 @@
 //! camera's auto-centre.
 
 use std::cell::RefCell;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
 use larp_loader::callhook::{self, Regs};
 
@@ -152,6 +152,14 @@ static STICK_ROUTED: AtomicBool = AtomicBool::new(false);
 /// to the stick. A live block unlocks it immediately (see TickLock).
 static LOOK_LOCKED_BY_BLOCK: AtomicBool = AtomicBool::new(false);
 static RAW_DELTA: LookMotion = LookMotion::new();
+/// Running raw mouse totals for the title's own GameInput mouse device
+/// (`gameinput`): x, y counts and wheel x, y (120 per notch).
+static NATIVE_MOUSE: [AtomicI64; 4] = [const { AtomicI64::new(0) }; 4];
+
+/// The running raw mouse totals: x, y, wheel x, wheel y.
+pub(crate) fn native_mouse_totals() -> [i64; 4] {
+    std::array::from_fn(|i| NATIVE_MOUSE[i].load(Ordering::Relaxed))
+}
 static STICK_DELTA: AtomicPair = AtomicPair::new();
 /// When the look last ran (µs since start), and the block, engine tick (ms),
 /// and counts it took: a second camera blending in during the same engine tick
@@ -394,6 +402,7 @@ fn take_delta(block: usize, engine_ms: u32, scale: [f32; 2]) -> (i32, i32) {
         || RIGHT_STICK_OVERRIDE.load(Ordering::Relaxed)
         || STICK_ROUTED.load(Ordering::Relaxed)
         || radial_wheel_active()
+        || crate::native_actions::script_look_only()
     {
         discard_raw();
         return (0, 0);
@@ -824,6 +833,14 @@ fn raw_input(lparam: isize) {
     }
     // SAFETY: a mouse's input.
     let mouse = unsafe { &raw.data.mouse };
+    // SAFETY: the button fields of a mouse's input.
+    let (flags, data) = unsafe { (mouse.Anonymous.Anonymous.usButtonFlags, mouse.Anonymous.Anonymous.usButtonData) };
+    if flags & 0x0400 != 0 {
+        NATIVE_MOUSE[3].fetch_add(i64::from(data as i16), Ordering::Relaxed);
+    }
+    if flags & 0x0800 != 0 {
+        NATIVE_MOUSE[2].fetch_add(i64::from(data as i16), Ordering::Relaxed);
+    }
     // Relative motion only (a tablet's absolute positions are left out).
     if mouse.usFlags & MOUSE_MOVE_ABSOLUTE as u16 == 0 {
         if mouse.lLastX != 0 || mouse.lLastY != 0 {
@@ -834,6 +851,8 @@ fn raw_input(lparam: isize) {
         if mouse.lLastX.saturating_abs().saturating_add(mouse.lLastY.saturating_abs()) >= 4 {
             crate::modules::gameinput::note_input(crate::modules::gameinput::LastInput::KeyboardMouse);
         }
+        NATIVE_MOUSE[0].fetch_add(i64::from(mouse.lLastX), Ordering::Relaxed);
+        NATIVE_MOUSE[1].fetch_add(i64::from(mouse.lLastY), Ordering::Relaxed);
         if STICK_ROUTED.load(Ordering::Relaxed) {
             STICK_DELTA.add(mouse.lLastX, mouse.lLastY);
         } else {
@@ -1658,13 +1677,21 @@ unsafe extern "C" fn ui_screens_before(regs: *mut Regs) {
     if ui_mode() != UiMode::Menu {
         return;
     }
-    let Some([nx, ny]) = mm::take_hover_if_moved() else { return };
+    // A menu just opened: look what is under the cursor (an item or not, for
+    // the left click) without selecting it; a move also selects it.
+    let probe = mm::take_probe();
+    let moved = mm::take_hover_if_moved();
+    if moved.is_none() && !probe {
+        return;
+    }
+    let [nx, ny] = moved.unwrap_or_else(mm::cursor_norm);
     let base = BASE.load(Ordering::Acquire);
     // SAFETY: `callhook`'s saved registers.
     let regs = unsafe { &*regs };
     let count = regs.rcx as u32 as usize;
     let screens = regs.rdx;
     if base == 0 || !(1..=64).contains(&count) || !ptr_ok(screens) {
+        mm::note_over_item(false);
         return;
     }
     let _ = std::panic::catch_unwind(|| {
@@ -1693,6 +1720,10 @@ unsafe extern "C" fn ui_screens_before(regs: *mut Regs) {
                     None => (nx, ny),
                 };
                 walk_focus(base, kind == 1, obj, obj, px, py, 0, &mut best);
+            }
+            mm::note_over_item(best.is_some());
+            if moved.is_none() {
+                return;
             }
             let Some((_, hover)) = best else { return };
             let set_target = |mgr: bool, root: u64, widget: u64| {

@@ -1,0 +1,466 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="Keyboard and mouse bindings per game mode.">
+<title>Keyboard &amp; mouse (VODKA)</title>
+<style>
+/* Layout: a header with state tabs, then a keyboard + mouse board that relabels per state,
+   then the same bindings as a grouped list (readable on phones). */
+:root {
+  --bg: #eef0f4;
+  --panel: #ffffff;
+  --fg: #1b1f2a;
+  --muted: #5d6475;
+  --line: #d5d9e2;
+  --cap: #fbfbfd;
+  --cap-edge: #c3c8d3;
+  --cap-off: #e3e6ec;
+  --cap-off-fg: #9aa1b0;
+  --accent: #2f5bd8;
+  --move: #2f7fd8;
+  --action: #d98a1c;
+  --combat: #d6453d;
+  --vehicle: #2c9a63;
+  --menu: #7a55d6;
+  --camera: #1f9aa8;
+  --display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --body: "Inter", "Segoe UI", system-ui, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #12151c; --panel: #1a1e28; --fg: #e8ebf2; --muted: #9aa2b4; --line: #2c3240;
+    --cap: #262c39; --cap-edge: #3a4253; --cap-off: #1d222d; --cap-off-fg: #4f586b; --accent: #7d9cff;
+    --move: #5aa2f0; --action: #f0a840; --combat: #f06a62; --vehicle: #4cc287; --menu: #a585f5; --camera: #3fc3d1;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #12151c; --panel: #1a1e28; --fg: #e8ebf2; --muted: #9aa2b4; --line: #2c3240;
+  --cap: #262c39; --cap-edge: #3a4253; --cap-off: #1d222d; --cap-off-fg: #4f586b; --accent: #7d9cff;
+  --move: #5aa2f0; --action: #f0a840; --combat: #f06a62; --vehicle: #4cc287; --menu: #a585f5; --camera: #3fc3d1;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--fg); font-family: var(--body); font-size: 15px; line-height: 1.5;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 28px 48px;
+}
+.wrap { max-width: 1240px; margin: 0 auto; display: flex; flex-direction: column; gap: 22px; }
+header { display: flex; flex-direction: column; gap: 6px; }
+h1 { font-family: var(--display); font-size: clamp(26px, 4vw, 38px); margin: 0; letter-spacing: -0.01em; text-wrap: balance; }
+.lede { color: var(--muted); margin: 0; max-width: 68ch; }
+.tabs { display: flex; flex-wrap: wrap; gap: 8px; }
+.tab {
+  font: 600 14px var(--body); padding: 8px 14px; border-radius: 999px; border: 1px solid var(--line);
+  background: var(--panel); color: var(--fg); cursor: pointer;
+}
+.tab[aria-selected="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+.tab:focus-visible, .key:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.state-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; }
+.state-head h2 { font-family: var(--display); font-size: 24px; margin: 0; }
+.state-head p { margin: 0; color: var(--muted); }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 13px; color: var(--muted); }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.legend i { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
+.board-scroll { overflow: hidden; background: linear-gradient(180deg, #232836, #171b25); border: 1px solid #2f3646; border-radius: 22px; box-shadow: 0 18px 40px rgba(0,0,0,.35), inset 0 1px 0 rgba(255,255,255,.05); }
+/* The board keeps its drawn size and is scaled down to the panel's width (fit(), below). */
+.board-scroll > .board { transform-origin: top left; }
+.board { display: flex; gap: 34px; padding: 26px 28px 30px; width: max-content; align-items: flex-start; }
+.kb { display: flex; gap: 16px; padding: 12px; border-radius: 14px; background: #10131a; box-shadow: inset 0 2px 6px rgba(0,0,0,.6); }
+.block { display: flex; flex-direction: column; gap: 6px; }
+.row { display: flex; gap: 6px; height: 56px; }
+.row.gap { height: 14px; }
+.key {
+  --w: 1; width: calc(var(--w) * 56px + (var(--w) - 1) * 6px); height: 56px; flex: none;
+  border-radius: 9px; border: 1px solid #0b0d12; background: linear-gradient(180deg, #2a303d, #222733);
+  color: #5d667a; box-shadow: inset 0 1px 0 rgba(255,255,255,.06), 0 3px 0 #0b0d12;
+  display: flex; flex-direction: column; justify-content: space-between; padding: 5px 6px 6px;
+  font-family: var(--mono); position: relative; overflow: hidden;
+}
+.key.blank { visibility: hidden; }
+.key b { font-size: 11px; font-weight: 700; line-height: 1; }
+.key em { display: block; font-style: normal; font-family: var(--body); font-size: 10px; font-weight: 600; line-height: 1.12; color: #f2f4f8; }
+.key.on {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--cat) 34%, #2a303d), color-mix(in srgb, var(--cat) 20%, #1d222d));
+  border-color: color-mix(in srgb, var(--cat) 60%, #0b0d12);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.12), 0 3px 0 color-mix(in srgb, var(--cat) 45%, #0b0d12), 0 0 14px color-mix(in srgb, var(--cat) 25%, transparent);
+}
+.key.on b { color: color-mix(in srgb, var(--cat) 70%, #ffffff); }
+.mouse { display: flex; flex-direction: column; align-items: center; gap: 14px; }
+.mouse svg { width: 180px; height: auto; filter: drop-shadow(0 10px 16px rgba(0,0,0,.45)); }
+.mouse-list { display: flex; flex-direction: column; gap: 7px; width: 240px; font-size: 13px; padding: 12px 14px; border-radius: 12px; background: #10131a; }
+.mouse-list div { display: flex; gap: 8px; align-items: baseline; }
+.mouse-list b { font-family: var(--mono); font-size: 11px; min-width: 66px; color: var(--muted); }
+.lists { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+.group { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; min-width: 0; }
+.group h3 { margin: 0 0 8px; font: 700 12px var(--body); letter-spacing: 0.08em; text-transform: uppercase; color: var(--cat); }
+.group ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.group li { display: flex; gap: 10px; align-items: baseline; }
+.kc { font: 700 11.5px var(--mono); padding: 2px 7px; border-radius: 5px; border: 1px solid var(--cap-edge); background: var(--cap); white-space: nowrap; }
+.foot { color: var(--muted); font-size: 13px; margin: 0; }
+@media (prefers-reduced-motion: no-preference) { .key { transition: background .15s, border-color .15s; } }
+
+/* Capture mode (#shot-<state>[-dark]): just the title, the state and the board, for README images. */
+body.shot { padding-block: 26px; }
+body.shot .lede, body.shot .tabs, body.shot .lists, body.shot .foot { display: none; }
+body.shot .wrap { max-width: none; width: max-content; gap: 16px; }
+body.shot .board-scroll { overflow: visible; height: auto !important; }
+body.shot .state-head { contain: inline-size; }
+body.shot h1 { font-size: 30px; }
+.site-link { color: var(--accent); }
+</style>
+</head>
+<body>
+
+<div class="wrap">
+  <header>
+    <h1>Keyboard &amp; mouse</h1>
+    <p class="lede">VODKA keyboard and mouse bindings (bindings.ini) per game mode. Keys change meaning with what the character is doing, like pad buttons. Pick a mode to relabel the keyboard.</p>
+  </header>
+
+  <div class="tabs" role="tablist" id="tabs"></div>
+
+  <section class="state-head" aria-live="polite">
+    <h2 id="state-name"></h2>
+    <p id="state-note"></p>
+  </section>
+
+  <div class="legend" id="legend"></div>
+
+  <div class="board-scroll">
+    <div class="board">
+      <div class="kb" id="kb"></div>
+      <div class="mouse">
+        <svg viewBox="0 0 190 290" role="img" aria-labelledby="mouse-title">
+          <title id="mouse-title">Mouse</title>
+          <defs>
+            <linearGradient id="m-shade" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity=".10"/><stop offset="1" stop-color="#000000" stop-opacity=".25"/></linearGradient>
+          </defs>
+          <path id="m-body" d="M95 8 C44 8 20 50 20 112 L20 190 C20 246 54 282 95 282 C136 282 170 246 170 190 L170 112 C170 50 146 8 95 8 Z" fill="var(--cap-off)" stroke="var(--cap-edge)" stroke-width="2"/>
+          <path id="m-left" d="M92 11 C47 13 23 52 23 112 L23 124 L92 124 Z" fill="var(--cap-off)" stroke="var(--cap-edge)" stroke-width="2"/>
+          <path id="m-right" d="M98 11 C143 13 167 52 167 112 L167 124 L98 124 Z" fill="var(--cap-off)" stroke="var(--cap-edge)" stroke-width="2"/>
+          <rect id="m-x2" x="12" y="138" width="12" height="30" rx="5" fill="var(--cap-off)" stroke="var(--cap-edge)" stroke-width="2"/>
+          <rect id="m-x1" x="12" y="174" width="12" height="30" rx="5" fill="var(--cap-off)" stroke="var(--cap-edge)" stroke-width="2"/>
+          <rect id="m-wheel" x="84" y="36" width="22" height="56" rx="11" fill="var(--cap-off)" stroke="var(--cap-edge)" stroke-width="2"/>
+          <g stroke="var(--cap-edge)" stroke-width="1.5" stroke-linecap="round"><line x1="89" y1="50" x2="101" y2="50"/><line x1="89" y1="58" x2="101" y2="58"/><line x1="89" y1="66" x2="101" y2="66"/><line x1="89" y1="74" x2="101" y2="74"/></g>
+          <path d="M95 8 C44 8 20 50 20 112 L20 190 C20 246 54 282 95 282 C136 282 170 246 170 190 L170 112 C170 50 146 8 95 8 Z" fill="url(#m-shade)" pointer-events="none"/>
+          <text x="56" y="84" text-anchor="middle" font-family="var(--mono)" font-size="15" font-weight="700" fill="var(--muted)">L</text>
+          <text x="134" y="84" text-anchor="middle" font-family="var(--mono)" font-size="15" font-weight="700" fill="var(--muted)">R</text>
+        </svg>
+        <div class="mouse-list" id="mouse-list"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="lists" id="lists"></div>
+
+  <p class="foot">Layout idea based on the <a class="site-link" href="https://github.com/FiveNine/truekeys">TrueKeys</a> key map (GPL-3.0). A pad button in brackets is the button the key presses.</p>
+</div>
+
+<script>
+// Keyboard: [id, label, width]. "" id = spacer.
+const MAIN = [
+  [["Esc","Esc",1],["","",1],["F1","F1",1],["F2","F2",1],["F3","F3",1],["F4","F4",1],["","",0.5],["F5","F5",1],["F6","F6",1],["F7","F7",1],["F8","F8",1],["","",0.5],["F9","F9",1],["F10","F10",1],["F11","F11",1],["F12","F12",1]],
+  "gap",
+  [["Grave","`",1],["1","1",1],["2","2",1],["3","3",1],["4","4",1],["5","5",1],["6","6",1],["7","7",1],["8","8",1],["9","9",1],["0","0",1],["Minus","-",1],["Equals","=",1],["Backspace","Backspace",2]],
+  [["Tab","Tab",1.5],["Q","Q",1],["W","W",1],["E","E",1],["R","R",1],["T","T",1],["Y","Y",1],["U","U",1],["I","I",1],["O","O",1],["P","P",1],["LBracket","[",1],["RBracket","]",1],["Backslash","\\",1.5]],
+  [["CapsLock","Caps",1.75],["A","A",1],["S","S",1],["D","D",1],["F","F",1],["G","G",1],["H","H",1],["J","J",1],["K","K",1],["L","L",1],["Semicolon",";",1],["Quote","'",1],["Enter","Enter",2.25]],
+  [["LShift","Shift",2.25],["Z","Z",1],["X","X",1],["C","C",1],["V","V",1],["B","B",1],["N","N",1],["M","M",1],["Comma",",",1],["Period",".",1],["Slash","/",1],["RShift","Shift",2.75]],
+  [["LCtrl","Ctrl",1.25],["LWin","Win",1.25],["LAlt","Alt",1.25],["Space","Space",6.25],["RAlt","Alt",1.25],["Fn","Fn",1.25],["Menu","Menu",1.25],["RCtrl","Ctrl",1.25]],
+];
+const NAV = [
+  [["PrtSc","PrtSc",1],["ScrLk","ScrLk",1],["Pause","Pause",1]],
+  "gap",
+  [["Insert","Ins",1],["Home","Home",1],["PageUp","PgUp",1]],
+  [["Delete","Del",1],["End","End",1],["PageDown","PgDn",1]],
+  [["","",1]],
+  [["","",1],["Up","↑",1],["","",1]],
+  [["Left","←",1],["Down","↓",1],["Right","→",1]],
+];
+const PAD = [
+  [["","",1]],
+  "gap",
+  [["NumLock","Num",1],["NumDiv","/",1],["NumMul","*",1],["NumSub","-",1]],
+  [["Num7","7",1],["Num8","8",1],["Num9","9",1],["NumAdd","+",1]],
+  [["Num4","4",1],["Num5","5",1],["Num6","6",1],["","",1]],
+  [["Num1","1",1],["Num2","2",1],["Num3","3",1],["NumEnter","Ent",1]],
+  [["Num0","0",2],["NumDecimal",".",1],["","",1]],
+];
+
+const CATS = {
+  move:    { name: "Movement",        color: "var(--move)" },
+  action:  { name: "Actions",         color: "var(--action)" },
+  combat:  { name: "Combat",          color: "var(--combat)" },
+  vehicle: { name: "Vehicle",         color: "var(--vehicle)" },
+  camera:  { name: "Camera & HUD",    color: "var(--camera)" },
+  menu:    { name: "Menus & mod",     color: "var(--menu)" },
+};
+const HOT = {
+  F5: ["Ctrl+F5: force on-foot mode", "menu"], F6: ["Capture / release cursor", "menu"], F7: ["First-person view", "camera"],
+  F8: ["Vehicle camera auto-center", "camera"], F9: ["FPS counter", "menu"], F10: ["Settings", "menu"],
+  LBracket: ["Aim sensitivity −", "menu"], RBracket: ["Aim sensitivity +", "menu"],
+};
+const LOOK = { I: ["Right stick ↑", "camera"], J: ["Right stick ←", "camera"], K: ["Right stick ↓", "camera"], L: ["Right stick →", "camera"], RAlt: ["Hold: mouse = right stick", "camera"] };
+const S = {};
+S.foot = {
+  name: "On foot", note: "Base layer: keys not listed in other modes work as here. Pad button in brackets.",
+  keys: { ...HOT, ...LOOK,
+    W: ["Forward", "move"], A: ["Left", "move"], S: ["Back", "move"], D: ["Right", "move"],
+    LShift: ["Sprint (tap) (LS)", "move"], Space: ["Jump / climb (A)", "move"], N: ["Same as Space (A)", "move"], Enter: ["Same as Space (A)", "move"],
+    C: ["Crouch / back (B)", "move"], Backspace: ["Crouch / back (B)", "move"],
+    F: ["Enter vehicle (Y)", "action"], E: ["Cover; dive (RB)", "action"],
+    Right: ["Interact, pick up", "action"], Up: ["Phone / answer", "menu"], Left: ["Headphone radio (hold), W/S station", "menu"],
+    X: ["Headphone radio (hold), W/S station", "menu"], V: ["Switch character (hold)", "action"],
+    LCtrl: ["Radar", "camera"], Down: ["Radar", "camera"],
+    R: ["Reload (X)", "combat"], Q: ["Weapon wheel (hold) (LB)", "combat"], G: ["Quick throw / detonate", "combat"],
+    CapsLock: ["Focus mode", "combat"], LAlt: ["Swap shoulder", "camera"], H: ["Look behind (RS)", "camera"],
+    Tab: ["Map", "menu"], M: ["Map", "menu"], Esc: ["Pause", "menu"],
+  },
+  mouse: { lmb: ["Attack / punch (RT)", "combat"], rmb: ["Aim (hold) (LT)", "combat"], mmb: ["Look behind (RS)", "camera"], wheel: ["Previous / next weapon", "combat"], x1: ["Focus mode", "combat"], x2: ["Swap shoulder", "camera"], move: ["Look around", "camera"] },
+};
+S.aim = {
+  name: "Aiming", note: "While the right mouse button is held. Other keys work as on foot.",
+  keys: { ...HOT,
+    W: ["Forward", "move"], A: ["Left", "move"], S: ["Back", "move"], D: ["Right", "move"],
+    LShift: ["Hold breath / steady (LS)", "combat"], LAlt: ["Swap shoulder", "camera"], R: ["Reload (X)", "combat"],
+    G: ["Quick throw", "combat"], CapsLock: ["Focus mode", "combat"], H: ["Zoom scope (RS)", "camera"],
+    Space: ["Jump (A)", "move"], C: ["Crouch (B)", "move"], E: ["Cover (RB)", "action"],
+  },
+  mouse: { lmb: ["Fire (RT)", "combat"], rmb: ["Aim (hold)", "combat"], mmb: ["Zoom scope (RS)", "camera"], wheel: ["Switch weapon", "combat"], x1: ["Focus mode", "combat"], x2: ["Swap shoulder", "camera"], move: ["Aim", "camera"] },
+};
+S.wheel = {
+  name: "Weapon wheel", note: "While Q is held. Pick a slot with the right stick: the mouse or I J K L.",
+  keys: { ...LOOK,
+    Q: ["Hold to keep the wheel open", "combat"],
+    R: ["Pills / suppressor (X)", "action"], F: ["Adrenaline (Y)", "action"], C: ["Drop (B)", "action"], Backspace: ["Drop (B)", "action"],
+    LShift: ["Stats (LS)", "menu"],
+    Left: ["Ribbon left", "menu"], Right: ["Ribbon right", "menu"], Up: ["Flashlight / louder", "action"], Down: ["Quieter", "action"], LCtrl: ["Quieter", "action"],
+  },
+  mouse: { lmb: ["—", ""], rmb: ["—", ""], mmb: ["—", ""], wheel: ["—", ""], move: ["Point at a slot (right stick)", "menu"] },
+};
+S.car = {
+  name: "Car", note: "Cars and trucks; two-wheelers have their own layout. F8 cycles camera auto-center: auto, off, on.",
+  keys: { ...HOT, ...LOOK,
+    W: ["Throttle", "vehicle"], S: ["Brake / reverse", "vehicle"], A: ["Steer left", "vehicle"], D: ["Steer right", "vehicle"],
+    Space: ["Handbrake", "vehicle"], LShift: ["Horn (LS)", "vehicle"], L: ["Headlights", "vehicle"],
+    LAlt: ["Vehicle / radio menu, W/S pick", "menu"], Left: ["Radio menu, W/S pick", "menu"], X: ["Radio menu, W/S pick", "menu"],
+    F: ["Exit vehicle (Y)", "action"], Y: ["Cinematic camera", "camera"], Up: ["Grab a person (hold)", "action"],
+    R: ["Melee from car / reload (X)", "combat"], Q: ["Weapon wheel (hold) (LB)", "combat"],
+    H: ["Look behind (RS)", "camera"], LCtrl: ["Radar", "camera"], Down: ["Radar", "camera"],
+    Tab: ["Map", "menu"], M: ["Map", "menu"], Esc: ["Pause", "menu"],
+  },
+  mouse: { lmb: ["Drive-by fire (RT)", "combat"], rmb: ["Aim without braking", "combat"], mmb: ["Look behind (RS)", "camera"], wheel: ["Weapon", "combat"], move: ["Look around", "camera"] },
+};
+S.bicycle = {
+  name: "Motorbike, moped, bicycle", note: "On top of the car layout. Shift leans forward, X leans back.",
+  keys: { ...HOT,
+    W: ["Throttle / pedal", "vehicle"], S: ["Brake / reverse", "vehicle"], A: ["Steer left", "vehicle"], D: ["Steer right", "vehicle"],
+    LShift: ["Lean forward", "vehicle"], X: ["Lean back", "vehicle"], RCtrl: ["Lean back", "vehicle"], Space: ["Jump / bunny hop (A)", "vehicle"], L: ["Headlights / bell", "vehicle"],
+    F: ["Get off (Y)", "action"], Y: ["Cinematic camera", "camera"], H: ["Look behind (RS)", "camera"],
+  },
+  mouse: { lmb: ["Drive-by fire", "combat"], rmb: ["Nitro (motorbike, moped); aim (bicycle)", "vehicle"], mmb: ["Look behind", "camera"], wheel: ["Weapon", "combat"], move: ["Look around", "camera"] },
+};
+S.boat = {
+  name: "Boat", note: "At the helm of a boat.",
+  keys: { ...HOT,
+    W: ["Throttle", "vehicle"], S: ["Reverse", "vehicle"], A: ["Left", "vehicle"], D: ["Right", "vehicle"],
+    Space: ["Jump boat to boat", "vehicle"], LShift: ["Horn (LS)", "vehicle"], L: ["Lights", "vehicle"],
+    LAlt: ["Menu / radio", "menu"], F: ["Exit (Y)", "action"], Y: ["Cinematic camera", "camera"], Up: ["Grab a person (hold)", "action"],
+    H: ["Look behind (RS)", "camera"],
+  },
+  mouse: { lmb: ["Fire", "combat"], rmb: ["Aim", "combat"], mmb: ["Look behind", "camera"], wheel: ["Weapon", "combat"], move: ["Look around", "camera"] },
+};
+S.air = {
+  name: "Helicopter & plane", note: "W A S D pitch and roll, Q / E yaw, Space throttle, Shift gear or throttle down.",
+  keys: { ...HOT,
+    W: ["Nose down", "vehicle"], S: ["Nose up", "vehicle"], A: ["Roll left", "vehicle"], D: ["Roll right", "vehicle"],
+    Q: ["Yaw left", "vehicle"], E: ["Yaw right", "vehicle"], Space: ["Throttle up / climb (RT)", "vehicle"],
+    LShift: ["Tap: landing gear; hold: throttle down / descend", "vehicle"],
+    F: ["Exit / bail out (Y)", "action"], Y: ["Cinematic camera", "camera"], H: ["Look behind (RS)", "camera"],
+  },
+  mouse: { lmb: ["Fire (RB)", "combat"], rmb: ["Weapon wheel (hold)", "combat"], mmb: ["Look behind", "camera"], wheel: ["Next weapon", "combat"], move: ["Look around", "camera"] },
+};
+S.parachute = {
+  name: "Parachute", note: "Skydiving and parachute flight.",
+  keys: {
+    W: ["Pitch forward", "move"], S: ["Pitch back", "move"], A: ["Turn left", "move"], D: ["Turn right", "move"],
+    Space: ["Deploy / smoke (A)", "action"], F: ["Cut away (Y)", "action"],
+    Q: ["Left toggle (LB)", "move"], E: ["Right toggle (RB)", "move"], H: ["Look behind (RS)", "camera"],
+  },
+  mouse: { lmb: ["—", ""], rmb: ["—", ""], mmb: ["Look behind", "camera"], wheel: ["—", ""], move: ["Look around", "camera"] },
+};
+S.lockpick = {
+  name: "Lockpicking & minigames", note: "Lockpicking, hotwiring, fishing, pool, washing: W A S D left stick, I J K L or mouse with right Alt right stick.",
+  keys: { ...LOOK,
+    W: ["Left stick ↑", "move"], A: ["Left stick ←", "move"], S: ["Left stick ↓", "move"], D: ["Left stick →", "move"],
+    LShift: ["Left stick click", "action"], H: ["Right stick click", "action"], Space: ["A", "action"],
+    C: ["Cancel (B)", "menu"], Backspace: ["Cancel (B)", "menu"],
+  },
+  mouse: { lmb: ["Right trigger (RT)", "action"], rmb: ["Left trigger (LT)", "action"], mmb: ["Right stick click", "action"], wheel: ["—", ""], move: ["Right stick (with right Alt)", "move"] },
+};
+S.menu = {
+  name: "Menus & map", note: "Pause, settings, map, shops and phone.",
+  keys: { ...HOT,
+    W: ["Navigate", "menu"], A: ["Navigate", "menu"], S: ["Navigate", "menu"], D: ["Navigate", "menu"],
+    Up: ["Navigate", "menu"], Down: ["Navigate", "menu"], Left: ["Navigate / less", "menu"], Right: ["Navigate / more", "menu"],
+    Enter: ["Select (A)", "menu"], Space: ["Select (A)", "menu"], N: ["Select (A)", "menu"],
+    C: ["Back / close map (B)", "menu"], Backspace: ["Back (B)", "menu"], Esc: ["Pause / back", "menu"],
+    Q: ["Tab left (LB)", "menu"], E: ["Tab right (RB)", "menu"],
+    R: ["Option / waypoint (X)", "menu"], F: ["Extra option (Y)", "menu"], Tab: ["Close map", "menu"], M: ["Close map", "menu"],
+    I: ["Right stick ↑", "camera"], J: ["Right stick ←", "camera"], K: ["Right stick ↓", "camera"], L: ["Right stick →", "camera"],
+  },
+  mouse: { lmb: ["—", ""], rmb: ["—", ""], mmb: ["—", ""], wheel: ["—", ""], move: ["—", ""] },
+};
+const ORDER = ["foot", "aim", "wheel", "car", "bicycle", "boat", "air", "parachute", "lockpick", "menu"];
+
+const NAMES = { LShift: "Left Shift", RShift: "Right Shift", LCtrl: "Left Ctrl", RCtrl: "Right Ctrl", LAlt: "Left Alt", RAlt: "Right Alt", LBracket: "[", RBracket: "]", Space: "Space", CapsLock: "Caps Lock", PageUp: "Page Up", PageDown: "Page Down", Up: "↑", Down: "↓", Left: "←", Right: "→", Period: ".", Comma: ",", Delete: "Del", Backspace: "Backspace" };
+
+function keyEl(id, label, w) {
+  const k = document.createElement("div");
+  k.className = "key" + (id ? "" : " blank");
+  k.style.setProperty("--w", w);
+  if (id) { k.dataset.id = id; k.innerHTML = "<b></b><em></em>"; k.firstChild.textContent = label; }
+  return k;
+}
+function block(rows) {
+  const b = document.createElement("div"); b.className = "block";
+  for (const r of rows) {
+    const row = document.createElement("div");
+    if (r === "gap") { row.className = "row gap"; b.append(row); continue; }
+    row.className = "row";
+    for (const [id, label, w] of r) {
+      if (!id && w < 1) { const s = keyEl("", "", w); row.append(s); continue; }
+      row.append(keyEl(id, label, w));
+    }
+    b.append(row);
+  }
+  return b;
+}
+const kb = document.getElementById("kb");
+const padBlock = block(PAD);
+kb.append(block(MAIN), block(NAV), padBlock);
+
+const legend = document.getElementById("legend");
+for (const [c, v] of Object.entries(CATS)) {
+  const s = document.createElement("span");
+  s.innerHTML = `<i style="background:${v.color}"></i>`;
+  s.append(v.name);
+  legend.append(s);
+}
+
+const tabs = document.getElementById("tabs");
+for (const id of ORDER) {
+  const t = document.createElement("button");
+  t.className = "tab"; t.role = "tab"; t.id = "tab-" + id; t.textContent = S[id].name;
+  t.addEventListener("click", () => show(id));
+  tabs.append(t);
+}
+
+function show(id) {
+  const st = S[id];
+  for (const t of tabs.children) t.setAttribute("aria-selected", t.id === "tab-" + id ? "true" : "false");
+  document.getElementById("state-name").textContent = st.name;
+  document.getElementById("state-note").textContent = st.note;
+  for (const k of kb.querySelectorAll(".key[data-id]")) {
+    const b = st.keys[k.dataset.id];
+    const em = k.querySelector("em");
+    if (b) {
+      k.classList.add("on"); k.style.setProperty("--cat", CATS[b[1]].color); em.textContent = b[0];
+      k.title = `${k.firstChild.textContent}: ${b[0]}`;
+      // Shrink a label that doesn't fit its key.
+      em.style.fontSize = "";
+      let size = parseFloat(getComputedStyle(em).fontSize);
+      while ((em.scrollWidth > em.clientWidth + 0.5 || em.scrollHeight > 36) && size > 6.5) {
+        size -= 0.5; em.style.fontSize = size + "px";
+      }
+    } else {
+      k.classList.remove("on"); k.style.removeProperty("--cat"); em.textContent = ""; k.removeAttribute("title");
+    }
+  }
+  // Mouse.
+  const parts = { lmb: "m-left", rmb: "m-right", mmb: "m-wheel", x1: "m-x1", x2: "m-x2" };
+  for (const [p, el] of Object.entries(parts)) {
+    const b = st.mouse[p]; const node = document.getElementById(el);
+    const on = b && b[1];
+    node.setAttribute("fill", on ? `color-mix(in srgb, ${CATS[b[1]].color} 30%, var(--cap))` : "var(--cap-off)");
+    node.setAttribute("stroke", on ? CATS[b[1]].color : "var(--cap-edge)");
+    node.setAttribute("stroke-width", on ? "3" : "2");
+  }
+  const ml = document.getElementById("mouse-list"); ml.innerHTML = "";
+  for (const [p, label] of [["lmb", "LMB"], ["rmb", "RMB"], ["mmb", "Middle"], ["wheel", "Wheel"], ["x1", "Mouse 4"], ["x2", "Mouse 5"], ["move", "Move"]]) {
+    const b = st.mouse[p]; if (!b || !b[1]) continue;
+    const d = document.createElement("div");
+    d.innerHTML = `<b></b><span></span>`; d.firstChild.textContent = label; d.lastChild.textContent = b[0];
+    d.lastChild.style.color = "var(--fg)"; d.firstChild.style.color = CATS[b[1]].color;
+    ml.append(d);
+  }
+  // Grouped list.
+  const lists = document.getElementById("lists"); lists.innerHTML = "";
+  const groups = {};
+  for (const [kid, [label, cat]] of Object.entries(st.keys)) (groups[cat] ||= []).push([NAMES[kid] || kid, label]);
+  const mouseNames = { lmb: "LMB", rmb: "RMB", mmb: "Middle button", wheel: "Wheel", x1: "Mouse 4", x2: "Mouse 5", move: "Mouse" };
+  for (const [p, b] of Object.entries(st.mouse)) if (b && b[1]) (groups[b[1]] ||= []).push([mouseNames[p], b[0]]);
+  for (const cat of Object.keys(CATS)) {
+    if (!groups[cat]) continue;
+    // Same action on several keys reads as one line.
+    const merged = [];
+    for (const [k, label] of groups[cat]) {
+      const m = merged.find(x => x[1] === label);
+      if (m) m[0].push(k); else merged.push([[k], label]);
+    }
+    const g = document.createElement("section"); g.className = "group"; g.style.setProperty("--cat", CATS[cat].color);
+    const h = document.createElement("h3"); h.textContent = CATS[cat].name; g.append(h);
+    const ul = document.createElement("ul");
+    for (const [ks, label] of merged) {
+      const li = document.createElement("li");
+      const span = document.createElement("span"); span.style.display = "flex"; span.style.gap = "4px"; span.style.flexWrap = "wrap";
+      for (const k of ks) { const c = document.createElement("span"); c.className = "kc"; c.textContent = k; span.append(c); }
+      const t = document.createElement("span"); t.textContent = label;
+      li.append(span, t); ul.append(li);
+    }
+    g.append(ul); lists.append(g);
+  }
+  try { localStorage.setItem("keys-en-state", id); } catch (e) {}
+  current = id;
+  fit(st);
+}
+
+// The numpad shows only in states that use it; the board scales down to fit the panel.
+function fit(st) {
+  padBlock.style.display = Object.keys(st.keys).some(k => k.startsWith("Num")) ? "" : "none";
+  const board = document.querySelector(".board"), box = document.querySelector(".board-scroll");
+  board.style.transform = "none";
+  box.style.height = "";
+  if (document.body.classList.contains("shot")) return;
+  const k = Math.min(1, (box.clientWidth - 2) / board.offsetWidth);
+  board.style.transform = k < 1 ? `scale(${k})` : "none";
+  box.style.height = Math.ceil(board.offsetHeight * k) + 2 + "px";
+}
+let current = null;
+window.addEventListener("resize", () => { if (current) fit(S[current]); });
+// #<state> opens that state; #shot-<state>[-dark] is the capture layout for README images.
+function fromHash() {
+  const h = location.hash.slice(1);
+  const m = h.match(/^shot-([a-z]+)(-dark|-light)?$/);
+  if (m && S[m[1]]) {
+    document.body.classList.add("shot");
+    if (m[2]) document.documentElement.dataset.theme = m[2].slice(1);
+    return m[1];
+  }
+  return S[h] ? h : null;
+}
+let start = fromHash();
+if (!start) {
+  start = "foot";
+  try { const s = localStorage.getItem("keys-en-state"); if (s && S[s]) start = s; } catch (e) {}
+}
+show(start);
+window.addEventListener("hashchange", () => { const s = fromHash(); if (s) show(s); });
+</script>
+
+</body>
+</html>

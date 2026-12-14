@@ -395,6 +395,20 @@ struct NotIconMovie;
 /// original and style. `Ok(None)` when the icon movie cannot be drawn in
 /// it; an icon movie that cannot be drawn in a style is remembered, and not
 /// tried again.
+fn mandy_icons(original: &[u8]) -> Option<Vec<u8>> {
+    if original.len() != 28148 { return None; }
+    let exe = std::env::current_exe().ok()?;
+    let pack = exe.parent()?.join("mandy-icons");
+    // base.gfx (the stock movie) is optional: with it, only that exact movie is replaced.
+    if let Ok(base) = std::fs::read(pack.join("base.gfx")) && base.as_slice() != original { return None; }
+    let movie = std::fs::read(pack.join("keyboard.gfx")).ok()?;
+    if !gfx::names_movie(movie.get(..gfx::HEADER_BYTES)?.try_into().ok()?, movie.len()) {
+        return None;
+    }
+    tracing::info!("prompts: Mandy icon movie loaded");
+    Some(movie)
+}
+
 fn redrawn(
     original: &[u8],
     style: Style,
@@ -426,7 +440,10 @@ fn redrawn(
         }
     }
     let glyph = |character| fonts.get_or_init(Fonts::open).glyph(character);
-    let warning = match style.redraw(original, &glyph) {
+    let artwork = if style == Style::KeyCaps { mandy_icons(original) } else { None };
+    let drawn = artwork.map(Ok).unwrap_or_else(|| style.redraw(original, &glyph));
+    let drawn = if style == Style::KeyCaps { drawn.map(super::with_zoom_icon) } else { drawn };
+    let warning = match drawn {
         Ok(drawn) => {
             let drawn = drawn.into_boxed_slice();
             let mut kept = kept();
@@ -552,7 +569,10 @@ unsafe fn keep(memory: &InMemory) {
                 Err(NotIconMovie) => break,
             }
         }
-        if !redrawn.is_empty() {
+        if let [(Style::KeyCaps, movie)] = redrawn.as_slice() && mandy_icons(original).is_some() {
+            served.push((Some(Style::KeyCaps), *movie));
+            served.push((None, *movie));
+        } else if !redrawn.is_empty() {
             let own: &'static [u8] = own_movie(original);
             let mut looks: Vec<(Option<Style>, &'static [u8])> = vec![(None, own)];
             looks.extend(redrawn.iter().map(|&(style, movie)| (Some(style), movie)));
@@ -700,6 +720,177 @@ fn live_names() -> &'static [Box<[u8]>] {
 /// becomes that icon's live class, which shows every look, when every icon
 /// movie served exports it; the live icons' probe becomes the marker of the
 /// look picked now.
+static ITEM_WHEEL: OnceLock<fn() -> bool> = OnceLock::new();
+
+pub fn set_item_wheel_detector(detect: fn() -> bool) {
+    let _ = ITEM_WHEEL.set(detect);
+}
+
+static RADIO_MENU: OnceLock<fn() -> bool> = OnceLock::new();
+
+/// While `detect` says the vehicle / radio menu is held, its up / down
+/// prompt (the right stick's up and down, icon 27) shows W / S (icon 18).
+pub fn set_radio_menu_detector(detect: fn() -> bool) {
+    let _ = RADIO_MENU.set(detect);
+}
+
+static DRIVING: OnceLock<fn() -> bool> = OnceLock::new();
+
+/// While `detect` says the player drives (in the world), D-Pad Left's prompt
+/// (icon 6, the vehicle menu's) shows its key, Alt (icon 59).
+pub fn set_driving_detector(detect: fn() -> bool) {
+    let _ = DRIVING.set(detect);
+}
+
+static SEAT_PROMPTS: OnceLock<fn() -> u8> = OnceLock::new();
+
+/// What presses the triggers and buttons where the player sits now
+/// ([`SEAT_DRIVE_TRIGGERS`], [`SEAT_AIRCRAFT`], [`SEAT_BIKE_BOOST`] bits):
+/// the prompts show those keys instead of the on-foot ones.
+pub fn set_seat_detector(detect: fn() -> u8) {
+    let _ = SEAT_PROMPTS.set(detect);
+}
+
+/// At the wheel (not the cinematic camera, not the item wheel): W / S press
+/// RT / LT (gas / brake); the mouse buttons do not.
+pub const SEAT_DRIVE_TRIGGERS: u8 = 1;
+/// Piloting (VODKA 0.7.0 flight keys): W / S = RT / LT, Space = RB, Q / E = X / B.
+pub const SEAT_AIRCRAFT: u8 = 2;
+/// On a motorbike / moped: RMB presses LS (boost), Shift does not.
+pub const SEAT_BIKE_BOOST: u8 = 4;
+/// At the wheel of an arm machine (`ArmVehicles`: excavator, bulldozer,
+/// forklift...): the lean keys, Shift / X, move its arm (LS up / down).
+pub const SEAT_ARM: u8 = 8;
+
+/// What decides the icon a prompt shows now.
+#[derive(Clone, Copy, Default)]
+struct Context {
+    item_wheel: bool,
+    radio_menu: bool,
+    driving: bool,
+    seat: u8,
+}
+
+/// The icon to show in place of `number` for the keys that press it now:
+/// `None` to keep it. The icons named are the key-cap movie's
+/// (`mandy-icons/keyboard.gfx`): 12 W, 13 S, 16 Shift, 18 W / S, 30 Space,
+/// 34 Q, 35 RMB, 36 E, 37 LMB, 59 Alt.
+fn move_keys_icon(number: u64, ctx: Context) -> Option<u64> {
+    let seat = |bit: u8| ctx.seat & bit != 0;
+    match number {
+        // The item wheel at the wheel: W / S are RT / LT there (gas / brake).
+        35 if ctx.item_wheel => Some(13),
+        37 if ctx.item_wheel => Some(12),
+        // The radio menu's own section picker takes icon 27 as its movie
+        // loads (no lookup); `keyboard.gfx` draws 27 as W / S for it.
+        27 if ctx.radio_menu => Some(18),
+        // Flying (0.7.0): throttle W / S, fire Space, yaw Q / E.
+        37 if seat(SEAT_AIRCRAFT) => Some(12),
+        35 if seat(SEAT_AIRCRAFT) => Some(13),
+        36 if seat(SEAT_AIRCRAFT) => Some(30),
+        32 if seat(SEAT_AIRCRAFT) => Some(34),
+        31 if seat(SEAT_AIRCRAFT) => Some(36),
+        // Driving: gas W, brake S.
+        37 if seat(SEAT_DRIVE_TRIGGERS) => Some(12),
+        35 if seat(SEAT_DRIVE_TRIGGERS) => Some(13),
+        // A motorbike's boost (LS) is RMB.
+        16 if seat(SEAT_BIKE_BOOST) => Some(35),
+        // An arm machine's boom / blade / forks (LS up / down): Shift over X
+        // (`keyboard.gfx` icon 40, drawn for it).
+        18 if seat(SEAT_ARM) => Some(40),
+        6 if ctx.driving => Some(59),
+        _ => None,
+    }
+}
+
+/// Appends each icon lookup (number and the menus' states), once per
+/// combination, to `prompt-icons.log` beside `vodka.exe` (to find which icon
+/// a menu asks for).
+fn log_icon_lookup(name: &[u8]) {
+    if !diag_enabled() {
+        return;
+    }
+    use std::sync::Mutex;
+    static SEEN: Mutex<Vec<(u64, u8)>> = Mutex::new(Vec::new());
+    let Some(number) = name.strip_prefix(ICON_CLASS).and_then(|_| icon_number(name)) else { return };
+    let flags = u8::from(ITEM_WHEEL.get().is_some_and(|d| d()))
+        | u8::from(RADIO_MENU.get().is_some_and(|d| d())) << 1
+        | u8::from(DRIVING.get().is_some_and(|d| d())) << 2
+        | u8::from(pick() == Some(Style::KeyCaps)) << 3
+        | SEAT_PROMPTS.get().map_or(0, |d| d()) << 4;
+    let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    if seen.len() >= 400 || seen.contains(&(u64::from(number), flags)) {
+        return;
+    }
+    seen.push((u64::from(number), flags));
+    drop(seen);
+    let Some(path) = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("prompt-icons.log"))) else { return };
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        use std::io::Write;
+        let _ = writeln!(
+            f,
+            "icon {number} item_wheel={} radio={} driving={} keycaps={} seat={}",
+            flags & 1, (flags >> 1) & 1, (flags >> 2) & 1, (flags >> 3) & 1, flags >> 4
+        );
+    }
+}
+
+/// Each lookup of the up / down and trigger icons (the swapped ones), with
+/// the name asked in its place and whether the movie had it, to
+/// `prompt-icons.log` (at most 300 lines a run).
+fn diag_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("LARP_KBM_DIAG").is_some_and(|v| v == "1"))
+}
+
+fn log_swap(name: &[u8], alternate: &[u8], found: bool) {
+    if !diag_enabled() {
+        return;
+    }
+    static LINES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let Some(number) = name.strip_prefix(ICON_CLASS).and_then(|_| icon_number(name)) else { return };
+    if ![6, 12, 13, 16, 18, 25, 26, 27, 31, 32, 34, 35, 36, 37].contains(&number) || LINES.fetch_add(1, Ordering::Relaxed) >= 300 {
+        return;
+    }
+    let ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() % 10_000_000);
+    let Some(path) = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("prompt-icons.log"))) else { return };
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        use std::io::Write;
+        let _ = writeln!(
+            f,
+            "{ms} swap {} -> {} found={found} radio={}",
+            String::from_utf8_lossy(name),
+            String::from_utf8_lossy(alternate),
+            u8::from(RADIO_MENU.get().is_some_and(|d| d()))
+        );
+    }
+}
+
+fn item_wheel_key_class(name: &[u8]) -> Option<&'static [u8]> {
+    log_icon_lookup(name);
+    if pick() != Some(Style::KeyCaps) { return None; }
+    name.strip_prefix(ICON_CLASS)?;
+    let shown = move_keys_icon(
+        u64::from(icon_number(name)?),
+        Context {
+            item_wheel: ITEM_WHEEL.get().is_some_and(|detect| detect()),
+            radio_menu: RADIO_MENU.get().is_some_and(|detect| detect()),
+            driving: DRIVING.get().is_some_and(|detect| detect()),
+            seat: SEAT_PROMPTS.get().map_or(0, |detect| detect()),
+        },
+    )?;
+    const SHOWN: [u64; 11] = [12, 13, 16, 18, 30, 34, 35, 36, 37, 40, 59];
+    static NAMES: OnceLock<[Box<[u8]>; 11]> = OnceLock::new();
+    let names = NAMES.get_or_init(|| SHOWN.map(|n| {
+        let mut name = ICON_CLASS.to_vec();
+        name.extend(n.to_string().as_bytes());
+        name.into_boxed_slice()
+    }));
+    Some(&names[SHOWN.iter().position(|&n| n == shown)?])
+}
+
 fn redirected(name: &[u8]) -> Option<&'static [u8]> {
     if name == LOOK_PROBE {
         return Some(LOOK_MARKERS[look_index(pick())]);
@@ -757,18 +948,69 @@ unsafe extern "system" fn class_lookup(vm: usize, domain: usize, out: *mut u32, 
     let asked = (!out.is_null() && !name.is_null() && len > 0 && len <= 256)
         // SAFETY: the caller's string data, `len` bytes long, alive for the call.
         .then(|| unsafe { std::slice::from_raw_parts(name, len as usize) });
-    if let Some(alternate) = asked.and_then(redirected) {
+    if let Some(alternate) = asked.and_then(|name| item_wheel_key_class(name).or_else(|| redirected(name))) {
         // SAFETY: the title's arguments, with a name of ours that lives as
         // long as the process.
         unsafe { original(vm, domain, out, alternate.as_ptr(), alternate.len() as u32) };
         // SAFETY: `out` is not null, and the lookup has just written its
         // answer value there.
-        if unsafe { holds_object(out) } {
+        let found = unsafe { holds_object(out) };
+        if let Some(name) = asked {
+            log_swap(name, alternate, found);
+        }
+        if found {
             return;
         }
+    } else if let Some(name) = asked {
+        log_swap(name, b"-", false);
     }
     // SAFETY: the title's own call.
     unsafe { original(vm, domain, out, name, len) }
+}
+
+#[cfg(test)]
+mod move_keys_tests {
+    use super::{Context, move_keys_icon};
+
+    #[test]
+    fn the_radio_menu_shows_w_s_for_its_up_down_and_the_item_wheel_its_triggers() {
+        let c = |item_wheel, radio_menu, driving| Context { item_wheel, radio_menu, driving, seat: 0 };
+        assert_eq!(move_keys_icon(27, c(false, true, false)), Some(18));
+        assert_eq!(move_keys_icon(27, c(true, false, true)), None);
+        assert_eq!(move_keys_icon(26, c(false, true, false)), None);
+        assert_eq!(move_keys_icon(26, c(false, false, true)), None);
+        assert_eq!(move_keys_icon(25, c(false, true, true)), None);
+        // The item wheel's LT is S (brake), its RT W (gas), as eval_pad presses them.
+        assert_eq!(move_keys_icon(35, c(true, false, false)), Some(13));
+        assert_eq!(move_keys_icon(37, c(true, true, false)), Some(12));
+        assert_eq!(move_keys_icon(35, c(false, true, false)), None);
+        // D-Pad Left: Alt (59) driving, its own key (X) on foot.
+        assert_eq!(move_keys_icon(6, c(false, false, true)), Some(59));
+        assert_eq!(move_keys_icon(6, c(false, false, false)), None);
+        assert_eq!(move_keys_icon(25, c(false, false, true)), None);
+    }
+
+    #[test]
+    fn each_seat_shows_the_keys_that_press_its_controls() {
+        use super::{SEAT_AIRCRAFT, SEAT_ARM, SEAT_BIKE_BOOST, SEAT_DRIVE_TRIGGERS};
+        let seat = |seat| Context { seat, ..Context::default() };
+        // Flying: RT W, LT S, RB Space, X Q, B E; LB and the gear (LS) keep their own caps.
+        let air = seat(SEAT_AIRCRAFT);
+        let shown: Vec<_> = [37, 35, 36, 34, 32, 31, 16].iter().map(|&n| move_keys_icon(n, air)).collect();
+        assert_eq!(shown, [Some(12), Some(13), Some(30), None, Some(34), Some(36), None]);
+        // Driving: RT W, LT S; on foot the mouse buttons stay.
+        assert_eq!(move_keys_icon(37, seat(SEAT_DRIVE_TRIGGERS)), Some(12));
+        assert_eq!(move_keys_icon(35, seat(SEAT_DRIVE_TRIGGERS)), Some(13));
+        assert_eq!(move_keys_icon(37, seat(0)), None);
+        assert_eq!(move_keys_icon(36, seat(SEAT_DRIVE_TRIGGERS)), None);
+        // A motorbike's boost (LS) is RMB; a car's horn stays Shift.
+        assert_eq!(move_keys_icon(16, seat(SEAT_DRIVE_TRIGGERS | SEAT_BIKE_BOOST)), Some(35));
+        assert_eq!(move_keys_icon(16, seat(SEAT_DRIVE_TRIGGERS)), None);
+        // An arm machine: the boom's up / down shows Shift over X; other cars keep W / S.
+        assert_eq!(move_keys_icon(18, seat(SEAT_DRIVE_TRIGGERS | SEAT_ARM)), Some(40));
+        assert_eq!(move_keys_icon(18, seat(SEAT_DRIVE_TRIGGERS)), None);
+        assert_eq!(move_keys_icon(37, seat(SEAT_DRIVE_TRIGGERS | SEAT_ARM)), Some(12));
+    }
 }
 
 #[cfg(test)]

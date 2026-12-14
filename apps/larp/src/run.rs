@@ -165,11 +165,39 @@ pub fn run(
         }
         SleepInhibitGuard
     };
+    fn mnk_item_wheel_shows_move_keys() -> bool {
+        larp_hle::modules::gameinput::mnk::item_wheel_shows_move_keys()
+    }
+    fn mnk_radio_menu_shows_move_keys() -> bool {
+        larp_hle::modules::gameinput::mnk::radio_menu_shows_move_keys()
+    }
+    fn mnk_vehicle_menu_prompt() -> bool {
+        larp_hle::modules::gameinput::mnk::vehicle_menu_prompt()
+    }
+    fn mnk_seat_prompts() -> u8 {
+        larp_hle::modules::gameinput::mnk::seat_prompts()
+    }
+
     // On-screen button prompts (PC keyboard key caps, PlayStation, or stock Xbox):
     //   LARP_PROMPTS env var overrides; otherwise `Prompts` in `bindings.ini`
     //   (`auto` selects PC keyboard key caps whenever `bindings.ini` is active).
     {
         use larp_game::prompts::Style;
+        if std::env::current_exe().ok().and_then(|exe| {
+            Some(exe.parent()?.join("mandy-icons/keyboard.gfx"))
+        }).is_some_and(|path| path.is_file()) {
+            // LT / RT in the item wheel show W / S only while driving (where W / S
+            // press the triggers); on foot RMB / LMB do, and their icons stay.
+            larp_game::prompts::hook::set_item_wheel_detector(mnk_item_wheel_shows_move_keys);
+            // The vehicle / radio menu's up / down shows W / S while it is held.
+            larp_game::prompts::hook::set_radio_menu_detector(mnk_radio_menu_shows_move_keys);
+            // Driving, D-Pad Left (the vehicle menu) shows its key, Alt (icon 59).
+            larp_game::prompts::hook::set_driving_detector(mnk_vehicle_menu_prompt);
+            // Driving W / S, flying Space / Shift / LMB / RMB / Q / E, a motorbike's
+            // boost RMB: each prompt shows the key that presses it in that seat.
+            larp_game::prompts::hook::set_seat_detector(mnk_seat_prompts);
+        }
+
         use larp_hle::modules::gameinput::mnk::{self, PromptMode};
         let env_style = std::env::var("LARP_PROMPTS")
             .ok()
@@ -193,6 +221,9 @@ pub fn run(
         };
         if mnk::enabled() {
             larp_game::prompts::use_bound_keys(mnk::bound_keys());
+            if mnk::wheel_zoom_enabled() {
+                larp_game::prompts::use_wheel_zoom_icon();
+            }
         }
         if let Some(b) = larp_game::identify(&hash) {
             match selected {
