@@ -55,16 +55,19 @@ impl Size {
 static TOGGLES: AtomicU32 = AtomicU32::new(UNREAD);
 const UNREAD: u32 = u32::MAX;
 
+/// The mode a `LARP_PERF_OVERLAY` value starts in: the size it names, Off
+/// for no value or one that names none.
+fn start_size(text: Option<&str>) -> Size {
+    text.and_then(Size::parse).unwrap_or(Size::Off)
+}
+
 /// [`TOGGLES`], read from the environment the first time.
 fn toggles() -> u32 {
     let t = TOGGLES.load(Ordering::Acquire);
     if t != UNREAD {
         return t;
     }
-    let start = match std::env::var("LARP_PERF_OVERLAY") {
-        Ok(text) => Size::parse(&text).unwrap_or(Size::Full),
-        Err(_) => Size::Off,
-    };
+    let start = start_size(std::env::var("LARP_PERF_OVERLAY").ok().as_deref());
     let _ = TOGGLES.compare_exchange(UNREAD, start as u32, Ordering::AcqRel, Ordering::Acquire);
     TOGGLES.load(Ordering::Acquire)
 }
@@ -391,6 +394,14 @@ fn size_parses_every_env_spelling() {
         assert_eq!(Size::parse(text), Some(size), "{text}");
     }
     assert_eq!(Size::parse("banana"), None);
+    for (text, size) in [
+        (None, Size::Off),
+        (Some("mini"), Size::Simple),
+        (Some("1"), Size::Full),
+        (Some("banana"), Size::Off),
+    ] {
+        assert_eq!(start_size(text), size, "{text:?}");
+    }
 }
 
 mod sampler {
