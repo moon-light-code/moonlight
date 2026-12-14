@@ -541,7 +541,7 @@ export const friendlyDescriptions: Record<string, string> = {
   display_mode: 'Press Alt+Enter to switch between windowed and borderless.',
   hdr: 'Turn on HDR in your display settings first.',
   resolution: '',
-  frame_rate: '',
+  frame_rate: 'Caps rendered FPS before frame generation.',
   upscaler: '',
   upscaler_mode: '',
   ray_reconstruction: 'Uses DLSS to reduce noise in reflections and lighting.',

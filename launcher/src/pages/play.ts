@@ -1,5 +1,5 @@
 import { backendText } from '../backend-text'
-import { icons, segmentedTitleControls } from '../controls'
+import { friendlyDescriptions, icons, segmentedTitleControls } from '../controls'
 import { updateFrameMetrics } from '../frameMetrics'
 import { graphicsPresets, matchesPreset, presetOverrides } from '../graphics-presets'
 import { getLanguage, t } from '../i18n'
@@ -241,7 +241,7 @@ function renderQuickGraphicsInner(): string {
     ${row(t('Frame generation'), pins?.frame_generation ? pinned : '',
       renderSegmentedHtml('setting', 'frame_generation', fg, frameGenerationOptions()) + generatorSelect(generatorDisabled),
       wantsXessFg ? runtimeNote('xess') : runtimeNote('dlss'))}
-    ${row(t('FPS cap'), pins?.frame_rate ? pinned : '', renderSegmentedHtml('setting', 'frame_rate', settingValue('frame_rate'), segmentedTitleControls.frame_rate))}
+    ${row(t('FPS cap'), pins?.frame_rate ? pinned : t(friendlyDescriptions.frame_rate), renderSegmentedHtml('setting', 'frame_rate', settingValue('frame_rate'), segmentedTitleControls.frame_rate))}
   </div>`
 }
 
