@@ -1400,6 +1400,7 @@ export default {
   "Turned off. The game needs one: crashes with os error 1455 are likely.": "Désactivé. Le jeu en a besoin : des plantages avec l’erreur système 1455 sont probables.",
   "Two steps: point VODKA at the game and at vodka.exe. Everything else is set up for you.": "Deux étapes : indiquez à VODKA le jeu et vodka.exe. Tout le reste est déjà configuré.",
   "Ultimate Edition": "Édition Ultime",
+  "Maximum": "Maximum",
   "Ultra": "Ultra",
   "Ultra Performance": "Ultra performances",
   "Ultra Quality": "Ultra qualité",

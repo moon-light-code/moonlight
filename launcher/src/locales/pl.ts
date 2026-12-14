@@ -1184,6 +1184,7 @@ export default {
   "Turned off. The game needs one: crashes with os error 1455 are likely.": "Plik stronicowania jest wyłączony, a gra go wymaga. Może się zamykać z błędem os error 1455.",
   "Two steps: point VODKA at the game and at vodka.exe. Everything else is set up for you.": "Wskaż folder gry i plik vodka.exe. VODKA zajmie się resztą.",
   "Ultimate Edition": "Ultimate Edition",
+  "Maximum": "Maksimum",
   "Ultra": "Ultra",
   "Ultra Performance": "Wydajn. ultra",
   "Ultra Quality": "Jakość ultra",

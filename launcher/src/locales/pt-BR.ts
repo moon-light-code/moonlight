@@ -1184,6 +1184,7 @@ export default {
   "Turned off. The game needs one: crashes with os error 1455 are likely.": "Desativado. O jogo precisa de um arquivo de paginação e provavelmente vai travar sem ele (os error 1455).",
   "Two steps: point VODKA at the game and at vodka.exe. Everything else is set up for you.": "São dois passos. Indique ao VODKA onde estão o jogo e o vodka.exe. O resto já vem configurado.",
   "Ultimate Edition": "Ultimate Edition",
+  "Maximum": "Máximo",
   "Ultra": "Ultra",
   "Ultra Performance": "Ultra desemp.",
   "Ultra Quality": "Ultra qualidade",

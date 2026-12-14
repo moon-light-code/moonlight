@@ -1184,6 +1184,7 @@ export default {
   "Turned off. The game needs one: crashes with os error 1455 are likely.": "Kapalı. Oyunun disk belleği dosyasına ihtiyacı var. Oyun büyük olasılıkla os error 1455 hatasıyla çökecek.",
   "Two steps: point VODKA at the game and at vodka.exe. Everything else is set up for you.": "VODKA'ya önce oyunun, ardından vodka.exe dosyasının konumunu gösterin. Diğer her şey otomatik ayarlanır.",
   "Ultimate Edition": "Ultimate Edition",
+  "Maximum": "Maksimum",
   "Ultra": "Ultra",
   "Ultra Performance": "Ultra Perf.",
   "Ultra Quality": "Ultra kalite",

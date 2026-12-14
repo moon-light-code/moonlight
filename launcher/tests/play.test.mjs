@@ -7,7 +7,7 @@ import { ShaderStats } from '../src/shaderStats.ts'
 import { launcherScript, statements } from './launcher-source.mjs'
 
 // Exercise the actual page logic, mocking only the host, storage and queues.
-const names = ['getFieldDimState', 'runAction', 'upscalingPresetLabel', 'applyGraphicsPreset', 'applyBestPreset', 'applyPreset', 'presetOverrides', 'upscalingPreset', 'graphicsPresets',
+const names = ['worldPresets', 'getFieldDimState', 'runAction', 'upscalingPresetLabel', 'applyGraphicsPreset', 'applyBestPreset', 'applyPreset', 'presetOverrides', 'upscalingPreset', 'graphicsPresets',
   'showFirstRun', 'requiredSetupFailure', 'firstRunReady', 'firstRunPlayHint', 'firstRunSubtitle',
   'matchesPreset', 'graphicsSnapshot', 'settingValue', 'formatChoiceLabel', 'beginPreparation', 'finishPreparation',
   'setPlayWhenDone', 'playWhenDone', 'preparationInputs', 'preparationPaths', 'shadersReady', 'isPlaying',
@@ -278,4 +278,22 @@ test('N05 presets describe, write and match the effective values with pinned fra
     assert.equal(s.settingValue('frame_generation'), '2x')
     assert.match(feedback.at(-1), /2×/)
   }
+})
+
+test('world presets batch only the four quality fields and preserve launch and scaling choices', () => {
+  const s = fixture()
+  const launch = { ...s.config.launch }
+  const retained = { frame_rate: '40', upscaler: 'fsr', upscaler_mode: 'balanced', frame_generation: '2x' }
+  Object.assign(s.values, retained)
+  for (const [level, draw] of [['low', '60%'], ['medium', '80%'], ['high', '100%'], ['maximum', '125%'], ['ultra', '150%']]) {
+    s.applyGraphicsPreset('world-' + level)
+    assert.equal(s.writes.length, 1)
+    const batch = s.writes.pop()
+    assert.deepEqual(Object.keys(batch).sort(), [...worldFields].sort())
+    assert.equal(batch.draw_scale, draw)
+    assert.deepEqual(s.config.launch, launch)
+    assert.deepEqual(s.values, { ...retained, ...batch })
+  }
+  s.applyGraphicsPreset('world-unknown')
+  assert.deepEqual(s.writes, [])
 })

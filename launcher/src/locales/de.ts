@@ -1184,6 +1184,7 @@ export default {
   "Turned off. The game needs one: crashes with os error 1455 are likely.": "Deaktiviert. Das Spiel benötigt eine Auslagerungsdatei, sonst sind Abstürze mit os error 1455 wahrscheinlich.",
   "Two steps: point VODKA at the game and at vodka.exe. Everything else is set up for you.": "Wähle zuerst den Spielordner und dann vodka.exe aus. VODKA richtet alles Weitere für dich ein.",
   "Ultimate Edition": "Ultimate Edition",
+  "Maximum": "Maximum",
   "Ultra": "Ultra",
   "Ultra Performance": "Ultra-Leistung",
   "Ultra Quality": "Ultra-Qualität",

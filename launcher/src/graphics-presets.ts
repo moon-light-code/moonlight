@@ -90,7 +90,32 @@ function applyPreset({ launch, settings }: GraphicsPreset, label: string): void 
   void flushSettingWrites(label)
 }
 
+// Quality & World is independent of the Play profiles and launch overrides.
+export function worldPresets() {
+  return [
+    { id: 'world-low', label: 'Low', texture: '2 levels down', draw: '60%', density: '50%' },
+    { id: 'world-medium', label: 'Medium', texture: '1 level down', draw: '80%', density: '75%' },
+    { id: 'world-high', label: 'High', texture: 'full', draw: '100%', density: '100%' },
+    { id: 'world-maximum', label: 'Maximum', texture: 'full', draw: '125%', density: '125%' },
+    { id: 'world-ultra', label: 'Ultra', texture: 'full', draw: '150%', density: '150%' },
+  ]
+}
+
 function applyGraphicsPreset(id: string): void {
+  if (id.startsWith('world-')) {
+    const world = worldPresets().find(item => item.id === id)
+    if (!world || state.hardwarePending) return
+    applyPreset({
+      launch: {},
+      settings: {
+        texture_detail: world.texture, draw_scale: world.draw,
+        crowd_density: world.density, traffic_density: world.density,
+      },
+    }, t(world.label))
+    views.refreshSettingsViewPreservingFocus()
+    return
+  }
+
   const preset = graphicsPresets().find(item => item.id === id)
   if (!preset || state.hardwarePending) return
   applyPreset(preset, presetOverrides().length ? preset.description : t(preset.label))

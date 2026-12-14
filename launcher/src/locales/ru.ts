@@ -1414,6 +1414,7 @@ export default {
   "Turned off. The game needs one: crashes with os error 1455 are likely.": "Файл подкачки отключён. Игра может завершаться с ошибкой ОС 1455.",
   "Two steps: point VODKA at the game and at vodka.exe. Everything else is set up for you.": "Укажите папку с игрой и путь к vodka.exe. Остальное лаунчер настроит автоматически.",
   "Ultimate Edition": "Издание Ultimate",
+  "Maximum": "Максимум",
   "Ultra": "Ультра",
   "Ultra Performance": "Макс. производительность",
   "Ultra Quality": "Макс. качество",

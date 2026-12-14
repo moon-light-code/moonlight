@@ -1,3 +1,4 @@
+import { worldPresets } from '../../graphics-presets'
 import { renderPins } from '../../runner-settings'
 import {
   advancedEngineFields, advancedGroup, advancedGroups, advancedOverrideFields,
@@ -151,6 +152,13 @@ function group(label: string, contents: string): string {
 
 export function renderSection(section: Section, filtering: boolean): string {
   switch (section.id) {
+    case 'quality': {
+      if (filtering) return fields(section.keys)
+      const buttons = worldPresets().map(item =>
+        `<button type="button" class="btn sm" data-action="graphics-preset" data-profile="${item.id}"
+          ${state.hardwarePending ? 'disabled' : ''}>${tx(item.label)}</button>`).join('')
+      return `<div class="runtime-actions" role="group" aria-label="${tx(section.label)}">${buttons}</div>` + fields(section.keys)
+    }
     case 'upscaling':
       return (filtering ? '' : renderUpscalingPreset() + renderDlssRuntimeCallouts()) + fields(section.keys)
     case 'keybinds':

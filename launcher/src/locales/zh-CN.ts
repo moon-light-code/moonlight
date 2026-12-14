@@ -1367,6 +1367,7 @@ export default {
   "Turned off. The game needs one: crashes with os error 1455 are likely.": "页面文件已关闭。游戏需要页面文件，否则很容易崩溃并报错 os error 1455。",
   "Two steps: point VODKA at the game and at vodka.exe. Everything else is set up for you.": "只需指定游戏文件夹和 vodka.exe，其他设置由 VODKA 自动处理。",
   "Ultimate Edition": "终极版",
+  "Maximum": "最高",
   "Ultra": "极高",
   "Ultra Performance": "超高性能",
   "Ultra Quality": "超高质量",
