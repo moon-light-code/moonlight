@@ -172,7 +172,13 @@ pub(crate) fn before_update(base: &Path, version: &str) -> Result<()> {
         return Ok(());
     }
     let title = crate::config::absolute(&dir)?.join(TITLE);
-    if regular_directory(&title.join("saves"))? {
+    let saves = title.join("saves");
+    // Saves shared through a link live elsewhere. Never follow the link, but
+    // don't block the update over a backup this folder never owned.
+    if fs::symlink_metadata(&saves).is_ok_and(|m| linked(&m)) {
+        return Ok(());
+    }
+    if regular_directory(&saves)? {
         crate::config::data_dir(&dir)?;
         snapshot(&title, Reason::Update(version.into()))?;
     }

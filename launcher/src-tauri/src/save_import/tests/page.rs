@@ -197,6 +197,46 @@ fn manual_and_update_backups_preserve_dates_and_do_not_migrate_config() {
     assert_eq!(backup::list(&title).unwrap().len(), 3);
 }
 
+#[cfg(any(unix, windows))]
+#[cfg_attr(
+    windows,
+    ignore = "requires a temp volume that supports creating directory junctions"
+)]
+#[test]
+fn update_skips_backup_of_linked_saves_without_following_them() {
+    let temp = tempfile::tempdir().unwrap();
+    let base = temp.path();
+    let data = base.join("data");
+    let title = data.join(TITLE);
+    let shared = base.join("shared");
+    write(&shared.join(LEGACY), b"shared");
+    fs::create_dir_all(&title).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&shared, title.join("saves")).unwrap();
+    #[cfg(windows)]
+    {
+        let result = crate::process::command("cmd.exe")
+            .args(["/d", "/c", "mklink", "/J"])
+            .arg(title.join("saves"))
+            .arg(&shared)
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+    }
+    let config = serde_json::json!({ "paths": { "dataDir": data } });
+    write(
+        &base.join("launcher-config.json"),
+        &serde_json::to_vec(&config).unwrap(),
+    );
+    before_update(base, "1.0").unwrap();
+    assert!(backup::list(&title).unwrap().is_empty());
+    assert_eq!(fs::read(shared.join(LEGACY)).unwrap(), b"shared");
+}
+
 #[test]
 fn restore_rejects_paths_missing_records_and_partial_trees_without_displacing_progress() {
     let temp = tempfile::tempdir().unwrap();
