@@ -917,8 +917,9 @@ impl KillsGoOn {
     /// is what unset says ([`kills_go_on_default`]).
     fn takes(&self, default: bool, hash: u64) -> bool {
         match self {
-            KillsGoOn::ByHost => default,
-            KillsGoOn::RdnaExclusions => default && !RDNA_DISCARD_PROGRAMS.contains(&hash),
+            // Unset: the programs known to remove the device on AMD's compiler stay out
+            // (`RDNA_DISCARD_PROGRAMS`), as `rdna-exclusions` asks.
+            KillsGoOn::ByHost | KillsGoOn::RdnaExclusions => default && !RDNA_DISCARD_PROGRAMS.contains(&hash),
             KillsGoOn::None => false,
             KillsGoOn::All => true,
             KillsGoOn::Named(named) => named.binary_search(&hash).is_ok(),
@@ -928,8 +929,9 @@ impl KillsGoOn {
     /// What the translation cache keys: nothing when no program is taken.
     fn key(&self, default: bool) -> Option<String> {
         match self {
-            KillsGoOn::ByHost => default.then(|| "all".to_owned()),
-            KillsGoOn::RdnaExclusions => default.then(|| "rdna-exclusions".to_owned()),
+            // Unset takes what `rdna-exclusions` takes, so the two share a key (and a
+            // translation keyed "all" before the exclusions is not reused).
+            KillsGoOn::ByHost | KillsGoOn::RdnaExclusions => default.then(|| "rdna-exclusions".to_owned()),
             KillsGoOn::None => None,
             KillsGoOn::All => Some("all".to_owned()),
             KillsGoOn::Named(named) => {
@@ -2093,7 +2095,8 @@ mod kills_go_on_tests {
         assert!(unread.is_empty());
         assert_eq!(policy, KillsGoOn::RdnaExclusions);
         for hash in super::RDNA_DISCARD_PROGRAMS {
-            assert!(kills_go_on_takes(&KillsGoOn::ByHost, true, true, hash));
+            // Unset leaves them out too (VODKA #1632).
+            assert!(!kills_go_on_takes(&KillsGoOn::ByHost, true, true, hash));
             assert!(!kills_go_on_takes(&policy, true, true, hash));
             assert!(kills_go_on_takes(&KillsGoOn::All, true, true, hash));
             assert!(kills_go_on_takes(&KillsGoOn::Named(vec![hash]), true, true, hash));
@@ -2108,17 +2111,22 @@ mod kills_go_on_tests {
         assert_eq!(kills_go_on_key_of(true, &policy, true, false), None);
     }
 
-    /// `LARP_KILLS_GO_ON` unset takes every program on an AMD host (but an RX 6000 one), and
-    /// the cache keys `all` there. `0` and its other words take none and are in no key, so a
+    /// `LARP_KILLS_GO_ON` unset takes every program on an AMD host (but an RX 6000 one) but the
+    /// five known to remove the device there, as `rdna-exclusions` does, and the cache keys
+    /// `rdna-exclusions` there. `0` and its other words take none and are in no key, so a
     /// run with them is translated as before the form. A list takes the programs it names.
     #[test]
     fn kills_go_on_is_an_amd_hosts_default_and_zero_turns_it_off() {
+        const SAFE: u64 = 0x1111_2222_3333_4444;
         for unset in [None, Some(""), Some("  ")] {
             let (asked, unread) = read_kills_go_on(unset);
             assert_eq!(asked, KillsGoOn::ByHost, "{unset:?}");
             assert!(unread.is_empty(), "{unset:?}");
-            assert!(kills_go_on_takes(&asked, true, true, A) && kills_go_on_takes(&asked, true, true, B), "{unset:?}");
-            assert_eq!(asked.key(true).as_deref(), Some("all"), "{unset:?}");
+            assert!(kills_go_on_takes(&asked, true, true, SAFE), "{unset:?}");
+            for &unsafe_hash in &super::RDNA_DISCARD_PROGRAMS {
+                assert!(!kills_go_on_takes(&asked, true, true, unsafe_hash), "{unset:?} {unsafe_hash:016x}");
+            }
+            assert_eq!(asked.key(true).as_deref(), Some("rdna-exclusions"), "{unset:?}");
         }
         for off in ["0", "off", " NONE ", "false", "no"] {
             let (asked, unread) = read_kills_go_on(Some(off));
@@ -2153,7 +2161,7 @@ mod kills_go_on_tests {
         for value in [None, Some("all"), Some("0"), Some("c10e7d95d8266d2a"), Some("of")] {
             assert_eq!(key(false, value, true), None, "{value:?}");
         }
-        assert_eq!(key(true, None, true).as_deref(), Some("all"));
+        assert_eq!(key(true, None, true).as_deref(), Some("rdna-exclusions"));
         assert_eq!(key(true, Some("all"), true).as_deref(), Some("all"));
         assert_eq!(key(true, Some("0"), true), None);
         let list = key(true, Some("c10e7d95d8266d2a,0x43FC2AF1F70920F1"), true);
@@ -2193,9 +2201,11 @@ mod kills_go_on_tests {
     /// `all` included, so the translations of that host are the ones it has without the form.
     #[test]
     fn kills_go_on_takes_programs_on_an_amd_host_only() {
+        const SAFE: u64 = 0x1111_2222_3333_4444;
         for value in [None, Some("all"), Some("1"), Some("c10e7d95d8266d2a"), Some("all,c10e7d95d8266d2a")] {
             let (asked, _) = read_kills_go_on(value);
-            assert!(kills_go_on_takes(&asked, true, true, A), "{value:?}");
+            let target = if value == Some("c10e7d95d8266d2a") { A } else { SAFE };
+            assert!(kills_go_on_takes(&asked, true, true, target), "{value:?}");
             for default in [false, true] {
                 assert!(
                     !kills_go_on_takes(&asked, false, default, A) && !kills_go_on_takes(&asked, false, default, B),
@@ -2210,11 +2220,12 @@ mod kills_go_on_tests {
     /// the log: the mistake is not passed over in silence.
     #[test]
     fn kills_go_on_names_the_entries_it_did_not_read() {
+        const SAFE: u64 = 0x1111_2222_3333_4444;
         for (value, entry) in [("of", "of"), ("c10e7d95d8266d2a, XYZ", "XYZ"), ("c10e7d95", "c10e7d95")] {
             let (asked, unread) = read_kills_go_on(Some(value));
             assert_eq!(asked, KillsGoOn::ByHost, "{value:?}");
             assert_eq!(unread, [entry], "{value:?}");
-            assert!(kills_go_on_takes(&asked, true, true, A) && !kills_go_on_takes(&asked, false, true, A), "{value:?}");
+            assert!(kills_go_on_takes(&asked, true, true, SAFE) && !kills_go_on_takes(&asked, false, true, SAFE), "{value:?}");
         }
         let (asked, unread) = read_kills_go_on(Some("all,Junk"));
         assert_eq!(asked, KillsGoOn::All);
