@@ -190,6 +190,12 @@ Measured on an **RTX 3070 8 GB** + **Ryzen 5 7600 (6C/12T)**, Xbox Series S pres
 
 In addition to Sprints 1–8 (which cut D3D12 command-list submissions from **152.5 to 78 lists/frame** and stripped >28,000 static DXIL instructions while keeping bit-exact unfused `SV_Position` invariance), `v0.3.0` adds Fat LTO + Prologue/City PGO (`x86-64-v3`), `RaytraceVBuffer` release-counter removal & `RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES` across 81 compute RT shaders, VRAM `LiveSlab` + `PREFER_FAST_TRACE` DXR acceleration, lock-free descriptor & region hot paths, 8 GB VRAM size-segregated heaps + `ownedslab` + `placeline`, split `sendprep` submissions, the complete **Gimzzy v3.0.0** audio-crackling and RAM/VRAM leak fix pack, and `larp-shader` exact mesh output counts & native f16/interp fixes. See the [changelog](CHANGELOG.md) for full details.
 
+### Ray-traced shadows at night
+
+If dark rectangles appear around lights at night, open **F10 → Untested** and set **Ray-traced local shadows** to **Low**. Compare the same scene with all other settings unchanged. [Issue #1431](https://github.com/skuza-oss/vodka/issues/1431) reports rectangles above Low on an RTX 5080 running v0.7.0.
+
+If the blocks persist, try **Settings → Advanced → Experimental graphics** in the launcher. Set **Ray-traced local shadows** to **Low** and **Ray-traced sun shadows** to **Medium**, then compare the scene after restarting. This combination cleared the blocks in [an RTX 5080 test on v0.7.0](https://github.com/skuza-oss/vodka/issues/1183#issuecomment-7662184148) and [an RTX 4060 test on v0.6.1](https://github.com/skuza-oss/vodka/issues/740#issuecomment-7647159303). Restore your previous settings if it makes no difference.
+
 ### Offline shader prewarming
 
 To pre-translate shaders into the active `LARP_CACHE_DIR\shaders` cache before launching (also integrated into the GUI launcher):
