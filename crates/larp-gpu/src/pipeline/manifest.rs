@@ -169,6 +169,27 @@ const RUNTIME_ONLY: &[&str] = &[
     "LARP_DS_LIGHTBAR",
     "LARP_DS_TOUCHPAD",
     "LARP_DS_SDL",
+    // DualSense pad speaker, police radio, PS5 haptics layers and motor
+    // power (larpcity/larp #3116): audio and HID output only.
+    "LARP_DS_SPEAKER",
+    "LARP_DS_SPEAKER_GAIN_DB",
+    "LARP_DS_POLICE_RADIO",
+    "LARP_DS_FULL_POWER",
+    "LARP_HAPTICS_PS5_LAYERS",
+    "LARP_HAPTICS_LEVEL_DB",
+    // The haptics' gain and event log, fused rumble and HID rumble flags
+    // (larpcity/larp #1909) and the Bluetooth haptics stream opt-out
+    // (#3351): HID and audio output only.
+    "LARP_HAPTICS_GAIN_DB",
+    "LARP_HAPTICS_LOG",
+    "LARP_HAPTICS_RUMBLE_MIX",
+    "LARP_DS_RUMBLE_V2",
+    "LARP_DS_BT_HAPTICS",
+    // The Bluetooth stream's link check and test switches: the HID reader
+    // and writer only.
+    "LARP_DS_BT_MIN_RATE",
+    "LARP_DS_BT_GAIN_DB",
+    "LARP_DS_BT_SHORT",
     // Store entitlements, the DirectStorage cap and queue/thread layout.
     "LARP_OWNED",
     "LARP_DSTORAGE_CACHE_GB",
@@ -878,7 +899,7 @@ mod tests {
             "LARP_NO_TEARING", "LARP_PERF_OVERLAY", "LARP_PANEL_SCALE", "LARP_OVERLAY_THEME", "LARP_DLSS_PRESET",
             "LARP_XESS_FG", "Larp_Input_Script", "LARP_PROMPTS", "LARP_MNK_BINDINGS", "LARP_DS_TRIGGERS",
             "LARP_DS_TRIGGER_STRENGTH", "LARP_DS_TRIGGER_RUMBLE", "LARP_DS_HAPTICS", "LARP_DS_LIGHTBAR",
-            "LARP_DS_TOUCHPAD", "LARP_DS_SDL", "LARP_OWNED", "LARP_DSTORAGE_CACHE_GB", "LARP_DSTORAGE_PRIORITY",
+            "LARP_DS_TOUCHPAD", "LARP_DS_SDL", "LARP_HAPTICS_GAIN_DB", "LARP_HAPTICS_LOG", "LARP_OWNED", "LARP_DSTORAGE_CACHE_GB", "LARP_DSTORAGE_PRIORITY",
             "LARP_SUBRENDER_WORKERS", "LARP_ADAPTIVE_MIP_LIMITS",
             "LARP_ASYNC_COMPUTE", "LARP_HOST_RAM_FLOOR_MB", "LARP_RECORD_PRIORITY", "LARP_TEXTURE_AT_CACHE",
             "LARP_TITLE_PRIORITY_MAX", "LARP_AUDIO_LOGICAL_CAP", "LARP_AUDIO_TIMING",

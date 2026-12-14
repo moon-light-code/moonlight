@@ -68,7 +68,7 @@ pub(crate) fn isolated(setup: impl FnOnce(&mut Command, &Path), check: impl FnOn
 #[test]
 #[cfg(windows)]
 fn empty_config_has_the_windows_wire_defaults() {
-    let defaults = json!({
+    let mut defaults = json!({
         "language": "auto",
         "rememberWindowState": true,
         "theme": {"preset": "ember", "colors": {}},
@@ -87,10 +87,19 @@ fn empty_config_has_the_windows_wire_defaults() {
             "allowTearing": true, "vsync": false, "asyncCompute": true,
             "weatherFix": false, "gpuCrashDiagnostics": false,
             "dsInput": "auto", "dsTriggers": true, "dsTriggerStrength": "strong",
-            "dsLightbar": "dynamic", "dsHaptics": true, "dstorageCacheGb": null,
+            "dsLightbar": "dynamic", "dsHaptics": true,
+            "dstorageCacheGb": null,
             "useMfgUnlocker": true, "mfgUnlocker": ""
         }
     });
+    // Apart: in one `json!` they would pass the macro's recursion limit.
+    let haptics = json!({
+        "dsHapticsGain": null, "dsRumbleMix": null, "dsBtHaptics": true, "dsPs5Layers": true,
+        "dsFullPower": true, "dsSpeaker": true, "dsSpeakerGain": null, "dsPoliceRadio": true
+    });
+    for (key, value) in haptics.as_object().unwrap() {
+        defaults["launch"][key] = value.clone();
+    }
     assert_eq!(to_value(Config::default()).unwrap(), defaults);
     assert_eq!(
         to_value(serde_json::from_str::<Config>("{}").unwrap()).unwrap(),
