@@ -1156,6 +1156,39 @@ enum Shown {
     Kept,
 }
 
+fn queue_after_show(
+    waiting: &mut VecDeque<(Instant, Shown)>,
+    first_ok: bool,
+    finished: Instant,
+    interval: Duration,
+    each: u32,
+) {
+    if !first_ok {
+        waiting.push_back((finished, Shown::Kept));
+        return;
+    }
+    let step = interval / (each + 1);
+    for k in 1..each {
+        waiting.push_back((finished + step * k, Shown::Generated(k as usize)));
+    }
+    waiting.push_back((finished + step * each, Shown::Kept));
+}
+
+#[test]
+fn schedule_from_first_show_completion_or_keep_immediately() {
+    let mut queue = VecDeque::new();
+    let interval = Duration::from_millis(24);
+    let finished = Instant::now() + Duration::from_millis(15);
+    queue_after_show(&mut queue, true, finished, interval, 1);
+    assert!(queue.pop_front() == Some((finished + interval / 2, Shown::Kept)));
+    queue_after_show(&mut queue, true, finished, interval, 2);
+    assert!(queue.pop_front() == Some((finished + interval / 3, Shown::Generated(1))));
+    assert!(queue.pop_front() == Some((finished + interval / 3 * 2, Shown::Kept)));
+    queue_after_show(&mut queue, false, finished, interval, 2);
+    assert!(queue.pop_front() == Some((finished, Shown::Kept)));
+    assert!(queue.is_empty());
+}
+
 /// Everything the presenting side has, under one lock: the thread that
 /// presents the title's frames and [`pacer`] take turns.
 struct Presenting {
@@ -1293,8 +1326,8 @@ impl Presenting {
 
     /// Shows one of our pictures: put into the swap chain's buffer on a
     /// list of ours, with the planes over it, then presented.
-    fn show(&mut self, host: &Host, shown: Shown) {
-        let Some(pictures) = self.pictures.clone() else { return };
+    fn show(&mut self, host: &Host, shown: Shown) -> bool {
+        let Some(pictures) = self.pictures.clone() else { return false };
         let source = match shown {
             Shown::Kept => &pictures.kept,
             Shown::Generated(i) => &pictures.generated[i],
@@ -1304,7 +1337,7 @@ impl Presenting {
             let index = self.swap_chain.GetCurrentBackBufferIndex();
             self.swap_chain.GetBuffer::<ID3D12Resource>(index)
         };
-        let Ok(back) = back else { return };
+        let Ok(back) = back else { return false };
         let (size, format) = self.window;
         // Copied where it has the window's size, drawn stretched where not.
         let whole = [pictures.made_for.0, pictures.made_for.1] == size;
@@ -1347,17 +1380,20 @@ impl Presenting {
             // Until that list has run (or at once, if it did not).
             self.retire(Box::new(panel));
         }
-        if ran {
-            self.present();
-        }
+        ran && self.present()
     }
 
-    fn present(&self) {
+    fn present(&self) -> bool {
         let _zone = larp_tracy::zone!("frame generation: swap chain Present");
         let (sync_interval, flags) = crate::host::present_params();
         // SAFETY: our swap chain, whose current buffer a list on the queue writes.
-        crate::host::presented(unsafe { self.swap_chain.Present(sync_interval, flags) });
+        let result = unsafe { self.swap_chain.Present(sync_interval, flags) };
+        crate::host::presented(result);
+        if result.is_err() {
+            return false;
+        }
         PRESENTED.fetch_add(1, Relaxed);
+        true
     }
 
     /// The title's next frame is here: of what still waits, the generated
@@ -1610,6 +1646,9 @@ pub(crate) fn present(
         return false;
     }
     let _zone = larp_tracy::zone!("frame generation: present");
+    // Sample title cadence before catch_up can block on the previous Present.
+    // The same interval feeds FSR frameTimeDelta and the pacing filter.
+    let arrived = Instant::now();
     let each = switch(&mut presenting, host, swap_chain, (window, format), target);
     if each == 0 {
         return false;
@@ -1625,9 +1664,8 @@ pub(crate) fn present(
     p.reap();
     p.window = (window, format);
     TITLE_FRAMES.fetch_add(1, Relaxed);
-    let now = Instant::now();
-    if let Some(last) = p.last.replace(now) {
-        p.step = now.duration_since(last);
+    if let Some(last) = p.last.replace(arrived) {
+        p.step = arrived.duration_since(last);
         // Half the last step and half the one before: one long frame does
         // not double the next frame's steps.
         let step = p.step.clamp(Duration::from_millis(4), Duration::from_millis(100));
@@ -1812,14 +1850,13 @@ pub(crate) fn present(
     p.earlier = Some(view);
     RESETS.fetch_add(u64::from(reset), Relaxed);
     GENERATED[generator.index()].fetch_add(u64::from(each), Relaxed);
-    // The first generated frame now; the others and the title's own at
-    // even steps of its frame time.
-    p.show(host, Shown::Generated(0));
-    let step = p.interval / (each + 1);
-    for k in 1..each {
-        p.waiting.push_back((now + step * k, Shown::Generated(k as usize)));
+    // Start the gap after the copy and a potentially blocking Present.
+    let first_ok = p.show(host, Shown::Generated(0));
+    let finished = Instant::now();
+    if !first_ok {
+        DROPPED.fetch_add(u64::from(each), Relaxed);
     }
-    p.waiting.push_back((now + step * each, Shown::Kept));
+    queue_after_show(&mut p.waiting, first_ok, finished, p.interval, each);
     drop(presenting);
     WAITING.notify_one();
     true
