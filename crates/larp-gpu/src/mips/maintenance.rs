@@ -106,6 +106,7 @@ fn prepare(caller: Caller) {
     };
     #[cfg(feature = "replay")]
     let allocating = start.map(|_| std::time::Instant::now());
+    let refused_before = COMPACTED[3].load(Relaxed);
     let placed = place(order, |source| {
         let Some(old) = source.made() else {
             return Attempt::Skip;
@@ -119,6 +120,8 @@ fn prepare(caller: Caller) {
         };
         Attempt::Placed(source.moved(texture, bytes), count, bytes)
     });
+    let refused = COMPACTED[3].load(Relaxed).saturating_sub(refused_before).min(u32::MAX as u64) as u32;
+    record_compaction_cooldown(placed.len(), 0, refused);
     #[cfg(feature = "replay")]
     if let (Some(start), Some(allocating)) = (start, allocating) {
         let end = std::time::Instant::now();

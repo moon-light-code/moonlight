@@ -747,6 +747,47 @@ pub(crate) fn wrote(at: usize, len: usize) {
     journal_record_range(at / PAGE, end.div_ceil(PAGE), now);
 }
 
+/// Records a batch of `(at, len)` CPU writes, coalescing overlapping/adjacent
+/// 4 KiB page ranges first to reduce `lock_write_watch` + `AHEAD.write()` churn.
+pub(crate) fn wrote_batch(ranges: &mut Vec<(usize, usize)>) {
+    if ranges.is_empty() {
+        return;
+    }
+    if !kept() {
+        ranges.clear();
+        return;
+    }
+    if ranges.len() == 1 {
+        let (at, len) = ranges.pop().unwrap();
+        wrote(at, len);
+        return;
+    }
+    // Convert to page-aligned byte intervals [start, end) and merge overlaps/adjacencies.
+    for entry in ranges.iter_mut() {
+        let start = (entry.0 / PAGE) * PAGE;
+        let end = entry.0.saturating_add(entry.1).div_ceil(PAGE).saturating_mul(PAGE);
+        *entry = (start, end);
+    }
+    ranges.sort_unstable_by_key(|&(start, _)| start);
+    let mut merged_len = 0usize;
+    for i in 0..ranges.len() {
+        let (start, end) = ranges[i];
+        if start >= end {
+            continue;
+        }
+        if merged_len > 0 && start <= ranges[merged_len - 1].1 {
+            ranges[merged_len - 1].1 = ranges[merged_len - 1].1.max(end);
+        } else {
+            ranges[merged_len] = (start, end);
+            merged_len += 1;
+        }
+    }
+    for &(start, end) in &ranges[..merged_len] {
+        wrote(start, end - start);
+    }
+    ranges.clear();
+}
+
 /// One kernel asking for `pieces` (page ranges in order); by halves if it
 /// fails, as a run across two reservations or into memory that is not
 /// write-watched does. A piece alone is left to [`writes`].

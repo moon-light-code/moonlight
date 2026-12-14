@@ -115,8 +115,19 @@ fn preload_no_depth_mode() -> PreloadNoDepthMode {
 /// Drawn/bake/cull use 2 GiB. Only `Force` uses 1.5 GiB for all groups.
 const PRELOAD_UNSEEN_FLOOR_BYTES: u64 = 4 << 30;
 const PRELOAD_DRAWN_FLOOR_BYTES: u64 = 2 << 30;
+const PRELOAD_DRAWN_FLOOR_16G_BYTES: u64 = 1280 << 20;
 const PRELOAD_ALL_FLOOR_BYTES: u64 = 1536 << 20;
 const PRELOAD_RECOVERY_MARGIN: u64 = 512 << 20;
+
+/// On <= 16 GiB hosts, lower the `TIER_DRAWN` physical floor from 2048 MiB to
+/// 1280 MiB so transient startup memory dips (~1.6-2.0 GiB free phys with
+/// plentiful commit headroom) do not pause drawn-PSO preloading.
+fn drawn_floor_for_ram(base_floor: u64, ram_gib: Option<u64>) -> u64 {
+    match ram_gib {
+        Some(gb) if gb <= 16 => base_floor.min(PRELOAD_DRAWN_FLOOR_16G_BYTES),
+        _ => base_floor,
+    }
+}
 
 fn preload_floor_for(mode: PreloadNoDepthMode, tier: u8) -> Option<u64> {
     match (mode, tier) {
@@ -295,8 +306,13 @@ pub(crate) fn drawn_preload_floor() -> Option<u64> {
 }
 
 fn preload_allowed_for(tier: u8) -> bool {
-    let Some(floor) = preload_floor_for(preload_no_depth_mode(), tier) else {
+    let Some(base_floor) = preload_floor_for(preload_no_depth_mode(), tier) else {
         return false;
+    };
+    let floor = if tier == TIER_DRAWN {
+        drawn_floor_for_ram(base_floor, total_ram_gib())
+    } else {
+        base_floor
     };
     let allowed = PRELOAD_CHECKS.allows(tier, floor, avail_memory_headroom);
     if !allowed {
@@ -4292,5 +4308,11 @@ mod tests {
         assert!(!headroom_allows_preload(Some((3 * GIB, 8 * GIB)), PRELOAD_UNSEEN_FLOOR_BYTES));
         assert!(!headroom_allows_preload(Some((8 * GIB, 3 * GIB)), PRELOAD_UNSEEN_FLOOR_BYTES));
         assert!(headroom_allows_preload(None, PRELOAD_UNSEEN_FLOOR_BYTES));
+
+        // <= 16 GiB hosts lower TIER_DRAWN's floor to 1280 MiB while keeping >16 GiB at 2 GiB.
+        assert_eq!(drawn_floor_for_ram(PRELOAD_DRAWN_FLOOR_BYTES, Some(15)), PRELOAD_DRAWN_FLOOR_16G_BYTES);
+        assert_eq!(drawn_floor_for_ram(PRELOAD_DRAWN_FLOOR_BYTES, Some(16)), PRELOAD_DRAWN_FLOOR_16G_BYTES);
+        assert_eq!(drawn_floor_for_ram(PRELOAD_DRAWN_FLOOR_BYTES, Some(32)), PRELOAD_DRAWN_FLOOR_BYTES);
+        assert_eq!(drawn_floor_for_ram(PRELOAD_DRAWN_FLOOR_BYTES, None), PRELOAD_DRAWN_FLOOR_BYTES);
     }
 }
