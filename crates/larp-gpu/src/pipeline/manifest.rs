@@ -141,6 +141,9 @@ const RUNTIME_ONLY: &[&str] = &[
     "LARP_STACKS",
     "LARP_STACKS_AT_KILL",
     "LARP_TITLE_WATCHDOG",
+    // Task-graph join wake (larp-hle joinwake).
+    "LARP_JOIN_WAKE",
+    "LARP_JOIN_WAKE_MS",
     "LARP_SUBMIT_AHEAD",
     "LARP_HIDE_PIPELINE_BANNER",
     "LARP_GAME_LANGUAGE",
