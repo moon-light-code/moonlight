@@ -431,6 +431,8 @@ pub(crate) const CONTROLS: &[ControlMeta] = &[
     ControlMeta { key: "Focus", aliases: &[], label: "Focus / Special (LS+RS)", about: "1-button LS + RS press simultaneously.", default_text: "CapsLock, Mouse4" },
     ControlMeta { key: "Menu", aliases: &[], label: "Pause / Menu (Start)", about: "Open pause menu.", default_text: "Esc" },
     ControlMeta { key: "View", aliases: &[], label: "Camera / Map (View)", about: "Cycle camera distance or open map in aircraft.", default_text: "V" },
+    ControlMeta { key: "MenuTabLeft", aliases: &["menu_tab_left"], label: "Menu Tab Left (Menu Only)", about: "Optional menu/map-only key for previous tab (sends LB only while a menu or map is open).", default_text: "none" },
+    ControlMeta { key: "MenuTabRight", aliases: &["menu_tab_right"], label: "Menu Tab Right (Menu Only)", about: "Optional menu/map-only key for next tab (sends RB only while a menu or map is open).", default_text: "none" },
     ControlMeta { key: "DpadUp", aliases: &[], label: "D-Pad Up (Phone)", about: "D-Pad Up / Cellphone.", default_text: "Up" },
     ControlMeta { key: "DpadDown", aliases: &[], label: "D-Pad Down", about: "D-Pad Down / Quick Navigation.", default_text: "Down" },
     ControlMeta { key: "DpadLeft", aliases: &[], label: "D-Pad Left", about: "D-Pad Left / Vehicle Menu.", default_text: "Left" },
@@ -505,6 +507,8 @@ LS = Ctrl
 RS = C, Mouse3
 Menu = Esc
 View = V
+MenuTabLeft = none
+MenuTabRight = none
 DpadUp = Up
 DpadDown = Down
 DpadLeft = Left
@@ -562,6 +566,9 @@ struct Bindings {
     /// Optional auto-sprint keys, independent of the direct A binding.
     sprint: Vec<u8>,
     sprint_mode: SprintMode,
+    /// Optional menu/map-only tab switching keys (send LB / RB only while a menu or map is open).
+    menu_tab_left: Vec<u8>,
+    menu_tab_right: Vec<u8>,
     aim: AimSettings,
     vehicle: VehicleSettings,
     native_actions: NativeActionSettings,
@@ -921,6 +928,8 @@ fn decode_bindings(file: &str) -> Result<(Bindings, bool), String> {
         sensitivity: 0.045,
         sprint: Vec::new(),
         sprint_mode: SprintMode::default(),
+        menu_tab_left: Vec::new(),
+        menu_tab_right: Vec::new(),
         aim: AimSettings::default(),
         vehicle: VehicleSettings::default(),
         native_actions: NativeActionSettings::default(),
@@ -1080,9 +1089,18 @@ fn decode_bindings(file: &str) -> Result<(Bindings, bool), String> {
             continue;
         }
         let target_is_sprint = out.eq_ignore_ascii_case("Sprint");
+        let target_is_menu_tab_left =
+            out.eq_ignore_ascii_case("MenuTabLeft") || out.eq_ignore_ascii_case("menu_tab_left");
+        let target_is_menu_tab_right =
+            out.eq_ignore_ascii_case("MenuTabRight") || out.eq_ignore_ascii_case("menu_tab_right");
         let target_btn = BUTTONS.iter().find(|(name, _)| name.eq_ignore_ascii_case(out)).map(|(_, bit)| *bit);
         let target_axis = AXES.iter().position(|s| s.eq_ignore_ascii_case(out));
-        if !target_is_sprint && target_btn.is_none() && target_axis.is_none() {
+        if !target_is_sprint
+            && !target_is_menu_tab_left
+            && !target_is_menu_tab_right
+            && target_btn.is_none()
+            && target_axis.is_none()
+        {
             tracing::warn!(line = i + 1, key = out, "bindings.ini: ignoring unknown key");
             continue;
         }
@@ -1094,6 +1112,10 @@ fn decode_bindings(file: &str) -> Result<(Bindings, bool), String> {
         };
         if target_is_sprint {
             b.sprint.extend(keys);
+        } else if target_is_menu_tab_left {
+            b.menu_tab_left.extend(keys);
+        } else if target_is_menu_tab_right {
+            b.menu_tab_right.extend(keys);
         } else if let Some(bit) = target_btn {
             b.buttons.extend(keys.into_iter().map(|k| (k, bit)));
         } else if let Some(index) = target_axis {
@@ -1705,6 +1727,12 @@ pub(crate) fn format_binding(control_key: &str) -> String {
     if control_key.eq_ignore_ascii_case("Sprint") {
         return fmt_list(&b.sprint);
     }
+    if control_key.eq_ignore_ascii_case("MenuTabLeft") {
+        return fmt_list(&b.menu_tab_left);
+    }
+    if control_key.eq_ignore_ascii_case("MenuTabRight") {
+        return fmt_list(&b.menu_tab_right);
+    }
     if control_key.eq_ignore_ascii_case("Focus") {
         return fmt_list(&b.focus);
     }
@@ -2004,12 +2032,18 @@ const PAD_SOURCES: [u32; 16] = [
     RIGHT_SHOULDER, RT, RIGHT_STICK, VIEW, MENU,
 ];
 
+fn menu_tab_active(ui: UiMode, menu_or_paused: bool) -> bool {
+    ui != UiMode::None || menu_or_paused
+}
+
 #[derive(Clone, Copy, Default)]
 struct GameplayControls {
     layout: PadLayout,
     shoulder_bound: bool,
     blocked_triggers: [bool; 2],
     sprint_tap_release: bool,
+    /// True while a title menu, pause screen, shop or map is open (even when MenuMouse = 0).
+    menu_active: bool,
 }
 
 impl GameplayControls {
@@ -2050,12 +2084,35 @@ fn eval_pad(
     mouse_stick: [f32; 2],
     gameplay_controls: GameplayControls,
 ) -> PadState {
-    let in_world = ui == UiMode::None;
+    let menu_active = ui != UiMode::None || gameplay_controls.menu_active;
+    let in_world = !menu_active;
+    let menu_tab_remaining = |vk: u8| -> u8 {
+        if !menu_active {
+            return vk;
+        }
+        let side_claimed = |side: u8| {
+            b.menu_tab_left
+                .iter()
+                .chain(&b.menu_tab_right)
+                .any(|&k| key_sides(k).contains(&side))
+        };
+        let [l, r] = key_sides(vk);
+        match (side_claimed(l), side_claimed(r)) {
+            (true, true) => 0,
+            (true, false) => r,
+            (false, true) => l,
+            (false, false) => vk,
+        }
+    };
     // Flight axes and gear remain available during Quick Navigation. Only
     // yaw and the Space override yield to the overlay.
     let flying = in_world && seat == Seat::AircraftPilot;
     let other_held = |vk| {
-        let key = if flying { b.flight.remaining(vk) } else { vk };
+        let key = if flying {
+            b.flight.remaining(vk)
+        } else {
+            menu_tab_remaining(vk)
+        };
         key != 0 && held(key)
     };
     // Holding D-Pad Down opens GTA VI's Quick Navigation / Camera overlay
@@ -2097,7 +2154,7 @@ fn eval_pad(
     // A direct binding on the auto-sprint key would fill every gap between
     // taps (#874). Keep independent A keys, including the other modifier side.
     let button_held = |vk, bit| {
-        if bit == A && gameplay_controls.sprint_tap_release {
+        if in_world && bit == A && gameplay_controls.sprint_tap_release {
             return key_sides(vk).into_iter().any(|side| {
                 held(side) && !b.sprint.iter().any(|&key| key_sides(key).contains(&side))
             });
@@ -2153,7 +2210,12 @@ fn eval_pad(
     let rt_base = trigger(1);
     let move_left = axis_any(&b.axes[2], &[]);
     let move_right = axis_any(&b.axes[3], &[]);
-    let axis = |vks: &[u8]| f32::from(u8::from(vks.iter().copied().any(&held)));
+    let axis = |vks: &[u8]| {
+        f32::from(u8::from(vks.iter().copied().any(|vk| {
+            let key = menu_tab_remaining(vk);
+            key != 0 && held(key)
+        })))
+    };
     let move_down = axis(&b.axes[4]);
     let move_up = axis(&b.axes[5]);
     let look_left = axis_any(&b.axes[6], &[]);
@@ -2237,6 +2299,14 @@ fn eval_pad(
 
     // UI input and explicit physical chords bypass gameplay remapping.
     buttons |= ui_pad.buttons;
+    if menu_active {
+        if b.menu_tab_left.iter().copied().any(&held) {
+            buttons |= LEFT_SHOULDER;
+        }
+        if b.menu_tab_right.iter().copied().any(&held) {
+            buttons |= RIGHT_SHOULDER;
+        }
+    }
     left_trigger = left_trigger.max(ui_pad.left_trigger);
     right_trigger = right_trigger.max(ui_pad.right_trigger);
     if in_world && b.focus.iter().copied().any(other_held) {
@@ -2354,15 +2424,16 @@ pub(super) fn sample(keys: &[KeyState], taps: &mut Taps) -> Option<Sample> {
     // Hold `RightStickMouse` (default Alt) under `NativeAim = 1` to temporarily
     // pause 1:1 camera look and steer the 360-degree Right Stick with the mouse
     // (carjacking, lockpicking, fishing; ignores Alt+Enter / Alt+Tab).
+    let menu_active = menu_tab_active(ui, crate::mouselook::menu_or_paused().is_some());
+    let in_world = !menu_active;
     let unlocked = USER_UNLOCKED.load(Relaxed);
-    let rs_mouse_held = ui == UiMode::None && manual_stick_held(b, unlocked, held);
+    let rs_mouse_held = in_world && manual_stick_held(b, unlocked, held);
 
     // The title's look takes the mouse 1:1 in the world; on its menus (or when
     // unlocked with F6) the cursor is free. On the weapon wheel (`Tab`), while
     // holding `RightStickMouse` (`Alt`), or during a locked-camera minigame
     // (hotwiring / lockpicking / fishing), the mouse drives a positional 360°
     // virtual right stick that holds its exact angle steady when you stop moving.
-    let in_world = ui == UiMode::None && crate::mouselook::menu_or_paused().is_none();
     let native_eligible = crate::mouselook::installed() && in_world && !unlocked;
     crate::mouselook::set_captured(hwnd, native_eligible);
     let radial_wheel = crate::mouselook::radial_wheel_active();
@@ -2379,7 +2450,7 @@ pub(super) fn sample(keys: &[KeyState], taps: &mut Taps) -> Option<Sample> {
                     || (context == StickContext::Idle && native_eligible
                         && crate::mouselook::camera_locked_for_minigame()))));
     let pos_mode = positional_mode(
-        radial_wheel && (native_eligible || (!crate::mouselook::installed() && !unlocked && ui == UiMode::None)),
+        radial_wheel && (native_eligible || (!crate::mouselook::installed() && !unlocked && in_world)),
         rs_mouse || (!crate::mouselook::installed() && !unlocked && rs_mouse_held),
         camera_locked,
         context == StickContext::Radio,
@@ -2439,7 +2510,7 @@ pub(super) fn sample(keys: &[KeyState], taps: &mut Taps) -> Option<Sample> {
     let driving = matches!(seat, Seat::Driver | Seat::BoatDriver);
     let cinematic = driving && any_cinematic;
     let (sprint_buttons, sprint_tap_release) =
-        lock_sprint().sample(b, held, ui == UiMode::None && !driving && seat != Seat::AircraftPilot, now);
+        lock_sprint().sample(b, held, in_world && !driving && seat != Seat::AircraftPilot, now);
 
     let quick_nav = b.buttons.iter().any(|&(vk, bit)| bit == DOWN && vk != 0 && held(vk));
     let gameplay = in_world && !radial_wheel && !quick_nav
@@ -2454,7 +2525,10 @@ pub(super) fn sample(keys: &[KeyState], taps: &mut Taps) -> Option<Sample> {
     let analog = mode == TriggerMode::Scripted;
     m.triggers.step(now, mode, [aiming, b.axes[1].iter().copied().any(&held)], mode.trim(b, held));
     let on_foot = foot_gameplay && !any_cinematic && !minigame_override && !analog;
-    let mut gameplay_controls = GameplayControls::default();
+    let mut gameplay_controls = GameplayControls {
+        menu_active,
+        ..GameplayControls::default()
+    };
     // Menus, quick navigation, F5 and physical pads retain their own icons.
     let caps = if on_foot {
         let (layout, caps) = on_foot_layout(b, crate::native_actions::pad_layout(Seat::None));
@@ -4844,5 +4918,113 @@ mod tests {
             GameplayControls::default(),
         );
         assert_eq!(off_aim_x.buttons & X, X);
+    }
+
+    #[test]
+    fn menu_tab_keys_send_bumpers_only_in_menus_and_suppress_gameplay_bindings() {
+        let default_b = parse(DEFAULT_BINDINGS_INI).expect("default bindings parse");
+        assert!(default_b.menu_tab_left.is_empty());
+        assert!(default_b.menu_tab_right.is_empty());
+
+        let b = parse(
+            "LB = Tab\nRB = Q, Mouse5\nDpadRight = E, Right\nMenuTabLeft = Q\nMenuTabRight = E\n",
+        )
+        .expect("menu tab bindings parse");
+        assert_eq!(b.menu_tab_left, vec![b'Q']);
+        assert_eq!(b.menu_tab_right, vec![b'E']);
+
+        assert!(!menu_tab_active(UiMode::None, false));
+        assert!(menu_tab_active(UiMode::None, true));
+        assert!(menu_tab_active(UiMode::Menu, false));
+        assert!(menu_tab_active(UiMode::Map, false));
+
+        let eval = |vk: u8, ui: UiMode, radial_wheel: bool, menu_or_paused: bool| {
+            let menu_active = menu_tab_active(ui, menu_or_paused);
+            eval_pad(
+                &b,
+                |k| k == vk,
+                &[ks(vk)],
+                Seat::None,
+                false,
+                radial_wheel,
+                ui,
+                PadState::default(),
+                0,
+                [0.0; 2],
+                GameplayControls { menu_active, ..GameplayControls::default() },
+            )
+            .buttons
+        };
+
+        // Pause menu and map: Q sends ONLY LB (no RB cover), E sends ONLY RB (no DpadRight interact).
+        for ui in [UiMode::Menu, UiMode::Map] {
+            assert_eq!(eval(b'Q', ui, false, true), LEFT_SHOULDER);
+            assert_eq!(eval(b'E', ui, false, true), RIGHT_SHOULDER);
+            // Non-overridden keys keep their normal bindings in menus.
+            assert_eq!(eval(0x09, ui, false, true), LEFT_SHOULDER); // Tab
+            assert_eq!(eval(0x27, ui, false, true), RIGHT); // Right arrow
+        }
+
+        // MenuMouse = 0 (UiMode::None, menu_or_paused = true): still works identically.
+        assert_eq!(eval(b'Q', UiMode::None, false, true), LEFT_SHOULDER);
+        assert_eq!(eval(b'E', UiMode::None, false, true), RIGHT_SHOULDER);
+
+        // Gameplay and weapon wheel: MenuTabLeft/Right send nothing; Q = RB and E = DpadRight remain intact.
+        for radial in [false, true] {
+            assert_eq!(eval(b'Q', UiMode::None, radial, false), RIGHT_SHOULDER);
+            assert_eq!(eval(b'E', UiMode::None, radial, false), RIGHT);
+        }
+
+        // Single-sided modifier preservation: LShift bound to MenuTabLeft suppresses only LShift,
+        // leaving RShift working for generic `A = Shift`.
+        let sided = parse("A = Shift\nMoveLeft = A\nFocus = CapsLock\nMenuTabLeft = LShift, CapsLock, A\n")
+            .expect("sided modifier menu tab bindings parse");
+        let eval_sided = |vk: u8, ui: UiMode, menu_active: bool, layout: PadLayout| {
+            let keys = [ks(vk)];
+            eval_pad(
+                &sided,
+                |k| key_held(&keys, k),
+                &keys,
+                Seat::None,
+                false,
+                false,
+                ui,
+                PadState::default(),
+                0,
+                [0.0; 2],
+                GameplayControls { layout, menu_active, ..GameplayControls::default() },
+            )
+        };
+        assert_eq!(eval_sided(0xA0, UiMode::Menu, true, PadLayout::default()).buttons, LEFT_SHOULDER);
+        assert_eq!(eval_sided(0xA1, UiMode::Menu, true, PadLayout::default()).buttons, A);
+        // MenuMouse = 0 (`UiMode::None`, `menu_active = true`): Focus and gameplay PadLayout do not leak.
+        let swapped = PadLayout::with_routes(&[(8, 11), (11, 8)]);
+        assert_eq!(eval_sided(0x14, UiMode::None, true, swapped).buttons, LEFT_SHOULDER);
+        // Axis key bound to MenuTabLeft is suppressed in menus.
+        let axis_menu = eval_sided(b'A', UiMode::Menu, true, PadLayout::default());
+        assert_eq!(axis_menu.buttons, LEFT_SHOULDER);
+        assert_eq!(axis_menu.left_x, 0.0);
+
+        // Generic `MenuTabLeft = Shift` matches both physical Shift sides and suppresses both `A = LShift/RShift` and `MoveUp = Shift`.
+        let generic = parse("A = LShift, RShift\nMoveUp = Shift\nMenuTabLeft = Shift\n")
+            .expect("generic modifier menu tab bindings parse");
+        for vk in [0xA0u8, 0xA1u8] {
+            let keys = [ks(vk)];
+            let pad = eval_pad(
+                &generic,
+                |k| key_held(&keys, k),
+                &keys,
+                Seat::Driver,
+                false,
+                false,
+                UiMode::None,
+                PadState::default(),
+                0,
+                [0.0; 2],
+                GameplayControls { menu_active: true, ..GameplayControls::default() },
+            );
+            assert_eq!(pad.buttons, LEFT_SHOULDER);
+            assert_eq!(pad.left_y, 0.0);
+        }
     }
 }

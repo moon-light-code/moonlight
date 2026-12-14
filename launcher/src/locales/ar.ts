@@ -1066,5 +1066,11 @@ export default {
   "{0}/{1} Verified": "تم التحقق من {0}/{1}",
   "{0}/{1} runtimes verified": "مكونات التشغيل التي تم التحقق منها: {0}/{1}",
   "−1 Level": "خفض مستوى واحد",
-  "−2 Levels": "خفض مستويين"
+  "−2 Levels": "خفض مستويين",
+  "Menu Tab Left (Menu Only)": "تبويب القائمة لليسار (في القائمة فقط)",
+  "Menu Tab Right (Menu Only)": "تبويب القائمة لليمين (في القائمة فقط)",
+  "Menu LB": "القائمة LB",
+  "Menu RB": "القائمة RB",
+  "Optional menu/map-only key for previous tab (sends LB only while a menu or map is open; overrides its gameplay binding in menus).": "مفتاح اختياري للقائمة/الخريطة فقط للتبويب السابق (يرسل LB فقط أثناء فتح قائمة أو خريطة؛ يتجاوز تعيينه أثناء اللعب داخل القوائم).",
+  "Optional menu/map-only key for next tab (sends RB only while a menu or map is open; overrides its gameplay binding in menus).": "مفتاح اختياري للقائمة/الخريطة فقط للتبويب التالي (يرسل RB فقط أثناء فتح قائمة أو خريطة؛ يتجاوز تعيينه أثناء اللعب داخل القوائم).",
 } satisfies Record<string, string>

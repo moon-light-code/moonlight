@@ -1266,5 +1266,11 @@ export default {
   "{0}/{1} runtimes verified": "已校验 {0}/{1} 项运行库",
   "{0}: {1} PC Setup {2} not applied yet ({3}). Apply them below and try again.": "{0}：「电脑检查」中还有 {1} 项修复{2}尚未应用（{3}）。请在下方应用后重试。",
   "−1 Level": "降低 1 级",
-  "−2 Levels": "降低 2 级"
+  "−2 Levels": "降低 2 级",
+  "Menu Tab Left (Menu Only)": "菜单左侧标签页（仅菜单）",
+  "Menu Tab Right (Menu Only)": "菜单右侧标签页（仅菜单）",
+  "Menu LB": "菜单 LB",
+  "Menu RB": "菜单 RB",
+  "Optional menu/map-only key for previous tab (sends LB only while a menu or map is open; overrides its gameplay binding in menus).": "可选的仅限菜单/地图切换上一标签页按键（仅在菜单或地图打开时发送 LB；在菜单中覆盖其游玩按键绑定）。",
+  "Optional menu/map-only key for next tab (sends RB only while a menu or map is open; overrides its gameplay binding in menus).": "可选的仅限菜单/地图切换下一标签页按键（仅在菜单或地图打开时发送 RB；在菜单中覆盖其游玩按键绑定）。",
 } satisfies Record<string, string>

@@ -1313,5 +1313,11 @@ export default {
   "{0}/{1} runtimes verified": "{0}/{1} composants vérifiés",
   "{0}: {1} PC Setup {2} not applied yet ({3}). Apply them below and try again.": "{0} : {1} correctif(s) de Configuration PC {2} pas encore appliqué(s) ({3}). Appliquez-les ci-dessous puis réessayez.",
   "−1 Level": "−1 niveau",
-  "−2 Levels": "−2 niveaux"
+  "−2 Levels": "−2 niveaux",
+  "Menu Tab Left (Menu Only)": "Onglet précédent du menu (menu uniquement)",
+  "Menu Tab Right (Menu Only)": "Onglet suivant du menu (menu uniquement)",
+  "Menu LB": "Menu LB",
+  "Menu RB": "Menu RB",
+  "Optional menu/map-only key for previous tab (sends LB only while a menu or map is open; overrides its gameplay binding in menus).": "Touche optionnelle réservée aux menus/à la carte pour l’onglet précédent (envoie LB uniquement lorsqu’un menu ou la carte est ouvert ; remplace son assignation en jeu dans les menus).",
+  "Optional menu/map-only key for next tab (sends RB only while a menu or map is open; overrides its gameplay binding in menus).": "Touche optionnelle réservée aux menus/à la carte pour l’onglet suivant (envoie RB uniquement lorsqu’un menu ou la carte est ouvert ; remplace son assignation en jeu dans les menus).",
 } satisfies Record<string, string>

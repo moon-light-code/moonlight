@@ -436,6 +436,8 @@ export const keybindGroups: KeybindGroupMeta[] = [
     actions: [
       { key: 'Menu', label: 'Pause Menu', pad: 'Menu', description: 'Opens the game pause menu and map.' },
       { key: 'View', label: 'Change Camera', pad: 'View', description: 'Cycles camera distance and first-person view.' },
+      { key: 'MenuTabLeft', label: 'Menu Tab Left (Menu Only)', pad: 'Menu LB', description: 'Optional menu/map-only key for previous tab (sends LB only while a menu or map is open; overrides its gameplay binding in menus).' },
+      { key: 'MenuTabRight', label: 'Menu Tab Right (Menu Only)', pad: 'Menu RB', description: 'Optional menu/map-only key for next tab (sends RB only while a menu or map is open; overrides its gameplay binding in menus).' },
       { key: 'DpadUp', label: 'D-Pad Up / Phone', pad: 'D-Up', description: 'Opens phone / navigates up.' },
       { key: 'DpadDown', label: 'D-Pad Down', pad: 'D-Down', description: 'Character wheel / radar zoom.' },
       { key: 'DpadLeft', label: 'D-Pad Left', pad: 'D-Left', description: 'Left contextual action / radio.' },

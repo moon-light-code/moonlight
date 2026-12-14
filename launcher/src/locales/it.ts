@@ -1066,5 +1066,11 @@ export default {
   "{0}/{1} Verified": "{0}/{1} verificati",
   "{0}/{1} runtimes verified": "{0}/{1} runtime verificati",
   "−1 Level": "−1 livello",
-  "−2 Levels": "−2 livelli"
+  "−2 Levels": "−2 livelli",
+  "Menu Tab Left (Menu Only)": "Scheda menu sinistra (solo menu)",
+  "Menu Tab Right (Menu Only)": "Scheda menu destra (solo menu)",
+  "Menu LB": "Menu LB",
+  "Menu RB": "Menu RB",
+  "Optional menu/map-only key for previous tab (sends LB only while a menu or map is open; overrides its gameplay binding in menus).": "Tasto opzionale solo per menu/mappa per la scheda precedente (invia LB solo quando un menu o la mappa sono aperti; sostituisce il tasto di gioco nei menu).",
+  "Optional menu/map-only key for next tab (sends RB only while a menu or map is open; overrides its gameplay binding in menus).": "Tasto opzionale solo per menu/mappa per la scheda successiva (invia RB solo quando un menu o la mappa sono aperti; sostituisce il tasto di gioco nei menu).",
 } satisfies Record<string, string>

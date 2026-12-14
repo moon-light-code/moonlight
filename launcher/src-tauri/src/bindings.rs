@@ -28,6 +28,8 @@ pub const ACTION_KEYS: &[&str] = &[
     "RS",
     "Menu",
     "View",
+    "MenuTabLeft",
+    "MenuTabRight",
     "DpadUp",
     "DpadDown",
     "DpadLeft",
@@ -144,6 +146,8 @@ impl Default for Bindings {
             ("RS", &["C", "Mouse3"][..]),
             ("Menu", &["Esc"][..]),
             ("View", &["V"][..]),
+            ("MenuTabLeft", &[][..]),
+            ("MenuTabRight", &[][..]),
             ("DpadUp", &["Up"][..]),
             ("DpadDown", &["Down"][..]),
             ("DpadLeft", &["Left"][..]),
@@ -407,6 +411,8 @@ const ACTION_ALIASES: &[(&str, &str)] = &[
     ("aircraft_gear", "AircraftGear"),
     ("LandingGear", "AircraftGear"),
     ("right_stick_mouse", "RightStickMouse"),
+    ("menu_tab_left", "MenuTabLeft"),
+    ("menu_tab_right", "MenuTabRight"),
 ];
 
 fn canonical_action(name: &str) -> Option<&'static str> {
@@ -586,10 +592,17 @@ fn parse_with_extras(text: &str, mut keep: impl FnMut(&str)) -> Result<Bindings>
     // an older bindings.ini that never specified them.
     // Existing files can already use N for a different action. Keep that
     // key and serialize Horn = none instead of masking it on the next save.
-    let horn_key_taken = b.keys.values().flatten().any(|key| key == "N" || key == "0x4E");
+    let gameplay_keys = |key: &str| {
+        b.keys
+            .iter()
+            .filter(|(action, _)| !matches!(action.as_str(), "MenuTabLeft" | "MenuTabRight"))
+            .flat_map(|(_, list)| list)
+            .any(|k| k == key)
+    };
+    let horn_key_taken = gameplay_keys("N") || gameplay_keys("0x4E");
     // The game reads a missing Focus line as CapsLock alone. Never add the
     // default file's Mouse4 to Focus when the file gives it to another action.
-    let focus_mouse_taken = b.keys.values().flatten().any(|key| key == "Mouse4" || key == "0x05");
+    let focus_mouse_taken = gameplay_keys("Mouse4") || gameplay_keys("0x05");
     let pitch_explicit = seen_actions.contains("AircraftPitchForward") || seen_actions.contains("AircraftPitchBack");
     for &action in BACKFILL_ACTIONS {
         if pitch_explicit && matches!(action, "AircraftPitchForward" | "AircraftPitchBack") {
@@ -734,6 +747,12 @@ pub fn format_ini(b: &Bindings) -> String {
         "RS",
         "Menu",
         "View",
+    ] {
+        write_action(&mut out, action, false);
+    }
+    write_action(&mut out, "MenuTabLeft", true);
+    write_action(&mut out, "MenuTabRight", true);
+    for action in [
         "DpadUp",
         "DpadDown",
         "DpadLeft",
@@ -1356,5 +1375,30 @@ mod tests {
         assert_eq!(create_defaults(&path).unwrap_err().to_string(), CHANGED);
         assert_eq!(edit(&path, &missing.source, None).unwrap_err().to_string(), CHANGED);
         assert_eq!(fs::read_to_string(&path).unwrap(), "A = K\n");
+    }
+
+    #[test]
+    fn menu_tab_keys_default_empty_and_round_trip() {
+        let def = Bindings::default();
+        assert!(def.keys["MenuTabLeft"].is_empty());
+        assert!(def.keys["MenuTabRight"].is_empty());
+        let def_ini = format_ini(&def);
+        assert!(def_ini.contains("\nMenuTabLeft = none\n"), "{def_ini}");
+        assert!(def_ini.contains("\nMenuTabRight = none\n"), "{def_ini}");
+
+        let parsed = parse("LB = Tab\nRB = Q, Mouse5\nDpadRight = E, Right\nmenu_tab_left = q\nMenuTabRight = e, PageDown\n").unwrap();
+        assert_eq!(parsed.keys["MenuTabLeft"], vec!["Q"]);
+        assert_eq!(parsed.keys["MenuTabRight"], vec!["E", "PageDown"]);
+        let saved = format_ini(&validate_and_normalize(parsed.clone()).unwrap());
+        assert!(saved.contains("\nMenuTabLeft = Q\n"), "{saved}");
+        assert!(saved.contains("\nMenuTabRight = E, PageDown\n"), "{saved}");
+        assert_eq!(parse(&saved).unwrap().keys, parsed.keys);
+
+        // Menu-only keys do not block Horn = N or Focus = Mouse4 backfill for gameplay.
+        let with_n = parse("MoveUp = W\nMenuTabLeft = N\nMenuTabRight = Mouse4\n").unwrap();
+        assert_eq!(with_n.keys["MenuTabLeft"], vec!["N"]);
+        assert_eq!(with_n.keys["MenuTabRight"], vec!["Mouse4"]);
+        assert_eq!(with_n.keys["Horn"], vec!["N"]);
+        assert_eq!(with_n.keys["Focus"], vec!["CapsLock", "Mouse4"]);
     }
 }

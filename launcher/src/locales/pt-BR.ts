@@ -1066,5 +1066,11 @@ export default {
   "{0}/{1} Verified": "{0}/{1} verificados",
   "{0}/{1} runtimes verified": "{0}/{1} runtimes verificados",
   "−1 Level": "−1 nível",
-  "−2 Levels": "−2 níveis"
+  "−2 Levels": "−2 níveis",
+  "Menu Tab Left (Menu Only)": "Aba esquerda do menu (só no menu)",
+  "Menu Tab Right (Menu Only)": "Aba direita do menu (só no menu)",
+  "Menu LB": "Menu LB",
+  "Menu RB": "Menu RB",
+  "Optional menu/map-only key for previous tab (sends LB only while a menu or map is open; overrides its gameplay binding in menus).": "Tecla opcional exclusiva de menus/mapa para a aba anterior (envia LB apenas com menu ou mapa aberto; substitui o atalho de jogo nos menus).",
+  "Optional menu/map-only key for next tab (sends RB only while a menu or map is open; overrides its gameplay binding in menus).": "Tecla opcional exclusiva de menus/mapa para a próxima aba (envia RB apenas com menu ou mapa aberto; substitui o atalho de jogo nos menus).",
 } satisfies Record<string, string>

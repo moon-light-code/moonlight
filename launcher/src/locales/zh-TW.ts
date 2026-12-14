@@ -1310,5 +1310,11 @@ export default {
   "{0}: {1} PC Setup fixes are not applied yet ({2}). Apply them below and try again.": "{0}：還有 {1} 項電腦檢查修復尚未應用（{2}）。請在下方應用後重試。",
   "{0}: {1} PC Setup {2} not applied yet ({3}). Apply them below and try again.": "{0}：「電腦設定」中還有 {1} 項修復{2}尚未套用（{3}）。請在下方套用後再試一次。",
   "−1 Level": "降低 1 級",
-  "−2 Levels": "降低 2 級"
+  "−2 Levels": "降低 2 級",
+  "Menu Tab Left (Menu Only)": "選單左側分頁（僅選單）",
+  "Menu Tab Right (Menu Only)": "選單右側分頁（僅選單）",
+  "Menu LB": "選單 LB",
+  "Menu RB": "選單 RB",
+  "Optional menu/map-only key for previous tab (sends LB only while a menu or map is open; overrides its gameplay binding in menus).": "可選的僅限選單/地圖切換上一分頁按鍵（僅在選單或地圖開啟時傳送 LB；在選單中覆寫其遊玩按鍵綁定）。",
+  "Optional menu/map-only key for next tab (sends RB only while a menu or map is open; overrides its gameplay binding in menus).": "可選的僅限選單/地圖切換下一分頁按鍵（僅在選單或地圖開啟時傳送 RB；在選單中覆寫其遊玩按鍵綁定）。",
 } satisfies Record<string, string>

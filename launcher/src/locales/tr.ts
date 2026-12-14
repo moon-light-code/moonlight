@@ -1066,5 +1066,11 @@ export default {
   "{0}/{1} Verified": "{0}/{1} doğrulandı",
   "{0}/{1} runtimes verified": "{0}/{1} bileşen doğrulandı",
   "−1 Level": "−1 seviye",
-  "−2 Levels": "−2 seviye"
+  "−2 Levels": "−2 seviye",
+  "Menu Tab Left (Menu Only)": "Menü Sekmesi Sola (Yalnızca Menü)",
+  "Menu Tab Right (Menu Only)": "Menü Sekmesi Sağa (Yalnızca Menü)",
+  "Menu LB": "Menü LB",
+  "Menu RB": "Menü RB",
+  "Optional menu/map-only key for previous tab (sends LB only while a menu or map is open; overrides its gameplay binding in menus).": "Önceki sekme için yalnızca menü/haritada çalışan isteğe bağlı tuş (yalnızca menü veya harita açıkken LB gönderir; menülerde oyun içi atamasını geçersiz kılar).",
+  "Optional menu/map-only key for next tab (sends RB only while a menu or map is open; overrides its gameplay binding in menus).": "Sonraki sekme için yalnızca menü/haritada çalışan isteğe bağlı tuş (yalnızca menü veya harita açıkken RB gönderir; menülerde oyun içi atamasını geçersiz kılar).",
 } satisfies Record<string, string>
