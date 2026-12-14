@@ -62,6 +62,16 @@ async function browse(s, path) {
   return { scan, done }
 }
 
+test('current saves link to the data folder setting separately from the import picker', () => {
+  const s = fixture()
+  s.saveSources = []
+  s.saveOverview = { dataDir: 'A', current: { path: 'A/7952987A', slots: 0 }, backups: [] }
+  const html = s.renderSaves()
+  assert.match(html, /data-jump-settings="folders" data-focus-path="dataDir">Choose data folder/)
+  assert.match(html, /data-action="saves-browse"/)
+  assert.equal(s.requests.length, 0)
+})
+
 test('a pick during startup reports a miss despite automatic saves, then clears only its own warning', async () => {
   const s = fixture()
   const startup = s.refreshSetup()

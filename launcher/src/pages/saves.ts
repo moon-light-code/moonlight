@@ -163,6 +163,7 @@ function renderSaves(): string {
         </div>
         <div class="runtime-actions">
           <button type="button" class="btn sm" data-action="saves-open" ${destination}>${icons.folder}<span>${tx('Open folder')}</span></button>
+          <button type="button" class="btn sm" data-jump-settings="folders" data-focus-path="dataDir">${tx('Choose data folder')}</button>
           <button type="button" class="btn sm" id="saves-backup" data-action="saves-backup" ${destination}${current?.slots ? disabled : ' disabled'}>${tx('Back up now')}</button>
         </div>
       </div>
