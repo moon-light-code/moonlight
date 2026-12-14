@@ -113,6 +113,19 @@ fn entries() -> Option<&'static Path> {
 fn vkd3d_host() -> Option<&'static str> {
     static HOST: OnceLock<Option<String>> = OnceLock::new();
     HOST.get_or_init(|| {
+        // Check VODKA_HOST_HASH env var override before computing.
+        // "off" or empty → use plain `blobs` (no host-specific subfolder).
+        // "pin" (default) → compute once at device creation, reuse forever.
+        // literal hex (1-16+ chars) → use as the blob folder suffix.
+        if let Ok(ref override_) = std::env::var("VODKA_HOST_HASH") {
+            if override_.is_empty() || override_ == "off" {
+                return None;
+            }
+            if override_ != "pin" {
+                // Literal hex suffix — use as-is.
+                return Some(override_.to_owned());
+            }
+        }
         if !crate::host::on_wine() {
             return None;
         }

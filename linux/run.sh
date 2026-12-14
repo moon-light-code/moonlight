@@ -118,6 +118,34 @@ for key in LARP_FSR_PATH LARP_DLSS_PATH LARP_DLSS_INT8_DIR LARP_STREAMLINE_DIR L
     export "$key=$mapped"
 done
 export VKD3D_CONFIG=${VKD3D_CONFIG-pipeline_library_app_cache}
+
+# Pin the blob directory name so consecutive runs reuse the same folder.
+# "pin" = compute once at device creation, then reuse that hash forever.
+export VODKA_HOST_HASH=${VODKA_HOST_HASH-pin}
+
+# Audio routing: ensure the game uses the KDE Plasma desktop audio device
+# via PipeWire's PulseAudio compatibility layer.
+# PULSE_SERVER      — points Wine to the PipeWire socket (CRITICAL — was unset)
+# XDG_RUNTIME_DIR   — needed for PipeWire to find the user session socket
+# AUDIODRIVER=pulse — explicit PulseAudio driver (routes to current sink)
+# PULSE_LATENCY_MSEC=60 — higher latency reduces audio crackle on AMD
+# WINEpulse_driver=pipe — forces PipeWire as the PulseAudio backend
+# PIPEWIRE_AUDIO=1  — Wine uses PipeWire's libpipewire-module-pulse.so
+export PULSE_SERVER=${PULSE_SERVER:-/run/user/$(id -u)/pulse/native}
+export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
+export PIPEWIRE_AUDIO=${PIPEWIRE_AUDIO:-1}
+export AUDIODRIVER=${AUDIODRIVER:-pulse}
+export PULSE_LATENCY_MSEC=${PULSE_LATENCY_MSEC:-60}
+export WINEpulse_driver=${WINEpulse_driver:-pipe}
+
+# GPU frame rate optimization (opt-out, works on all GPUs):
+# LARP_FRAME_RATE=60 — safety cap (uncap users may set LARP_FRAME_RATE=0)
+# LARP_SUBMIT_AHEAD=1 — FIFO submission worker (reduces CPU overhead)
+# LARP_DEFER_LISTS=auto — defer command list translation to larp threads
+export LARP_FRAME_RATE=${LARP_FRAME_RATE:-60}
+export LARP_SUBMIT_AHEAD=${LARP_SUBMIT_AHEAD:-1}
+export LARP_DEFER_LISTS=${LARP_DEFER_LISTS:-auto}
+
 if [[ $runner == proton ]]; then
     export STEAM_COMPAT_INSTALL_PATH=${STEAM_COMPAT_INSTALL_PATH:-$bin}
     expose_paths "$bin" "$shaders" "$data" "$cache" "$WINEPREFIX" "${extra_paths[@]}"
