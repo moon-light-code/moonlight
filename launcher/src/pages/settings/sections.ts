@@ -17,7 +17,7 @@ export function settingsSections(definitions: Iterable<Definition>, overrides: r
     controller: dualsenseFields,
     game: ['language', 'uiScale', 'theme', 'palette', 'version', 'rememberWindowState', 'desktopShortcut', ...overrides.map(id => 'runner-' + id), ...gameTabLaunchFields],
     folders: [...gameTabPathKeys, 'importSaves', 'driverProfile'],
-    advanced: [...advancedEngineFields, ...advancedOverrideFields, 'shaderReplace'],
+    advanced: [...advancedEngineFields, ...advancedOverrideFields, 'shaderReplace', 'customEnv'],
     experimental: [...definitions].filter(def => def.advanced).map(def => def.key),
   }
   return settingsTabs.map(tab => ({ ...tab, keys: sections[tab.id] }))

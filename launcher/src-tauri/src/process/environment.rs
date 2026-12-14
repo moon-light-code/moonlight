@@ -153,6 +153,32 @@ pub(super) fn build(
     warp: Option<&std::ffi::OsStr>,
     write: bool,
 ) -> Result<Command> {
+    let mut child = build_base(ctx, config, root, kind, warp, write)?;
+    // Shader preparation gets them too (LARP_AMD_FAST_FP changes translation).
+    if kind != Kind::Profile {
+        apply_custom_env(&mut child, &config.launch);
+    }
+    Ok(child)
+}
+
+// User variables go last so they override the launcher's defaults. Entries that
+// fail validation (a hand-edited config) are skipped, never passed to the game.
+fn apply_custom_env(child: &mut Command, launch: &config::LaunchOptions) {
+    for (key, value) in &launch.custom_env {
+        if config::custom_env_error(key, value).is_none() {
+            child.env(key, value);
+        }
+    }
+}
+
+fn build_base(
+    ctx: &LaunchContext,
+    config: &Config,
+    root: &Path,
+    kind: Kind,
+    warp: Option<&std::ffi::OsStr>,
+    write: bool,
+) -> Result<Command> {
     let paths = &config.paths;
     config::validate_runner_target(&paths.larp_exe)?;
     if let Some(reason) = crate::cpu::incompatibility(&paths.larp_exe) {

@@ -357,7 +357,7 @@ function requiredMessages() {
 test('startup recovery renders localized notices and opens only the relevant destination', async () => {
   const names = [
     'refineFailureNotice', 'setNotice', 'renderNotice', 'renderNoticeActions', 'runAction', 'normalizeTab', 'selectTab', 'refreshRuntimes', 'selectSettingsSection',
-    'pickPath', 'wireEvents', 'handleBindingClick', 'handleBindingChange', 'handleBindingRange', 'createLogRowElement', 'formatPlainLog',
+    'pickPath', 'wireEvents', 'handleBindingClick', 'handleBindingChange', 'handleCustomEnvClick', 'handleCustomEnvChange', 'handleBindingRange', 'createLogRowElement', 'formatPlainLog',
   ]
   const functions = statements.filter(node => ts.isFunctionDeclaration(node) && names.includes(node.name?.text))
   const calls = []

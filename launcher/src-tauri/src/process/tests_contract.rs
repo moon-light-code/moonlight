@@ -605,3 +605,34 @@ fn process_status_and_batched_log_payloads() {
         ])
     );
 }
+
+#[test]
+fn custom_env_is_passed_to_command_and_overrides_defaults() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let mut config = fixture(root);
+    config.launch.custom_env.insert("LARP_D3D12_DRED".into(), "1".into());
+    config.launch.custom_env.insert("LARP_PERF_OVERLAY".into(), "1".into());
+    let env = |child: &Command, key: &str| {
+        child
+            .get_envs()
+            .find(|(k, _)| *k == key)
+            .and_then(|(_, v)| v.map(|v| v.to_string_lossy().into_owned()))
+    };
+    for kind in [Kind::Play, Kind::Shaders] {
+        let child = prepare_command(&config, root, kind).unwrap();
+        assert_eq!(env(&child, "LARP_D3D12_DRED").as_deref(), Some("1"), "{kind:?}");
+        assert_eq!(env(&child, "LARP_PERF_OVERLAY").as_deref(), Some("1"), "{kind:?}");
+    }
+    // Profile runs stay as they are.
+    let child = prepare_command(&config, root, Kind::Profile).unwrap();
+    assert_eq!(env(&child, "LARP_D3D12_DRED"), None);
+
+    // A hand-edited config is not validated on load: reserved keys must still never reach the game.
+    config.launch.custom_env.insert("__COMPAT_LAYER".into(), "RunAsAdmin".into());
+    config.launch.custom_env.insert("VK_LAYER_PATH".into(), "C:\\x".into());
+    for kind in [Kind::Play, Kind::Shaders] {
+        let child = prepare_command(&config, root, kind).unwrap();
+        assert!(!child.get_envs().any(|(k, _)| k == "__COMPAT_LAYER" || k == "VK_LAYER_PATH"));
+    }
+}
