@@ -52,6 +52,7 @@ struct Evidence<'a> {
     panic: bool,
     archive: bool,
     watchdog: bool,
+    nvidia_pair: bool,
 }
 
 struct Rule(
@@ -93,6 +94,7 @@ const RULES: &[Rule] = &[
     Rule("frame-gen", |e| e.code == ACCESS && matches!(e.module, Some("nvwgf2umx.dll" | "sl.interposer.dll" | "mfgunlocker.dll")), Likely, "The crash occurred in a graphics driver or frame generation component.", &[FRAME_GEN, SYSTEM]),
     Rule("access", |e| e.code == ACCESS, Unknown, "The game tried to access invalid memory. The cause is unknown.", &[LOGS, SYSTEM]),
     Rule("instruction", |e| e.code == 0xc000_001d, Unknown, "The processor encountered an invalid instruction.", &[SYSTEM, "Include your CPU model in the report."]),
+    Rule("nvidia-breakpoint", |e| e.nvidia_pair, Unknown, "An access violation in the NVIDIA driver (nvwgf2umx.dll, 0xC0000005) preceded the game breakpoint (0x80000003). Include launcher.log in your report.", &[LOGS]),
     Rule("breakpoint", |e| e.code == 0x8000_0003, Unknown, "The game stopped at a breakpoint or a failed internal check.", &[LOGS, VERIFY]),
     Rule("cpp", |e| e.code == 0xe06d_7363, Unknown, "The game or one of its components could not handle a C++ exception.", &[LOGS, UPDATE]),
     Rule("dxr", |e| e.code == 78, Likely, "The game could not use hardware ray tracing.", &[SYSTEM]),
@@ -133,6 +135,15 @@ pub(super) fn classify(
         panic: matches!(hex, 101 | 0xc000_0409)
             && ((diagnostics.panic.is_some() && tail.is_empty())
                 || tail.starts_with("larp: panic on thread ")),
+        nvidia_pair: hex == 0x8000_0003
+            && diagnostics
+                .nvidia_breakpoint
+                .is_some_and(|at| at.elapsed() <= std::time::Duration::from_secs(5))
+            && diagnostics.panic.is_none()
+            && lower_header.strip_prefix("larp: ").unwrap_or(&lower_header)
+                == super::evidence::NVIDIA_REPORT
+            && !super::commit_failure(&lower)
+            && !lower.contains("llvm error: out of memory"),
         archive: diagnostics.archive_hint(Kind::Play, code).is_some(),
         watchdog: matches!(hex, ACCESS | 0x8000_0003)
             && site.is_some_and(|(name, offset)| {

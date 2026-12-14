@@ -682,6 +682,19 @@ test('aircraft bindings match F10 defaults and have translated controls', async 
   }
 })
 
+test('the NVIDIA exception before the game breakpoint keeps both codes in every language', async () => {
+  const message = 'An access violation in the NVIDIA driver (nvwgf2umx.dll, 0xC0000005) preceded the game breakpoint (0x80000003). Include launcher.log in your report.'
+  assert.ok(read('../src-tauri/src/process/crash.rs').includes(JSON.stringify(message)))
+  for (const code of languages) {
+    await setLanguage(code, null)
+    const text = backendText(message)
+    assert.notEqual(text, message, code)
+    for (const token of ['nvwgf2umx.dll', '0xC0000005', '0x80000003', 'launcher.log']) {
+      assert.ok(text.includes(token), code + ' ' + token)
+    }
+  }
+})
+
 test('catalogs cover launcher controls, messages and runtime descriptions', async () => {
   const required = requiredMessages()
   const tokens = text => (text.match(/\{\d+\}|<\/?[a-z]+>/gi) ?? []).sort()

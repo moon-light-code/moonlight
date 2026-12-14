@@ -861,3 +861,98 @@ fn panics_are_not_reported_as_vram_problems() {
     assert!(text.contains("opt.rs:4211"));
     assert!(!text.contains("VRAM"));
 }
+
+const DRIVER: &str = "larp: unhandled exception 0xc0000005 at nvwgf2umx.dll+0xb0b8ec (read 0x1a9: nothing mapped there)";
+const REPORT: &str =
+    "larp: unhandled exception 0x80000003 at larp-image-b99f876b74d4a77f.dll+0x22106e0";
+
+#[test]
+fn nvidia_breakpoint_needs_two_matching_unhandled_stderr_headers() {
+    let first = DRIVER.replace("unhandled", "first-chance");
+    let pending = REPORT.replace("unhandled", "first-chance");
+    let d = diagnostics(&[
+        &first,
+        DRIVER,
+        "INFO title: BacktraceBreakpad",
+        &pending,
+        REPORT,
+    ]);
+    let tail = d.fault.join("\n");
+    let report = crash::classify(BREAK_EXIT, &d, &tail, None, None);
+    assert_eq!(report.id, "nvidia-breakpoint");
+    assert_ne!(
+        crash::classify(Some(0xc0000005_u32 as i32), &d, &tail, None, None).id,
+        "nvidia-breakpoint"
+    );
+    assert_ne!(
+        crash::classify(BREAK_EXIT, &d, BREAK, None, None).id,
+        "nvidia-breakpoint"
+    );
+    for kind in [Kind::Shaders, Kind::Profile] {
+        assert!(
+            diagnostics_for(kind, &[DRIVER, REPORT])
+                .nvidia_breakpoint
+                .is_none()
+        );
+    }
+    for pair in [
+        [REPORT, DRIVER],
+        [&first, REPORT],
+        [DRIVER, &pending],
+        ["#0 nvwgf2umx.dll+0xb0b8ec", REPORT],
+        [&DRIVER.replace("b0b8ec", "b0b8ec0"), REPORT],
+        [&DRIVER.replace("nvwgf2umx", "other"), REPORT],
+        [&DRIVER.replace("c0000005", "c000001d"), REPORT],
+        [DRIVER, &REPORT.replace("b99f876b", "b99f876c")],
+        [DRIVER, &REPORT.replace("22106e0", "22106e00")],
+    ] {
+        assert!(diagnostics(&pair).nvidia_breakpoint.is_none(), "{pair:?}");
+    }
+    for lines in [
+        [DRIVER, BREAK, REPORT],
+        [DRIVER, REPORT, BREAK],
+        [DRIVER, REPORT, REPORT],
+        [DRIVER, REPORT, "larp: host GPU failure: device removed"],
+        [DRIVER, REPORT, "title said: os error 1455"],
+        [DRIVER, REPORT, "title said: LLVM ERROR: out of memory"],
+        [DRIVER, REPORT, "thread 'worker' panicked at test.rs:1"],
+    ] {
+        let d = diagnostics(&lines);
+        assert_ne!(
+            crash::classify(BREAK_EXIT, &d, &d.fault.join("\n"), None, None).id,
+            "nvidia-breakpoint",
+            "{lines:?}"
+        );
+    }
+}
+
+#[test]
+fn nvidia_breakpoint_expires_between_headers_and_before_exit() {
+    let observe = |d: &mut Diagnostics, source, text: &str| {
+        d.observe(
+            Kind::Play,
+            &Line {
+                source,
+                text: text.into(),
+            },
+            &text.to_ascii_lowercase(),
+        );
+    };
+    for stdout in 0..2 {
+        let mut d = Diagnostics::default();
+        for (i, text) in [DRIVER, REPORT].into_iter().enumerate() {
+            observe(&mut d, if i == stdout { "stdout" } else { "stderr" }, text);
+        }
+        assert!(d.nvidia_breakpoint.is_none());
+    }
+    let mut stale = diagnostics(&[DRIVER]);
+    *stale.nvidia_access.as_mut().unwrap() -= Duration::from_secs(6);
+    observe(&mut stale, "stderr", REPORT);
+    assert!(stale.nvidia_breakpoint.is_none());
+    let mut late = diagnostics(&[DRIVER, REPORT]);
+    *late.nvidia_breakpoint.as_mut().unwrap() -= Duration::from_secs(6);
+    assert_ne!(
+        crash::classify(BREAK_EXIT, &late, &late.fault.join("\n"), None, None).id,
+        "nvidia-breakpoint"
+    );
+}

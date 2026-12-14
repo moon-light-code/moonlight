@@ -1157,6 +1157,7 @@ export default {
   "The change was not made (administrator approval canceled or failed).": "لم يُجرَ التغيير (أُلغيت موافقة المسؤول أو تعذّر الحصول عليها).",
   "The driver's shader heap is at its default 512 MB: 8 GB cards can hit 0x887A0005 device resets.": "لا تزال الذاكرة المخصصة للمظللات في برنامج التشغيل بحجمها الافتراضي البالغ 512 ميغابايت. قد يُعاد ضبط بطاقات 8 غيغابايت مع ظهور الخطأ 0x887A0005.",
   "The files the game checks at start are there.": "الملفات التي تفحصها اللعبة عند بدء التشغيل موجودة.",
+  "An access violation in the NVIDIA driver (nvwgf2umx.dll, 0xC0000005) preceded the game breakpoint (0x80000003). Include launcher.log in your report.": "حدث انتهاك وصول في برنامج تشغيل NVIDIA ‏(nvwgf2umx.dll، 0xC0000005) قبل نقطة توقف اللعبة (0x80000003). أرفق launcher.log ببلاغك.",
   "The game could not read packs.rpf. Verify your game files and try again.": "تعذّرت على اللعبة قراءة ‎packs.rpf‎. تحقّق من سلامة ملفات اللعبة ثم حاول مرة أخرى.",
   "The game read only zeros from a compressed archive entry twice. Verify your game files and check the storage drive.": "قرأت اللعبة أحد إدخالات الأرشيف المضغوطة مرتين، ولم تحصل في كلتا المرتين إلا على أصفار. تحقّق من سلامة ملفات اللعبة وافحص وحدة التخزين.",
   "This PC has more than one GPU. Windows may run the game on the integrated one (very slow, or 0xC0000409 crashes).": "يحتوي هذا الكمبيوتر على أكثر من معالج رسومات. قد يشغّل Windows اللعبة على المعالج المدمج، مما قد يسبب بطئًا شديدًا أو تعطلًا مع ظهور الخطأ 0xC0000409.",

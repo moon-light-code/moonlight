@@ -1343,6 +1343,7 @@ export default {
   "The driver's shader heap is at its default 512 MB: 8 GB cards can hit 0x887A0005 device resets.": "드라이버 셰이더 힙이 기본 512 MB 상태입니다: 8 GB 카드에서 0x887A0005 장치 재설정이 발생할 수 있습니다.",
   "The driver's shader heap is raised for vodka.exe (fewer 0x887A0005 device resets).": "vodka.exe의 드라이버 셰이더 힙이 상향되어 있습니다 (0x887A0005 장치 재설정 감소).",
   "The files the game checks at start are there.": "게임 시작 시 확인하는 필수 파일이 모두 존재합니다.",
+  "An access violation in the NVIDIA driver (nvwgf2umx.dll, 0xC0000005) preceded the game breakpoint (0x80000003). Include launcher.log in your report.": "게임 중단점(0x80000003)에 도달하기 전에 NVIDIA 드라이버에서 액세스 위반(nvwgf2umx.dll, 0xC0000005)이 발생했습니다. 문제를 신고할 때 launcher.log를 첨부하세요.",
   "The game could not read packs.rpf. Verify your game files and try again.": "게임에서 packs.rpf 파일을 읽지 못했습니다. 게임 파일의 무결성을 확인한 후 다시 시도하세요.",
   "The game read only zeros from a compressed archive entry twice. Verify your game files and check the storage drive.": "게임에서 아카이브의 압축된 항목을 두 번 읽었지만 두 번 모두 0만 반환되었습니다. 게임 파일의 무결성을 확인하고 저장 장치를 점검하세요.",
   "The picture's gamma, 2.4 at the title's default of 15 (gamma x 0.0533 + 1.6).": "화면 감마 밝기입니다 (게임 기본값 15 = 감마 2.4, 공식: 값 × 0.0533 + 1.6).",

@@ -97,6 +97,9 @@ impl ArchiveFailure {
     }
 }
 
+pub(super) const NVIDIA_REPORT: &str =
+    "unhandled exception 0x80000003 at larp-image-b99f876b74d4a77f.dll+0x22106e0";
+
 #[derive(Default)]
 pub(super) struct Diagnostics {
     /// The most recent Rust panic. Earlier panics may have been caught.
@@ -108,6 +111,8 @@ pub(super) struct Diagnostics {
     pub(super) terminal_backtrace: bool,
     pub(super) sdk: Option<SdkFailure>,
     pub(super) preparation: Preparation,
+    pub(super) nvidia_access: Option<Instant>,
+    pub(super) nvidia_breakpoint: Option<Instant>,
     pub(super) archive_failures: [Option<ArchiveFailure>; 2],
     pub(super) stderr_lines: u64,
     pub(super) archive_fault: Option<(Instant, &'static str)>,
@@ -135,6 +140,17 @@ impl Diagnostics {
             || trimmed.starts_with("larp: windows commit limit reached")
             || trimmed.starts_with("llvm error: out of memory")
         {
+            // #1595: a crash report and a first-chance stack can separate
+            // these two unhandled exceptions. Any other fault breaks the pair.
+            self.nvidia_breakpoint = (kind == Kind::Play
+                && trimmed.strip_prefix("larp: ") == Some(NVIDIA_REPORT)
+                && self
+                    .nvidia_access
+                    .is_some_and(|at| at.elapsed() <= Duration::from_secs(5)))
+            .then(Instant::now);
+            self.nvidia_access = (kind == Kind::Play
+                && fault_site(trimmed, 0xc000_0005) == Some(("nvwgf2umx.dll", 0xb0b8ec)))
+            .then(Instant::now);
             // #908: the runtime can continue after device creation failed. Only
             // the matching throw in this child can tie a later fault to the SDK.
             self.sdk = (self.sdk == Some(SdkFailure::Host) && sdk_throw(trimmed))

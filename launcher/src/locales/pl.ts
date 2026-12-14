@@ -1157,6 +1157,7 @@ export default {
   "The change was not made (administrator approval canceled or failed).": "Nie wprowadzono zmiany. Anulowano prośbę o zgodę administratora lub nie udało się jej uzyskać.",
   "The driver's shader heap is at its default 512 MB: 8 GB cards can hit 0x887A0005 device resets.": "Sterownik ma domyślny limit pamięci shaderów 512 MB. Na kartach z 8 GB pamięci może dochodzić do resetów GPU z błędem 0x887A0005.",
   "The files the game checks at start are there.": "Znaleziono pliki sprawdzane przy uruchamianiu gry.",
+  "An access violation in the NVIDIA driver (nvwgf2umx.dll, 0xC0000005) preceded the game breakpoint (0x80000003). Include launcher.log in your report.": "Przed punktem przerwania gry (0x80000003) wystąpiło naruszenie dostępu w sterowniku NVIDIA (nvwgf2umx.dll, 0xC0000005). Dołącz plik launcher.log do zgłoszenia.",
   "The game could not read packs.rpf. Verify your game files and try again.": "Gra nie mogła odczytać pliku packs.rpf. Sprawdź spójność plików gry i spróbuj ponownie.",
   "The game read only zeros from a compressed archive entry twice. Verify your game files and check the storage drive.": "Gra dwukrotnie odczytała skompresowany wpis w archiwum i za każdym razem otrzymała same zera. Sprawdź spójność plików gry i stan dysku.",
   "This PC has more than one GPU. Windows may run the game on the integrated one (very slow, or 0xC0000409 crashes).": "Komputer ma kilka kart graficznych. Windows może uruchomić grę na zintegrowanej karcie, co grozi bardzo niską wydajnością lub awariami z błędem 0xC0000409.",

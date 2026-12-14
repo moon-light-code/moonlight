@@ -1363,6 +1363,7 @@ export default {
   "The driver's shader heap is at its default 512 MB: 8 GB cards can hit 0x887A0005 device resets.": "Le tas de shaders du pilote est à son défaut de 512 Mo : les cartes de 8 Go peuvent subir des réinitialisations de périphérique 0x887A0005.",
   "The driver's shader heap is raised for vodka.exe (fewer 0x887A0005 device resets).": "Le tas de shaders du pilote est augmenté pour vodka.exe (moins de réinitialisations de périphérique 0x887A0005).",
   "The files the game checks at start are there.": "Les fichiers que le jeu vérifie au démarrage sont présents.",
+  "An access violation in the NVIDIA driver (nvwgf2umx.dll, 0xC0000005) preceded the game breakpoint (0x80000003). Include launcher.log in your report.": "Une violation d’accès dans le pilote NVIDIA (nvwgf2umx.dll, 0xC0000005) a précédé le point d’arrêt du jeu (0x80000003). Joignez launcher.log à votre rapport.",
   "The game could not read packs.rpf. Verify your game files and try again.": "Le jeu n’a pas pu lire packs.rpf. Vérifiez les fichiers du jeu et réessayez.",
   "The game read only zeros from a compressed archive entry twice. Verify your game files and check the storage drive.": "Le jeu a lu deux fois une entrée compressée d’une archive et n’a obtenu que des zéros à chaque fois. Vérifiez les fichiers du jeu et contrôlez le disque de stockage.",
   "The picture's gamma, 2.4 at the title's default of 15 (gamma x 0.0533 + 1.6).": "Le gamma de l’image, 2,4 au défaut du jeu de 15 (gamma × 0,0533 + 1,6).",
