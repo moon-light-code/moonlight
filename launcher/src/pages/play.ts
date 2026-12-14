@@ -50,8 +50,12 @@ function updateShaderDrawer(): void {
   const result = el('shader-result')
   const summary = el('shader-result-text')
   if (result && summary) {
-    result.hidden = !state.shaderResult || !!state.process?.active || (state.firstRunPending && state.shaderResult.interrupted)
-    if (state.shaderResult) summary.textContent = state.shaderStats.summary(state.shaderResult.interrupted, t, getLanguage())
+    const last = state.shaderResult
+    // A completed modern report belongs to the same inputs as the ready badge.
+    // Keep failure details and legacy summaries available for diagnosis.
+    const stale = last && !last.interrupted && state.shaderStats.newlyTranslated != null && !shadersReady()
+    result.hidden = !last || !!state.process?.active || (state.firstRunPending && last.interrupted) || !!stale
+    summary.textContent = last && !result.hidden ? state.shaderStats.summary(last.interrupted, t, getLanguage()) : ''
   }
   const drawer = el('shader-drawer')
   const show = !!state.process?.active && state.process.kind === 'shaders'

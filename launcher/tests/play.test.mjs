@@ -131,6 +131,42 @@ test('cancelling, failure, compatibility, incomplete output and changed paths ne
   }
 })
 
+test('the completed shader report tracks the same inputs as the ready badge', () => {
+  const s = fixture()
+  s.firstRunPending = false
+  const result = s.elements['shader-result'] = {}
+  const text = s.elements['shader-result-text'] = {}
+  s.beginPreparation()
+  s.process = { kind: 'shaders', active: false }
+  s.shaderStats.ingest('prepared 5/5 shaders (5 cached, 0 newly translated, 3 pipelines, 0 skipped)')
+  s.finishPreparation()
+  s.shaderResult = { interrupted: false }
+  s.values.frame_rate = '60'
+  s.updateShaderDrawer()
+  assert.equal(result.hidden, false)
+  assert.match(text.textContent, /5 \/ 5/)
+  for (const [object, key, value] of [
+    [s.config.paths, 'cacheDir', 'other'], [s.config.paths, 'shaderReplace', 'replacement'],
+    [s.config.launch, 'prepareMode', 'fast'], [s.values, 'heat_haze', 'off'],
+    [s, 'cacheEdit', { value: 'elsewhere' }],
+  ]) {
+    const original = object[key]
+    object[key] = value
+    s.updateShaderDrawer()
+    assert.equal(result.hidden, true, key)
+    assert.equal(text.textContent, '', key)
+    assert.equal(s.shadersReady(), false, key)
+    object[key] = original
+    s.updateShaderDrawer()
+    assert.equal(result.hidden, false, key)
+  }
+  s.shaderResult.interrupted = true
+  s.config.paths.cacheDir = 'new'
+  s.updateShaderDrawer()
+  assert.equal(result.hidden, false)
+  assert.match(text.textContent, /incomplete/)
+})
+
 test('footer has no idle status, can cancel with missing data, and estimates remaining time off Play', () => {
   const s = fixture()
   assert.equal(s.statusText(), '')
