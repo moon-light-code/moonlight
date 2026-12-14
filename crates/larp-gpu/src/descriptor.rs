@@ -76,6 +76,42 @@ pub(crate) fn heap<'a>(this: This) -> &'a Heap {
     unsafe { &*this.cast::<Heap>() }
 }
 
+/// Owned reference to a title view heap whose native list may be submitted
+/// after recording (or held at a queue wait).
+pub(crate) struct HeapRef(usize);
+
+impl HeapRef {
+    pub(crate) fn retain(heap: &Heap) -> Self {
+        let this = std::ptr::from_ref(heap).cast();
+        object::add_ref(this);
+        Self(this as usize)
+    }
+
+    pub(crate) fn get(&self) -> &Heap {
+        heap(self.0 as This)
+    }
+}
+
+impl std::ops::Deref for HeapRef {
+    type Target = Heap;
+
+    fn deref(&self) -> &Self::Target {
+        self.get()
+    }
+}
+
+impl AsRef<Heap> for HeapRef {
+    fn as_ref(&self) -> &Heap {
+        self.get()
+    }
+}
+
+impl Drop for HeapRef {
+    fn drop(&mut self) {
+        release(self.0 as This);
+    }
+}
+
 impl Heap {
     /// Whether this is a sampler heap.
     pub(crate) fn samplers(&self) -> bool {
@@ -144,10 +180,31 @@ const SAMPLERS: u32 = 1;
 const SHADER_VISIBLE: u32 = 1;
 
 #[cfg(test)]
-pub(crate) fn test_view_heap() -> Box<Heap> {
-    Box::new(Heap { object: Object::new(&FUNCTIONS),
+pub(crate) fn test_view_heap() -> HeapRef {
+    let this: This = Box::into_raw(Box::new(Heap {
+        object: Object::new(&FUNCTIONS),
         desc: HeapDesc { kind: VIEWS_KIND, count: 32, flags: SHADER_VISIBLE, nodes: 0 },
-        start: 0, memory: None, host: Default::default(), pending: Default::default() })
+        start: 0,
+        memory: None,
+        host: Default::default(),
+        pending: Default::default(),
+    }))
+    .cast();
+    object::add_ref(this);
+    HeapRef(this as usize)
+}
+
+#[cfg(test)]
+pub(crate) fn test_created_view_heap() -> HeapRef {
+    #[repr(C)]
+    struct Args(HeapDesc, Placement);
+    let args = Args(
+        HeapDesc { kind: VIEWS_KIND, count: 32, flags: SHADER_VISIBLE, nodes: 0 },
+        Placement { address: 0, size: 0 },
+    );
+    let mut this = std::ptr::null();
+    assert_eq!(create_heap(std::ptr::null(), &args.0, &HEAP_IIDS[0], &mut this), object::S_OK);
+    HeapRef(this as usize)
 }
 
 /// Shader-visible heaps by address range, for mirroring descriptor writes:
