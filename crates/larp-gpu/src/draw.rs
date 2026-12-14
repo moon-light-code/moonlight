@@ -11251,6 +11251,21 @@ pub(crate) fn scissors(list: &HostList, rects: &[RECT]) {
     unsafe { list.list.RSSetScissorRects(rects) };
 }
 
+/// "Remove letterboxing" (`LARP_NO_LETTERBOX=1`, the launcher's toggle): the cinematic bars of
+/// cutscenes and the idle camera are not made, as `apps/larp` `hooks::letterbox` makes the
+/// title's letterbox height 0 in its code. The camera covers the whole picture, so the scene that
+/// was behind the bars shows, not stretched. Read once, before the title runs.
+pub fn no_letterbox() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = std::env::var("LARP_NO_LETTERBOX").is_ok_and(|v| v.trim() == "1");
+        if on {
+            tracing::info!("letterbox: cinematic bars removed (LARP_NO_LETTERBOX=1)");
+        }
+        on
+    })
+}
+
 pub(crate) fn blend_factor(list: &HostList, factor: Option<&[f32; 4]>) {
     // SAFETY: an open list.
     unsafe { list.list.OMSetBlendFactor(factor) };

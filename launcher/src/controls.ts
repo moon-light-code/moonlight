@@ -166,6 +166,12 @@ export const launchFields: LaunchFieldMeta[] = [
     control: 'toggle',
   },
   {
+    key: 'noLetterbox',
+    label: 'Remove Letterboxing',
+    description: 'Removes the black cinematic bars at the top and bottom in cutscenes and the idle camera. The game already renders the whole picture; this lets it fill the screen. Works with or without Ultrawide.',
+    control: 'toggle',
+  },
+  {
     key: 'allowTearing',
     label: 'Allow tearing',
     description: 'Reduces input delay. Turn off if you see horizontal lines.',
@@ -467,6 +473,7 @@ export const graphicsTabFields: string[] = [
   'hdr',
   'resolution',
   'ultrawide',
+  'noLetterbox',
   'allowTearing',
   'vsync',
   'frame_rate',
