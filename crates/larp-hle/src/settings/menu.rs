@@ -60,9 +60,12 @@ const ABOUT_ROWS: usize = 2;
 /// Rows of when its change takes effect.
 const EFFECT_ROWS: usize = 2;
 
-const PAGES: [Page; 2] = [Page::Picture, Page::Untested];
+/// The settings page shown at each menu page (VODKA's own first, then the
+/// triggers'); `None` at [`CONTROLS_PAGE`].
+const PAGES: [Option<Page>; PAGE_COUNT] =
+    [Some(Page::Picture), Some(Page::Untested), None, Some(Page::Triggers)];
 const CONTROLS_PAGE: usize = 2;
-const PAGE_COUNT: usize = 3;
+const PAGE_COUNT: usize = 4;
 
 const AIM_SENS_STEPS: &[f32] = &[
     0.0004, 0.0006, 0.0008, 0.0010, 0.0012, 0.0015, 0.0018, 0.0022, 0.0026, 0.0030, 0.0040, 0.0050,
@@ -166,7 +169,7 @@ pub(super) struct Menu {
 /// at the launch alone.
 fn on_page(s: &State, page: usize) -> Vec<usize> {
     (0..s.opts.len())
-        .filter(|&i| s.opts[i].def.page == PAGES[page] && !s.opts[i].def.at_launch() && !s.opts[i].def.ini_only())
+        .filter(|&i| Some(s.opts[i].def.page) == PAGES[page] && !s.opts[i].def.at_launch() && !s.opts[i].def.ini_only())
         .collect()
 }
 
@@ -754,8 +757,11 @@ fn when_text(when: When) -> (&'static str, Tone) {
 
 fn title_bar(page: usize) -> Row {
     let mut title = vec![span(1, "Settings", Tone::Heading)];
-    let mut column = 42;
-    for (i, name) in ["Picture", "Untested", "Controls"].iter().enumerate() {
+    const NAMES: [&str; PAGE_COUNT] = ["Picture", "Untested", "Controls", "Triggers"];
+    // The page names end where they always did, at the panel's right edge.
+    let names_width: u16 = NAMES.iter().map(|name| name.len() as u16 + 3).sum();
+    let mut column = COLUMNS - 2 - names_width;
+    for (i, name) in NAMES.iter().enumerate() {
         let tone = if i == page { Tone::Value } else { Tone::Dim };
         let text = if i == page {
             format!("[{name}]")
@@ -959,8 +965,9 @@ fn show(s: &mut State) {
     let top = s.menu.top[page];
     let mut rows = Vec::new();
     rows.push(title_bar(page));
-    let about_page = match PAGES[page] {
+    let about_page = match PAGES[page].unwrap_or(Page::Picture) {
         Page::Picture => "Read in the title's code.",
+        Page::Triggers => "DualSense on USB: adaptive triggers. Changes apply at once.",
         Page::Untested => "Read by the title; their effect on this host is not known.",
     };
     rows.push(row(

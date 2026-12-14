@@ -28,6 +28,7 @@ mod parachute_guard;
 mod detour;
 pub mod ps5_rumble;
 pub mod vehicle_notch;
+pub mod weapon_key;
 mod hooks;
 pub mod prepare;
 mod after;
