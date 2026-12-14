@@ -324,6 +324,11 @@ const MANAGED_LARP_ENV_KEYS: &[&str] = &[
     "LARP_WEATHER_FIX",
     "LARP_DS_TRIGGERS",
     "LARP_DS_HAPTICS",
+    "LARP_DS_GYRO",
+    "LARP_DS_GYRO_X",
+    "LARP_DS_GYRO_Y",
+    "LARP_DS_GYRO_INVERT_Y",
+    "LARP_DS_GYRO_SMOOTHING",
     "LARP_DS_TRIGGER_STRENGTH",
     "LARP_DS_LIGHTBAR",
     "LARP_MIP_BIAS",
@@ -591,6 +596,13 @@ fn prepare_command(config: &Config, root: &Path, kind: Kind) -> Result<Command> 
     // pad is connected (`1` would force the PS5 rumble curve on Xbox pads too).
     if !launch.ds_triggers {
         child.env("LARP_DS_TRIGGERS", "0");
+    }
+    if launch.ds_gyro {
+        child.env("LARP_DS_GYRO", "1")
+            .env("LARP_DS_GYRO_X", launch.ds_gyro_x.unwrap_or(100).to_string())
+            .env("LARP_DS_GYRO_Y", launch.ds_gyro_y.unwrap_or(100).to_string())
+            .env("LARP_DS_GYRO_INVERT_Y", if launch.ds_gyro_invert_y { "1" } else { "0" })
+            .env("LARP_DS_GYRO_SMOOTHING", &launch.ds_gyro_smoothing);
     }
     if !launch.ds_haptics {
         child.env("LARP_DS_HAPTICS", "0");
@@ -2199,6 +2211,7 @@ mod tests {
         launch.ds_input = PlayStationInput::Native;
         launch.ds_triggers = false;
         launch.ds_haptics = false;
+        launch.ds_gyro = true;
         launch.ds_trigger_strength = "weak".into();
         launch.ds_lightbar = "off".into();
         launch.mip_bias = Some(-0.5);
@@ -2206,6 +2219,10 @@ mod tests {
         launch.dstorage_cache_gb = Some(4);
         launch.gpu_crash_diagnostics = true;
         let child = prepare_command(&config, &root, Kind::Play).unwrap();
+        for key in ["LARP_DS_GYRO", "LARP_DS_GYRO_X", "LARP_DS_GYRO_Y",
+                    "LARP_DS_GYRO_INVERT_Y", "LARP_DS_GYRO_SMOOTHING"] {
+            assert!(child.get_envs().any(|(k, v)| k == key && v.is_some()), "{key}");
+        }
         let set: Vec<String> = child
             .get_envs()
             .filter(|(_, value)| value.is_some())
