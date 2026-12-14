@@ -38,6 +38,7 @@ function runtimeDot(status: string): string {
 
 function renderRuntimeRow(pkg: Package): string {
   const id = esc(pkg.id)
+  const files = (names: string[]) => names.map(name => pkg.folder ? `${pkg.folder}/${name}` : name).join(', ')
   const status = state.runtimeBusy && state.runtimeProgress?.id === pkg.id ? 'Downloading' : pkg.status
   const unavailable = !state.config.paths.larpExe || state.runtimeLoading
   return `
@@ -48,8 +49,8 @@ function renderRuntimeRow(pkg: Package): string {
           <h3 class="runtime-title" id="package-${id}">${tx(pkg.title)}</h3>
         </div>
         ${pkg.detail && pkg.detail !== pkg.title ? `<p class="runtime-detail">${tx(pkg.detail)}</p>` : ''}
-        ${pkg.missing.length ? `<p class="runtime-files-note">${tx('Missing: {0}', pkg.missing.join(', '))}</p>` : ''}
-        ${pkg.mismatched.length ? `<p class="runtime-files-note">${tx('SHA-256 differs: {0}', pkg.mismatched.join(', '))}</p>` : ''}
+        ${pkg.missing.length ? `<p class="runtime-files-note">${tx('Missing: {0}', files(pkg.missing))}</p>` : ''}
+        ${pkg.mismatched.length ? `<p class="runtime-files-note">${tx('SHA-256 differs: {0}', files(pkg.mismatched))}</p>` : ''}
       </div>
       <div class="runtime-actions" role="group" aria-labelledby="package-${id}">
         <span class="component-status" id="badge-${id}" data-status="${esc(status)}">${renderRuntimeBadgeHtml(status)}</span>

@@ -93,3 +93,13 @@ test('confirmation shows exact slot identities, age, escaping and the scope of r
     assert.doesNotMatch(text, /<user>/)
   }
 })
+
+test('runtime diagnostics show paths relative to the selected core folder', () => {
+  const s = fixture()
+  const pkg = { ...s.packages[1], id: 'agility', folder: 'D3D12',
+    missing: ['D3D12Core.dll'], mismatched: ['LICENSE.txt'] }
+  const html = s.renderRuntimeRow(pkg)
+  assert.ok(html.includes('Missing: D3D12/D3D12Core.dll'))
+  assert.ok(html.includes('SHA-256 differs: D3D12/LICENSE.txt'))
+  assert.ok(s.renderRuntimeRow({ ...pkg, folder: '' }).includes('Missing: D3D12Core.dll'))
+})
