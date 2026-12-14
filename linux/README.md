@@ -31,6 +31,20 @@ Settings live in `$XDG_CONFIG_HOME/vodka/launcher-config.json` (usually `~/.conf
 
 **Compatibility** remains experimental. For example, [#1107](https://github.com/skuza-oss/vodka/issues/1107) reported gameplay on a Radeon RX 6700 XT with GE-Proton 11-17 on v0.7.0, along with facial animation problems and a later crash. Linux updates are manual. Extract the new package into a fresh folder, retain your configuration, prefixes, saves and cache, then repeat the setup checks. If the previous installation is still present and the launcher reports a different core, choose **Use bundled core** to select the new copy of `vodka.exe`.
 
+### Set Proton options for one desktop session
+
+Quit the launcher completely. In a terminal inside the extracted package, start a new instance with the variables you want. For example, with MangoHud installed:
+
+```sh
+env MANGOHUD=1 ./vodka-launcher
+```
+
+Choose Proton in the launcher and start the game. The launcher captures its environment at startup and passes these options to the runner. Check for the overlay in the game window. The variables also apply to other processes started by that launcher instance.
+
+For HDR on a compatible Wayland desktop, enable HDR in the desktop first. If your Proton build supports them, try `PROTON_ENABLE_WAYLAND=1` and `PROTON_ENABLE_HDR=1` after `env` in the example. Test one change at a time. These switches cannot add HDR support to a runner or display.
+
+To go back, quit the game and launcher, then start `./vodka-launcher` normally. The example changes neither your shell environment nor the saved launcher configuration.
+
 ## Terminal quick start with Proton
 
 1. Use the extracted Linux package above or download `vodka-win64.zip` and `SHA256SUMS.txt` from the same release. Compare `sha256sum vodka-win64.zip` with the ZIP entry. Extract into a new, writable folder on a Linux filesystem, separate from the game. Open a terminal there.
