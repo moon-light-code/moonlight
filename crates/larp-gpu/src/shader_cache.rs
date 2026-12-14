@@ -290,6 +290,18 @@ pub(crate) fn hash_amd_settings(hash: &mut blake3::Hasher) {
     }
 }
 
+fn hash_switch(hash: &mut blake3::Hasher, name: &str, value: Option<&std::ffi::OsStr>) {
+    hash.update(name.as_bytes());
+    hash.update(b"=");
+    // rules_for already hashes the effective buffer type for the three
+    // classifiers. Keep the unset slot byte-for-byte for existing caches.
+    // The pipeline manifest still needs the switch for its warm-up hints.
+    if name != "LARP_CLASSIFIER_UINT" && let Some(value) = value {
+        hash.update(value.as_encoded_bytes());
+    }
+    hash.update(&[0]);
+}
+
 fn build() -> &'static [u8; 32] {
     static BUILD: OnceLock<[u8; 32]> = OnceLock::new();
     BUILD.get_or_init(|| {
@@ -326,12 +338,7 @@ fn build() -> &'static [u8; 32] {
         // run with a translator switch set is served the translations an
         // earlier run of the same executable cached with the switch unset.
         for name in larp_shader::SWITCHES {
-            hash.update(name.as_bytes());
-            hash.update(b"=");
-            if let Some(value) = std::env::var_os(name) {
-                hash.update(value.as_encoded_bytes());
-            }
-            hash.update(&[0]);
+            hash_switch(&mut hash, name, std::env::var_os(name).as_deref());
         }
         // And which clean-up passes ran over the translated code.
         hash.update(&larp_shader::emit::shader_opt().to_le_bytes());
@@ -995,6 +1002,19 @@ fn decode(key: &CacheKey, bytes: &[u8]) -> Option<HostShader> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn classifier_override_keeps_the_unset_translation_prefix() {
+        let digest = |name, value: Option<&str>| {
+            let mut hash = blake3::Hasher::new();
+            hash_switch(&mut hash, name, value.map(std::ffi::OsStr::new));
+            hash.finalize()
+        };
+        for value in [None, Some("0"), Some("1")] {
+            assert_eq!(digest("LARP_CLASSIFIER_UINT", value), blake3::hash(b"LARP_CLASSIFIER_UINT=\0"));
+        }
+        assert_eq!(digest("LARP_F16_NATIVE", Some("1")), blake3::hash(b"LARP_F16_NATIVE=1\0"));
+    }
 
     #[test]
     fn preparation_and_live_translation_choose_the_same_binding_abi() {

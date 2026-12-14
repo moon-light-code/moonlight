@@ -676,10 +676,10 @@ pub(super) struct Lowering {
 
 /// The lowering details of the program in `c`.
 pub(super) fn lowering(c: &Container) -> Lowering {
-    lowering_of(hash(c))
+    lowering_of(hash(c), classifier_uint())
 }
 
-fn lowering_of(h: u64) -> Lowering {
+fn lowering_of(h: u64, typed_flags: bool) -> Lowering {
     Lowering {
         alike: ALIKE.contains(&h),
         halves: HALF_WAVE_LDS.contains(&h),
@@ -690,7 +690,7 @@ fn lowering_of(h: u64) -> Lowering {
         ordered_views: ORDERED_VIEWS.contains(&h),
         exchanged_adds: EXCHANGED_ADDS.contains(&h),
         bounded_scalar_reads: BOUNDED_SCALAR_READS.contains(&h),
-        uint_buffer: classifier_flags(h, classifier_uint()),
+        uint_buffer: classifier_flags(h, typed_flags),
     }
 }
 
@@ -901,13 +901,16 @@ pub fn rules_for(container: &[u8]) -> [u8; 32] {
     let Ok(c) = Container::parse(container) else {
         return NO_RULES;
     };
-    let h = hash(&c);
+    rule_digest(&c, hash(&c), classifier_uint())
+}
+
+fn rule_digest(c: &Container, h: u64, typed_flags: bool) -> [u8; 32] {
     let mut f = Feed(blake3::Hasher::new());
     // Hash the stored code once for both the replacements and their LDS allocation.
-    let mut any = super::translated_program(&c)
+    let mut any = super::translated_program(c)
         .is_ok_and(|p| feed_code(&mut f, p.code.len(), code_key(&p.code)));
     // [`TABLE`], by the code's key
-    let r = rules(&c);
+    let r = rules(c);
     if r != Rules::default() {
         let Rules { swizzle_exec, unread } = r;
         f.u64(2);
@@ -933,7 +936,7 @@ pub fn rules_for(container: &[u8]) -> [u8; 32] {
         any = true;
     }
     // the lowering lists
-    let l = lowering_of(h);
+    let l = lowering_of(h, typed_flags);
     if l != Lowering::default() {
         let Lowering {
             alike, halves, batch, counted, chosen_samplers, own_barriers, ordered_views, exchanged_adds,
@@ -983,6 +986,17 @@ pub fn rules_for(container: &[u8]) -> [u8; 32] {
         any = true;
     }
     if any { *f.0.finalize().as_bytes() } else { NO_RULES }
+}
+
+#[test]
+fn classifier_override_only_rekeys_the_three_typed_programs() {
+    let c = Container { digest: [0; 16], version: (0, 0), size: 0, parts: vec![], raw: &[] };
+    for h in [0x9991e29feaa26e3e, 0x67353810417f6c19, 0x4e9b58cc637d9272] {
+        assert_ne!(rule_digest(&c, h, false), rule_digest(&c, h, true));
+    }
+    for h in [0, 0x9991e29feaa26e3f, 0xbe6ce5d849d51127, 0x922e1d0ee1e19a85] {
+        assert_eq!(rule_digest(&c, h, false), rule_digest(&c, h, true));
+    }
 }
 
 fn feed_code(f: &mut Feed, len: usize, fnv: u64) -> bool {
@@ -1211,9 +1225,9 @@ mod loops_open_tests {
     fn bounded_scalar_reads_name_the_decoration_blur_only() {
         for h in [0xfd67_a8f1_ed9d_bd52, 0x99c7_7b68_6a2d_332c] {
             let on = Lowering { bounded_scalar_reads: true, ..Lowering::default() };
-            assert_eq!(lowering_of(h), on, "{h:016x}");
+            assert_eq!(lowering_of(h, false), on, "{h:016x}");
         }
-        assert!(!lowering_of(0xfd67_a8f1_ed9d_bd53).bounded_scalar_reads);
+        assert!(!lowering_of(0xfd67_a8f1_ed9d_bd53, false).bounded_scalar_reads);
         assert_eq!(BOUNDED_SCALAR_READS.len(), 2);
     }
 }
