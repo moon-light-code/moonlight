@@ -521,7 +521,7 @@ fn options(path: &Path, file: &file::File) -> Vec<Opt> {
     opts
 }
 
-fn install(path: PathBuf, file: file::File, opts: Vec<Opt>) {
+fn summary_line(path: &Path, file: &file::File, opts: &[Opt]) -> String {
     let set: Vec<String> = opts
         .iter()
         .filter(|o| o.wanted.is_some())
@@ -535,8 +535,21 @@ fn install(path: PathBuf, file: file::File, opts: Vec<Opt>) {
                 .map(|(t, _)| format!("{}={t} ({})", o.def.key, o.def.env.unwrap_or_default()))
         })
         .collect();
-    println!(
-        "settings       {}: {}{}",
+    let entries: Vec<_> = file.entries().collect();
+    let ignored: Vec<String> = entries
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, e)| {
+            let def = opts.iter().find(|o| o.def.key == e.key)?.def;
+            let has_later_valid = entries[idx + 1..]
+                .iter()
+                .any(|later| later.key == e.key && parse(def, later.value).is_some());
+            (!def.at_launch() && parse(def, e.value).is_none() && !has_later_valid)
+                .then(|| format!("{}={}", e.key, e.value))
+        })
+        .collect();
+    format!(
+        "settings       {}: {}{}{}",
         path.display(),
         if set.is_empty() {
             "every option at default (the title's own values)".to_owned()
@@ -552,8 +565,17 @@ fn install(path: PathBuf, file: file::File, opts: Vec<Opt>) {
             String::new()
         } else {
             format!("; fixed by the environment: {}", fixed.join(", "))
+        },
+        if ignored.is_empty() {
+            String::new()
+        } else {
+            format!("; ignored: {}", ignored.join(", "))
         }
-    );
+    )
+}
+
+fn install(path: PathBuf, file: file::File, opts: Vec<Opt>) {
+    println!("{}", summary_line(&path, &file, &opts));
     for o in opts.iter().filter(|o| matches!(o.def.target, Target::OutputSize { .. })) {
         let given = match &o.env {
             Some((_, v)) => format!("{} from {}", o.number(*v), o.def.env.unwrap_or_default()),
@@ -1349,6 +1371,18 @@ mod tests {
         press(TOGGLE);
         assert_eq!(first_person_fov(), Some(91.0));
         fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn summary_line_lists_ignored_out_of_range_values() {
+        let path = Path::new("settings.ini");
+        let file = file::File::parse(
+            "[picture]\nupscaler_sharpening = 0.35\nframe_rate = 60\nmirror_quality = ultra_bad\nmirror_quality = medium\n",
+        );
+        let opts = options(path, &file);
+        let line = summary_line(path, &file, &opts);
+        let (_, ignored_part) = line.split_once("; ignored: ").unwrap();
+        assert_eq!(ignored_part, "upscaler_sharpening=0.35");
     }
 
     #[test]
