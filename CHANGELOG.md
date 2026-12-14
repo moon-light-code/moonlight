@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **Settings in the game's own menu (experimental):** with `LARP_NATIVE_MENU=1`, VODKA's settings appear as a VODKA tab of the game's settings menu (Pause → Settings) on build 1.0.2.1, with switches, sliders and steppers that change `settings.ini` through `F10`'s checks and `F10`'s change. On that tab the game's RESTORE DEFAULT and RESTORE ALL prompts are dim and do nothing; `F10`, or a stepper's first entry, sets an option back to `default`. A change made in the game's own rows to a setting `settings.ini` also sets is now kept instead of being put back, and leaving the game's menu after a VODKA change no longer brings back an older value (with the same switch). Off by default; other builds are left as they are.
+
+- **Lists and options that need another, in the game's menu (experimental):** with `LARP_NATIVE_MENU=1`, options with many choices or long names (Upscaler, Upscaler mode, Frame generator, Render scale and two Untested biases) are lists of the game's own radio rows that open under the option, and ten options that have no effect with another option's current value (for example DLSS sharpener without DLSS, Frame generator with Frame generation off) are shown disabled with the reason. Each falls back on its own to the rows before (steppers, always enabled) if the game's code is not what VODKA expects.
+
 ## 0.7.2 - Launcher redesign, shader performance, memory use and ray tracing stability
 
 **Upgrading from v0.7.1 on Windows?** Run `VODKA-Setup.exe` or extract the full `vodka-win64.zip`, including `shader-replace/`. The v0.7.1 updater skips the new shader binding files. If you already used it, v0.7.2 automatically uses translated shaders for incomplete replacements. Install the full package to restore all four optimized shaders.

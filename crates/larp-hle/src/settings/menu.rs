@@ -15,7 +15,7 @@ use larp_gpu::overlay::{self, Band, Panel, Row, Span, Tone};
 use crate::modules::gameinput::mnk;
 use crate::vehicle::AutoCenterMode;
 
-use super::{Pick, QUEUED, State, file, save_choice, state};
+use super::{Pick, State, change, file, state};
 
 /// The menu's actions, as bits of what is held.
 pub const UP: u32 = 1;
@@ -159,7 +159,7 @@ pub(super) struct Menu {
     repeat: Option<(u32, Instant)>,
     swallow: Option<CloseHold>,
     /// A line for the next panel (status / feedback note).
-    note: Option<String>,
+    pub(super) note: Option<String>,
 }
 
 /// The options of settings page `page`, by index into the state's: not one given
@@ -180,7 +180,7 @@ fn pick(index: usize) -> Pick {
 
 /// Hide Native when the active profile, output or backend cannot use it.
 /// Recheck on confirmation too, in case the backend changed while editing.
-fn hidden(def: &larp_game::settings::Setting, index: usize) -> bool {
+pub(super) fn hidden(def: &larp_game::settings::Setting, index: usize) -> bool {
     matches!(def.target, Target::UpscalerScale)
         && pick(index).is_some_and(|i| def.choices[i].value == 1.0)
         && !larp_gpu::dlss::native_available()
@@ -315,7 +315,7 @@ fn poll(s: &mut State, held: u32, anything: bool, raw_vks: &[u8]) -> bool {
     if pressed & FIRST_PERSON != 0
         && let Some(o) = s.opts.iter().position(|o| o.def.target == Target::FirstPerson)
     {
-        change(s, o, Some(usize::from(!crate::firstperson::on())));
+        change(s, o, Some(usize::from(!crate::firstperson::on())), "menu");
         if s.menu.open {
             show(s);
         }
@@ -625,7 +625,7 @@ fn act_on(s: &mut State, act: u32) {
         } else if act & CONFIRM != 0 {
             s.menu.edit = None;
             if !hidden(def, e) {
-                change(s, o, pick(e));
+                change(s, o, pick(e), "menu");
             }
         } else if act & BACK != 0 {
             s.menu.edit = None;
@@ -671,49 +671,6 @@ fn act_on(s: &mut State, act: u32) {
     } else if at >= *top + VISIBLE {
         *top = at + 1 - VISIBLE;
     }
-}
-
-/// The file's value of option `o` becomes `to`: written to the file at
-/// once, and given to the title at once or at the next start.
-fn change(s: &mut State, o: usize, to: Pick) {
-    let opt = &mut s.opts[o];
-    if opt.wanted == to {
-        return;
-    }
-    let (was, def) = (opt.text(opt.wanted), opt.def);
-    let text = to.map_or("default", |i| def.choices[i].text);
-    if let Err(e) = save_choice(&s.path, &mut s.file, def, text) {
-        // The FOV slider previews before confirmation. All other choices
-        // remain unapplied until the save succeeds, so retry stays possible.
-        if def.target == Target::FirstPersonFov {
-            super::ours(def.target, opt.written());
-        }
-        s.menu.note = Some("Could not save settings.ini. Check file access and try again.".into());
-        tracing::warn!(path = %s.path.display(), %e, "settings: menu choice not saved");
-        return;
-    }
-    opt.wanted = to;
-    let saved = format!("written to {}", s.path.display());
-    let when = match opt.when(s.live) {
-        w @ (When::Now | When::Reset) if !def.target.in_block() => {
-            opt.running = to;
-            super::ours(def.target, to.map(|i| def.choices[i].value));
-            if w == When::Now { "at once, by the layer" } else { "at the title's frame reset, which the layer asks for" }
-                .to_owned()
-        }
-        w @ (When::Now | When::Reset) => {
-            opt.queued = Some(to);
-            QUEUED.store(true, std::sync::atomic::Ordering::Release);
-            if w == When::Now { "at once" } else { "at once, by the title's frame reset" }.to_owned()
-        }
-        When::Start(why) => format!("at the next start ({why})"),
-    };
-    println!(
-        "settings       menu: {} {} -> {}, {when}; {saved}",
-        def.key,
-        was,
-        opt.text(to)
-    );
 }
 
 fn wrap(text: &str, width: usize) -> Vec<String> {
@@ -1098,6 +1055,8 @@ mod tests {
             manager: None,
             live: false,
             applied: false,
+            to_copies: Vec::new(),
+            generation: 0,
         }
     }
 
@@ -1404,7 +1363,7 @@ mod tests {
 
     #[test]
     fn reflection_quality_waits_for_restart_in_both_directions() {
-        use crate::settings::{BLOCK_SIZE, applying, load};
+        use crate::settings::{BLOCK_SIZE, QUEUED, applying, load};
         use std::sync::atomic::Ordering;
 
         // load and applying touch process-wide settings shared with other tests.
@@ -1478,7 +1437,7 @@ mod tests {
         for (key, when) in [("mirror_quality", When::Reset), ("particle_quality", When::Now)] {
             let i = s.opts.iter().position(|o| o.def.key == key).unwrap();
             assert_eq!(s.opts[i].when(s.live), when);
-            change(s, i, Some(1));
+            change(s, i, Some(1), "menu");
             assert_eq!(s.opts[i].queued, Some(Some(1)));
             assert!(QUEUED.swap(false, Ordering::AcqRel));
         }
@@ -1510,8 +1469,8 @@ mod tests {
         }
         assert!(!nr::asked());
         assert_eq!(nr::scale(), 0.75);
-        change(&mut s, on, Some(1));
-        change(&mut s, scale, Some(2));
+        change(&mut s, on, Some(1), "menu");
+        change(&mut s, scale, Some(2), "menu");
         assert!(nr::asked());
         assert_eq!(nr::scale(), 0.5);
         assert!(nr::status().chars().count() <= usize::from(COLUMNS - 2));
@@ -1520,8 +1479,8 @@ mod tests {
         let reread = options(&s.path, &file::File::parse(&saved));
         assert_eq!(reread[on].written(), Some(1.0));
         assert_eq!(reread[scale].written(), Some(0.5));
-        change(&mut s, on, None);
-        change(&mut s, scale, None);
+        change(&mut s, on, None, "menu");
+        change(&mut s, scale, None, "menu");
         assert!(!nr::asked());
         assert_eq!(nr::scale(), 1.0);
         std::fs::remove_file(s.path).unwrap();
