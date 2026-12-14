@@ -470,7 +470,9 @@ mod tests {
             serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()["rememberWindowState"],
             false
         );
-        assert!(!Config::load(base).unwrap().remember_window_state);
+        // Config::load may persist a newly discovered runner between byte snapshots.
+        let saved = Config::read_saved(base).unwrap().unwrap();
+        assert!(!saved.remember_window_state);
         fs::write(base.join(FILE), "{invalid").unwrap();
         assert_eq!(read_saved(base), None);
         let mut cache = Cache {
