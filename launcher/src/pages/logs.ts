@@ -63,7 +63,7 @@ function refineFailureNotice({ kind, message: raw, startupError, total }: Proces
     // Only the canonical Play diagnosis carries a separate removal reason.
     // Neither a hang nor a reset establishes memory pressure.
     const reason = kind === 'play'
-      ? /^GPU failure \(0x887A0005\)\. (DXGI_ERROR_DEVICE_HUNG \(0x887A0006\)|DXGI_ERROR_DEVICE_RESET \(0x887A0007\))\.$/.exec(raw)?.[1]
+      ? /^GPU failure \(0x887A0005\)\. (DXGI_ERROR_DEVICE_HUNG \(0x887A0006\)|DXGI_ERROR_DEVICE_RESET \(0x887A0007\)|DXGI_ERROR_DRIVER_INTERNAL_ERROR \(0x887A0020\))\.$/.exec(raw)?.[1]
       : undefined
     const details = kind === 'play' && !state.config.launch.gpuCrashDiagnostics
       ? launchFields.find(field => field.key === 'gpuCrashDiagnostics') : undefined

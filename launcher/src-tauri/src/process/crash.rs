@@ -15,6 +15,7 @@ pub(crate) struct Crash {
     pub(super) id: &'static str,
     exit_code: Option<u32>,
     faulting_module: Option<String>,
+    device_removal_reason: Option<&'static str>,
     likely_cause: &'static str,
     next_steps: Vec<&'static str>,
     confidence: Confidence,
@@ -154,6 +155,11 @@ pub(super) fn classify(
         id,
         exit_code,
         faulting_module: module.map(str::to_owned),
+        device_removal_reason: if hex == 0x887a_0005 {
+            super::removal_reason(header)
+        } else {
+            None
+        },
         likely_cause,
         next_steps,
         confidence,
@@ -266,6 +272,24 @@ mod tests {
         assert_eq!(value["confidence"], "unknown");
         assert!(value["likelyCause"].is_string());
         assert!(value["nextSteps"].as_array().unwrap().len() >= 2);
+    }
+
+    #[test]
+    fn device_removal_card_keeps_only_the_verified_reason() {
+        let header =
+            "larp: host GPU failure: Present; device removed: Problema interno (0x887A0020)";
+        let crash = card(0x887a_0005, &[header], None);
+        let value = serde_json::to_value(crash).unwrap();
+        assert_eq!(
+            value["deviceRemovalReason"],
+            "DXGI_ERROR_DRIVER_INTERNAL_ERROR (0x887A0020)"
+        );
+        assert_eq!(card(1, &[header], None).device_removal_reason, None);
+        let debug = header.replace("device removed:", "debug layer:");
+        assert_eq!(
+            card(0x887a_0005, &[&debug], None).device_removal_reason,
+            None
+        );
     }
 
     #[test]

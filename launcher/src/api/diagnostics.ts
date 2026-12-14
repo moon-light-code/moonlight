@@ -6,6 +6,7 @@ export interface Crash {
   /** Unsigned process status, or null when the OS supplied no exit code. */
   exitCode: number | null
   faultingModule: string | null
+  deviceRemovalReason?: string | null
   likelyCause: string
   nextSteps: string[]
   confidence: 'likely' | 'unknown'

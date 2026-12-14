@@ -571,6 +571,18 @@ fn play_removal_preserves_only_the_terminal_device_reason() {
     let generic = removed(&[]);
     assert_eq!(removed(&[GPU_HUNG]), HUNG_NOTICE);
     assert_eq!(removed(&[&reset]), RESET_NOTICE);
+    let internal = GPU_HUNG.replace(
+        "Fehler (0x887A0006)",
+        "Problema interno del driver (0x887A0020)",
+    );
+    assert_eq!(
+        removed(&[&internal]),
+        "GPU failure (0x887A0005). DXGI_ERROR_DRIVER_INTERNAL_ERROR (0x887A0020)."
+    );
+    assert_eq!(
+        removed(&[&internal.replace("887A0020", "887A00200")]),
+        generic
+    );
     let quoted = format!("  title said: {GPU_HUNG}");
     let header = reset.split_once("; no debug layer").unwrap().0;
     let debug = format!("{header}; debug layer: previous error (0x887A0006)");

@@ -1772,6 +1772,24 @@ pub(crate) fn frame_thread() {
     }
 }
 
+// Localized DXGI descriptions can contain line breaks before the HRESULT.
+// The launcher parses only the failure header, never arbitrary later output.
+fn append_removal_reason(text: &mut String, reason: &str) {
+    text.push_str("; device removed: ");
+    text.push_str(&reason.replace(['\r', '\n'], " "));
+}
+
+#[test]
+fn the_removal_hresult_stays_on_the_failure_header() {
+    for newline in ["\r", "\n", "\r\n"] {
+        let mut text = String::from("host GPU device removed");
+        append_removal_reason(&mut text, &format!("Problema interno{newline}del driver (0x887A0020)"));
+        assert!(!text.contains(['\r', '\n']));
+        assert!(text.starts_with("host GPU device removed; device removed: Problema interno"));
+        assert!(text.ends_with("del driver (0x887A0020)"));
+    }
+}
+
 /// Ends the run on a host GPU failure: what failed, the removal reason and
 /// the debug layer's first error, if any (`LARP_D3D12_DEBUG=1` names
 /// the command, on a D3D12 that has the layer).
@@ -1782,7 +1800,7 @@ pub(crate) fn fail(what: std::fmt::Arguments) -> ! {
         // SAFETY: a plain query.
         if let Err(e) = unsafe { host.device.GetDeviceRemovedReason() } {
             removed = true;
-            text.push_str(&format!("; device removed: {e}"));
+            append_removal_reason(&mut text, &e.to_string());
             log_removal_context();
         }
         match host.log_messages() {

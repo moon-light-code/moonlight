@@ -9,7 +9,7 @@ import { views } from '../views'
 
 export function renderCrashCard(crash: Crash): string {
   const code = crash.exitCode == null ? '' : '0x' + crash.exitCode.toString(16).toUpperCase().padStart(8, '0')
-  const details = [code, crash.faultingModule].filter(Boolean).join(' · ')
+  const details = [code, crash.faultingModule, crash.deviceRemovalReason].filter(Boolean).join(' · ')
   const title = crash.confidence === 'unknown'
     ? tx('Possible cause · {0}', t(crash.likelyCause))
     : tx(crash.likelyCause)

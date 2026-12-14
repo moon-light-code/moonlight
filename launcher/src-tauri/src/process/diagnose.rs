@@ -158,6 +158,7 @@ pub(super) fn removal_reason(header: &str) -> Option<&'static str> {
     match code {
         "887A0006)" => Some("DXGI_ERROR_DEVICE_HUNG (0x887A0006)"),
         "887A0007)" => Some("DXGI_ERROR_DEVICE_RESET (0x887A0007)"),
+        "887A0020)" => Some("DXGI_ERROR_DRIVER_INTERNAL_ERROR (0x887A0020)"),
         _ => None,
     }
 }
