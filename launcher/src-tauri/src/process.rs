@@ -350,6 +350,7 @@ const MANAGED_LARP_ENV_KEYS: &[&str] = &[
     "LARP_RT",
     "LARP_SUBRENDER_WORKERS",
     "LARP_LAZY_PIPELINES",
+    "LARP_PRUNE_CACHE",
     "LARP_PERF_OVERLAY",
     "LARP_HIDE_PIPELINE_BANNER",
     "LARP_GAME_LANGUAGE",
@@ -380,6 +381,20 @@ fn is_managed_larp_env(upper_name: &str) -> bool {
 }
 
 const NATIVE_MODS_OVERRIDE: &str = "LARP_NO_MODS";
+
+fn prune_cache_enabled(config: &Config) -> bool {
+    prune_cache_enabled_for(config, crate::updater::CURRENT_VERSION)
+}
+
+fn prune_cache_enabled_for(config: &Config, current_version: &str) -> bool {
+    match config.launch.prune_cache.as_str() {
+        "auto" => true,
+        "keep" => false,
+        // Safe default while unanswered for the current version: never send
+        // LARP_PRUNE_CACHE=1 before the player has explicitly answered.
+        _ => config.cache_prompt_version == current_version && !config.cache_prompt_keep,
+    }
+}
 
 fn prepare_command(config: &Config, root: &Path, kind: Kind) -> Result<Command> {
     prepare_command_for_adapter(config, root, kind, std::env::var_os("LARP_WARP").as_deref())
@@ -631,6 +646,10 @@ fn prepare_command_for_adapter(
         .env(
             "LARP_LAZY_PIPELINES",
             if launch.lazy_pipelines { "1" } else { "0" },
+        )
+        .env(
+            "LARP_PRUNE_CACHE",
+            if prune_cache_enabled(config) { "1" } else { "0" },
         )
         .env(
             "LARP_PERF_OVERLAY",
@@ -3626,5 +3645,34 @@ mod tests {
             ps_single_quote("\u{2018}a\u{201A}b\u{201B}"),
             "'\u{2018}\u{2018}a\u{201A}\u{201A}b\u{201B}\u{201B}'"
         );
+    }
+
+    #[test]
+    fn prune_cache_defaults_off_until_ask_prompt_is_answered() {
+        let mut config = Config::default();
+        assert_eq!(config.launch.prune_cache, "ask");
+        assert!(!prune_cache_enabled_for(&config, "0.7.1"));
+
+        // Answered for an older version must default off again after upgrading.
+        config.cache_prompt_version = "0.7.0".into();
+        config.cache_prompt_keep = false;
+        assert!(!prune_cache_enabled_for(&config, "0.7.1"));
+
+        // Answered "Keep old files" for the current version stays off.
+        config.cache_prompt_version = "0.7.1".into();
+        config.cache_prompt_keep = true;
+        assert!(!prune_cache_enabled_for(&config, "0.7.1"));
+
+        // Answered "Delete old files" for the current version enables pruning.
+        config.cache_prompt_keep = false;
+        assert!(prune_cache_enabled_for(&config, "0.7.1"));
+
+        // Explicit modes override per-version answers.
+        config.launch.prune_cache = "keep".into();
+        assert!(!prune_cache_enabled_for(&config, "0.7.1"));
+        config.launch.prune_cache = "auto".into();
+        config.cache_prompt_version.clear();
+        config.cache_prompt_keep = true;
+        assert!(prune_cache_enabled_for(&config, "0.7.1"));
     }
 }
