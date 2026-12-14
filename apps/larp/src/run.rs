@@ -99,6 +99,16 @@ pub fn run(
     });
     println!("console        {}", larp_hle::console::current().name());
     larp_hle::cardmem::ask(card_budget.map(|mb| mb << 20));
+    let host = HostPolicy::default();
+    // The same two lists the loader walks.
+    let info = image.info();
+    let names = info.imports.iter().chain(&info.delay_imports).map(|m| m.dll.as_str());
+    for dll in missing_title_dlls(names, title_dir, &|dll| title_dll(&host, dll)) {
+        println!(
+            "missing dll    {dll} is not in {}: copy your game dump again",
+            title_dir.display()
+        );
+    }
     let dlls = larp_loader::load_title_dlls(image.info(), title_dir, &images, &wanted)?;
     for (name, dll) in &dlls {
         println!("title dll      {name} at {:#x}", dll.base());
@@ -507,6 +517,18 @@ fn title_dll(host: &larp_hle::HostPolicy, dll: &str) -> bool {
     !host.allows(dll) && !larp_hle::registry().iter().any(|m| m.serves(dll))
 }
 
+/// The title DLLs among its imports that `title_dir` does not have. Every
+/// call into one then traps as an "unimplemented import" (#1442).
+fn missing_title_dlls<'a>(
+    imports: impl Iterator<Item = &'a str>,
+    title_dir: &Path,
+    wanted: &dyn Fn(&str) -> bool,
+) -> Vec<&'a str> {
+    imports
+        .filter(|dll| wanted(&dll.to_ascii_lowercase()) && !title_dir.join(dll).is_file())
+        .collect()
+}
+
 /// Title DLLs the title loads itself (`LoadLibrary`) that nothing imports,
 /// e.g. The title's upscaler behind its FidelityFX loader.
 struct LateDlls {
@@ -624,5 +646,19 @@ impl LoaderLock {
             self.free.notify_one();
         }
         result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn title_dlls_absent_from_the_game_folder_are_named() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let host = larp_hle::HostPolicy::default();
+        let imports = ["KERNEL32.dll", "XboxBvhBuilder.dll", "Cargo.toml"];
+        let missing = missing_title_dlls(imports.into_iter(), dir, &|dll| title_dll(&host, dll));
+        assert_eq!(missing, ["XboxBvhBuilder.dll"]);
     }
 }

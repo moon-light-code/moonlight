@@ -279,7 +279,7 @@ pub(crate) fn check_preset(facts: &Facts, console: &str, texture: &str) -> Optio
     })
 }
 
-/// Files of the game dump whose absence the title asserts on.
+/// Files of the game dump the title cannot start without.
 const GAME_FILES: &[(&str, &str)] = &[
     (
         "appdata0.rpf",
@@ -289,6 +289,14 @@ const GAME_FILES: &[(&str, &str)] = &[
         "data/ttdb/graphics/ttdb_graphics.ttpf",
         "data/ttdb/graphics/ttdb_graphics.ttpf",
     ),
+    // The title's own DLLs that VODKA loads (#1442).
+    ("XboxBvhBuilder.dll", "XboxBvhBuilder.dll"),
+    (
+        "amd_fidelityfx_loader_xbox.dll",
+        "amd_fidelityfx_loader_xbox.dll",
+    ),
+    ("libHttpClient.GDK.dll", "libHttpClient.GDK.dll"),
+    ("Bink2Scarlett.dll", "Bink2Scarlett.dll"),
 ];
 
 pub(crate) fn check_game_files(game_dir: &Path) -> Check {
@@ -737,6 +745,12 @@ mod shared_tests {
         header[..2].copy_from_slice(b"MZ");
         fs::write(exe, header).unwrap();
         assert_eq!(check_game_files(temp.path()).status, Status::Ok);
+        let dll = temp.path().join("XboxBvhBuilder.dll");
+        fs::remove_file(&dll).unwrap();
+        let missing = check_game_files(temp.path());
+        assert_eq!(missing.status, Status::Bad);
+        assert!(missing.detail.contains("XboxBvhBuilder.dll"));
+        fs::write(dll, b"fixture").unwrap();
         fs::remove_file(temp.path().join(GAME_FILES[0].0)).unwrap();
         let missing = check_game_files(temp.path());
         assert_eq!(missing.status, Status::Bad);
