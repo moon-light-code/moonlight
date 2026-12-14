@@ -64,6 +64,15 @@ const QUADS_FILE: &str = "quad-pipelines.txt";
 /// the next launch preloads them into RAM during startup (`make::listed`).
 const DRAWN_FILE: &str = "drawn-pipelines.txt";
 
+/// The newest drawn keys the history keeps: 4,096 distinct keys, by each key's
+/// last line. Each kept key is preloaded at every start and each host pipeline
+/// holds its driver code in RAM, so an unbounded history costs memory at every
+/// launch and a longer read every start. A key drawn again in a later run is
+/// appended again, so its last draw is expressible; the history is shortened
+/// only after a complete read (issue #1090).
+const DRAWN_MOST: usize = 4_096;
+const _: () = assert!(DRAWN_MOST > 0);
+
 /// The stages a record names, by their number in it.
 const STAGES: [&str; 8] = ["vertex", "pixel", "domain", "hull", "geometry", "compute", "amplification", "mesh"];
 
@@ -378,34 +387,45 @@ fn read_keys(path: &Path) -> HashSet<String> {
 }
 
 // Adapted from hodenbaer #1521 (dd6bfd84), following HailLucifer666 #1090.
-fn read_key_lines(mut reader: impl BufRead) -> HashSet<String> {
+/// Every valid key line, in file order, handed to `line`; whether the scan
+/// reached the end of the input. A read error leaves a prefix behind, and a
+/// caller that rewrites the file must not act on one: the rest may hold the
+/// newest draws. Skipped malformed lines do not count as an early stop - they
+/// are not keys, and dropping them is why the file is rewritten at all.
+fn scan_key_lines(mut reader: impl BufRead, mut line: impl FnMut(&str)) -> bool {
     // Both files contain the 32 lowercase hex digits of key_of or quad_key.
     // A corrupt line must neither end the scan at an invalid UTF-8 byte nor
     // grow the line buffer indefinitely. Accept LF, CRLF and a whole final
     // key without a terminator. Stop on a real read error.
     const MAX_LINE: usize = 32 + 2 + 1; // key, CRLF, and one byte to detect an overlong line
-    let mut keys = HashSet::new();
     let mut buf = Vec::with_capacity(MAX_LINE);
     loop {
         buf.clear();
         match (&mut reader).take(MAX_LINE as u64).read_until(b'\n', &mut buf) {
-            Ok(0) | Err(_) => break,
+            Ok(0) => return true,
+            Err(_) => return false,
             Ok(MAX_LINE) => {
                 if !buf.ends_with(b"\n") && reader.skip_until(b'\n').is_err() {
-                    break;
+                    return false;
                 }
                 continue;
             }
             Ok(_) => {}
         }
-        let line = buf.strip_suffix(b"\r\n").or_else(|| buf.strip_suffix(b"\n")).unwrap_or(&buf);
-        if line.len() == 32 && line.iter().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
-            let key = std::str::from_utf8(line).expect("ASCII hex");
-            if !keys.contains(key) {
-                keys.insert(key.to_owned());
-            }
+        let text = buf.strip_suffix(b"\r\n").or_else(|| buf.strip_suffix(b"\n")).unwrap_or(&buf);
+        if text.len() == 32 && text.iter().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+            line(std::str::from_utf8(text).expect("ASCII hex"));
         }
     }
+}
+
+fn read_key_lines(reader: impl BufRead) -> HashSet<String> {
+    let mut keys = HashSet::new();
+    scan_key_lines(reader, |key| {
+        if !keys.contains(key) {
+            keys.insert(key.to_owned());
+        }
+    });
     keys
 }
 
@@ -807,10 +827,67 @@ pub(crate) fn quads() -> HashSet<String> {
     read_keys(&dir.join(QUADS_FILE))
 }
 
-/// The keys of the graphics pipelines actually drawn in earlier runs.
+/// The keys a drawn history holds, bounded to [`DRAWN_MOST`] by each key's last
+/// line, and the keys to write back when the file holds more lines than that or
+/// repeats one. `None` means leave the file alone: a read error left only a
+/// prefix, and writing it back would drop the newest draws.
+fn bounded_drawn(reader: impl BufRead) -> (HashSet<String>, Option<Vec<String>>) {
+    let mut lines = Vec::new();
+    let complete = scan_key_lines(reader, |key| lines.push(key.to_owned()));
+    if !complete {
+        return (lines.into_iter().collect(), None);
+    }
+    // Newest first, by each key's last line, so a key drawn again in a later
+    // run keeps the place its last draw earned.
+    let mut kept: Vec<String> = Vec::with_capacity(DRAWN_MOST.min(lines.len()));
+    let mut seen = HashSet::new();
+    for key in lines.iter().rev() {
+        if kept.len() == DRAWN_MOST {
+            break;
+        }
+        if seen.insert(key.clone()) {
+            kept.push(key.clone());
+        }
+    }
+    let rewrite = (kept.len() < lines.len()).then(|| kept.iter().rev().cloned().collect());
+    (kept.into_iter().collect(), rewrite)
+}
+
+/// Writes `keys` a line each through a file beside `path` renamed over it, so a
+/// kill leaves the old history or the new one, never a torn one. The temporary
+/// name carries the process id, so a stale file from a killed run is not reused.
+fn write_whole(path: &Path, keys: &[String]) -> io::Result<()> {
+    let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+    let temp = path.with_file_name(format!("{name}.{}", std::process::id()));
+    let written = (|| {
+        let mut out = BufWriter::new(std::fs::File::create(&temp)?);
+        for key in keys {
+            writeln!(out, "{key}")?;
+        }
+        out.flush()?;
+        out.get_ref().sync_data()
+    })();
+    if let Err(e) = written {
+        let _ = std::fs::remove_file(&temp);
+        return Err(e);
+    }
+    std::fs::rename(&temp, path)
+}
+
+/// The keys of the graphics pipelines actually drawn in earlier runs, bounded
+/// to the newest [`DRAWN_MOST`]. The file is shortened to those only after a
+/// complete read found more lines or a repeat.
 pub(crate) fn drawn() -> HashSet<String> {
     let Some(dir) = super::blobs::dir() else { return HashSet::new() };
-    read_keys(&dir.join(DRAWN_FILE))
+    let path = dir.join(DRAWN_FILE);
+    let Ok(file) = std::fs::File::open(&path) else { return HashSet::new() };
+    let (keys, rewrite) = bounded_drawn(BufReader::new(file));
+    if let Some(kept) = rewrite {
+        if let Err(e) = write_whole(&path, &kept) {
+            tracing::warn!(error = %e, path = %path.display(), "drawn pipelines: the history is not shortened");
+        }
+    }
+    keys
 }
 
 type Shaders = Vec<(&'static str, String)>;
@@ -1275,6 +1352,54 @@ mod tests {
             let reader = BufReader::with_capacity(3, input.as_bytes().chain(Failed));
             assert_eq!(read_key_lines(reader), HashSet::from([a.to_owned()]));
         }
+    }
+
+    // #1090: the history is bounded at the read, and a read that stopped early
+    // must never be written back over the file.
+    #[test]
+    fn a_read_error_never_shortens_the_history() {
+        struct Failed;
+        impl Read for Failed {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                Err(io::Error::other("read stopped"))
+            }
+        }
+
+        let a = "0123456789abcdef0123456789abcdef";
+        // A repeated prefix would be compacted to one line if the error were
+        // treated as EOF, replacing the history with the part that was read.
+        let input = format!("{a}\n{a}\n");
+        let (keys, rewrite) = bounded_drawn(BufReader::new(input.as_bytes().chain(Failed)));
+        assert_eq!(keys, HashSet::from([a.to_owned()]));
+        assert_eq!(rewrite, None, "a prefix must not be written over the history");
+    }
+
+    #[test]
+    fn an_oversized_history_keeps_its_newest_keys() {
+        let keys: Vec<String> = (0..DRAWN_MOST as u64 + 10).map(|n| format!("{n:032x}")).collect();
+        let text: String = keys.iter().map(|key| format!("{key}\n")).collect();
+        let (got, rewrite) = bounded_drawn(text.as_bytes());
+        let kept = rewrite.expect("an oversized history is rewritten");
+        assert_eq!(kept, keys[10..].to_vec(), "the newest draws, in file order");
+        assert_eq!(got, kept.into_iter().collect::<HashSet<_>>());
+    }
+
+    #[test]
+    fn a_history_within_the_cap_is_left_alone() {
+        let a = format!("{:032x}", 0);
+        let b = format!("{:032x}", 1);
+        let (got, rewrite) = bounded_drawn(format!("{a}\n{b}\n").as_bytes());
+        assert_eq!(rewrite, None);
+        assert_eq!(got, HashSet::from([a, b]));
+    }
+
+    #[test]
+    fn a_repeated_key_counts_as_its_later_draw() {
+        let a = format!("{:032x}", 0);
+        let b = format!("{:032x}", 1);
+        let (got, rewrite) = bounded_drawn(format!("{a}\n{b}\n{a}\n").as_bytes());
+        assert_eq!(rewrite, Some(vec![b.clone(), a.clone()]), "kept by last line");
+        assert_eq!(got, HashSet::from([a, b]));
     }
 
     #[test]
