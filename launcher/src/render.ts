@@ -206,7 +206,7 @@ function getFieldDimState(key: string): { disabled: boolean; offHint?: string } 
   if (state.config?.linux?.pins && Object.hasOwn(state.config.linux.pins, key)) {
     return { disabled: true, offHint: t('Pinned in Settings → Game & Launcher') }
   }
-  if (state.config.launch.dsInput === 'sdl' && ['dsTriggers', 'dsTriggerStrength', 'dsLightbar'].includes(key)) {
+  if (state.config.launch.dsInput === 'sdl' && ['dsTriggers', 'dsTriggerStrength', 'dsLightbar', 'dsTouchpadMapSpeed'].includes(key)) {
     return { disabled: true }
   }
   const up = settingValue('upscaler')

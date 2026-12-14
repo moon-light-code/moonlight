@@ -139,6 +139,16 @@ export const launchFields: LaunchFieldMeta[] = [
     ],
   },
   {
+    key: 'dsTouchpadMapSpeed',
+    label: 'Touchpad Map Speed',
+    description: 'How fast your fingers move and zoom the map, from 25 to 300%. Leave blank for the default, 100%.',
+    control: 'integer',
+    min: 25,
+    max: 300,
+    placeholder: 'Default',
+    unit: '%',
+  },
+  {
     key: 'dsLightbar',
     label: 'Light Bar',
     description: '',
@@ -477,7 +487,9 @@ export const graphicsTabFields: string[] = [
 ]
 
 /** Controller settings. */
-export const dualsenseFields: string[] = ['dsInput', 'dsTriggers', 'dsTriggerStrength', 'dsLightbar', 'dsHaptics']
+export const dualsenseFields: string[] = [
+  'dsInput', 'dsTriggers', 'dsTriggerStrength', 'dsLightbar', 'dsHaptics', 'dsTouchpadMapSpeed',
+]
 
 /** Screen effects and camera settings. */
 export const postfxFields: string[] = [

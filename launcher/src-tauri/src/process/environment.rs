@@ -94,6 +94,7 @@ pub(super) const MANAGED_LARP_ENV_KEYS: &[&str] = &[
     "LARP_DS_TRIGGERS",
     "LARP_DS_HAPTICS",
     "LARP_DS_TRIGGER_STRENGTH",
+    "LARP_DS_TOUCHPAD_MAP_SPEED",
     "LARP_DS_LIGHTBAR",
     "LARP_MIP_BIAS",
     "LARP_KEPT_MIPS_MB",
@@ -448,6 +449,13 @@ pub(super) fn build(
         "strong" | "medium" | "weak" | "off"
     ) {
         child.env("LARP_DS_TRIGGER_STRENGTH", &launch.ds_trigger_strength);
+    }
+    if let Some(percent) = launch.ds_touchpad_map_speed {
+        // 150 -> "1.50"
+        child.env(
+            "LARP_DS_TOUCHPAD_MAP_SPEED",
+            format!("{}.{:02}", percent / 100, percent % 100),
+        );
     }
     if launch.ds_lightbar != "dynamic" && !launch.ds_lightbar.is_empty() {
         child.env("LARP_DS_LIGHTBAR", &launch.ds_lightbar);
