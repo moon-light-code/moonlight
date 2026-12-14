@@ -991,7 +991,8 @@ function formatSliderReadout(
   key: string,
   val: string,
 ): { text: string; isDefault: boolean; index: number; min: number; max: number; pct: number } {
-  if (key === 'first_person_fov') {
+  // The FOV rows (first person, third person, vehicle): whole degrees, the leftmost stop the game's own.
+  if (key.endsWith('_fov')) {
     return fovSlider(definitions.get(key)?.choices ?? [], val, t('Default'))
   }
   if (key === 'upscaler_sharpening') {
@@ -1496,7 +1497,7 @@ function renderTitleSettingRow(def: Definition): string {
   let controlHtml = ''
   let cellClass = 'setting-control-cell'
 
-  if (!isRes && (def.key === 'upscaler_sharpening' || def.key === 'gamma' || def.key === 'first_person_fov')) {
+  if (!isRes && (def.key === 'upscaler_sharpening' || def.key === 'gamma' || def.key.endsWith('_fov'))) {
     const sl = formatSliderReadout(def.key, current)
     controlHtml = `
       <div class="slider-control">
@@ -4584,7 +4585,7 @@ function wireEvents(): void {
         const steps = ['off', '0.1', '0.2', '0.3', '0.4', '0.5', '0.6', '0.7', '0.8', '0.9', '1']
         saveTitleSetting(key, steps[idx] ?? 'default', undefined, 180)
         syncSliderInPlace(key)
-      } else if (key === 'first_person_fov') {
+      } else if (key.endsWith('_fov')) {
         saveTitleSetting(key, fovSetting(definitions.get(key)?.choices ?? [], idx), undefined, 180)
         syncSliderInPlace(key)
       } else if (key === 'gamma') {

@@ -610,7 +610,7 @@ fn act_on(s: &mut State, act: u32) {
     s.menu.note = None;
     if let Some(e) = s.menu.edit {
         let def = s.opts[o].def;
-        if def.target == Target::FirstPersonFov {
+        if def.target.is_fov() {
             fov::adjust(s, o, e, act);
             return;
         }
@@ -682,7 +682,7 @@ fn change(s: &mut State, o: usize, to: Pick) {
     if let Err(e) = save_choice(&s.path, &mut s.file, def, text) {
         // The FOV slider previews before confirmation. All other choices
         // remain unapplied until the save succeeds, so retry stays possible.
-        if def.target == Target::FirstPersonFov {
+        if def.target.is_fov() {
             super::ours(def.target, opt.written());
         }
         s.menu.note = Some("Could not save settings.ini. Check file access and try again.".into());
@@ -954,6 +954,11 @@ fn show(s: &mut State) {
     let list = on_page(s, page);
     let at = s.menu.cursor[page].min(list.len().saturating_sub(1));
     let top = s.menu.top[page];
+    // The FOV rows on screen: the mouse moves the selected one's slider, or
+    // the only one shown while nothing is being edited (`overlay::menu_slider_column`).
+    let fov_rows = (0..VISIBLE)
+        .filter(|slot| list.get(top + slot).is_some_and(|&o| s.opts[o].def.target.is_fov()))
+        .count();
     let mut rows = Vec::new();
     rows.push(title_bar(page));
     let about_page = match PAGES[page] {
@@ -975,11 +980,12 @@ fn show(s: &mut State) {
         };
         let opt = &s.opts[o];
         let selected = top + slot == at;
-        if opt.def.target == Target::FirstPersonFov {
+        if opt.def.target.is_fov() {
             let edit = s.menu.edit.filter(|_| selected);
             rows.push(fov::row(opt, selected, edit));
-            if selected || s.menu.edit.is_none() {
-                s.menu.slider = Some(previous.take().unwrap_or_else(|| fov::Slider::new(top + slot, o)));
+            if selected || (fov_rows == 1 && s.menu.edit.is_none()) {
+                let mine = previous.take().filter(|p| p.is_for(top + slot, o));
+                s.menu.slider = Some(mine.unwrap_or_else(|| fov::Slider::new(top + slot, o)));
             }
             continue;
         }
@@ -1068,7 +1074,7 @@ fn show(s: &mut State) {
         );
     }
     rows.push(rule());
-    let hints = if s.menu.edit.is_some() && selected.is_some_and(|o| o.def.target == Target::FirstPersonFov) {
+    let hints = if s.menu.edit.is_some() && selected.is_some_and(|o| o.def.target.is_fov()) {
         "Left/Right adjust   Down reset   A/Enter save   B/Esc cancel"
     } else if s.menu.edit.is_some() {
         "Left/Right choose   A/Enter set   B/Esc cancel"

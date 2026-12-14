@@ -28,6 +28,22 @@ pub fn on() -> bool {
     ON.load(Ordering::Acquire)
 }
 
+/// The first-person camera is what the title renders now: the option is on
+/// and the camera's handoff found the gameplay camera in view mode 2
+/// (`apps/larp` `first_person_fov`). In a vehicle the title can keep a
+/// third-person camera while the option is on; this tells them apart.
+static LIVE: AtomicBool = AtomicBool::new(false);
+
+/// Set at each camera handoff (`apps/larp` `first_person_fov`).
+pub fn note_live(live: bool) {
+    LIVE.store(live, Ordering::Release);
+}
+
+/// Whether the title renders its first-person camera now (see [`note_live`]).
+pub fn live() -> bool {
+    ON.load(Ordering::Acquire) && LIVE.load(Ordering::Acquire)
+}
+
 /// At the entry of the title's camera selector: the view mode at `mode`
 /// is made first person while the option is on, and the title's own again
 /// once it is off.

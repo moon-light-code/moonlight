@@ -48,6 +48,8 @@ To watch the opening videos, turn off **Settings → Game & Paths → Skip Intro
 
 First-person FOV requires the supported 1.0.2.1 game executable. Open **Settings → Graphics → First-person FOV** or use **F10 → Picture** in the game. Select **Default** to keep the original camera, or choose 70° to 120°. The number is the base horizontal angle on a 16:9 screen. Zoom and camera effects can change the visible angle. **F7** switches camera mode on supported builds.
 
+Third-person FOV and Vehicle FOV (`third_person_fov`, `third_person_vehicle_fov`, build 1.0.2.1) widen the view behind the character on foot and behind a vehicle you are in, as larpcity/larp does: choose 80° to 120° horizontal at 16:9 in **Settings → Graphics** or **F10 → Picture**, or **Default** for the game's own (about 79°). Cutscenes, the cinematic camera and the first-person view are left alone; aiming widens less and a scope not at all.
+
 ### Linux launcher
 
 For releases with `vodka-linux-x86_64.tar.gz`, extract the archive on a Linux filesystem and run `./vodka-launcher` from the extracted `vodka` directory. The desktop launcher uses Python 3.10+ and Tk. It can check your setup, prepare shaders and launch the Windows runtime through Proton with umu or an initialized Wine prefix. The Windows portable ZIP also includes the command-line helpers. See the [Linux guide](linux/README.md) for dependencies and known limitations. Linux support is experimental.

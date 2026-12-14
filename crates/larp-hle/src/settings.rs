@@ -86,8 +86,8 @@ impl Opt {
 
     fn text(&self, pick: Pick) -> String {
         match pick {
-            None if self.def.target == Target::FirstPersonFov => "Game default".to_owned(),
-            Some(i) if self.def.target == Target::FirstPersonFov => format!("{} deg", self.def.choices[i].text),
+            None if self.def.target.is_fov() => "Game default".to_owned(),
+            Some(i) if self.def.target.is_fov() => format!("{} deg", self.def.choices[i].text),
             Some(i) if matches!(self.def.target, Target::Upscaler) && self.def.choices[i].text == "off" => {
                 "Game Default (TAAU)".to_owned()
             }
@@ -139,6 +139,16 @@ static FIRST_PERSON_FOV: AtomicU8 = AtomicU8::new(0);
 /// Horizontal first-person FOV at 16:9, or None to leave the game in control.
 pub fn first_person_fov() -> Option<f32> {
     let degrees = FIRST_PERSON_FOV.load(Ordering::Relaxed);
+    (degrees != 0).then_some(f32::from(degrees))
+}
+
+// The same for the third-person view, on foot and in a vehicle (`crate::fov`).
+static THIRD_PERSON_FOV: [AtomicU8; 2] = [AtomicU8::new(0), AtomicU8::new(0)];
+
+/// Horizontal third-person FOV at 16:9 on foot (`vehicle: false`) or in a
+/// vehicle, or None to leave the game in control.
+pub fn third_person_fov(vehicle: bool) -> Option<f32> {
+    let degrees = THIRD_PERSON_FOV[usize::from(vehicle)].load(Ordering::Relaxed);
     (degrees != 0).then_some(f32::from(degrees))
 }
 
@@ -261,7 +271,7 @@ fn env(s: &Setting) -> Option<(String, f64)> {
             }
             _ => None,
         },
-        Target::FirstPersonFov => None,
+        Target::FirstPersonFov | Target::ThirdPersonFov { .. } => None,
         Target::DrawScale => parse_scale_env(&text, 0.20, 1.50),
         Target::CrowdDensity | Target::TrafficDensity => parse_scale_env(&text, 0.0, 1.50),
         Target::PanelScale => parse_panel_scale_env(&text),
@@ -300,6 +310,9 @@ fn ours(target: Target, value: Option<f64>) {
         Target::TextureDetail => larp_gpu::cardmem::ask_texture_drop(value.unwrap_or(0.0) as u32),
         Target::FirstPerson => crate::firstperson::set(value == Some(1.0)),
         Target::FirstPersonFov => FIRST_PERSON_FOV.store(value.unwrap_or(0.0) as u8, Ordering::Relaxed),
+        Target::ThirdPersonFov { vehicle } => {
+            THIRD_PERSON_FOV[usize::from(vehicle)].store(value.unwrap_or(0.0) as u8, Ordering::Relaxed)
+        }
         // Read once, at the first translation; the aim vignette by `apps/larp` through
         // [`screen_effect_kept`].
         Target::ScreenEffect(effect) => {
@@ -340,6 +353,7 @@ fn ours_status(target: Target) -> String {
         Target::TrafficDensity => crate::population::traffic_status(),
         Target::FirstPerson
         | Target::FirstPersonFov
+        | Target::ThirdPersonFov { .. }
         | Target::ScreenEffect(_)
         | Target::DrawScale
         | Target::PanelScale
@@ -748,6 +762,7 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             | Target::TextureDetail
             | Target::FirstPerson
             | Target::FirstPersonFov
+            | Target::ThirdPersonFov { .. }
             | Target::ScreenEffect(_)
             | Target::DisplayMode
             | Target::Hdr
@@ -786,6 +801,7 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             | Target::TextureDetail
             | Target::FirstPerson
             | Target::FirstPersonFov
+            | Target::ThirdPersonFov { .. }
             | Target::ScreenEffect(_)
             | Target::DisplayMode
             | Target::Hdr

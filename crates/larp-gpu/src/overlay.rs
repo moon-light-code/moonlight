@@ -519,10 +519,16 @@ fn slider_column(panel: &Panel, (width, height): (u32, u32), [x, y]: [f32; 2], d
     let (w, h) = size(panel, &look);
     let local = |v: f32, output, extent| (v * output as f32 - ((output - extent * s) / 2) as f32) / s as f32;
     let y = local(y, height, h);
+    // With several sliders shown, only the selected one follows the mouse: the
+    // menu has one slider state, that of the selected row.
+    let sliders = panel.rows.iter().filter(|r| matches!(r.band, Band::Slider { .. })).count();
     let mut at = top(panel, &look);
     for row in &panel.rows {
         let bottom = at + row_height(&row.band, &look);
-        if matches!(row.band, Band::Slider { .. }) && (dragging || (at as f32..bottom as f32).contains(&y)) {
+        if let Band::Slider { selected, .. } = row.band
+            && (sliders == 1 || selected)
+            && (dragging || (at as f32..bottom as f32).contains(&y))
+        {
             return Some((local(x, width, w) - look.margin as f32) / CELL_W as f32);
         }
         at = bottom;

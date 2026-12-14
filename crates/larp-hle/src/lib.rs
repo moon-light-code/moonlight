@@ -12,6 +12,8 @@
 //! then the host if [`HostPolicy`] allows that DLL, then `Missing`.
 
 pub mod firstperson;
+// Ported from larpcity/larp (crates/larp-hle/src/fov.rs): the third-person field of view.
+pub mod fov;
 mod host;
 pub mod modules;
 pub mod mouselook;

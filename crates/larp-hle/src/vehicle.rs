@@ -401,30 +401,8 @@ pub fn seat() -> Seat {
     let (seat, veh_type, wheelchair) = if base == 0 || !in_play(base) {
         (Seat::None, None, false)
     } else {
-        // SAFETY: build 1.0.2.1 local player & ECS state, pointer-checked at every step.
-        unsafe {
-            let player = ((base + LOCAL_PLAYER) as *const u64).read_unaligned();
-            if !ptr_ok(player) {
-                (Seat::None, None, false)
-            } else {
-                let handle = ((player + 0x9c) as *const u32).read_unaligned();
-                match vehicle_ped_is_in(base, player, handle) {
-                    None => (Seat::None, None, false),
-                    Some(veh) if is_driver_of(base, veh, player) => {
-                        let vt = vehicle_model_type(veh);
-                        // Wheelchairs keep the player in seat 0 while using on-foot
-                        // LT/RT aim & shoot controls (matching `0x144efb330`); report
-                        // `Passenger` so driving remaps stay off and auto-center holds.
-                        if is_wheelchair_veh(base, veh) {
-                            (Seat::Passenger, vt, true)
-                        } else {
-                            (classify_driver_seat(vt), vt, false)
-                        }
-                    }
-                    Some(veh) => (Seat::Passenger, vehicle_model_type(veh), false),
-                }
-            }
-        }
+        // SAFETY: build 1.0.2.1, in play.
+        unsafe { seat_at(base) }
     };
     let code = seat as u8;
     if LAST.swap(code, Ordering::Relaxed) != code {
@@ -437,6 +415,56 @@ pub fn seat() -> Seat {
         );
     }
     seat
+}
+
+/// Where the local player of the image at `base` sits, its vehicle's model
+/// type, and whether that is a wheelchair.
+///
+/// # Safety
+/// `base` is the mapped build 1.0.2.1 image, in play.
+unsafe fn seat_at(base: usize) -> (Seat, Option<u32>, bool) {
+    // SAFETY: build 1.0.2.1 local player & ECS state, pointer-checked at every step.
+    unsafe {
+        let player = ((base + LOCAL_PLAYER) as *const u64).read_unaligned();
+        if !ptr_ok(player) {
+            (Seat::None, None, false)
+        } else {
+            let handle = ((player + 0x9c) as *const u32).read_unaligned();
+            match vehicle_ped_is_in(base, player, handle) {
+                None => (Seat::None, None, false),
+                Some(veh) if is_driver_of(base, veh, player) => {
+                    let vt = vehicle_model_type(veh);
+                    // Wheelchairs keep the player in seat 0 while using on-foot
+                    // LT/RT aim & shoot controls (matching `0x144efb330`); report
+                    // `Passenger` so driving remaps stay off and auto-center holds.
+                    if is_wheelchair_veh(base, veh) {
+                        (Seat::Passenger, vt, true)
+                    } else {
+                        (classify_driver_seat(vt), vt, false)
+                    }
+                }
+                Some(veh) => (Seat::Passenger, vehicle_model_type(veh), false),
+            }
+        }
+    }
+}
+
+/// The camera in play for a reader with its own image base (`crate::fov`),
+/// which needs neither the keyboard-driving hooks nor this module's base:
+/// `None` out of play (front end, pause, map or no local player), else
+/// whether a cinematic or other non-gameplay camera renders, and the seat.
+///
+/// # Safety
+/// `base` is the mapped build 1.0.2.1 image.
+pub(crate) unsafe fn camera_at(base: usize) -> Option<(bool, Seat)> {
+    if !in_play(base) {
+        return None;
+    }
+    // SAFETY: the caller's image, in play.
+    let (cinematic, _) = unsafe { cinematic_camera_active_in(base) };
+    // SAFETY: as above.
+    let (seat, _, _) = unsafe { seat_at(base) };
+    Some((cinematic, seat))
 }
 
 unsafe fn director_rendering(dir: u64, dominant: u64) -> bool {

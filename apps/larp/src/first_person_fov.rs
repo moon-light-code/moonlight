@@ -154,12 +154,6 @@ fn apply(lens: &mut f32, native: f32, horizontal: f32) {
 }
 
 unsafe extern "C" fn before_publish(regs: *mut Regs) {
-    let Some(horizontal) = larp_hle::settings::first_person_fov() else {
-        return;
-    };
-    if !larp_hle::firstperson::on() {
-        return;
-    }
     let base = BASE.load(Ordering::Acquire);
     // SAFETY: callhook stores the original return slot at the end of Regs.
     let regs = unsafe { &*regs };
@@ -170,8 +164,19 @@ unsafe extern "C" fn before_publish(regs: *mut Regs) {
     {
         return;
     }
+    if !larp_hle::firstperson::on() {
+        larp_hle::firstperson::note_live(false);
+        return;
+    }
     // SAFETY: checked publisher call, during the camera update.
-    if let Some(native) = unsafe { gameplay_lens(base) } {
+    let native = unsafe { gameplay_lens(base) };
+    // The third-person FOV (`larp_hle::fov`) leaves alone only a view that is
+    // first person now, not every view while the option is on.
+    larp_hle::firstperson::note_live(native.is_some());
+    let Some(horizontal) = larp_hle::settings::first_person_fov() else {
+        return;
+    };
+    if let Some(native) = native {
         // SAFETY: RCX points at the caller's aligned, private stack frame.
         // Only this field changes. The title publishes it at 0xf5202a.
         let lens = unsafe { &mut *((regs.rcx as usize + FOV) as *mut f32) };

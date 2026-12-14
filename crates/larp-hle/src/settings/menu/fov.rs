@@ -1,4 +1,4 @@
-//! The Picture page's first-person slider. Preview changes through the
+//! The Picture page's FOV sliders (first person, third person on foot and in a vehicle). Preview changes through the
 //! camera's live value, saving only on confirmation or mouse release.
 
 use windows_sys::Win32::Foundation::{POINT, RECT};
@@ -56,6 +56,11 @@ pub(super) struct Slider {
 }
 
 impl Slider {
+    /// The slider of the row at `row`, option `option`.
+    pub(super) fn is_for(&self, row: usize, option: usize) -> bool {
+        self.row == row && self.option == option
+    }
+
     pub(super) fn new(row: usize, option: usize) -> Self {
         // A press that predates the row becoming visible cannot start a drag.
         Self {
