@@ -44,6 +44,31 @@ LARP_FRAME_GENERATION=off bash linux/run.sh "/path/to/title" -- --console series
 
 **Only the last command starts gameplay.** Substitute `balanced` or `fast` for `full` to change preparation mode. Preparation uses the same prefix and cache as gameplay. `setup.sh --check` checks local files and tools. `run.sh --print-env "/path/to/title"` previews the command. Both avoid starting a runner or creating state. `--config` starts the runtime to show paths. The first Proton invocation may initialize the prefix and let umu provision its Steam runtime. `--dry-run` loads the supplied image and binds imports without passing `--execute`. Use only trusted files and mods. Neither check confirms rendering.
 
+## Bottles (experimental)
+
+Use a dedicated 64-bit bottle with DXVK and vkd3d-proton enabled. Install the native
+x64 Microsoft `d3dcompiler_47` DLL in that bottle and select the native override.
+The batch file uses the manager's existing runner and DLL configuration. It does
+not install dependencies or start a second Wine session.
+
+1. Extract the Linux package so that `C:\vodka\vodka.exe` and `C:\vodka\linux\bottles.bat`
+   are visible in the bottle. Keep the `shader-replace` directory beside vodka.exe.
+2. The default game path is `C:\game\game_scarlett_master.exe`. For another location,
+   set `LARP_GAME_EXE` in the bottle to the full Windows executable path without
+   surrounding quotes. Give the bottle access to the game folder if sandboxed.
+3. In the bottle's command prompt run the first command and check for successful
+   shader preparation. Only the second command starts the game (Series S).
+
+```bat
+C:\vodka\linux\bottles.bat prepare
+C:\vodka\linux\bottles.bat play
+```
+
+For shortcuts use the bottle's `cmd.exe` with `/c` followed by the corresponding
+command. Both modes use `%LOCALAPPDATA%\larp\data` and `%LOCALAPPDATA%\larp\cache`
+inside that bottle. To reuse existing state, set `LARP_DATA_DIR` and `LARP_CACHE_DIR`
+to separate, writable absolute Windows paths. Keep a backup before changing prefixes.
+
 ## Existing Wine installation
 
 Use a dedicated, initialized 64-bit prefix with the standard `Z:` mapping to `/`. Configure x64 **vkd3d-proton** (`d3d12.dll`, `d3d12core.dll`) and **[DXVK](https://github.com/doitsujin/dxvk)** (`dxgi.dll`) in the prefix's `drive_c/windows/system32`, or put the three trusted x64 DLLs next to `vodka.exe`. Wine's built-ins alone are insufficient. Do not mix the same prefix between plain Wine and Proton.

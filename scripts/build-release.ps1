@@ -187,7 +187,7 @@ if ($WithLinux) {
     & $python.Source -B -c 'import sys; sys.exit(sys.version_info < (3, 10))'
     if ($LASTEXITCODE -ne 0) { throw 'Packaging with -WithLinux requires Python 3.10+ on PATH.' }
     $linuxPackager = Join-Path $repo 'linux\package.py'
-    foreach ($path in $linuxPackager, (Join-Path $repo 'linux\launcher.py')) {
+    foreach ($path in $linuxPackager, (Join-Path $repo 'linux\launcher.py'), (Join-Path $repo 'linux\bottles.bat')) {
         if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Missing Linux packaging input '$path'." }
     }
 }

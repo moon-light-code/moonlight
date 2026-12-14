@@ -35,6 +35,8 @@ class PackageTests(unittest.TestCase):
         self.output = self.base / "vodka-linux-x86_64.tar.gz"
         self.command = self.base / "package.py"
         shutil.copyfile(Path(__file__).resolve().parents[1] / "package.py", self.command)
+        self.bottles = self.base / "bottles.bat"
+        shutil.copyfile(Path(__file__).resolve().parents[1] / "bottles.bat", self.bottles)
         self.launcher = self.base / "launcher.py"
         self.launcher.write_bytes(b"import sys\r\nprint(sys.argv[1])\r\n")
         for name in FILES:
@@ -68,7 +70,7 @@ class PackageTests(unittest.TestCase):
             regular = [member.name for member in archive if member.isfile()]
             self.assertCountEqual(
                 regular,
-                ["vodka/" + name for name in (*FILES, "linux/launcher.py", "vodka-launcher")],
+                ["vodka/" + name for name in (*FILES, "linux/launcher.py", "linux/bottles.bat", "vodka-launcher")],
             )
             for item in archive:
                 self.assertEqual((item.uid, item.gid, item.mtime), (0, 0, 0))
@@ -84,6 +86,9 @@ class PackageTests(unittest.TestCase):
                     self.assertNotIn(b"\r", content)
                 if name == "linux/launcher.py":
                     self.assertEqual(content, self.launcher.read_bytes().replace(b"\r\n", b"\n"))
+                elif name == "linux/bottles.bat":
+                    expected = self.bottles.read_text(encoding="ascii").replace("\n", "\r\n")
+                    self.assertEqual(content, expected.encode("ascii"))
                 elif not executable:
                     self.assertEqual(content, (self.portable / name).read_bytes())
 
@@ -98,7 +103,7 @@ class PackageTests(unittest.TestCase):
 
     def test_incomplete_input_preserves_previous_release(self):
         self.output.write_bytes(b"previous")
-        for path in (self.portable / SHADERS[1], self.portable / "vodka.exe", self.launcher):
+        for path in (self.portable / SHADERS[1], self.portable / "vodka.exe", self.launcher, self.bottles):
             with self.subTest(path=path):
                 data = path.read_bytes()
                 path.unlink()

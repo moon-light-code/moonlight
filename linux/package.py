@@ -57,8 +57,9 @@ def payload(root: Path) -> dict[str, Path]:
     files = {name: checked(root / name) for name in REQUIRED}
     for name in sorted(names):
         files[f"shader-replace/{name}"] = checked(shaders / name)
-    # This file is Linux-only. Keep the Windows updater payload unchanged.
-    files["linux/launcher.py"] = checked(Path(__file__).with_name("launcher.py"))
+    # These helpers are Linux-only. Keep the Windows updater payload unchanged.
+    for helper in ("launcher.py", "bottles.bat"):
+        files[f"linux/{helper}"] = checked(Path(__file__).with_name(helper))
     return files
 
 
@@ -72,11 +73,15 @@ def write_archive(archive: tarfile.TarFile, files: dict[str, Path]) -> None:
         archive.addfile(item)
     for name in ["vodka-launcher", *files]:
         item = tarfile.TarInfo(f"vodka/{name}")
-        if name == "vodka-launcher" or name.endswith((".sh", ".py")):
+        if name == "vodka-launcher" or name.endswith((".sh", ".py", ".bat")):
             script = ENTRY if name == "vodka-launcher" else files[name].read_bytes()
             script = script.replace(b"\r\n", b"\n")
+            if name.endswith(".bat"):
+                script = script.replace(b"\n", b"\r\n")
+                item.mode = 0o644
+            else:
+                item.mode = 0o755
             item.size = len(script)
-            item.mode = 0o755
             archive.addfile(item, io.BytesIO(script))
         else:
             with files[name].open("rb") as stream:

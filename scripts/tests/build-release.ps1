@@ -57,6 +57,7 @@ try {
     foreach ($file in $linux) { Set-FixtureFile $file 'fixture' }
     Set-FixtureFile 'linux/build.sh' 'source only'
     Set-FixtureFile 'linux/launcher.py' 'print(1)'
+    Set-FixtureFile 'linux/bottles.bat' '@echo off'
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..\..\linux\package.py') -Destination (Join-Path $fixture 'linux\package.py')
     $rust = 'crates/larp-gpu/src/retired_shaders.rs'
     $list = 'const RETIRED: &[&str] = &['
@@ -168,7 +169,8 @@ try {
     if (Compare-Object @('vodka-win64.zip', $linuxName, 'SHA256SUMS.txt') $assets) { throw "Unexpected combined assets: $assets" }
     $entries = @(python -B -c "import sys, tarfile; print(*tarfile.open(sys.argv[1]).getnames(), sep='\n')" $linuxArchive)
     if ($LASTEXITCODE -or 'vodka/vodka-launcher' -notin $entries -or "vodka/$odName" -notin $entries -or
-        'vodka/linux/launcher.py' -notin $entries -or 'vodka/vodka-launcher.exe' -in $entries) {
+        'vodka/linux/launcher.py' -notin $entries -or 'vodka/linux/bottles.bat' -notin $entries -or
+        'vodka/vodka-launcher.exe' -in $entries) {
         throw "Incorrect Linux archive: $entries"
     }
     [IO.File]::Delete($linuxArchive)
