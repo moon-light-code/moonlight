@@ -260,6 +260,8 @@ pub(super) fn diagnose_run(
         0xC000_0005 => {
             if matches!(game_offset, Some(0x2215c35 | 0x23cf683)) {
                 "30-Second Hang Watchdog (0xC0000005): A game frame or shader/pipeline compile stalled for over 30s. Click Play again — compiled shaders are already saved. If it happens mid-game, close heavy background apps and check crashes.log.".into()
+            } else if module == "amd_fidelityfx_framegeneration_dx12.dll" {
+                "Access violation in FidelityFX Frame Generation (0xC0000005). Check launcher.log for an earlier GPU device error. If frame generation is enabled, retry with it off. If already off, share the matching crash record and GPU crash details.".into()
             } else if module == "amdxc64.dll" {
                 "Crash (0xC0000005 in AMD shader compiler): Update your AMD Radeon driver, try Series S, and share launcher.log if the crash repeats.".into()
             } else if matches!(module, "nvwgf2umx.dll" | "sl.interposer.dll") || module.contains("mfgunlocker") {
@@ -391,4 +393,20 @@ fn guest_code(tail: &str) -> Option<i32> {
     (token.len() == 8)
         .then(|| u32::from_str_radix(token, 16).ok().map(|c| c as i32))
         .flatten()
+}
+
+#[cfg(test)]
+mod fidelityfx_tests {
+    use super::*;
+
+    #[test]
+    fn identify_frame_generation_by_fault_site_only() {
+        let code = Some(0xC000_0005u32 as i32);
+        let fault = "larp: unhandled exception 0xc0000005 at amd_fidelityfx_framegeneration_dx12.dll+0x29ae (read 0x0)";
+        let message = diagnose_run(Kind::Play, code, None, fault);
+        assert!(message.contains("FidelityFX Frame Generation"));
+        assert!(!message.contains("MFG-Unlocker"));
+        let stack = "larp: unhandled exception 0xc0000005 at other.dll+0x10\n#1 amd_fidelityfx_framegeneration_dx12.dll+0x29ae";
+        assert!(!diagnose_run(Kind::Play, code, None, stack).contains("FidelityFX"));
+    }
 }
