@@ -10,9 +10,11 @@
 //! it passes is the constant 0, 0, 1, 1) whatever its size, and the
 //! console's display lays them over each other.
 //!
-//! The window's back buffer has the first plane's resolution. Later planes
-//! are sampled over the full buffer and blended in the order the title
-//! gives them, so a 4K interface scales to a 1080p scene. The interface is
+//! The window's back buffer has the first plane's resolution (under Wine,
+//! in a window over its whole monitor, the monitor's, with the first plane
+//! in its middle: `host::window_fit`). Later planes are sampled over the
+//! first plane's place and blended in the order the title gives them, so a
+//! 4K interface scales to a 1080p scene. The interface is
 //! premultiplied by its alpha when drawn into its cleared target, so the
 //! composition uses blend factors one and one minus source alpha.
 //!
@@ -257,6 +259,23 @@ pub(crate) fn record(
     viewed: DXGI_FORMAT,
     blend: bool,
 ) -> bool {
+    record_at(host, list, back, [0, 0], size, format, plane, viewed, blend)
+}
+
+/// [`record`] over the part of `size` at `at` in a larger `back`: the
+/// picture in the middle of a window's buffers, the bars left as they are.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn record_at(
+    host: &crate::host::Host,
+    list: &ID3D12GraphicsCommandList,
+    back: &ID3D12Resource,
+    at: [u32; 2],
+    size: [u32; 2],
+    format: DXGI_FORMAT,
+    plane: &ID3D12Resource,
+    viewed: DXGI_FORMAT,
+    blend: bool,
+) -> bool {
     let Some(pass) = pass(&host.device) else { return false };
     let Some(pipeline) = pass.pipeline(&host.device, format, blend) else { return false };
     let slot = pass.next.fetch_add(1, Ordering::Relaxed) % VIEWS;
@@ -286,14 +305,20 @@ pub(crate) fn record(
         list.SetGraphicsRoot32BitConstants(1, constants.len() as u32, constants.as_ptr().cast(), 0);
         list.OMSetRenderTargets(1, Some(&target), false, None);
         list.RSSetViewports(&[D3D12_VIEWPORT {
-            TopLeftX: 0.0,
-            TopLeftY: 0.0,
+            TopLeftX: at[0] as f32,
+            TopLeftY: at[1] as f32,
             Width: size[0] as f32,
             Height: size[1] as f32,
             MinDepth: 0.0,
             MaxDepth: 1.0,
         }]);
-        list.RSSetScissorRects(&[RECT { left: 0, top: 0, right: size[0] as i32, bottom: size[1] as i32 }]);
+        let [left, top] = at.map(|v| v as i32);
+        list.RSSetScissorRects(&[RECT {
+            left,
+            top,
+            right: left + size[0] as i32,
+            bottom: top + size[1] as i32,
+        }]);
         list.IASetPrimitiveTopology(windows::Win32::Graphics::Direct3D::D3D_PRIMITIVE_TOPOLOGY(4));
         list.DrawInstanced(3, 1, 0, 0);
     }

@@ -298,7 +298,11 @@ pub(super) fn window_message(mode: UiMode, hwnd: *mut std::ffi::c_void, message:
     }
     let at = ((lparam & 0xffff) as u16 as i16 as i32, ((lparam >> 16) & 0xffff) as u16 as i16 as i32);
     let size = client(hwnd);
-    let norm = size.map_or_else(cursor_norm, |s| norm_at(at.0, at.1, s));
+    // Over the picture, which may sit between bars in the window (`larp_gpu::picture_in_client`).
+    let norm = size.map_or_else(cursor_norm, |s| {
+        let (left, top, width, height) = larp_gpu::picture_in_client(s);
+        norm_at(at.0 - left, at.1 - top, (width, height))
+    });
     let place = |norm: [f32; 2]| {
         let moved = cursor_norm() != norm;
         CURSOR_X.store(norm[0].to_bits(), Ordering::Relaxed);

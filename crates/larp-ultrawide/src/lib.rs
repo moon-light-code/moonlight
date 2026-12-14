@@ -49,9 +49,16 @@ fn resolve_options(custom: Option<(u32, u32)>, ini: impl FnOnce() -> options::Op
 /// Reads `uw-options.ini` in `dir` (created there on first start) and starts
 /// the patcher and the borderless watcher it asks for. `game_dir` is the
 /// title's folder, for the version check (its `MicrosoftGame.Config`).
-/// Call once, before the title is mapped.
-pub fn start(dir: PathBuf, game_dir: Option<PathBuf>) -> Started {
-    start_at(dir, game_dir, None)
+/// `wine`: running under Wine; `letterboxes`: whether VODKA's swap chain
+/// draws the bars in a window over a whole monitor of that size (the
+/// watcher then makes no backdrop). Call once, before the title is mapped.
+pub fn start(
+    dir: PathBuf,
+    game_dir: Option<PathBuf>,
+    wine: bool,
+    letterboxes: fn(u32, u32) -> bool,
+) -> Started {
+    start_at(dir, game_dir, None, wine, letterboxes)
 }
 
 /// [`start`] uses VODKA's pools where they cover the ini settings. With
@@ -61,7 +68,13 @@ pub fn start(dir: PathBuf, game_dir: Option<PathBuf>) -> Started {
 /// `uw-options.ini` is then neither read nor made, and the back-buffer
 /// block, the render-target heaps and the page pool are left to VODKA
 /// ([`options::Options::hosted`]).
-pub fn start_at(dir: PathBuf, game_dir: Option<PathBuf>, custom: Option<(u32, u32)>) -> Started {
+pub fn start_at(
+    dir: PathBuf,
+    game_dir: Option<PathBuf>,
+    custom: Option<(u32, u32)>,
+    wine: bool,
+    letterboxes: fn(u32, u32) -> bool,
+) -> Started {
     let _ = std::fs::create_dir_all(&dir);
     let _ = sys::DIR.set(dir.clone());
     if let Some(game) = game_dir
@@ -84,9 +97,18 @@ pub fn start_at(dir: PathBuf, game_dir: Option<PathBuf>, custom: Option<(u32, u3
     };
     if o.borderless != options::Borderless::Off {
         let (mode, res) = (o.borderless, o.res);
+        // VODKA: under Wine a window over its whole monitor can get the
+        // picture in its middle with bars from VODKA's swap chain; `stretch`
+        // keeps it filling the window.
+        if wine
+            && mode == options::Borderless::Stretch
+            && std::env::var_os("LARP_BORDERLESS_STRETCH").is_none()
+        {
+            set_env("LARP_BORDERLESS_STRETCH", "1");
+        }
         std::thread::Builder::new()
             .name("ultrawide-window".into())
-            .spawn(move || window::borderless_watcher(mode, res))
+            .spawn(move || window::borderless_watcher(mode, res, letterboxes))
             .ok();
     }
     Started { res: o.res, ui, hosted: o.hosted, patching, ini: dir.join("uw-options.ini") }

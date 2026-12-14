@@ -15119,7 +15119,7 @@ unsafe extern "system" {
 }
 
 /// Whether we run under Wine (ntdll exports `wine_get_version`).
-pub(crate) fn on_wine() -> bool {
+pub fn on_wine() -> bool {
     static WINE: OnceLock<bool> = OnceLock::new();
     *WINE.get_or_init(|| {
         use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleA, GetProcAddress};
@@ -16112,6 +16112,14 @@ impl Host {
         // The scene plane sets the presentation size. Overlay planes, including
         // the Series S 4K UI, are sampled at that size when composed.
         let size @ [width, height] = [desc.Width as u32, desc.Height];
+        // Under Wine, a window over its whole monitor takes buffers of the
+        // monitor's size with the picture in their middle ([`window_fit`]).
+        let covered = COVERED.load(Ordering::Acquire);
+        let (window @ [window_w, window_h], at) = window_fit(
+            (covered != 0 && !frame_sized()).then(|| [(covered >> 32) as u32, covered as u32]),
+            size,
+        );
+        let letterboxed = window != size;
         if !over.is_empty() {
             static ONCE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
             if !ONCE.swap(true, Ordering::Relaxed) {
@@ -16149,7 +16157,7 @@ impl Host {
                 return None;
             }
         }
-        if (p.width, p.height, p.format) != (width, height, format) {
+        if (p.width, p.height, p.format) != (window_w, window_h, format) {
             // Presents sent ahead hold back buffers until they have run.
             settle_now(WHY_SYNC);
             // Advance the target-view epoch strictly before `ResizeBuffers`
@@ -16160,28 +16168,16 @@ impl Host {
             // SAFETY: no back buffer is held; every submission was waited for.
             let resized = unsafe {
                 p.swap_chain
-                    .ResizeBuffers(buffers(), width, height, format, swap_chain_flags())
+                    .ResizeBuffers(buffers(), window_w, window_h, format, swap_chain_flags())
             };
             match resized {
                 Ok(()) => {
-                    (p.width, p.height, p.format) = (width, height, format);
-                    let was = SWAPCHAIN_SIZE.swap(
-                        (u64::from(width) << 32) | u64::from(height),
-                        Ordering::AcqRel,
-                    );
-                    let (was_w, was_h) = (was >> 32, was & 0xFFFF_FFFF);
-                    let shown = SHOWN_IN.load(Ordering::Acquire);
-                    // Another aspect: a borderless window fits it again on its own thread.
-                    if was != 0
-                        && shown != 0
-                        && u64::from(width) * was_h != u64::from(height) * was_w
-                    {
-                        post_refit(HWND(shown as *mut std::ffi::c_void));
-                    }
+                    (p.width, p.height, p.format) = (window_w, window_h, format);
                     crate::hdr::apply_swap_chain(&p.swap_chain, format);
                     tracing::info!(
-                        width,
-                        height,
+                        width = window_w,
+                        height = window_h,
+                        picture = ?size,
                         format = format.0,
                         frame,
                         "swap chain: buffers made again for another size or format"
@@ -16189,9 +16185,29 @@ impl Host {
                     self.log_video_memory("right after the swap chain's buffers were made again");
                 }
                 Err(e) => {
-                    tracing::warn!(error = %e, width, height, "swap chain: not resized");
+                    tracing::warn!(error = %e, width = window_w, height = window_h, "swap chain: not resized");
                     return None;
                 }
+            }
+        }
+        let placed = if letterboxed {
+            (u64::from(at[0]) << 32) | u64::from(at[1])
+        } else {
+            u64::MAX
+        };
+        if PLACED.load(Ordering::Acquire) != placed {
+            PLACED.store(placed, Ordering::Release);
+        }
+        // The picture's size, also when the buffers kept theirs (a window over
+        // its monitor): the borderless fit and the ultrawide watcher read it.
+        let packed = (u64::from(width) << 32) | u64::from(height);
+        if SWAPCHAIN_SIZE.load(Ordering::Acquire) != packed {
+            let was = SWAPCHAIN_SIZE.swap(packed, Ordering::AcqRel);
+            let (was_w, was_h) = (was >> 32, was & 0xFFFF_FFFF);
+            let shown = SHOWN_IN.load(Ordering::Acquire);
+            // Another aspect: a borderless window fits it again on its own thread.
+            if was != 0 && shown != 0 && u64::from(width) * was_h != u64::from(height) * was_w {
+                post_refit(HWND(shown as *mut std::ffi::c_void));
             }
         }
         // Select one scene for generation, both warp paths, readbacks and direct
@@ -16287,7 +16303,28 @@ impl Host {
                 unread.extend(from);
             }
             crate::barriers::record_textures(list, &read);
-            list.CopyResource(&back, copy_src);
+            if letterboxed {
+                // Flip buffers keep nothing of their last frame: the bars are
+                // cleared each time, then the picture copied between them.
+                to(&mut state, D3D12_RESOURCE_STATE_RENDER_TARGET);
+                list.ClearRenderTargetView(
+                    self.rtv(0, Some(&back), None),
+                    &[0.0, 0.0, 0.0, 1.0],
+                    Some(&bars(window, at, size)),
+                );
+                to(&mut state, D3D12_RESOURCE_STATE_COPY_DEST);
+                let whole = |texture: &ID3D12Resource| D3D12_TEXTURE_COPY_LOCATION {
+                    // SAFETY: a borrowed pointer the location never releases.
+                    pResource: std::mem::transmute_copy(texture),
+                    Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
+                    Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
+                        SubresourceIndex: 0,
+                    },
+                };
+                list.CopyTextureRegion(&whole(&back), at[0], at[1], 0, &whole(copy_src), None);
+            } else {
+                list.CopyResource(&back, copy_src);
+            }
             if let Some(ref w) = sl_warped {
                 copy.hold(Box::new(w.clone()));
             }
@@ -16299,7 +16336,17 @@ impl Host {
             if drawn {
                 to(&mut state, D3D12_RESOURCE_STATE_RENDER_TARGET);
                 for plane in &over {
-                    crate::planes::record(self, list, &back, size, format, &plane.0.texture, plane.1, true);
+                    crate::planes::record_at(
+                        self,
+                        list,
+                        &back,
+                        at,
+                        size,
+                        format,
+                        &plane.0.texture,
+                        plane.1,
+                        true,
+                    );
                 }
             }
             let capture = crate::capture::wanted(frame)
@@ -16314,12 +16361,12 @@ impl Host {
                 .flatten();
             // The layer's panel over the frame, if one shows (expects and leaves `back` in COPY_DEST).
             // When the overlay is hidden, skip the redundant `state -> COPY_DEST` barrier and
-            // transition directly `state -> PRESENT` below.
+            // transition directly `state -> PRESENT` below. Placed in the whole window, bars included.
             let overlay = if crate::overlay::shown() {
                 if state != D3D12_RESOURCE_STATE_COPY_DEST {
                     to(&mut state, D3D12_RESOURCE_STATE_COPY_DEST);
                 }
-                crate::overlay::record(self, list, &back, format, width, height)
+                crate::overlay::record(self, list, &back, format, window_w, window_h)
             } else {
                 None
             };
@@ -16482,6 +16529,11 @@ impl Host {
                 Ordering::Release,
             );
             SHOWN_IN.store(hwnd.0 as usize, Ordering::Release);
+            // A window placed over its monitor before it was shown in (the
+            // built-in VI-Ultrawide's) sends nothing more to say so.
+            if on_wine() {
+                note_cover(hwnd);
+            }
             // Apply startup window mode asynchronously via PostMessageW to the
             // window thread so we never deadlock the Win32 message loop from
             // the render thread. Defaults to borderless fullscreen unless
@@ -17603,7 +17655,10 @@ pub fn display_mode_status() -> String {
 /// consumed and should go no further. The swap chain is not touched: its
 /// buffers keep the title's size and stretch to the window, as they do to
 /// a window of any size, so neither the copy into them nor frame
-/// generation (made for the picture's size) is told anything.
+/// generation (made for the picture's size) is told anything. Under Wine,
+/// a window over its whole monitor is noted ([`note_cover`]), and the next
+/// present makes the buffers the monitor's size for a picture that fits it
+/// with bars ([`window_fit`]).
 pub fn alt_enter(hwnd: *mut std::ffi::c_void, message: u32, wparam: usize, lparam: isize) -> bool {
     let shown = SHOWN_IN.load(Ordering::Acquire);
     if message == WM_APP_BORDERLESS && hwnd as usize == shown {
@@ -17622,6 +17677,10 @@ pub fn alt_enter(hwnd: *mut std::ffi::c_void, message: u32, wparam: usize, lpara
         message,
         WM_ACTIVATE | WM_SIZE | WM_DISPLAYCHANGE | WM_DPICHANGED | WM_WINDOWPOSCHANGED
     );
+    // Under Wine, however the window came to cover its monitor or left it.
+    if watched && message != WM_ACTIVATE && hwnd as usize == shown && on_wine() {
+        note_cover(HWND(hwnd));
+    }
     let borderless = if watched && hwnd as usize == shown {
         WINDOWED
             .lock()
@@ -17760,6 +17819,15 @@ static WINDOWED: Mutex<Option<Windowed>> = Mutex::new(None);
 static SWAPCHAIN_SIZE: AtomicU64 = AtomicU64::new(0);
 /// Full-monitor black backdrop window behind a letterboxed borderless game window.
 static BACKDROP: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+/// Under Wine, the client size `(width << 32) | height` of the shown window
+/// while it covers its whole monitor ([`note_cover`]); 0 while it does not.
+/// A picture of another aspect is then drawn in the middle of buffers of
+/// that size ([`window_fit`]) instead of over a second, backdrop window.
+static COVERED: AtomicU64 = AtomicU64::new(0);
+/// Where the last present drew the picture in its buffers, `(left << 32) |
+/// top`, while they are larger than it ([`window_fit`]); `u64::MAX` while
+/// it fills them. Read by [`picture_in_client`].
+static PLACED: AtomicU64 = AtomicU64::new(u64::MAX);
 
 /// `WM_APP_BORDERLESS` parameter: fit an already borderless window again
 /// ([`refit_borderless`]).
@@ -17788,6 +17856,115 @@ fn fit_aspect(mw: i32, mh: i32, sw: u32, sh: u32) -> (i32, i32, i32, i32) {
         }
     }
     (0, 0, mw, mh)
+}
+
+/// The swap chain's size for a picture of `size` in a window over the whole
+/// of a monitor of `covered` (`None`: no such window), and where the
+/// picture's top-left corner goes in it. The monitor's size when the
+/// picture fits it pixel for pixel with bars ([`fit_aspect`]); otherwise the
+/// picture's own, stretched to the window as before.
+fn window_fit(covered: Option<[u32; 2]>, size: [u32; 2]) -> ([u32; 2], [u32; 2]) {
+    let Some([mw, mh]) = covered else {
+        return (size, [0, 0]);
+    };
+    let (ox, oy, w, h) = fit_aspect(mw as i32, mh as i32, size[0], size[1]);
+    if [w as u32, h as u32] == size && size != [mw, mh] {
+        ([mw, mh], [ox as u32, oy as u32])
+    } else {
+        (size, [0, 0])
+    }
+}
+
+/// The parts of buffers of `window` around a picture of `size` at `at`:
+/// the bars, cleared to black.
+fn bars(window: [u32; 2], at: [u32; 2], size: [u32; 2]) -> Vec<RECT> {
+    let [ww, wh] = window.map(|v| v as i32);
+    let [left, top] = at.map(|v| v as i32);
+    let (right, bottom) = (left + size[0] as i32, top + size[1] as i32);
+    [
+        RECT {
+            left: 0,
+            top: 0,
+            right: ww,
+            bottom: top,
+        },
+        RECT {
+            left: 0,
+            top: bottom,
+            right: ww,
+            bottom: wh,
+        },
+        RECT {
+            left: 0,
+            top,
+            right: left,
+            bottom,
+        },
+        RECT {
+            left: right,
+            top,
+            right: ww,
+            bottom,
+        },
+    ]
+    .into_iter()
+    .filter(|r| r.right > r.left && r.bottom > r.top)
+    .collect()
+}
+
+/// Whether the picture keeps buffers of its own size whatever the window:
+/// frame generation (the layer's, Streamline's, or Intel's swap chain) and
+/// Frame Warp make and place their frames at the picture's size.
+fn frame_sized() -> bool {
+    crate::xefg::on()
+        || crate::streamline::active()
+        || crate::framewarp::active()
+        || crate::dlssfg::in_play()
+}
+
+/// `LARP_BORDERLESS_STRETCH`: the picture fills a borderless window, bars or not.
+fn borderless_stretch() -> bool {
+    std::env::var("LARP_BORDERLESS_STRETCH")
+        .ok()
+        .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "on" | "true"))
+}
+
+/// Where the picture is drawn in the shown window's client area of `client`
+/// (width, height): `(left, top, width, height)`, all of it unless the
+/// buffers are the window's with bars around the picture ([`window_fit`],
+/// whose buffers are the client area's size). For the cursor over the
+/// title's menus (`larp-hle`).
+pub fn picture_in_client(client: (i32, i32)) -> (i32, i32, i32, i32) {
+    let at = PLACED.load(Ordering::Acquire);
+    let size = SWAPCHAIN_SIZE.load(Ordering::Acquire);
+    if at == u64::MAX || size == 0 {
+        return (0, 0, client.0, client.1);
+    }
+    (
+        (at >> 32) as i32,
+        at as u32 as i32,
+        (size >> 32) as i32,
+        size as u32 as i32,
+    )
+}
+
+/// For the built-in VI-Ultrawide's borderless watcher: whether, under Wine,
+/// a window over the whole of a `width` x `height` monitor gets the picture
+/// in its middle with bars from the swap chain ([`window_fit`]), so the
+/// watcher covers the monitor and makes no backdrop window. True before the
+/// swap chain is made; false where the picture would be scaled or frame
+/// generation keeps buffers of its size ([`frame_sized`]): the watcher then
+/// fits the window and its backdrop as before.
+pub fn letterboxes_in_window(width: u32, height: u32) -> bool {
+    if !on_wine() || borderless_stretch() {
+        return false;
+    }
+    let packed = SWAPCHAIN_SIZE.load(Ordering::Acquire);
+    if packed == 0 {
+        return true;
+    }
+    let size = [(packed >> 32) as u32, packed as u32];
+    !frame_sized() && window_fit(Some([width, height]), size).0 != size
 }
 
 /// The backdrop window, once made.
@@ -18047,7 +18224,8 @@ fn fit_borderless(hwnd: HWND) -> Option<Fit> {
         let packed = SWAPCHAIN_SIZE.load(Ordering::Acquire);
         let (sw, sh) = ((packed >> 32) as u32, packed as u32);
         // Under Wine, winex11 makes a window full-screen only if it covers its
-        // whole monitor; a smaller window over a second one is not that.
+        // whole monitor; a smaller window over a second one is not that. The
+        // picture keeps its shape inside the window instead ([`note_cover`]).
         let (ox, oy, fit_w, fit_h) = if wine || env_on("LARP_BORDERLESS_STRETCH") {
             (0, 0, mw, mh)
         } else {
@@ -18117,6 +18295,62 @@ fn fit_borderless(hwnd: HWND) -> Option<Fit> {
             letterboxed,
             monitor: handle.0 as isize,
         })
+    }
+}
+
+/// Under Wine, notes whether the shown `hwnd` covers the whole of its
+/// monitor ([`COVERED`]): borderless here, or made so by the built-in
+/// VI-Ultrawide. Its swap chain then takes the monitor's size and the
+/// picture is drawn in its middle, so one window shows the bars. Kept as it
+/// was while minimized or when the window or its monitor is not known.
+/// Plain queries only: on the window's thread, or when the swap chain is made.
+fn note_cover(hwnd: HWND) {
+    let _dpi = PerMonitorDpiAwareness::enter();
+    use windows::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
+    };
+    let stretch = borderless_stretch();
+    // SAFETY: plain queries of our caller's window and its monitor; none sends a message.
+    let covered = unsafe {
+        let mut monitor = MONITORINFO {
+            cbSize: size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        let (mut window, mut client) = (RECT::default(), RECT::default());
+        if IsIconic(hwnd).as_bool()
+            || !GetMonitorInfoW(
+                MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST),
+                &mut monitor,
+            )
+            .as_bool()
+            || GetWindowRect(hwnd, &mut window).is_err()
+            || GetClientRect(hwnd, &mut client).is_err()
+        {
+            return;
+        }
+        // The client area's size: what the swap chain is shown in (the
+        // monitor's, unless edges were left on the window).
+        let (cw, ch) = (client.right - client.left, client.bottom - client.top);
+        if window == monitor.rcMonitor && !stretch && cw > 0 && ch > 0 {
+            (u64::from(cw as u32) << 32) | u64::from(ch as u32)
+        } else {
+            0
+        }
+    };
+    if COVERED.swap(covered, Ordering::AcqRel) == covered {
+        return;
+    }
+    if covered != 0 {
+        tracing::info!(
+            width = covered >> 32,
+            height = covered & 0xFFFF_FFFF,
+            "display mode: the window covers its monitor; a picture of another aspect is drawn in its middle \
+             with black bars"
+        );
+    } else {
+        tracing::info!(
+            "display mode: the window no longer covers its monitor; the picture fills it"
+        );
     }
 }
 
@@ -19046,9 +19280,10 @@ mod prelude_sends_tests {
 #[cfg(test)]
 mod borderless_tests {
     use super::{
-        ASKED_BORDERLESS, ASKED_WINDOWED, Borderless, PerMonitorDpiAwareness, fit_aspect,
-        startup_borderless,
+        ASKED_BORDERLESS, ASKED_WINDOWED, Borderless, PerMonitorDpiAwareness, bars, fit_aspect,
+        startup_borderless, window_fit,
     };
+    use windows::Win32::Foundation::RECT;
 
     #[test]
     fn fit_aspect_letterboxes_and_pillarboxes_cleanly() {
@@ -19069,6 +19304,71 @@ mod borderless_tests {
         assert_eq!(fit_aspect(1366, 768, 1920, 1080), (0, 0, 1366, 768));
         // 16:10 on 16:9 (10% bars) is still pillarboxed.
         assert_eq!(fit_aspect(1920, 1080, 1680, 1050), (96, 0, 1728, 1080));
+    }
+
+    #[test]
+    fn a_covered_monitor_takes_the_picture_pixel_for_pixel_in_its_middle() {
+        // 16:9 on 32:9 and on 21:9: the monitor's buffers, the picture 1:1 in the middle.
+        assert_eq!(
+            window_fit(Some([5120, 1440]), [2560, 1440]),
+            ([5120, 1440], [1280, 0])
+        );
+        assert_eq!(
+            window_fit(Some([3440, 1440]), [2560, 1440]),
+            ([3440, 1440], [440, 0])
+        );
+        // 16:9 on 16:10: bars above and below.
+        assert_eq!(
+            window_fit(Some([2560, 1600]), [2560, 1440]),
+            ([2560, 1600], [0, 80])
+        );
+    }
+
+    #[test]
+    fn a_picture_that_does_not_fit_one_to_one_keeps_its_own_buffers() {
+        assert_eq!(window_fit(None, [2560, 1440]), ([2560, 1440], [0, 0]));
+        // The monitor's own size: nothing to fit.
+        assert_eq!(
+            window_fit(Some([5120, 1440]), [5120, 1440]),
+            ([5120, 1440], [0, 0])
+        );
+        // It would be scaled (4K on 32:9, 4K on 16:10), or its bars are slivers.
+        assert_eq!(
+            window_fit(Some([5120, 1440]), [3840, 2160]),
+            ([3840, 2160], [0, 0])
+        );
+        assert_eq!(
+            window_fit(Some([2560, 1600]), [3840, 2160]),
+            ([3840, 2160], [0, 0])
+        );
+        assert_eq!(
+            window_fit(Some([1360, 768]), [1920, 1080]),
+            ([1920, 1080], [0, 0])
+        );
+        // Larger than the monitor.
+        assert_eq!(
+            window_fit(Some([1920, 1080]), [2560, 1440]),
+            ([2560, 1440], [0, 0])
+        );
+    }
+
+    #[test]
+    fn bars_cover_what_the_picture_does_not() {
+        let rect = |left, top, right, bottom| RECT {
+            left,
+            top,
+            right,
+            bottom,
+        };
+        assert_eq!(
+            bars([5120, 1440], [1280, 0], [2560, 1440]),
+            [rect(0, 0, 1280, 1440), rect(3840, 0, 5120, 1440)]
+        );
+        assert_eq!(
+            bars([2560, 1600], [0, 80], [2560, 1440]),
+            [rect(0, 0, 2560, 80), rect(0, 1520, 2560, 1600)]
+        );
+        assert!(bars([2560, 1440], [0, 0], [2560, 1440]).is_empty());
     }
 
     #[test]

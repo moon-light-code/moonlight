@@ -146,8 +146,9 @@ pub mod wcdemand;
 mod writers;
 
 pub use host::{
-    alt_enter, ask_display_mode, closes_game_window, display_mode_status, mesh_shader_support, on_background_thread,
-    on_every_report, on_failure, on_frame_thread, on_report, on_window_gone, on_window_input,
+    alt_enter, ask_display_mode, closes_game_window, display_mode_status, letterboxes_in_window,
+    mesh_shader_support, on_background_thread, on_every_report, on_failure, on_frame_thread,
+    on_report, on_window_gone, on_window_input, on_wine, picture_in_client,
     require_gameplay_device, set_frame_threads, window_input,
 };
 pub use hostmem::title_wc_heap;

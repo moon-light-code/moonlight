@@ -375,6 +375,12 @@ pub(crate) fn dlss_wanted() -> bool {
     }
 }
 
+/// Whether frame generation is asked for or still generates: its frames are
+/// made for and placed in a swap chain of the picture's size.
+pub(crate) fn in_play() -> bool {
+    wanted().1 != 0 || generated_each() != 0
+}
+
 /// The frames generated to each of the title's as of its last present (0:
 /// off), and the generator (its index and one; 0: off); changed only by
 /// [`switch`], under the lock of [`PRESENTING`], which holds a presenting

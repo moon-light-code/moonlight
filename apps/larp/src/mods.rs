@@ -165,7 +165,13 @@ pub fn start_ultrawide(game_dir: Option<&Path>) {
     let Some(dir) = std::env::current_exe().ok().and_then(|exe| exe.parent().map(|d| d.join("ultrawide"))) else {
         return;
     };
-    let started = larp_ultrawide::start_at(dir, game_dir.map(Path::to_path_buf), custom);
+    let started = larp_ultrawide::start_at(
+        dir,
+        game_dir.map(Path::to_path_buf),
+        custom,
+        larp_gpu::on_wine(),
+        larp_gpu::letterboxes_in_window,
+    );
     if started.patching
         && let Some(output) = started.res
     {

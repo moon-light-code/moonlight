@@ -1,5 +1,9 @@
 //! Borderless fullscreen. A watcher finds this process's top-level window and places it on its monitor:
 //! `Fit` keeps the picture's shape (centred, black bars from a backdrop window), `Stretch` fills the monitor.
+//! VODKA: where VODKA's swap chain draws the bars itself (under Wine, a picture that fits the monitor pixel for
+//! pixel), `Fit` also covers the whole monitor, with no backdrop and no topmost. Two windows whose order changes
+//! with the focus flicker under a compositor (KWin), and winex11 makes a window full-screen only if it covers its
+//! monitor.
 #![allow(unsafe_code)]
 use crate::options::Borderless;
 use crate::sys::*;
@@ -34,10 +38,18 @@ fn pump() {
 }
 
 /// `want`: the picture's size from the options; without it, the window's own shape is kept.
-pub fn borderless_watcher(mode: Borderless, want: Option<(u32, u32)>) {
+/// `letterboxes`: whether VODKA draws the bars in a window over the whole of a monitor of that size; asked each
+/// time, as it follows the picture's size and frame generation.
+pub fn borderless_watcher(
+    mode: Borderless,
+    want: Option<(u32, u32)>,
+    letterboxes: fn(u32, u32) -> bool,
+) {
     let pid = unsafe { GetCurrentProcessId() };
     let mut aspect = want.map(|(w, h)| w as f64 / h as f64);
     let mut backdrop: Hwnd = std::ptr::null_mut();
+    // VODKA: the window was made topmost (above its backdrop) and not put back since.
+    let mut raised = false;
     loop {
         std::thread::sleep(std::time::Duration::from_millis(250));
         pump();
@@ -54,7 +66,8 @@ pub fn borderless_watcher(mode: Borderless, want: Option<(u32, u32)>) {
             let mut mi = MonitorInfo { size: size_of::<MonitorInfo>() as u32, monitor: Rect::default(), work: Rect::default(), flags: 0 };
             if GetMonitorInfoW(mon, &mut mi) == 0 { continue; }
             let m = mi.monitor;
-            let target = match (mode, aspect) { (Borderless::Fit, Some(a)) => fit(m, a), _ => m };
+            let hosted = mode == Borderless::Fit && letterboxes((m.r - m.l) as u32, (m.b - m.t) as u32);
+            let target = match (mode, aspect) { (Borderless::Fit, Some(a)) if !hosted => fit(m, a), _ => m };
             let bars = (target.l, target.t, target.r, target.b) != (m.l, m.t, m.r, m.b);
             let fg = GetForegroundWindow() == f.hwnd;
             if bars && backdrop.is_null() {
@@ -71,7 +84,8 @@ pub fn borderless_watcher(mode: Borderless, want: Option<(u32, u32)>) {
                 // 0x4000 ASYNCWINDOWPOS | 0x20 FRAMECHANGED | 0x4 NOZORDER | 0x10 NOACTIVATE
                 SetWindowPos(f.hwnd, std::ptr::null_mut(), target.l, target.t, target.r - target.l, target.b - target.t, 0x4000 | 0x20 | 0x4 | 0x10);
             }
-            if bars && fg { SetWindowPos(f.hwnd, -1isize as Hwnd, 0, 0, 0, 0, 0x2 | 0x1 | 0x10); } // topmost, above the backdrop
+            if bars && fg { SetWindowPos(f.hwnd, -1isize as Hwnd, 0, 0, 0, 0, 0x2 | 0x1 | 0x10); raised = true; } // topmost, above the backdrop
+            else if raised && hosted { SetWindowPos(f.hwnd, -2isize as Hwnd, 0, 0, 0, 0, 0x2 | 0x1 | 0x10); raised = false; } // VODKA: no longer
         }
     }
 }
