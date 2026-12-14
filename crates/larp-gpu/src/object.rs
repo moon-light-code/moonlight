@@ -95,6 +95,19 @@ pub(crate) extern "system" fn release(this: This) -> u32 {
     refs.load(Ordering::Relaxed)
 }
 
+#[test]
+fn release_returns_the_remaining_count_and_stops_at_zero() {
+    static TABLE: Table<0> = Table([]);
+    let object = Object::new(&TABLE);
+    assert_eq!(add_ref(&object), 1);
+    assert_eq!(add_ref(&object), 2);
+    assert_eq!(release(&object), 1);
+    assert_eq!(release(&object), 0);
+    assert_eq!(release(&object), 0);
+    assert_eq!(add_ref(&object), 1);
+    assert_eq!(release(&object), 0);
+}
+
 /// Answers an interface query (or any call handing out an object): a new
 /// reference to `found`, or null and `E_NOINTERFACE`.
 pub(crate) fn answer(kind: usize, iid: *const Iid, found: Option<This>, out: *mut This) -> HRESULT {
