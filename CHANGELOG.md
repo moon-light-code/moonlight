@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Graphics
+- Make NVIDIA Image Scaling the default DLSS sharpener. RCAS and CAS remain selectable; NIS can emphasize bright-edge halos and bloom.
+
 ## 0.7.3 - Zero-rebuild RTX 40 tile fix, all-RTX DLSS 5, streaming & CPU pacing, unified Linux launcher
 
 **Upgrading from v0.7.2?** Keep your existing shader cache — v0.7.3 preserves all v0.7.2 CPU shader translations and cached pipelines with **zero full shader rebuild** (only the two guarded NVIDIA sun-tile compute pipelines compile once in milliseconds and stay cached).

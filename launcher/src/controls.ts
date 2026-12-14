@@ -545,10 +545,10 @@ export const friendlyDescriptions: Record<string, string> = {
   upscaler: '',
   upscaler_mode: '',
   ray_reconstruction: 'Uses DLSS to reduce noise in reflections and lighting.',
+  upscaler_sharpening: 'Adjusts edge sharpness after upscaling.',
+  upscaler_sharpener: 'NIS is the default DLSS sharpener and can emphasize bright-edge halos and bloom. RCAS is more restrained; CAS brings out fine detail.',
   neural_rendering: 'Experimental DLSS 5 lighting and detail, off by default. Requires native Windows, a current driver and an active upscaler. Get Runtimes under System. RTX 50 uses NVIDIA-signed dlss/nvngx_dlssnr.dll. RTX 20/30/40 uses unsigned openNR dlss-nr-compat/nvngx_dlssnr.dll, verified by SHA-256. Reduces FPS and uses more VRAM.',
   neural_rendering_scale: 'Lower values cost less FPS but keep less fine detail.',
-  upscaler_sharpening: '',
-  upscaler_sharpener: 'RCAS reduces halos. CAS brings out fine detail.',
   frame_generation: 'Adds extra frames for smoother motion.',
   frame_generator: 'DLSS needs an RTX card. FSR works on most GPUs.',
   reflex: 'Reduces the delay between input and what you see.',
@@ -619,7 +619,8 @@ export const segmentedTitleControls: Record<string, SegmentedOption[]> = {
     { value: '50%', label: '50%' },
   ],
   upscaler_sharpener: [
-    { value: 'default', label: 'RCAS', matches: ['default', 'rcas'] },
+    { value: 'default', label: 'NIS', matches: ['default', 'nis'] },
+    { value: 'rcas', label: 'RCAS' },
     { value: 'cas', label: 'CAS' },
   ],
   frame_generation: [
