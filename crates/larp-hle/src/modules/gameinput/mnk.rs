@@ -480,6 +480,8 @@ MenuMouse = 1
 Prompts = auto
 # Set to 0 when your on-foot bindings already match the game controller layout.
 AutoPadLayout = 1
+# Set to 0 for instant mouse triggers in paired minigames. Alt + U/O still works.
+AnalogMinigameTriggers = 1
 KeyboardDriving = 1
 VehicleAutoCenter = auto
 NativeActions = 1
@@ -581,6 +583,7 @@ struct Bindings {
     prompts: PromptMode,
     /// Follow the game's on-foot button layout unless the user mapped it directly.
     auto_pad_layout: bool,
+    analog_minigame_triggers: bool,
     /// 1-button Focus / Special (`LS + RS` simultaneously; default CapsLock).
     focus: Vec<u8>,
     /// Land-vehicle handbrake key (`Seat::Driver` -> `A`; default Space; yields to `X`
@@ -973,6 +976,7 @@ fn decode_bindings(file: &str) -> Result<(Bindings, bool, bool), String> {
         native_actions: NativeActionSettings::default(),
         prompts: PromptMode::default(),
         auto_pad_layout: true,
+        analog_minigame_triggers: true,
         focus: vec![0x14],
         handbrake: 0x20,
         land_literals: Vec::new(),
@@ -1030,6 +1034,10 @@ fn decode_bindings(file: &str) -> Result<(Bindings, bool, bool), String> {
         }
         if out.eq_ignore_ascii_case("Prompts") {
             b.prompts = PromptMode::parse(input).ok_or_else(err)?;
+            continue;
+        }
+        if out.eq_ignore_ascii_case("AnalogMinigameTriggers") || out.eq_ignore_ascii_case("analog_minigame_triggers") {
+            b.analog_minigame_triggers = flag(input).ok_or_else(err)?;
             continue;
         }
         if out.eq_ignore_ascii_case("AutoPadLayout") || out.eq_ignore_ascii_case("auto_pad_layout") {
@@ -1845,10 +1853,10 @@ enum TriggerMode {
 }
 
 impl TriggerMode {
-    fn select(available: bool, seat: Seat, paired: bool, manual: bool) -> Self {
+    fn select(b: &Bindings, available: bool, seat: Seat, paired: bool, manual: bool) -> Self {
         if !available {
             Self::Off
-        } else if seat == Seat::None && paired {
+        } else if b.analog_minigame_triggers && seat == Seat::None && paired {
             Self::Scripted
         } else if manual {
             Self::Manual(seat)
@@ -2564,6 +2572,7 @@ pub(super) fn sample(keys: &[KeyState], taps: &mut Taps) -> Option<Sample> {
         && (actual_seat == Seat::None || rs_mouse_held) && crate::vehicle::in_world();
     let foot_gameplay = gameplay && actual_seat == Seat::None;
     let mode = TriggerMode::select(
+        b,
         gameplay && !unlocked && context != StickContext::Radio && !larp_gpu::pipeline::holding_input(),
         actual_seat,
         foot_gameplay && crate::native_actions::minigame_triggers_active(),
@@ -3214,6 +3223,21 @@ mod tests {
     }
 
     #[test]
+    fn opting_out_of_scripted_triggers_keeps_manual_pressure() {
+        assert!(parse("LT = Mouse2").unwrap().analog_minigame_triggers);
+        assert!(parse("AnalogMinigameTriggers = maybe").is_err());
+        let b = parse("AnalogMinigameTriggers = 0").unwrap();
+        let mut mouse = Mouse::default();
+        let now = Instant::now();
+        let mut sample = |keys: &[u8]| trigger_sample(&mut mouse, &b, now, true, keys);
+        assert_eq!(sample(&[1, 2]), [1.0, 1.0]);
+        assert_eq!(sample(&[1]), [0.0, 1.0]);
+        assert_eq!(sample(&[]), [0.0, 0.0]);
+        assert_eq!(sample(&[0xA4, b'U', b'O']), [0.5, 0.5]);
+        assert!(parse_bindings("LT = Mouse2\nanalog_minigame_triggers = on", true).unwrap().analog_minigame_triggers);
+    }
+
+    #[test]
     fn scripted_triggers_ramp_independently_and_limit_hitches() {
         let mut analog = AnalogTriggers::default();
         let at = Instant::now();
@@ -3256,7 +3280,7 @@ mod tests {
         let held = |vk| key_held(&keys, vk);
         let manual = manual_stick_held(b, false, held);
         let seat = control_seat(actual_seat, true, manual, StickContext::Idle);
-        let mode = TriggerMode::select(available, actual_seat, paired, manual);
+        let mode = TriggerMode::select(b, available, actual_seat, paired, manual);
         let down = [0, 1].map(|i| b.axes[i].iter().copied().any(&held));
         mouse.triggers.step(now, mode, down, mode.trim(b, held));
         let mut controls = GameplayControls::default();
