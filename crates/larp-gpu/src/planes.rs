@@ -257,6 +257,65 @@ pub(crate) fn record(
     viewed: DXGI_FORMAT,
     blend: bool,
 ) -> bool {
+    record_in(host, list, back, size, format, plane, viewed, blend, None)
+}
+
+/// The part of a back buffer of `back` a picture of `picture` is drawn in:
+/// all of it where their shapes agree (within 1%), else the largest part
+/// of the picture's shape at its centre (bars at the sides or at the top
+/// and bottom). None: all of it.
+/// Adapted from larp-amd (`planes::aspect_viewport_for`, GPL-3.0).
+pub(crate) fn fit_viewport(back: [u32; 2], picture: [u32; 2]) -> Option<D3D12_VIEWPORT> {
+    if back.contains(&0) || picture.contains(&0) {
+        return None;
+    }
+    let back_ar = back[0] as f32 / back[1] as f32;
+    let picture_ar = picture[0] as f32 / picture[1] as f32;
+    if (picture_ar - back_ar).abs() / back_ar < 0.01 {
+        return None;
+    }
+    let (bw, bh) = (back[0] as f32, back[1] as f32);
+    let (x, y, w, h) = if picture_ar > back_ar {
+        let h = bw / picture_ar;
+        (0.0, (bh - h) * 0.5, bw, h)
+    } else {
+        let w = bh * picture_ar;
+        ((bw - w) * 0.5, 0.0, w, bh)
+    };
+    Some(D3D12_VIEWPORT { TopLeftX: x, TopLeftY: y, Width: w, Height: h, MinDepth: 0.0, MaxDepth: 1.0 })
+}
+
+/// As [`record`], drawn in `viewport` of `back` (None: all of it).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn record_in(
+    host: &crate::host::Host,
+    list: &ID3D12GraphicsCommandList,
+    back: &ID3D12Resource,
+    size: [u32; 2],
+    format: DXGI_FORMAT,
+    plane: &ID3D12Resource,
+    viewed: DXGI_FORMAT,
+    blend: bool,
+    viewport: Option<D3D12_VIEWPORT>,
+) -> bool {
+    let target = host.rtv(0, Some(back), None);
+    record_to(host, list, target, size, format, plane, viewed, blend, viewport)
+}
+
+/// As [`record_in`], with the caller's render target view and viewport. The AMD
+/// present callback uses its own view and the viewport of the prepared frame.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn record_to(
+    host: &crate::host::Host,
+    list: &ID3D12GraphicsCommandList,
+    target: D3D12_CPU_DESCRIPTOR_HANDLE,
+    size: [u32; 2],
+    format: DXGI_FORMAT,
+    plane: &ID3D12Resource,
+    viewed: DXGI_FORMAT,
+    blend: bool,
+    viewport: Option<D3D12_VIEWPORT>,
+) -> bool {
     let Some(pass) = pass(&host.device) else { return false };
     let Some(pipeline) = pass.pipeline(&host.device, format, blend) else { return false };
     let slot = pass.next.fetch_add(1, Ordering::Relaxed) % VIEWS;
@@ -270,7 +329,6 @@ pub(crate) fn record(
     };
     let cpu = D3D12_CPU_DESCRIPTOR_HANDLE { ptr: pass.cpu + (slot * pass.step) as usize };
     let gpu = D3D12_GPU_DESCRIPTOR_HANDLE { ptr: pass.gpu + u64::from(slot * pass.step) };
-    let target = host.rtv(0, Some(back), None);
     // SAFETY: an open list; a slot of our heap; live resources and objects
     // (the pass's own live as long as the process).
     unsafe {
@@ -285,14 +343,14 @@ pub(crate) fn record(
         let constants = [crate::hdr::paper_white().to_bits(), flags];
         list.SetGraphicsRoot32BitConstants(1, constants.len() as u32, constants.as_ptr().cast(), 0);
         list.OMSetRenderTargets(1, Some(&target), false, None);
-        list.RSSetViewports(&[D3D12_VIEWPORT {
+        list.RSSetViewports(&[viewport.unwrap_or(D3D12_VIEWPORT {
             TopLeftX: 0.0,
             TopLeftY: 0.0,
             Width: size[0] as f32,
             Height: size[1] as f32,
             MinDepth: 0.0,
             MaxDepth: 1.0,
-        }]);
+        })]);
         list.RSSetScissorRects(&[RECT { left: 0, top: 0, right: size[0] as i32, bottom: size[1] as i32 }]);
         list.IASetPrimitiveTopology(windows::Win32::Graphics::Direct3D::D3D_PRIMITIVE_TOPOLOGY(4));
         list.DrawInstanced(3, 1, 0, 0);
