@@ -177,6 +177,16 @@ fn parse_panel_scale_env(text: &str) -> Option<f64> {
     parse_scale_env(text, 0.75, 2.0)
 }
 
+/// LARP_MONITOR: `auto` (also `default` and 0, as the settings file and the
+/// launcher say it) or a display number from 1 to 4.
+fn parse_monitor(text: &str) -> Option<f64> {
+    let text = text.trim().to_ascii_lowercase();
+    match text.as_str() {
+        "auto" | "default" | "0" => Some(0.0),
+        t => t.parse::<u8>().ok().filter(|n| (1..=4).contains(n)).map(f64::from),
+    }
+}
+
 fn parse_scale_env(text: &str, min: f64, max: f64) -> Option<f64> {
     let t = text.trim();
     let v = if let Some(pct) = t.strip_suffix('%') {
@@ -261,6 +271,7 @@ fn env(s: &Setting) -> Option<(String, f64)> {
             _ => None,
         },
         Target::FirstPersonFov => None,
+        Target::Monitor => parse_monitor(&text),
         Target::DrawScale => parse_scale_env(&text, 0.20, 1.50),
         Target::CrowdDensity | Target::TrafficDensity => parse_scale_env(&text, 0.0, 1.50),
         Target::PanelScale => parse_panel_scale_env(&text),
@@ -313,6 +324,7 @@ fn ours(target: Target, value: Option<f64>) {
         }
         // Borderless fullscreen by default unless windowed is chosen.
         Target::DisplayMode => larp_gpu::ask_display_mode(value.is_none_or(|v| v >= 0.5)),
+        Target::Monitor => larp_gpu::ask_monitor(value.map_or(0, |v| v as u8)),
         Target::Hdr => larp_gpu::hdr::ask_hdr(value.is_some_and(|v| v >= 0.5)),
         Target::CrowdDensity => crate::population::set_crowd(value.map(|v| v as f32)),
         Target::TrafficDensity => crate::population::set_traffic(value.map(|v| v as f32)),
@@ -334,6 +346,7 @@ fn ours_status(target: Target) -> String {
         Target::FrameGenerator => larp_gpu::dlssfg::status(),
         Target::TextureDetail => larp_gpu::cardmem::texture_drop_status(),
         Target::DisplayMode => larp_gpu::display_mode_status(),
+        Target::Monitor => larp_gpu::monitor_status(),
         Target::Hdr => larp_gpu::hdr::status(),
         Target::CrowdDensity => crate::population::crowd_status(),
         Target::TrafficDensity => crate::population::traffic_status(),
@@ -717,6 +730,7 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             | Target::FirstPersonFov
             | Target::ScreenEffect(_)
             | Target::DisplayMode
+            | Target::Monitor
             | Target::Hdr
             | Target::DrawScale
             | Target::CrowdDensity
@@ -755,6 +769,7 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             | Target::FirstPersonFov
             | Target::ScreenEffect(_)
             | Target::DisplayMode
+            | Target::Monitor
             | Target::Hdr
             | Target::DrawScale
             | Target::CrowdDensity
@@ -1187,6 +1202,27 @@ fn thread() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn monitor_env_takes_auto_default_or_a_display_number() {
+        for auto in ["auto", "AUTO", "default", " Default ", "0"] {
+            assert_eq!(parse_monitor(auto), Some(0.0), "{auto}");
+        }
+        assert_eq!(parse_monitor("2"), Some(2.0));
+        assert_eq!(parse_monitor("4"), Some(4.0));
+        for refused in ["5", "-1", "second", ""] {
+            assert_eq!(parse_monitor(refused), None, "{refused}");
+        }
+    }
+
+    #[test]
+    fn monitor_settings_file_value_default_means_auto() {
+        let def = SETTINGS.iter().find(|d| d.target == Target::Monitor).unwrap();
+        assert_eq!(parse(def, "default"), Some(None));
+        assert_eq!(parse(def, "auto"), Some(Some(0)));
+        assert_eq!(parse(def, "3"), Some(Some(3)));
+        assert_eq!(parse(def, "5"), None);
+    }
 
     #[test]
     fn panel_scale_env_takes_a_percent_or_a_factor_within_bounds() {
