@@ -52,6 +52,10 @@ First-person FOV requires the supported 1.0.2.1 game executable. Open **Settings
 
 For releases with `vodka-linux-x86_64.tar.gz`, extract the archive on a Linux filesystem and run `./vodka-launcher` from the extracted `vodka` directory. The desktop launcher uses Python 3.10+ and Tk. It can check your setup, prepare shaders and launch the Windows runtime through Proton with umu or an initialized Wine prefix. The Windows portable ZIP also includes the command-line helpers. See the [Linux guide](linux/README.md) for dependencies and known limitations. Linux support is experimental.
 
+### Persian language
+
+Select **فارسی** under **Settings → Game & Paths → Launcher Language** to use Persian in the launcher. The F9 performance HUD, F10 settings menu, and pipeline banner use Persian the next time you launch the game. For a command-line launch, set `LARP_OVERLAY_LANG=fa`.
+
 ### Command line
 
 Open PowerShell in the extracted folder. This example downloads the Direct3D runtime, DLSS, Streamline, MFG-Unlocker (for RTX 20/30/40 DLSS Frame Generation), FidelityFX, and SDL3. Use `-Components D3D12` for the Direct3D runtime alone. The downloader verifies pinned SHA-256 digests and saves upstream license terms beside them.

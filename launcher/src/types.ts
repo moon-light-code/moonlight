@@ -3,6 +3,7 @@ export type Language =
   | 'auto'
   | 'ar'
   | 'en'
+  | 'fa'
   | 'zh-CN'
   | 'zh-TW'
   | 'es'

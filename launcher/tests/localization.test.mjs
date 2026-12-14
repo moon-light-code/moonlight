@@ -28,7 +28,7 @@ globalThis.document = { documentElement: {} }
 
 test('Windows display language, regional aliases and manual overrides', async () => {
   for (const [tag, expected] of [
-    ['ar-SA', 'ar'], ['es_MX', 'es'], ['pt-PT', 'pt-BR'], ['zh-SG', 'zh-CN'],
+    ['ar-SA', 'ar'], ['fa-IR', 'fa'], ['es_MX', 'es'], ['pt-PT', 'pt-BR'], ['zh-SG', 'zh-CN'],
     ['zh-HK', 'zh-TW'], ['zh-Hans-HK', 'zh-CN'], ['zh-Hant', 'zh-TW'], ['xx', 'en'],
   ]) assert.equal(systemLocale([tag]), expected)
   assert.equal(systemLocale(['?', 'ko-KR']), 'ko')
@@ -39,6 +39,10 @@ test('Windows display language, regional aliases and manual overrides', async ()
   assert.ok(t('{0}/{1} Verified', 2, 4).includes('\u2066\u20682\u2069/\u20684\u2069\u2069'))
   assert.equal(t('{0} / {1}', '٢٤٠', '٤٨٠'), '\u2066\u2068٢٤٠\u2069 / \u2068٤٨٠\u2069\u2069')
   assert.match(t('{0} MiB', 5.7) + ' / ' + t('{0} MiB', 9.5), /5\.7.*MiB\u2069\u200e \/ \u200e\u2066.*9\.5.*MiB/)
+  assert.equal(await setLanguage('auto', 'fa-IR'), 'auto')
+  assert.deepEqual(document.documentElement, { lang: 'fa', dir: 'rtl' })
+  assert.match(t('Missing: {0}', 'abc.ini'), /\u2068abc.ini\u2069/)
+  assert.equal(t('{0} / {1}', 2, 4), '\u2066\u20682\u2069 / \u20684\u2069\u2069')
   await setLanguage('en', 'ar-EG')
   assert.deepEqual(document.documentElement, { lang: 'en', dir: 'ltr' })
   assert.equal(t('Play'), 'Play')

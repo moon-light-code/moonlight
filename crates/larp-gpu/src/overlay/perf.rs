@@ -578,9 +578,10 @@ mod sampler {
     }
 
     fn span(column: u16, text: impl Into<String>, tone: Tone) -> Span {
+        let text = text.into();
         Span {
             column,
-            text: text.into(),
+            text: super::super::translate(&text).to_owned(),
             tone,
         }
     }
@@ -618,9 +619,9 @@ mod sampler {
             Some(target) => {
                 // Keep both figures within four columns, even on cards over 99 GB.
                 let precision = usize::from(used.max(target) < 99.95);
-                format!("used {used:.precision$}  target {target:.precision$} GB")
+                crate::overlay::message("used {0}  target {1} GB", &[&format_args!("{used:.precision$}"), &format_args!("{target:.precision$}")])
             }
-            None => format!("used {used:.1} GB"),
+            None => crate::overlay::message("used {0} GB", &[&format_args!("{used:.1}")]),
         };
         [line("VRAM", usage, tone), line("DXGI budget", format!("{:.1} GB", gb(budget)), Tone::Value)]
     }
@@ -791,13 +792,13 @@ mod sampler {
             // The card's last second, from the frame line.
             let [busy, copied] = [&BUSY, &COPIED].map(|v| f32::from_bits(v.load(Ordering::Relaxed)));
             if !busy.is_nan() {
-                rows.push(line("GPU", format!("{busy:.0}%  {copied:.0} MB/frame"), Tone::Value));
+                rows.push(line("GPU", crate::overlay::message("{0}%  {1} MB/frame", &[&format_args!("{busy:.0}"), &format_args!("{copied:.0}")]), Tone::Value));
             }
             // The processors: this process's share of all of them, and the
             // whole PC's (near 100% the PC is the limit, not the card).
             if let Some((own, pc, busiest)) = super::cpu_percent() {
                 let tone = if pc >= 90.0 { Tone::Fixed } else { Tone::Value };
-                rows.push(line("CPU", format!("{own:.0}%  PC {pc:.0}%"), tone));
+                rows.push(line("CPU", crate::overlay::message("{0}%  PC {1}%", &[&format_args!("{own:.0}"), &format_args!("{pc:.0}")]), tone));
                 if let Some(busiest) = busiest {
                     let tone = if busiest >= 90.0 { Tone::Fixed } else { Tone::Value };
                     rows.push(line("busiest thread", format!("{busiest:.0}%"), tone));
@@ -833,7 +834,7 @@ mod sampler {
             let [made, loaded, making, waiting] = crate::pipeline::host_counts();
             rows.push(line("pipelines", format!("{}", made + loaded), Tone::Value));
             if waiting > 0 {
-                rows.push(line("compiling", format!("{making} now, {} queued", waiting.saturating_sub(making)), Tone::Fixed));
+                rows.push(line("compiling", crate::overlay::message("{0} now, {1} queued", &[&making, &waiting.saturating_sub(making)]), Tone::Fixed));
             }
             Panel { columns: COLUMNS, rows }
         }

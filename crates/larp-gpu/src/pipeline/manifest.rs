@@ -150,6 +150,7 @@ const RUNTIME_ONLY: &[&str] = &[
     "LARP_PERF_OVERLAY",
     "LARP_PANEL_SCALE",
     "LARP_OVERLAY_THEME",
+    "LARP_OVERLAY_LANG",
     "LARP_DLSS_PRESET",
     "LARP_XESS_FG",
     // Frame pacing and memory reporting do not change pipeline descriptions.
@@ -875,7 +876,7 @@ mod tests {
             decode(&bytes, &changed.identity())
         };
         for key in [
-            "LARP_NO_TEARING", "LARP_PERF_OVERLAY", "LARP_PANEL_SCALE", "LARP_OVERLAY_THEME", "LARP_DLSS_PRESET",
+            "LARP_NO_TEARING", "LARP_PERF_OVERLAY", "LARP_PANEL_SCALE", "LARP_OVERLAY_THEME", "LARP_OVERLAY_LANG", "LARP_DLSS_PRESET",
             "LARP_XESS_FG", "Larp_Input_Script", "LARP_PROMPTS", "LARP_MNK_BINDINGS", "LARP_DS_TRIGGERS",
             "LARP_DS_TRIGGER_STRENGTH", "LARP_DS_TRIGGER_RUMBLE", "LARP_DS_HAPTICS", "LARP_DS_LIGHTBAR",
             "LARP_DS_TOUCHPAD", "LARP_DS_SDL", "LARP_OWNED", "LARP_DSTORAGE_CACHE_GB", "LARP_DSTORAGE_PRIORITY",

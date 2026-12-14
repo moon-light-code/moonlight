@@ -568,7 +568,11 @@ fn every_key_prepare_command_sets_is_managed() {
     launch.kept_mips_mb = Some(1024);
     launch.dstorage_cache_gb = Some(4);
     launch.gpu_crash_diagnostics = true;
+    config.language = "fa".into();
     let child = prepare_command(&config, &root, Kind::Play).unwrap();
+    assert!(child.get_envs().any(|(key, value)| {
+        key == "LARP_OVERLAY_LANG" && value.is_some_and(|value| value == "fa")
+    }));
     let set: Vec<String> = child
         .get_envs()
         .filter(|(_, value)| value.is_some())

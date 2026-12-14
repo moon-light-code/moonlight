@@ -288,22 +288,32 @@ fn unavailable_status(why: &str) -> String {
     {
         return format!("DLSS error {reason}.");
     }
-    format!("Not there: {why}.")
+    crate::overlay::message("Not there: {0}.", &[&crate::overlay::translate(why)])
 }
 
 /// For the settings menu: how frame generation stands against what was
 /// asked for, and which generator generates; empty while none is asked for.
 pub fn status() -> String {
+    use crate::overlay::{message, translate};
     if crate::xefg::presents() {
         let cap_note = match crate::xefg::capped() {
-            Some((req, cap)) => format!(" ({req}x requested; Intel caps XeSS FG at {cap}x on non-Intel GPUs — 3x/4x require Intel Arc)"),
+            Some((req, cap)) => message(
+                " ({0}x requested; Intel caps XeSS FG at {1}x on non-Intel GPUs — 3x/4x require Intel Arc)",
+                &[&req, &cap],
+            ),
             None => String::new(),
         };
         return match crate::xefg::status() {
             Some((version, shown)) => {
-                format!("Intel XeSS {version} {shown}x generates (chosen at startup){cap_note}; these entries count in a run without it.")
+                message(
+                    "Intel XeSS {0} {1}x generates (chosen at startup){2}; these entries count in a run without it.",
+                    &[&version, &shown, &cap_note],
+                )
             }
-            None => format!("Intel XeSS frame generation is on (chosen at startup){cap_note}, waiting for the upscaler's frames; these entries count in a run without it."),
+            None => message(
+                "Intel XeSS frame generation is on (chosen at startup){0}, waiting for the upscaler's frames; these entries count in a run without it.",
+                &[&cap_note],
+            ),
         };
     }
     let asked = asked();
@@ -311,7 +321,7 @@ pub fn status() -> String {
         return String::new();
     }
     if ASKED_GENERATOR.load(Relaxed) == 3 {
-        return "XeSS frame generation is unavailable. Enable it at startup with libxess_fg.dll and libxell.dll installed.".to_owned();
+        return translate("XeSS frame generation is unavailable. Enable it at startup with libxess_fg.dll and libxell.dll installed.").to_owned();
     }
     let (generator, most) = match offered() {
         Ok(found) => found,
@@ -320,7 +330,7 @@ pub fn status() -> String {
     // The layer's upscaler, whose dispatch gives the inputs: as the title
     // was last told, without fixing what it is told first.
     if !crate::dlss::on() {
-        return "Needs the layer's upscaler (DLSS or FSR) on.".to_owned();
+        return translate("Needs the layer's upscaler (DLSS or FSR) on.").to_owned();
     }
     let count = asked.min(most);
     let active = (running(), generated_each()) == (Some(generator), count);
@@ -328,12 +338,12 @@ pub fn status() -> String {
         return dlss_status(asked, most, active.then(|| SL_PRESENTS.load(Relaxed)));
     }
     let mut said = if active {
-        format!("FSR generates {count} to each frame ({}x), by {}.", count + 1, fsr_version())
+        message("FSR generates {0} to each frame ({1}x), by {2}.", &[&count, &(count + 1), &fsr_version()])
     } else {
-        format!("{}: taken at the title's next present.", generator.name())
+        message("{0}: taken at the title's next present.", &[&generator.name()])
     };
     if asked > most {
-        said.push_str(&format!(" Its most is {}x.", most + 1));
+        said.push_str(&message(" Its most is {0}x.", &[&(most + 1)]));
     }
     said
 }
@@ -1853,20 +1863,21 @@ fn recent_presents(previous: u64, continuous: bool, state: Option<(u32, u32, u32
 /// Counts are generated frames. Streamline's observations include the real
 /// frame too. None means the requested mode hasn't taken effect yet.
 fn dlss_status(asked: u32, most: u32, recent: Option<u64>) -> String {
+    use crate::overlay::{message, translate};
     let configured = asked.min(most) + 1;
     let mut said = match recent {
-        None => "DLSS: taken at the title's next present.".to_owned(),
-        Some(0) => format!("DLSS {configured}x configured, waiting for samples."),
+        None => translate("DLSS: taken at the title's next present.").to_owned(),
+        Some(0) => message("DLSS {0}x configured, waiting for samples.", &[&configured]),
         Some(history) => {
             let counts = history.to_ne_bytes();
             let samples = counts.iter().filter(|&&n| n != 0).count();
             let shown: u32 = counts.into_iter().map(u32::from).sum();
             let average = f64::from(shown) / samples as f64;
-            format!("DLSS {configured}x configured, recent average {average:.1}x.")
+            message("DLSS {0}x configured, recent average {1}x.", &[&configured, &format_args!("{average:.1}")])
         }
     };
     if asked > most {
-        said.push_str(&format!(" {}x requested, cap {}x.", asked + 1, most + 1));
+        said.push_str(&message(" {0}x requested, cap {1}x.", &[&(asked + 1), &(most + 1)]));
     }
     said
 }

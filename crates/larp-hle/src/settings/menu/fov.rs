@@ -33,7 +33,7 @@ pub(super) fn row(opt: &Opt, selected: bool, edit: Option<usize>) -> Row {
                 opt.def.label,
                 if selected { Tone::Heading } else { Tone::Text },
             ),
-            span(21, opt.text(value), Tone::Value),
+            span(21, super::option_label(opt, value), Tone::Value),
             span(
                 WHEN_AT,
                 RESET,
