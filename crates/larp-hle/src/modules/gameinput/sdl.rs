@@ -80,6 +80,9 @@ const BUTTONS: [(c_int, u32); 15] = [
 ];
 /// `SDL_GamepadAxis`: left x and y, right x and y, left and right trigger.
 const AXES: usize = 6;
+/// `SDL_GamepadType` of the Xbox One and Series pads, others' made for them
+/// included.
+const XBOX_ONE: c_int = 3;
 
 /// SDL's hints for a process that is not SDL's app, set before it starts
 /// (`SDL_hints.h`).
@@ -135,6 +138,8 @@ macro_rules! api {
     ($($field:ident: $name:literal => $ty:ty,)*) => {
         struct Api {
             $($field: $ty,)*
+            /// An SDL3 without it still reads and rumbles every pad.
+            get_real_gamepad_type: Option<unsafe extern "C" fn(Gamepad) -> c_int>,
         }
 
         impl Api {
@@ -145,6 +150,10 @@ macro_rules! api {
                         // SAFETY: SDL's export of that name, of that signature.
                         unsafe { std::mem::transmute::<Export, $ty>(f) }
                     },)*
+                    // SAFETY: as above.
+                    get_real_gamepad_type: find(c"SDL_GetRealGamepadType").ok().map(|f| unsafe {
+                        std::mem::transmute::<Export, unsafe extern "C" fn(Gamepad) -> c_int>(f)
+                    }),
                 })
             }
         }
@@ -260,6 +269,8 @@ struct Snapshot {
     changes: u32,
     /// Whether this pad is a PlayStation controller (DualSense / DualShock 4).
     is_playstation: bool,
+    /// Whether it is an Xbox One or Series pad.
+    is_xbox_one: bool,
 }
 
 /// Between the thread and the source.
@@ -288,6 +299,10 @@ impl Source for Sdl {
 
     fn pad_is_playstation(&self, slot: usize) -> bool {
         lock(&self.shared.pads)[slot].is_some_and(|p| p.is_playstation)
+    }
+
+    fn pad_may_have_trigger_motors(&self, slot: usize) -> bool {
+        lock(&self.shared.pads)[slot].is_some_and(|p| p.is_xbox_one)
     }
 
     fn keys(&mut self) -> Vec<KeyState> {
@@ -376,6 +391,7 @@ struct Pad {
     id: u32,
     gamepad: Gamepad,
     name: String,
+    is_xbox_one: bool,
     raw: Raw,
     /// The speeds being held, and when they were last sent.
     rumble: Option<(Motors, Instant)>,
@@ -534,12 +550,15 @@ impl Thread<'_> {
             // SAFETY: an open gamepad; its name or null.
             let name = unsafe { text((self.api.get_gamepad_name)(gamepad)) };
             let is_playstation = is_playstation_name(&name);
-            tracing::info!(slot, is_playstation, "host pads: connected: {name}");
+            // SAFETY: an open gamepad. Without the call any pad may be one, as with XInput.
+            let is_xbox_one = self.api.get_real_gamepad_type.is_none_or(|of| unsafe { of(gamepad) } == XBOX_ONE);
+            tracing::info!(slot, is_playstation, is_xbox_one, "host pads: connected: {name}");
             let raw = Raw::read(&self.api, gamepad);
             self.pads[slot] = Some(Pad {
                 id,
                 gamepad,
                 name,
+                is_xbox_one,
                 raw,
                 rumble: None,
             });
@@ -550,6 +569,7 @@ impl Thread<'_> {
                 down: raw.down(),
                 changes: self.changes[slot],
                 is_playstation,
+                is_xbox_one,
             });
         }
     }
@@ -571,6 +591,7 @@ impl Thread<'_> {
                     down: raw.down(),
                     changes: self.changes[slot],
                     is_playstation: is_playstation_name(&pad.name),
+                    is_xbox_one: pad.is_xbox_one,
                 });
             }
         }
@@ -651,6 +672,19 @@ fn pump() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_pads_type_may_be_missing_from_sdl() {
+        unsafe extern "system" fn export() -> isize {
+            0
+        }
+        let without = |gone: &'static CStr| {
+            Api::bind(|name| if name == gone { Err(String::new()) } else { Ok(export as Export) })
+        };
+        assert!(without(c"").is_ok_and(|api| api.get_real_gamepad_type.is_some()));
+        assert!(without(c"SDL_GetRealGamepadType").is_ok_and(|api| api.get_real_gamepad_type.is_none()));
+        assert!(without(c"SDL_RumbleGamepad").is_err());
+    }
 
     #[test]
     fn explicit_native_wins_over_sdl_without_changing_other_modes() {
