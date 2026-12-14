@@ -136,6 +136,29 @@ impl MouseButtons {
     }
 }
 
+/// The mouse buttons as the bindings and the window messages name them.
+///
+/// Windows writes the *logical* button into `WM_LBUTTONDOWN`/`WM_RBUTTONDOWN`
+/// but reports the *physical* one from `GetAsyncKeyState`, so with the primary
+/// and secondary buttons swapped the message latch says Mouse2 while the OS
+/// mask says button 1. `SM_SWAPBUTTON` says which pairing the user has, so the
+/// mask is mapped onto the IDs the latch recorded (#1432, #1104).
+///
+/// Mouse1 and Mouse2 trade places; 4, 5 and 6 are never swapped.
+fn logical_buttons(physical: u32, swapped: bool) -> u32 {
+    if !swapped {
+        return physical;
+    }
+    (physical & !0b110) | ((physical & 0b010) << 1) | ((physical & 0b100) >> 1)
+}
+
+/// Whether the user has the primary and secondary mouse buttons swapped.
+fn swapped_buttons() -> bool {
+    // SAFETY: plain Win32 query.
+    let swapped = unsafe { wm::GetSystemMetrics(wm::SM_SWAPBUTTON) };
+    swapped != 0
+}
+
 pub(crate) fn take_aim_presses() -> u32 {
     LATCHED.take(AIM_PRESS, super::now())
 }
@@ -2433,6 +2456,12 @@ pub(super) fn sample(keys: &[KeyState], taps: &mut Taps) -> Option<Sample> {
         .into_iter()
         .filter(|vk| unsafe { GetAsyncKeyState((*vk).into()) } < 0)
         .fold(0u32, |v, vk| v | 1 << vk);
+    // Windows writes the logical button into the window messages and reports
+    // the physical one above, so with primary and secondary swapped every mask
+    // below disagrees with the latch and the bindings. Map once, here, before
+    // anything reads it: the swallowed masks, the pad poll and the menu mouse
+    // then speak the IDs the messages do (#1432, #1104).
+    let physical = logical_buttons(physical, swapped_buttons());
     // On the title's menus and map the mouse is theirs (`menumouse`): its
     // buttons and wheel are not the bindings'. Back in the world, a button
     // still held from a menu's click does nothing until let go.
@@ -3734,6 +3763,42 @@ mod tests {
         buttons.clear();
         assert_eq!(buttons.poll_pad(0, TAP_KEEP_US + 3), 0);
         assert_eq!(buttons.take(AIM_PRESS, TAP_KEEP_US + 3), 0);
+    }
+
+    // Windows writes the logical button into `WM_*BUTTONDOWN` and reports the
+    // physical one from `GetAsyncKeyState`, so with primary and secondary
+    // swapped the message latch says Mouse2 while the OS mask says button 1.
+    // `sample` maps the mask once, before any consumer reads it, so the latch,
+    // the swallowed masks, the pad poll and the menu mouse all speak the IDs
+    // the bindings use (#1432, #1104).
+    #[test]
+    fn a_swapped_hold_keeps_its_logical_button() {
+        assert_eq!(logical_buttons(1 << 1, true), 1 << 2);
+        assert_eq!(logical_buttons(1 << 2, true), 1 << 1);
+        assert_eq!(logical_buttons((1 << 1) | (1 << 4), true), (1 << 2) | (1 << 4));
+        // 4, 5 and 6 are never swapped, and the setting off is the identity.
+        assert_eq!(
+            logical_buttons((1 << 4) | (1 << 5) | (1 << 6), true),
+            (1 << 4) | (1 << 5) | (1 << 6)
+        );
+        assert_eq!(logical_buttons(1 << 1, false), 1 << 1);
+
+        // The hold survives the pad poll only when the poll is handed the
+        // logical bit the window message latched.
+        let buttons = MouseButtons::default();
+        buttons.note(2, true, 0);
+        assert_eq!(buttons.poll_pad(logical_buttons(1 << 1, true), TAP_KEEP_US + 1), 1 << 2);
+        assert_eq!(buttons.take(AIM_PRESS, TAP_KEEP_US + 1), 1 << 2);
+
+        // And the raw physical mask replaces the latched Mouse2 hold with
+        // button 1: this is why the mapping cannot live in `poll_pad` alone.
+        let buttons = MouseButtons::default();
+        buttons.note(2, true, 0);
+        assert_eq!(
+            buttons.poll_pad(1 << 1, TAP_KEEP_US + 1),
+            1 << 1,
+            "the raw physical mask is not the latched Mouse2 hold"
+        );
     }
 
     #[test]

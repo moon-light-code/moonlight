@@ -399,8 +399,9 @@ pub(super) fn window_message(mode: UiMode, hwnd: *mut std::ffi::c_void, message:
 }
 
 /// The pad the mouse makes on the menus now; `buttons` the mouse buttons
-/// held now (bits by virtual key, as `GetAsyncKeyState` has them), so a
-/// release the window missed lets go.
+/// held now (bits by virtual key, as the bindings name them: `sample` maps
+/// the OS's physical buttons onto those when primary and secondary are
+/// swapped), so a release the window missed lets go.
 pub(super) fn pad(mode: UiMode, buttons_held: u32) -> PadState {
     let mut ui = lock(&UI);
     ui.sync(mode);
