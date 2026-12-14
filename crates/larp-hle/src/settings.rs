@@ -166,6 +166,59 @@ fn parse(s: &Setting, value: &str) -> Option<Pick> {
         .map(Some)
 }
 
+/// For numeric-choice settings (at least two numeric labels, e.g. sharpening,
+/// resolutions, LOD scales, FOV, or percentages), snap an out-of-list finite
+/// number to the nearest legal choice instead of silently falling back to
+/// default (#1859). Enum/bool settings (`off`/`on`, `low`/`medium`/`high`)
+/// return `None` so invalid values stay ignored.
+fn nearest_numeric(s: &Setting, value: &str) -> Option<usize> {
+    let pct_choices = s.choices.iter().filter(|c| c.text.ends_with('%')).count() >= 2;
+    let numeric_choices = s
+        .choices
+        .iter()
+        .filter(|c| c.text.strip_suffix('%').unwrap_or(c.text).parse::<f64>().is_ok())
+        .count();
+    if numeric_choices < 2 {
+        return None;
+    }
+    let trimmed = value.trim();
+    let n = if let Some(raw) = trimmed.strip_suffix('%') {
+        if !pct_choices {
+            return None;
+        }
+        raw.trim().parse::<f64>().ok()? / 100.0
+    } else {
+        let raw = trimmed.parse::<f64>().ok()?;
+        // Percent-labelled settings (e.g. draw_scale 20%..150%, panel_scale
+        // 75%..200%, crowd/traffic density 0%..150%) store fractional factors
+        // in `Choice::value` (0.0..=2.0). Treat bare values >= 10.0 as
+        // percentages so `draw_scale = 83` snaps to `80%` instead of `150%`,
+        // while fractional factors like `0.83` or `1.2` keep their factor scale.
+        if pct_choices && raw >= 10.0 {
+            raw / 100.0
+        } else {
+            raw
+        }
+    };
+    if !n.is_finite() {
+        return None;
+    }
+    let mut best: Option<(usize, f64, f64)> = None;
+    for (i, c) in s.choices.iter().enumerate() {
+        let dist = (c.value - n).abs();
+        let better = match best {
+            None => true,
+            Some((_, best_dist, best_val)) => {
+                dist + 1e-9 < best_dist || ((dist - best_dist).abs() <= 1e-9 && c.value > best_val)
+            }
+        };
+        if better {
+            best = Some((i, dist, c.value));
+        }
+    }
+    best.map(|(i, _, _)| i)
+}
+
 /// LARP_PANEL_SCALE accepts either a percentage (120 or 120%) or the
 /// equivalent factor (1.2). A bare percentage is unique to this setting.
 fn parse_panel_scale_env(text: &str) -> Option<f64> {
@@ -505,14 +558,28 @@ fn options(path: &Path, file: &file::File) -> Vec<Opt> {
         }
         match parse(o.def, e.value) {
             Some(pick) => o.wanted = pick,
-            None => tracing::warn!(
-                "settings: {} line {}: `{}` is not a value of {} ({}), ignored",
-                path.display(),
-                e.line,
-                e.value,
-                e.key,
-                file::values(o.def)
-            ),
+            None => match nearest_numeric(o.def, e.value) {
+                Some(i) => {
+                    o.wanted = Some(i);
+                    tracing::warn!(
+                        "settings: {} line {}: `{}` is not a value of {} ({}), clamped to `{}`",
+                        path.display(),
+                        e.line,
+                        e.value,
+                        e.key,
+                        file::values(o.def),
+                        o.def.choices[i].text
+                    );
+                }
+                None => tracing::warn!(
+                    "settings: {} line {}: `{}` is not a value of {} ({}), ignored",
+                    path.display(),
+                    e.line,
+                    e.value,
+                    e.key,
+                    file::values(o.def)
+                ),
+            },
         }
     }
     for o in &mut opts {
@@ -1583,5 +1650,86 @@ mod tests {
             assert_eq!(def.choices[pick].value, scale);
         }
         assert_eq!(parse(def, "0.75").unwrap(), Some(1), "a number names its choice too");
+    }
+
+    #[test]
+    fn out_of_list_numeric_values_clamp_to_nearest_choice() {
+        let file = file::File::parse(
+            "[picture]\n\
+             upscaler_sharpening = 0.35\n\
+             draw_scale = 83%\n\
+             panel_scale = 120\n\
+             crowd_density = 35\n\
+             traffic_density = 0.83\n\
+             vignette = 2\n\
+             upscaler = 99\n\
+             [untested]\n\
+             water_reflection_res_x = 1280\n\
+             water_reflection_res_y = 640\n\
+             tex_lod_scale_objects = 8.0\n",
+        );
+        let mut opts = options(Path::new("settings.ini"), &file);
+        let pick = |opts: &mut Vec<Opt>, key: &str| {
+            let o = opts.iter_mut().find(|o| o.def.key == key).unwrap();
+            o.env = None;
+            o.wanted.map(|i| o.def.choices[i].text)
+        };
+        assert_eq!(pick(&mut opts, "upscaler_sharpening"), Some("0.4"));
+        assert_eq!(pick(&mut opts, "draw_scale"), Some("80%"));
+        assert_eq!(pick(&mut opts, "panel_scale"), Some("125%"));
+        assert_eq!(pick(&mut opts, "crowd_density"), Some("40%"));
+        assert_eq!(pick(&mut opts, "traffic_density"), Some("85%"));
+        assert_eq!(pick(&mut opts, "water_reflection_res_x"), Some("1024"));
+        assert_eq!(pick(&mut opts, "water_reflection_res_y"), Some("512"));
+        assert_eq!(pick(&mut opts, "tex_lod_scale_objects"), Some("4"));
+        // Enum/bool settings must not clamp numeric inputs.
+        assert_eq!(pick(&mut opts, "vignette"), None);
+        assert_eq!(pick(&mut opts, "upscaler"), None);
+
+        // Bare percentages, fractional factors, negative, and huge values clamp cleanly.
+        let draw_scale = SETTINGS.iter().find(|s| s.key == "draw_scale").unwrap();
+        let snap = |s: &Setting, v: &str| nearest_numeric(s, v).map(|i| s.choices[i].text);
+        assert_eq!(snap(draw_scale, "83"), Some("80%"));
+        assert_eq!(snap(draw_scale, "0.83"), Some("80%"));
+        assert_eq!(snap(draw_scale, "500"), Some("150%"));
+        assert_eq!(snap(draw_scale, "500%"), Some("150%"));
+        assert_eq!(snap(draw_scale, "-10"), Some("20%"));
+
+        // Negative values on `off`-at-0.0 sharpening snap to `off` (consistent with `parse("0")`).
+        let sharp = SETTINGS.iter().find(|s| s.key == "upscaler_sharpening").unwrap();
+        assert_eq!(snap(sharp, "-0.5"), Some("off"));
+        assert_eq!(snap(sharp, "1e9"), Some("1"));
+
+        // Non-finite numbers and non-percentage suffixes on non-% settings stay ignored.
+        for bad in ["NaN", "inf", "-inf", "50%", "abc", ""] {
+            assert_eq!(nearest_numeric(sharp, bad), None, "unexpected clamp for {bad}");
+        }
+
+        // Every numeric choice in SETTINGS has a `Choice::value` matching its label.
+        for s in SETTINGS {
+            for c in s.choices {
+                if let Some(raw) = c.text.strip_suffix('%') {
+                    if let Ok(pct) = raw.parse::<f64>() {
+                        assert!(
+                            (c.value - pct / 100.0).abs() < 1e-6,
+                            "{} choice `{}` value {} != {}",
+                            s.key,
+                            c.text,
+                            c.value,
+                            pct / 100.0
+                        );
+                    }
+                } else if let Ok(num) = c.text.parse::<f64>() {
+                    assert!(
+                        (c.value - num).abs() < 1e-6,
+                        "{} choice `{}` value {} != {}",
+                        s.key,
+                        c.text,
+                        c.value,
+                        num
+                    );
+                }
+            }
+        }
     }
 }
