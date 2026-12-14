@@ -779,6 +779,7 @@ export default {
   "Sensitivity saved": "Hassasiyet kaydedildi",
   "Series S and Texture Detail −2 levels (fixes textures staying black or blurry on 6 GB cards)": "Series S ve doku ayrıntısı −2 seviye (6 GB kartlarda dokuların siyah veya bulanık kalmasını düzeltir)",
   "Series S uses less video memory. Series X shows more detail.": "Series S daha az ekran kartı belleği kullanır. Series X daha fazla ayrıntı gösterir.",
+  "Total playtime": "Toplam oyun süresi",
   "Session": "Oturum",
   "Set Pagefile to System Managed": "Disk belleği dosyasını sistem yönetimine bırak",
   "Set to High performance.": "Yüksek performansa ayarlı.",

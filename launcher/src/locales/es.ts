@@ -779,6 +779,7 @@ export default {
   "Sensitivity saved": "Sensibilidad guardada",
   "Series S and Texture Detail −2 levels (fixes textures staying black or blurry on 6 GB cards)": "Perfil Series S y detalle de texturas −2 niveles (corrige las texturas que se ven negras o borrosas en tarjetas de 6 GB)",
   "Series S uses less video memory. Series X shows more detail.": "Series S usa menos memoria de video. Series X muestra más detalles.",
+  "Total playtime": "Tiempo de juego total",
   "Session": "Sesión",
   "Set Pagefile to System Managed": "Dejar que el sistema administre el archivo de paginación",
   "Set to High performance.": "Configurado en Alto rendimiento.",

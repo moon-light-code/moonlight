@@ -930,6 +930,7 @@ export default {
   "Series S and Texture Detail −2 levels (fixes textures staying black or blurry on 6 GB cards)": "Series S 및 텍스처 세부 묘사 −2단계 (6 GB 카드에서 텍스처가 검게 나오거나 흐려지는 문제 방지)",
   "Series S uses less VRAM and hits 60 FPS more easily; Series X uses higher console presets.": "Series S는 VRAM을 덜 사용해 60 FPS 달성이 쉽고, Series X는 더 높은 콘솔 프리셋을 사용합니다.",
   "Series S uses less video memory. Series X shows more detail.": "Series S는 비디오 메모리를 적게 사용하고 Series X는 더 세밀한 그래픽을 보여 줍니다.",
+  "Total playtime": "총 플레이 시간",
   "Session": "플레이 시간",
   "Set Pagefile to System Managed": "페이징 파일을 시스템 관리로 설정",
   "Set to High performance.": "고성능 GPU로 설정되어 있습니다.",

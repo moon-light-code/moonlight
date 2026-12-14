@@ -31,7 +31,7 @@ function fixture() {
     config: { paths }, bindingsRevision: 0, bindingsQueue: Promise.resolve(), bindingsSaveTimer: undefined,
     bindingsState: undefined, bindingsSource: undefined, bindingsLoading: false, bindingsError: undefined, capturingBind: null,
     tab: 'Settings', settingsTab: 'keybinds', savingCount: 0, structuredClone, t: String,
-    process: { active: true }, stopping: false, telemetry: {}, setNotice() {}, updateChrome() {}, refreshSettings() {},
+    playtime: { status() {} }, process: { active: true }, stopping: false, telemetry: {}, setNotice() {}, updateChrome() {}, refreshSettings() {},
     el: id => id === 'kb-toolbar-path' ? toolbar : null,
     window: { clearTimeout() {} }, updateSyncPill() {}, flashSaved() {}, drawSettingsTabContent() {},
     saveConfig() { saved.push(paths.bindings) }, reportSaveFailure(error) { state.failure = error },

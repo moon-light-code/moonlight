@@ -1,6 +1,7 @@
 import { runtimePlan, vendor } from './runtimePlan'
 import { updateFrameMetrics } from './frameMetrics'
 import { renderMods, type ModChange, type ModList } from './mods'
+import { Playtime } from './playtime'
 import { ShaderStats } from './shaderStats'
 import './mods.css'
 import { invoke } from '@tauri-apps/api/core'
@@ -203,6 +204,7 @@ let capturedButton: number | null = null
 let capturingBind: { action: string; index: number | null } | null = null
 let lookKeysOpen = false
 
+const playtime = new Playtime()
 let telemetry: LiveTelemetry = { startedAt: null, fps: null, frameMs: null }
 let shaderStats = new ShaderStats()
 let shaderResult: { interrupted: boolean } | undefined
@@ -1097,6 +1099,11 @@ function updateHeroButtons(): void {
 }
 
 function updateHeroLiveReadout(): void {
+  const total = el('total-playtime')
+  if (total) {
+    const duration = formatDuration(playtime.total())
+    if (total.textContent !== duration) total.textContent = duration
+  }
   const box = el('hero-telemetry')
   if (!box) return
   const show = !!process?.active && process.kind === 'play'
@@ -1409,7 +1416,8 @@ function renderFactsBarInner(): string {
     <button type="button" class="fact-item clickable" id="fact-runtimes" data-tab="Runtimes">
       <span class="dot ${!runtimesChecked ? 'hollow' : rtOk ? 'ok' : 'warn'}"></span>
       <span>${esc(rtLabel)}</span>
-    </button>`
+    </button>
+    <span class="fact-item">${tx('Total playtime')} <bdi id="total-playtime" dir="ltr">${formatDuration(playtime.total())}</bdi></span>`
 }
 
 function updateFactsBar(): void {
@@ -4740,6 +4748,8 @@ function wireEvents(): void {
     }
   }, 2500)
 
+  window.setInterval(() => playtime.checkpoint(), 60_000)
+  window.addEventListener('pagehide', () => playtime.checkpoint())
   window.setInterval(() => {
     if (!process?.active || !telemetry.startedAt) return
     updateTopbarLiveChip()
@@ -4962,6 +4972,7 @@ async function main(): Promise<void> {
     listen<ProcessStatus>('process-status', ({ payload }) => {
       const wasActive = !!process?.active
       process = payload
+      playtime.status(payload)
       if (tab === 'Mods' && wasActive !== process.active) renderPane()
       if (process.active && !wasActive) resetLiveMetrics(process.kind)
       if (!process.active) {

@@ -918,6 +918,7 @@ export default {
   "Series S and Texture Detail −2 levels (fixes textures staying black or blurry on 6 GB cards)": "Series S，纹理细节降低 2 级（可修复 6 GB 显卡上的纹理发黑或模糊）",
   "Series S uses less VRAM and hits 60 FPS more easily; Series X uses higher console presets.": "Series S 占用的显存较少，更容易达到 60 FPS；Series X 使用更高的主机画质预设。",
   "Series S uses less video memory. Series X shows more detail.": "Series S 更省显存，Series X 画面细节更丰富。",
+  "Total playtime": "总游戏时长",
   "Session": "本次运行",
   "Set Pagefile to System Managed": "将页面文件设为由系统管理",
   "Set to High performance.": "已设为高性能。",

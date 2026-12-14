@@ -952,6 +952,7 @@ export default {
   "Series S and Texture Detail −2 levels (fixes textures staying black or blurry on 6 GB cards)": "Series S et détail des textures −2 niveaux (corrige les textures qui restent noires ou floues sur les cartes de 6 Go)",
   "Series S uses less VRAM and hits 60 FPS more easily; Series X uses higher console presets.": "La Series S utilise moins de VRAM et atteint plus facilement 60 FPS ; la Series X utilise les préréglages console supérieurs.",
   "Series S uses less video memory. Series X shows more detail.": "Le profil Series S utilise moins de mémoire vidéo. Le profil Series X affiche plus de détails.",
+  "Total playtime": "Temps de jeu total",
   "Session": "Session",
   "Set Pagefile to System Managed": "Régler le fichier de pagination sur Géré par le système",
   "Set to High performance.": "Réglé sur Hautes performances.",
