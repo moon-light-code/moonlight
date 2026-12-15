@@ -212,20 +212,9 @@ impl<H> Heap<H> {
         self.empty_since = None;
     }
 
-    fn give_back(&mut self, mut at: u64, mut len: u64) {
+    fn give_back(&mut self, at: u64, len: u64) {
         self.free_bytes += len;
-        if let Some((&before, &n)) = self.free.range(..at).next_back()
-            && before + n == at
-        {
-            self.free.remove(&before);
-            at = before;
-            len += n;
-        }
-        if let Some(&n) = self.free.get(&(at + len)) {
-            self.free.remove(&(at + len));
-            len += n;
-        }
-        self.free.insert(at, len);
+        return_range(&mut self.free, at, len);
     }
 
     fn empty(&self) -> bool {
@@ -660,6 +649,22 @@ fn retire_on_return(limit: usize, returned: usize, mut others: impl Iterator<Ite
     }
 }
 
+/// Free runs are disjoint and never touch. The right neighbour starts
+/// at the original end, regardless of whether the left run also grows.
+#[inline]
+fn return_range(free: &mut BTreeMap<u64, u64>, at: u64, len: u64) {
+    let len = len + free.remove(&(at + len)).unwrap_or(0);
+    if let Some((&left, size)) = free.range_mut(..at).next_back()
+        && left + *size == at
+    {
+        // The left key stays in place. Avoid removing and reinserting it
+        // while the pool lock is held.
+        *size += len;
+        return;
+    }
+    free.insert(at, len);
+}
+
 /// A piece free again: joined with the free pieces beside it. A heap it
 /// leaves empty is released unless it is its kind's spare (module comment,
 /// "Heaps go back").
@@ -845,6 +850,43 @@ mod tests {
         let unsupported = cooling.failed(None, 1100);
         assert!(!unsupported.allowed(u64::MAX));
         assert_eq!(unsupported.failed(oom, 1200), Growth::Unsupported);
+    }
+
+    #[test]
+    fn returning_any_allocated_range_preserves_the_exact_free_runs() {
+        const UNITS: u32 = 8;
+        // Rebuild maximal free runs from a bitmap, independent of how the
+        // allocator joins neighbours. The extra clear bit flushes the tail.
+        fn runs(mask: u16) -> BTreeMap<u64, u64> {
+            let mut out = BTreeMap::new();
+            let mut size = 0;
+            for i in 0..=UNITS {
+                if mask & (1u16 << i) != 0 {
+                    size += STEP;
+                } else if size != 0 {
+                    out.insert(u64::from(i) * STEP - size, size);
+                    size = 0;
+                }
+            }
+            out
+        }
+
+        let mut cases = 0;
+        for mask in 0..(1u16 << UNITS) {
+            for first in 0..UNITS {
+                for count in 1..=UNITS - first {
+                    let returned = ((1u16 << count) - 1) << first;
+                    if mask & returned != 0 {
+                        continue;
+                    }
+                    let mut free = runs(mask);
+                    return_range(&mut free, u64::from(first) * STEP, u64::from(count) * STEP);
+                    assert_eq!(free, runs(mask | returned), "mask {mask:08b}, first {first}, count {count}");
+                    cases += 1;
+                }
+            }
+        }
+        assert_eq!(cases, 1793);
     }
 
     #[test]
