@@ -898,8 +898,8 @@ pub fn prepare() -> Result<String, String> {
     let preset = preset();
     let negate_jitter = std::env::var("LARP_DLSS_JITTER").as_deref() == Ok("negate");
     let _ = NGX.set(Ngx {
-        allocate,
         capability: get_capability,
+        allocate,
         model_dir: model.clone(),
         extra_dirs,
         destroy,
