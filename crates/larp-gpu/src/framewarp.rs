@@ -967,7 +967,15 @@ impl PoseTracker {
         let quick = ((speed - 4.0) / 36.0).clamp(0.0, 1.0);
         let follow = if fresh { 1.0 - (-seconds / (0.27 - 0.233 * quick)).exp() } else { 1.0 };
         let prev_stick_mean = self.stick_mean;
-        let new_stick_mean = [stick[0] / seconds, stick[1] / seconds];
+        // Mean deflection over the pad's own span, from its last reading before the
+        // previous frame to its last before this one. The pad is polled every ~8 ms,
+        // so a frame holds two or three readings in turn: dividing by the frame time
+        // made the mean alternate about a quarter low and high, and with it the
+        // stick's foretold turn (uneven steps on controller only). Without pad
+        // timestamps the frame time stands in, as before.
+        let stick_s = c.stick_ts.saturating_sub(p.stick_ts) as f64 * 1e-9;
+        let stick_s = if stick_s > 0.0 { stick_s } else { seconds };
+        let new_stick_mean = [stick[0] / stick_s, stick[1] / stick_s];
         for i in 0..2 {
             let stick_reversed = prev_stick_mean[i] * new_stick_mean[i] < 0.0;
             if self.suppressed_cam_sign[i] != 0.0 {
