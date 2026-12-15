@@ -1678,6 +1678,13 @@ fn preload_on_creation(lazy: bool, compute: bool, tier: u8) -> bool {
     !lazy || compute || matches!(tier, TIER_DRAWN | TIER_PREDICTED)
 }
 
+// A listed job can finish before the observer gets its first timeslice.
+fn start_batch(finished: &AtomicU64, start: impl FnOnce()) -> u64 {
+    let baseline = finished.load(Ordering::Relaxed);
+    start();
+    baseline
+}
+
 /// Compute dispatches are synchronous. Deferring them to their first
 /// dispatch can cost seconds of the opening sequence while its clock runs.
 /// In lazy mode use the title's own two creation batches, with the usual
@@ -1687,18 +1694,20 @@ pub(crate) fn created(p: Pending) -> Arc<Pending> {
     let lazy = lazy_pipelines();
     let plan = predictions();
     START.call_once(|| {
-        let replay_drawn = lazy
-            && std::env::var_os("LARP_LAZY_DRAWN_REPLAY").is_some_and(|v| v == "1")
-            && preload_floor_for(preload_no_depth_mode(), TIER_DRAWN).is_some()
-            && (!prior_draws().is_empty() || !prior_quads().is_empty());
-        let predict_list = plan.cuts || (plan.siblings && !prior_draws().is_empty());
-        if lazy && !replay_drawn && !predict_list {
-            set_worker_phase(&HOLD, true);
-            tracing::info!(drawn = prior_draws().len(), "pipelines: selective startup for lazy compilation");
-            progress();
-        } else {
-            listed(lazy, replay_drawn, plan);
-        }
+        let batch_from = start_batch(&FINISHED, || {
+            let replay_drawn = lazy
+                && std::env::var_os("LARP_LAZY_DRAWN_REPLAY").is_some_and(|v| v == "1")
+                && preload_floor_for(preload_no_depth_mode(), TIER_DRAWN).is_some()
+                && (!prior_draws().is_empty() || !prior_quads().is_empty());
+            let predict_list = plan.cuts || (plan.siblings && !prior_draws().is_empty());
+            if lazy && !replay_drawn && !predict_list {
+                set_worker_phase(&HOLD, true);
+                tracing::info!(drawn = prior_draws().len(), "pipelines: selective startup for lazy compilation");
+            } else {
+                listed(lazy, replay_drawn, plan);
+            }
+        });
+        progress(batch_from);
     });
     CREATED[usize::from(p.computes())].fetch_add(1, Ordering::Relaxed);
     let p = shared(p);
@@ -1921,7 +1930,6 @@ fn listed(lazy: bool, replay_drawn: bool, plan: Predictions) {
     if let Err(e) = spawned {
         tracing::warn!(error = %e, "pipelines: no thread to queue the listed ones");
     }
-    progress();
 }
 
 /// The once-only reader can still be resolving its first job when the
@@ -2182,12 +2190,10 @@ fn pipeline_banner_visible(
 /// Starts the thread that shows the queue's progress across the top of
 /// the picture while pipelines are being made, a bar and "made / of" for
 /// the batch since the queue was last empty, and that ends the hold.
-fn progress() {
+fn progress(mut batch_from: u64) {
     let banner = std::env::var("LARP_PIPELINE_BANNER").unwrap_or_default().trim().to_ascii_lowercase();
     let hide_banner = hide_pipeline_banner();
     let spawned = std::thread::Builder::new().name("larp-pipelines-progress".into()).spawn(move || {
-        // What was finished when the batch began, and since when the queue is empty.
-        let mut batch_from = FINISHED.load(Ordering::Relaxed);
         let mut empty_since: Option<Instant> = None;
         let mut shown = None;
         let mut stall = StallWatch::default();
@@ -4284,6 +4290,19 @@ mod tests {
             assert_eq!(limit.slots(8), count);
         }
         assert_eq!(BulkLimit::Critical.update(None), BulkLimit::Full);
+    }
+
+    #[test]
+    fn progress_includes_completions_before_the_observer_runs() {
+        for early in [0, 1, 45_000, 90_000] {
+            let finished = AtomicU64::new(17);
+            let baseline = start_batch(&finished, || {
+                finished.fetch_add(early, Ordering::Relaxed);
+            });
+            let made = finished.load(Ordering::Relaxed).saturating_sub(baseline);
+            assert_eq!(made, early);
+            assert_eq!(made + (90_000 - early), 90_000);
+        }
     }
 
     #[test]
