@@ -120,11 +120,16 @@ function isIntelGpu(): boolean {
   return vendor(state.hardware) === 'intel'
 }
 
+// Match the launcher's native DLSS FG policy, not workstation model numbers.
+function nativeDlss2x(multiplier = settingValue('frame_generation')): boolean {
+  return multiplier === '2x' && /\bRTX\s+[45]0[1-9]\d(?:Ti|D)?\b/i.test(state.hardware?.gpu ?? '')
+}
+
 function selectedRuntimes() {
   return runtimePlan(state.packages, state.hardware, {
     upscaler: settingValue('upscaler'), generator: settingValue('frame_generator'),
     generation: settingValue('frame_generation'), rr: settingValue('ray_reconstruction'),
-    int8: state.config.launch.dlssInt8 !== 'off', unlocker: state.config.launch.useMfgUnlocker,
+    int8: state.config.launch.dlssInt8 !== 'off', unlocker: state.config.launch.useMfgUnlocker && !nativeDlss2x(),
     frameWarp: settingValue('frame_warp'),
   }, state.boot?.platform?.agility)
 }
@@ -195,7 +200,7 @@ function dlssFgStackState(): {
   const missingIds: string[] = []
   if (!dlssReady) missingIds.push('dlss')
   if (!streamlineReady) missingIds.push('streamline')
-  if (!mfgReady) missingIds.push('mfg')
+  if (!mfgReady && !nativeDlss2x()) missingIds.push('mfg')
   return { checked: true, dlssReady, streamlineReady, mfgReady, missingIds }
 }
 
@@ -210,9 +215,9 @@ function runtimeNote(id: 'dlss' | 'xess'): string {
   }
   if (settingValue('frame_generator') !== 'dlss' || getFieldDimState('frame_generator').disabled) return ''
   const stack = dlssFgStackState()
-  if (!isNvidiaGpu() || !stack.checked || (stack.streamlineReady && stack.mfgReady)) return ''
+  if (!isNvidiaGpu() || !stack.checked || (stack.streamlineReady && (stack.mfgReady || nativeDlss2x()))) return ''
   return `<div class="quick-runtime" role="note">
-    <span>${tx("RTX 20/30/40 needs Streamline and MFG-Unlocker for DLSS Frame Generation. Until they're installed, the game uses FSR.")}</span>
+    <span>${nativeDlss2x() ? tx('Install {0} to use this option.', 'Streamline') : tx("RTX 20/30/40 needs Streamline and MFG-Unlocker for DLSS Frame Generation. Until they're installed, the game uses FSR.")}</span>
     <button class="btn sm" type="button" data-action="install-dlss-fg">${tx('Install')}</button>
   </div>`
 }
@@ -701,6 +706,7 @@ export {
   isFieldModified,
   isIntelGpu,
   isNvidiaGpu,
+  nativeDlss2x,
   isTitleModified,
   larpRootDir,
   launchChoiceLabel,

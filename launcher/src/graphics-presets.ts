@@ -1,7 +1,7 @@
 import { advancedEngineFields, graphicsTabFields, postfxFields, upscalingTabFields, worldFields } from './controls'
 import { t } from './i18n'
 import { flushSettingWrites, saveConfig } from './persistence'
-import { formatChoiceLabel, isNvidiaGpu, settingValue } from './render'
+import { formatChoiceLabel, isNvidiaGpu, nativeDlss2x, settingValue } from './render'
 import { state } from './state'
 import { type LaunchOptions, type Values } from './types'
 import { views } from './views'
@@ -32,7 +32,7 @@ function upscalingPreset(nvidia: boolean, mode: string): GraphicsPreset {
   // Compute the writable subset once. Matching, preview and apply must agree.
   for (const [key] of presetOverrides()) delete settings[key]
   if (nvidia) settings.reflex = 'on'
-  return { launch: nvidia ? { useMfgUnlocker: true } : {}, settings }
+  return { launch: nvidia && !nativeDlss2x(settings.frame_generation) ? { useMfgUnlocker: true } : {}, settings }
 }
 
 function graphicsPresets() {
@@ -45,11 +45,12 @@ function graphicsPresets() {
       traffic_density: profile.density, motion_blur: profile.blur, depth_of_field: profile.blur,
     })
     const mode = profile.mode === 'native' && !nvidia ? t('Native') : formatChoiceLabel(profile.mode)
+    const extras = launch.useMfgUnlocker ? t('Reflex and MFG-Unlocker on') : 'Reflex'
     const description = [
       profile.console === 'series-s' ? 'Series S' : 'Series X',
       ...(presetOverrides().length
         ? [upscalingPresetLabel(nvidia, profile.mode)]
-        : [t('{0} {1} + {0} FG 2×', nvidia ? 'DLSS' : 'FSR', mode), ...(nvidia ? [t('Reflex and MFG-Unlocker on')] : [])]),
+        : [t('{0} {1} + {0} FG 2×', nvidia ? 'DLSS' : 'FSR', mode), ...(nvidia ? [extras] : [])]),
       t('Textures {0}', formatChoiceLabel(profile.texture)),
       t('Draw distance {0}', profile.draw), t('Crowds and traffic {0}', profile.density),
       t('Motion blur and depth of field {0}', formatChoiceLabel(profile.blur)),
@@ -102,15 +103,16 @@ function applyGraphicsPreset(id: string): void {
 function upscalingPresetLabel(nvidia: boolean, mode = 'quality'): string {
   const overrides = presetOverrides()
   if (overrides.length) {
-    const { settings } = upscalingPreset(nvidia, mode)
+    const { launch, settings } = upscalingPreset(nvidia, mode)
     const applied = ['upscaler', 'upscaler_mode', 'frame_generator', 'frame_generation']
       .filter(key => key in settings)
       .map(key => t('{0}: {1}', t(state.definitions.get(key)?.label ?? key), formatChoiceLabel(settings[key])))
-    if (nvidia) applied.push(t('Reflex and MFG-Unlocker on'))
+    if (nvidia) applied.push(launch.useMfgUnlocker ? t('Reflex and MFG-Unlocker on') : 'Reflex')
     const excluded = overrides.map(([key, value]) =>
       t('{0}: {1}', t(state.definitions.get(key)?.label ?? key), formatChoiceLabel(value)))
     return [...applied, t('Unchanged by preset · {0}', excluded.join(', '))].join(' · ')
   }
+  if (nvidia && nativeDlss2x('2x')) return t('{0} {1} + {0} FG 2×', 'DLSS', t('Quality')) + ' + Reflex'
   return nvidia ? t('DLSS Quality + DLSS FG 2× + Reflex + MFG-Unlocker') : t('FSR Quality + FSR FG 2×')
 }
 

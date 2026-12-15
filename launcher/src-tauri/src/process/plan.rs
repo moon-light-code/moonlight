@@ -37,6 +37,30 @@ pub(super) fn unsupported_preparation(lower: &str) -> bool {
                 || lower.contains("unknown subcommand")))
 }
 
+// The unlocker can override native 2x with its own saved multiplier.
+// Keep unknown adapters and RTX 20/30 on the existing compatibility path.
+pub(super) fn configure_frame_generation(
+    launch: &mut config::LaunchOptions,
+    gpu: Option<&str>,
+    pinned: Option<&str>,
+    changes: &Values,
+    saved: &Values,
+) {
+    let multiplier = pinned
+        .or_else(|| changes.get("frame_generation").map(String::as_str))
+        .or_else(|| saved.get("frame_generation").map(String::as_str));
+    if multiplier == Some("2x")
+        && gpu.is_some_and(|name| {
+            regex::Regex::new(r"(?i)\bRTX\s+[45]0[1-9][0-9](?:Ti|D)?\b")
+                .unwrap()
+                .is_match(name)
+        })
+    {
+        // Only change this launch, not the saved preference for 3x/4x.
+        launch.use_mfg_unlocker = false;
+    }
+}
+
 // A portable config may have been created on an RTX machine. Only
 // change this launch, preserving the saved choices for that PC.
 pub(super) fn configure_for_vendor(

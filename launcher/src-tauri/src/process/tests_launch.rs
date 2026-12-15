@@ -749,3 +749,37 @@ fn powershell_quoting_doubles_every_quote_powershell_reads_as_one() {
         "'\u{2018}\u{2018}a\u{201A}\u{201A}b\u{201B}\u{201B}'"
     );
 }
+
+#[test]
+fn native_dlss_2x_does_not_load_an_external_multiplier() {
+    let settings = |value: &str| Values::from([("frame_generation".into(), value.into())]);
+    let native = Some("NVIDIA GeForce RTX 4090 D");
+    let enabled = |gpu: Option<&str>, pin: Option<&str>, changes: Values, saved: &str| {
+        let mut launch = config::LaunchOptions::default();
+        configure_frame_generation(&mut launch, gpu, pin, &changes, &settings(saved));
+        launch.use_mfg_unlocker
+    };
+    for name in [
+        native,
+        Some("GeForce RTX 4070 Ti"),
+        Some("RTX 5070 Laptop GPU"),
+    ] {
+        assert!(!enabled(name, None, Values::new(), "2x"));
+        assert!(!enabled(name, None, settings("2x"), "4x"));
+        assert!(enabled(name, None, settings("3x"), "2x"));
+        assert!(enabled(name, Some("4x"), settings("2x"), "2x"));
+        assert!(!enabled(name, Some("2x"), settings("4x"), "4x"));
+    }
+    for name in [
+        Some("RTX 2080"),
+        Some("RTX 3060"),
+        Some("RTX 4000 Ada"),
+        None,
+    ] {
+        assert!(enabled(name, None, Values::new(), "2x"));
+    }
+    let mut disabled = config::LaunchOptions::default();
+    disabled.use_mfg_unlocker = false;
+    configure_frame_generation(&mut disabled, native, None, &Values::new(), &settings("4x"));
+    assert!(!disabled.use_mfg_unlocker);
+}

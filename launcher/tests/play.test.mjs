@@ -7,7 +7,7 @@ import { ShaderStats } from '../src/shaderStats.ts'
 import { launcherScript, statements } from './launcher-source.mjs'
 
 // Exercise the actual page logic, mocking only the host, storage and queues.
-const names = ['getFieldDimState', 'runAction', 'upscalingPresetLabel', 'applyGraphicsPreset', 'applyBestPreset', 'applyPreset', 'presetOverrides', 'upscalingPreset', 'graphicsPresets',
+const names = ['nativeDlss2x', 'getFieldDimState', 'runAction', 'upscalingPresetLabel', 'applyGraphicsPreset', 'applyBestPreset', 'applyPreset', 'presetOverrides', 'upscalingPreset', 'graphicsPresets',
   'showFirstRun', 'requiredSetupFailure', 'firstRunReady', 'firstRunPlayHint', 'firstRunSubtitle',
   'matchesPreset', 'graphicsSnapshot', 'settingValue', 'formatChoiceLabel', 'beginPreparation', 'finishPreparation',
   'setPlayWhenDone', 'playWhenDone', 'preparationInputs', 'preparationPaths', 'shadersReady', 'isPlaying',
@@ -39,6 +39,28 @@ function fixture(nvidia = true) {
   runInNewContext(script, state)
   return state
 }
+
+test('native 2x presets keep the unlocker preference and do not require its package', () => {
+  for (const gpu of ['NVIDIA GeForce RTX 4090 D', 'GeForce RTX 4070 Ti', 'RTX 5070 Laptop GPU']) {
+    const s = fixture()
+    s.hardware = { gpu, vendorId: 0x10de }
+    s.config.launch.useMfgUnlocker = false
+    s.applyBestPreset()
+    assert.equal(s.config.launch.useMfgUnlocker, false)
+    assert.equal(s.values.frame_generation, '2x')
+    assert.doesNotMatch(s.upscalingPresetLabel(true), /MFG/)
+    s.runtimesChecked = true
+    s.packages = [{ id: 'dlss', status: 'Verified' }, { id: 'streamline', status: 'Verified' }]
+    assert.equal(s.runtimeNote('dlss'), '')
+    assert.equal(s.dlssFgStackState().missingIds.includes('mfg'), false)
+    s.config.launch.useMfgUnlocker = true
+    s.applyGraphicsPreset('quality')
+    assert.equal(s.config.launch.useMfgUnlocker, true)
+    assert.doesNotMatch(s.graphicsPresets()[0].description, /MFG/)
+    s.values.frame_generation = '3x'
+    assert.equal(s.dlssFgStackState().missingIds.includes('mfg'), true)
+  }
+})
 
 test('presets use one batch, preserve resolution and cap, and describe actual GPU choices', () => {
   for (const nvidia of [true, false]) {

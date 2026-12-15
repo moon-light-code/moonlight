@@ -110,7 +110,7 @@ impl Runner {
         base: &Path,
         config: Config,
         kind: Kind,
-        changes: Values,
+        mut changes: Values,
     ) -> Result<()> {
         let operation = self.reserve(kind)?;
         config.validate()?;
@@ -120,13 +120,27 @@ impl Runner {
         let root = runtime_dir(&config.paths.larp_exe)?;
         let launcher = crate::shortcut::launcher_path(&app)?;
         let installation = crate::instance::lock_runner(&app, &root, &launcher)?;
-        let vendor = crate::hardware::detect().vendor_id;
+        let hardware = crate::hardware::detect();
+        let vendor = hardware.vendor_id;
         let nvidia = configure_for_vendor(&mut config, kind, vendor)?;
         self.check_cancelled()?;
+        if kind == Kind::Play {
+            changes = ctx.settings_changes(&config, changes);
+            if config.launch.use_mfg_unlocker {
+                // Plan before saving: the on-disk settings may still describe the previous launch.
+                configure_frame_generation(
+                    &mut config.launch,
+                    hardware.gpu.as_deref(),
+                    ctx.inherited("LARP_FRAME_GENERATION")
+                        .and_then(|v| v.to_str()),
+                    &changes,
+                    &settings::load(&config.paths.data_dir)?,
+                );
+            }
+        }
         let first = planned(&ctx, &config, &root, kind, false)?;
         self.check_cancelled()?;
         if kind == Kind::Play {
-            let changes = ctx.settings_changes(&config, changes);
             settings::save(&config.paths.data_dir, &changes)?;
         }
         let logs = base.join("logs");
