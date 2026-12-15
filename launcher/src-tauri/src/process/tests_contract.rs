@@ -67,6 +67,7 @@ fn play() -> Env {
         ("LARP_MNK_BINDINGS", "@/game $ 雪/bindings.ini"),
         ("LARP_OVERLAY_THEME", "ember"),
         ("LARP_PERF_OVERLAY", "0"),
+        ("LARP_VIBRATION_FOLLOWS_INPUT", "1"),
     ]);
     env
 }
@@ -235,6 +236,7 @@ fn configured_play_and_balanced_have_distinct_environment_contracts() {
         ("LARP_PERF_OVERLAY", "1"),
         ("LARP_RAIN_FIX", "1"),
         ("LARP_SUBRENDER_WORKERS", "5"),
+        ("LARP_VIBRATION_FOLLOWS_INPUT", "1"),
         ("LARP_VSYNC", "1"),
         ("LARP_WEATHER_FIX", "1"),
     ]);
@@ -465,7 +467,7 @@ const MANAGED: &str = "
     KEPT_MIPS_MB DSTORAGE_CACHE_GB RESOLUTION DISPLAY_MODE HDR FRAME_RATE UPSCALER
     UPSCALER_SCALE SHARPENING SHARPENER RR FRAME_GENERATION FRAME_GENERATOR REFLEX
     FRAME_WARP_MAX_DEG TEXTURE_DETAIL DEPTH_OF_FIELD FIRST_PERSON VIGNETTE AIM_VIGNETTE DARK_EDGES
-    HEAT_HAZE DRAW_SCALE CROWD_DENSITY TRAFFIC_DENSITY PANEL_SCALE";
+    HEAT_HAZE DRAW_SCALE CROWD_DENSITY TRAFFIC_DENSITY PANEL_SCALE VIBRATION_FOLLOWS_INPUT";
 
 #[test]
 fn every_action_removes_stale_managed_values_and_inherits_user_overrides() {

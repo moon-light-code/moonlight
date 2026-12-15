@@ -198,6 +198,7 @@ impl LaunchContext {
                 "LARP_MNK_BINDINGS",
                 "LARP_NO_MODS",
                 "LARP_RAIN_FIX",
+                "LARP_VIBRATION_FOLLOWS_INPUT",
             ] {
                 cmd.env_remove(k);
             }

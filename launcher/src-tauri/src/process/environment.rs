@@ -92,6 +92,7 @@ pub(super) const MANAGED_LARP_ENV_KEYS: &[&str] = &[
     "LARP_ASYNC_COMPUTE",
     "LARP_WEATHER_FIX",
     "LARP_RAIN_FIX",
+    "LARP_VIBRATION_FOLLOWS_INPUT",
     "LARP_DS_TRIGGERS",
     "LARP_DS_HAPTICS",
     "LARP_DS_TRIGGER_STRENGTH",
@@ -441,6 +442,16 @@ pub(super) fn build(
         child.env("LARP_RAIN_FIX", "1");
     } else {
         child.env_remove("LARP_RAIN_FIX");
+    }
+    // Explicit both ways: the runtime default is on, so an unchecked toggle
+    // must say 0, not just leave the variable unset. F10 still overrides it.
+    if kind == Kind::Play {
+        child.env(
+            "LARP_VIBRATION_FOLLOWS_INPUT",
+            if launch.vibration_follows_input { "1" } else { "0" },
+        );
+    } else {
+        child.env_remove("LARP_VIBRATION_FOLLOWS_INPUT");
     }
     // DualSense: left unset when on, so they turn on only while a PlayStation
     // pad is connected (`1` would force the PS5 rumble curve on Xbox pads too).
