@@ -106,6 +106,8 @@ pub struct LaunchOptions {
     pub weather_fix: bool,
     /// Restore missing rainfall during free roam.
     pub rain_fix: bool,
+    pub defer_lists: String,
+    pub compact_textures: String,
     pub gpu_crash_diagnostics: bool,
     #[serde(flatten, with = "ds_input")]
     pub ds_input: PlayStationInput,
@@ -147,6 +149,8 @@ impl Default for LaunchOptions {
             async_compute: true,
             weather_fix: false,
             rain_fix: false,
+            defer_lists: DEFAULT.into(),
+            compact_textures: DEFAULT.into(),
             gpu_crash_diagnostics: false,
             ds_input: PlayStationInput::Auto,
             ds_triggers: true,
