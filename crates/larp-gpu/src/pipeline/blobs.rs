@@ -1390,6 +1390,16 @@ mod tests {
     }
 
     #[test]
+    fn stalled_driver_snapshot_tells_an_empty_registry_and_each_call() {
+        let calls = Mutex::new(Vec::new());
+        assert_eq!(stall_snapshot(&calls), "pipelines: no creation running");
+        calls.lock().unwrap().push((7, "load", "abc graphics".to_owned(), 0));
+        let note = stall_snapshot(&calls);
+        assert!(note.starts_with("pipelines: load of abc graphics running for "), "{note}");
+        assert!(note.ends_with(" ms on thread 7") && !note.contains("more"), "{note}");
+    }
+
+    #[test]
     fn only_graphics_and_mesh_record_warm_manifest_names() {
         let _ = take_last_name();
         for kind in ["graphics", "mesh", "compute"] {
