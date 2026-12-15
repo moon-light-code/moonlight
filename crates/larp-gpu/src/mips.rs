@@ -2467,9 +2467,17 @@ fn dropped_mips_share_only_matching_retirement_points() {
             .map(|entry| entry.2).sum();
         assert_eq!(pending, expected);
     }
+    assert_eq!(store.pending_bytes(), 65584);
+    store.note_drop(8, 11, u64::MAX);
+    assert_eq!(store.going.len(), 4);
+    assert_eq!(store.pending_bytes(), u64::MAX);
 }
 
 impl Store {
+    fn pending_bytes(&self) -> u64 {
+        self.going.iter().fold(0u64, |sum, entry| sum.saturating_add(entry.2))
+    }
+
     // trim only needs the total bytes for each retirement point.
     fn note_drop(&mut self, started: u64, frame: u64, bytes: u64) {
         if let Some((last, at, total)) = self.going.back_mut()
@@ -2579,16 +2587,16 @@ impl Store {
         };
         self.limit = kept_limit(f.target(), kept_cap());
         self.trim_to_limit(frame);
-        let going: u64 = self.going.iter().map(|g| g.2).sum();
+        let going = self.pending_bytes();
         let asked = f.used.saturating_add(f.reserve()).saturating_sub(f.target());
         if asked == 0 {
             return;
         }
         let Some([heaps, taken]) = crate::texheap::bytes() else { return };
-        let mut free = heaps.saturating_sub(taken) + going;
+        let mut free = heaps.saturating_sub(taken).saturating_add(going);
         while free < asked {
             let Some(bytes) = self.drop_oldest(frame) else { break };
-            free += bytes;
+            free = free.saturating_add(bytes);
         }
     }
 
@@ -2647,6 +2655,19 @@ fn kept_limit(target: u64, cap: Option<u64>) -> u64 {
     cap.unwrap_or_else(|| (target / 24).clamp(128 << 20, 512 << 20))
 }
 
+fn kept_cap_bytes(mb: u64) -> Option<u64> {
+    mb.checked_mul(1 << 20)
+}
+
+#[test]
+fn mib_cap_rejects_overflow() {
+    assert_eq!(kept_cap_bytes(0), Some(0));
+    assert_eq!(kept_cap_bytes(256), Some(256 << 20));
+    assert_eq!(kept_cap_bytes(u64::MAX >> 20), Some((u64::MAX >> 20) << 20));
+    assert_eq!(kept_cap_bytes(1 << 44), None);
+    assert_eq!(kept_cap_bytes(u64::MAX), None);
+}
+
 /// `LARP_KEPT_MIPS_MB=<n>`: an optional override of [`kept_limit`], in MiB.
 fn kept_cap() -> Option<u64> {
     static CAP: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
@@ -2654,7 +2675,7 @@ fn kept_cap() -> Option<u64> {
         std::env::var("LARP_KEPT_MIPS_MB")
             .ok()
             .and_then(|v| v.trim().parse::<u64>().ok())
-            .and_then(|mb| mb.checked_shl(20))
+            .and_then(kept_cap_bytes)
     })
 }
 
