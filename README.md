@@ -214,6 +214,8 @@ The log reports frame intervals of 65 ms or more after startup. Search for `hitc
 
 Each hitch report shows the time and volume of data copied from the game's memory during preparation (`copies_ms`, `copies_mb`). `copyback_ms` measures time spent comparing and copying results back, and `copyback_mb` counts the data that changed. Both pairs measure activity between consecutive presents. Worker activity can cross frame boundaries, so compare several reports from the same view before attributing a slowdown to copying or streaming.
 
+To see which threads and functions of `vodka.exe` use the CPU, or what the GPU engines and threads do while you play, use the Windows tools in [`scripts/perf`](scripts/perf/README.md). They give a samply CPU profile with a summary, and a per-second CSV capture. Neither needs a special build.
+
 Optional environment variables for troubleshooting are listed below. Restart the game after changing one.
 
 | Variable | Effect |

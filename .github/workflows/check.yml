@@ -28,6 +28,8 @@ jobs:
           persist-credentials: false
       - name: Check packaging with temporary release files
         run: .\scripts\tests\build-release.ps1
+      - name: Check the CPU profiler's kernel-session cleanup offline
+        run: .\scripts\tests\perf-kernel-session.ps1
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
