@@ -161,7 +161,8 @@ fn drag(s: &mut State, column: f32, down: bool) -> bool {
     };
     let o = slider.option;
     let (start, end) = (f32::from(START), f32::from(END));
-    let reset = (f32::from(WHEN_AT)..f32::from(WHEN_AT) + RESET.len() as f32).contains(&column);
+    let reset_width = overlay::display_width(super::i18n::text(RESET, RESET)) as f32;
+    let reset = (f32::from(WHEN_AT)..f32::from(WHEN_AT) + reset_width).contains(&column);
     if !slider.dragging && !reset && !(start..=end).contains(&column) {
         return false;
     }

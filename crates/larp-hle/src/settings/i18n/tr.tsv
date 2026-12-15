@@ -1,0 +1,249 @@
+resolution	Çıkış çözünürlüğü	Pencere ve arka arabelleklerin boyutunu belirler.
+display_mode	Ekran modu	Kenarlıksız mod Direct Flip ve hızlı Alt+Tab sunar. Alt+Enter ile değiştir.
+hdr	HDR10 çıkışı	BT.2020 PQ çıkışı. Windows'ta HDR kapalıysa SDR kullanılır.
+frame_rate	FPS sınırı	Hedef FPS, en kısa kare aralığını ve oyun mantığı adımını belirler.
+upscaler	Ölçekleme yöntemi	Dahili 2/3 ölçekleme yerine DLSS, FSR veya XeSS kullanır.
+upscaler_mode	Ölçekleme modu	DLSS yerel modda DLAA kullanır. Kalite 0,67; ultra 0,77. Series S: en çok 2560x1440 (deneysel).
+upscaler_sharpening	Ölçekleme keskinliği	Ölçekleme sonrası keskinlik (kapalı–1,0). DLSS AMD RCAS/CAS, FSR dahili RCAS kullanır.
+upscaler_sharpener	DLSS keskinlik filtresi	AMD RCAS (gürültü ve haleyi azaltır, varsayılan) veya CAS (uyarlamalı kontrast).
+ray_reconstruction	Işın yeniden yapılandırma (RR)	DLSS ile RT yansıma ve gölgelerindeki gürültüyü azaltır. nvngx_dlssd.dll gerekir.
+frame_generation	Kare üretimi	FPS çarpanı: 2x, 3x veya 4x. DLSS, FSR veya XeSS gerekir; FSR yalnızca 2x.
+frame_generator	Kare üretim motoru	DLSS (RTX 40/50 veya kilidi açılmış MFG), AMD FSR ya da Intel XeSS seç.
+reflex	NVIDIA Reflex	Gecikmeyi azaltmak için giriş çizimden hemen önce okunur. Güçlendirme GPU saatini en yükseğe sabitler.
+frame_warp	Reflex 2 Frame Warp (deneysel)	settings.ini'de deneysel (nvngx_latewarp.dll). Birinci şahısta, yüksek FPS ve kare üretimi kapalıyken en iyi çalışır.
+texture_detail	Doku ayrıntısı	8 GB kartlarda VRAM kazanmak için dokuları 1 veya 2 kademe düşürür.
+depth_of_field	Alan derinliği	Deneysel. Ön ve arka planın keskin kalması için kapat.
+first_person	Birinci şahıs	Yürürken ve sürerken birinci şahıs görüşü. F7 ile değiştir (yalnızca 1.0.2.1).
+first_person_fov	1. şahıs görüşü	16:9 için temel yatay görüş alanı. Yakınlaştırma değişmez.
+panel_scale	F9 panel boyutu	F9 panelini ve metni boyutlandırır. Ekrana sığmazsa küçültülür.
+vignette	Vinyet	Deneysel. Köşelerin kararmasını önlemek için kapat.
+aim_vignette	Nişan ve hız vinyeti	Deneysel (1.0.2.1). Kapalıyken nişan ve hız vinyeti kalkar, pozlama değişmez.
+dark_edges	Koyu ekran kenarları	Deneysel. Kapalıyken koyu kenarlar kalkar. Görüntü hatası olursa yeniden aç.
+heat_haze	Sıcak hava dalgalanması	Deneysel. Kapatınca gökyüzü ve atmosfer kalır, sıcak hava dalgalanması kalkar.
+draw_scale	Çizim mesafesi	Nesne ve çim mesafesini anında ayarlar. %100 altında daha çok küçük nesne elenir, CPU yükü azalır.
+crowd_density	Yaya yoğunluğu	Yaya ve NPC yoğunluğunu ayarlar (%0–150). Düşürmek CPU yükünü azaltır (1.0.2.1).
+traffic_density	Trafik yoğunluğu	Seyir ve park hâlindeki araç yoğunluğu (%0–150). Düşürmek CPU yükünü azaltır (1.0.2.1).
+scaling_mode	İşleme ölçeği	Oyunun iç işleme ölçeği. DLSS, FSR veya XeSS açıksa ilgili mod önceliklidir.
+taa	Zamansal kenar yumuşatma (TAA)	Oyunun TAA ayarı: 0 kapalı, 0 üzeri açık (varsayılan 1).
+motion_blur	Hareket bulanıklığı	Oyunun hareket bulanıklığı efektini etkinleştirir.
+motion_blur_limit	Hareket bulanıklığı sınırı	En uzun bulanıklık mesafesi (varsayılan 16).
+motion_blur_scale	Hareket bulanıklığı şiddeti	Bulanıklık uzunluğu çarpanı (varsayılan 1).
+gamma	Gama	Gama = değer × 0,0533 + 1,6. Varsayılan 15 değeri 2,4'e karşılık gelir.
+sync_interval	VSync aralığı	Kare başına ekran yenilemesi. Yalnızca FPS sınırı 0 iken FPS'yi denetler.
+desired_fps	İstenen FPS	FPS sınırından ayrı bir hedef. Kodda okunduğu bir yer bulunamadı.
+directional_shadow_quality	Yönlü gölgeler	Güneşin oluşturduğu gölgelerin kalitesi.
+global_illumination_quality	Küresel aydınlatma	Dolaylı aydınlatma kalitesi (GI).
+graphics_quality_preset	Grafik ön ayarı	Dahili grafik ön ayarı numarası. Kodda okunduğu bir yer bulunamadı.
+lighting_quality	Aydınlatma kalitesi	Sahne aydınlatmasının genel kalite düzeyi.
+local_shadow_quality	Yerel gölgeler	Spot ve noktasal ışık gölgelerinin ayrıntı düzeyi.
+mirror_quality	Ayna kalitesi	Aynalardaki yansımaların netliği ve kalitesi.
+particle_quality	Parçacık kalitesi	Duman ve kıvılcım gibi efektlerin ayrıntısı.
+reflection_quality	Yansıma kalitesi	Genel yansımaların ve çevre yansımalarının kalitesi.
+subsurface_scatter_quality	Yüzey altı saçılımı	Deri ve yaprak gibi malzemelerin altında ışık saçılımını simüle eder.
+tessellation	Mozaikleme	Geometrinin alt parçalara bölünme hassasiyeti.
+texture_quality	Doku kalitesi	Dahili doku kalitesi. VRAM yetmiyorsa doku ayrıntısını düşür.
+volumetrics_quality	Hacimsel efektler	Sis, bulut ve diğer hacimsel efektlerin kalitesi.
+water_quality	Su kalitesi	Suyun genel kalite düzeyi.
+async_compute_enabled	Eşzamansız hesaplama	Hesaplama görevlerini çizimle paralel çalıştırır.
+alpha_transmission	Alfa iletimi	Işığın alfa saydam malzemelerden geçişini denetler.
+bvh_quality	BVH kalitesi (RT)	RT hızlandırma yapısının kalitesi.
+damage_models_enabled	Hasar modelleri	Hasarlı araçlarda görünür deformasyonu etkinleştirir.
+decal_quality	Çıkartma kalitesi	İsabet, leke ve ayak izi gibi izlerin ayrıntısı.
+decoration_resolution_shift	Süsleme çözünürlüğü	Süsleme dokularının çözünürlük azaltımını ayarlar.
+deepsurface_quality	Deforme olan yüzeyler	Çamur ve kar gibi yüzeylerdeki deformasyonun kalitesi.
+directional_screen_space_shadow_quality	Ekran uzayı yönlü gölgeleri	Ekran uzayında hesaplanan güneş gölgelerinin kalitesi.
+fur_display_quality	Kürk kalitesi	Kürk ve liflerin ayrıntı düzeyi.
+grass_lod	Çim mesafesi (LOD)	Çimin ayrıntısını koruduğu mesafe.
+hair_gpu_memory_budget	Saç belleği (GPU)	Saç simülasyonu ve çizimi için VRAM bütçesi.
+hair_simulation_quality	Saç simülasyonu	Saç hareketi simülasyonunun hassasiyeti.
+lod_scale	Ayrıntı mesafesi (LOD)	Modellerin ayrıntı seviyesi geçiş mesafelerini çarpar.
+tex_lod_scale_global	Doku LOD: genel	Şu kategori için doku yükleme mesafesini çarpar: oyundaki tüm dokular.
+tex_lod_scale_mat_high	Doku LOD: yüksek	Şu kategori için doku yükleme mesafesini çarpar: yüksek kaliteli malzemeler.
+tex_lod_scale_mat_med	Doku LOD: orta	Şu kategori için doku yükleme mesafesini çarpar: orta kaliteli malzemeler.
+tex_lod_scale_mat_low	Doku LOD: düşük	Şu kategori için doku yükleme mesafesini çarpar: düşük kaliteli malzemeler.
+tex_lod_scale_buildings	Doku LOD: binalar	Şu kategori için doku yükleme mesafesini çarpar: binalar.
+tex_lod_scale_objects	Doku LOD: nesneler	Şu kategori için doku yükleme mesafesini çarpar: sahne nesneleri.
+tex_lod_scale_hd	Doku LOD: HD	Şu kategori için doku yükleme mesafesini çarpar: HD modeller.
+tex_lod_scale_orphan_hd	Doku LOD: tekil HD	Şu kategori için doku yükleme mesafesini çarpar: bağımsız HD modeller.
+tex_lod_scale_lod	Doku LOD: LOD	Şu kategori için doku yükleme mesafesini çarpar: uzak LOD modeller.
+tex_lod_scale_slod1	Doku LOD: SLOD1	Şu kategori için doku yükleme mesafesini çarpar: SLOD1 modeller.
+tex_lod_scale_slod2	Doku LOD: SLOD2	Şu kategori için doku yükleme mesafesini çarpar: SLOD2 modeller.
+tex_lod_scale_slod3	Doku LOD: SLOD3	Şu kategori için doku yükleme mesafesini çarpar: SLOD3 modeller.
+tex_lod_scale_slod4	Doku LOD: SLOD4	Şu kategori için doku yükleme mesafesini çarpar: SLOD4 modeller.
+small_cull_threshold	Küçük nesne eleme	Ekranda bu eşiğin altında kalan nesneleri çizmez.
+max_tex_upgrades_per_frame	Kare başına doku yükseltme	Kare başına en fazla bu kadar dokunun çözünürlüğü artırılır.
+texture_streaming_quality	Doku akışı	Doku akışı kalite düzeyi.
+lens_flares_screen_res_div_exponent	Lens parlaması çözünürlüğü	Parlama çözünürlüğü, ekran çözünürlüğünün 2 üzeri bu değere bölümüdür.
+ped_max_texture_quality	Yaya dokuları	Yaya ve karakter dokularının en yüksek kalitesi.
+ped_prop_max_texture_quality	Aksesuar dokuları	Yaya aksesuarı dokularının en yüksek kalitesi.
+pom_quality	Paralaks örtme (POM)	POM ile benzetilen yüzey kabartısının ayrıntısı.
+rt_directional_shadows	Yönlü RT gölgeleri	Güneşin RT gölgelerinin kalitesi.
+rt_local_shadows	Yerel RT gölgeleri	Yerel yapay ışıkların RT gölge kalitesi.
+rt_lod_light_shadows	Uzak ışık RT gölgeleri	Uzak ışık kaynaklarından RT gölgeleri oluşturur.
+rt_dynamic_shadows	Dinamik RT gölgeleri	Hareketli nesnelerin RT gölgesi oluşturmasını sağlar.
+shadow_alpha_shadow_quality	Alfa gölge kalitesi	Yaprak, tel örgü ve alfa malzemelerinin gölge kalitesi.
+shadow_alpha_tinted_shadows	Renkli alfa gölgeleri	Renkli cam gibi malzemelerin gölgelerine renk verir.
+shadow_grass_shadows	Çim gölgeleri	Çimin oluşturduğu gölgelerin ayrıntı düzeyi.
+shadow_long_shadows	Uzun gölgeler	Şafakta ve alacakaranlıkta uzun gölgeleri etkinleştirir.
+shadow_particle_shadows	Parçacık gölgeleri	Duman ve diğer parçacıkların gölge oluşturmasını sağlar.
+shadow_soft_shadows	Yumuşak gölgeler	Gölge kenarlarını yumuşatan filtrenin kalitesi.
+sharpen_intensity	Gelişmiş keskinlik	Ek keskinlik ayarı. Kodda okunduğu bir yer bulunamadı.
+ssro_sample_count	SSRO örnek sayısı	Ekran uzayı yansımaları ve örtmesi için piksel başına örnek (SSRO).
+transfer_queues_enabled	Aktarım kuyrukları	Kaynakları yüklemek için eşzamansız aktarım kuyrukları kullanır.
+tree_quality	Ağaç kalitesi	Ağaç ve bitki örtüsünün çizim ayrıntısı.
+tree_tessellation_enabled	Ağaç mozaikleme	Gövde, dal ve yapraklara mozaikleme uygular.
+imposter_quality	Uzak modeller (impostor)	Çok uzaktaki nesnelerin düzlemsel temsillerinin kalitesi.
+vehicle_lod_bias	Araç LOD sapması	Negatif değer ayrıntıyı daha uzun korur; pozitif değer daha erken düşürür.
+vehicle_max_texture_quality	Araç dokuları	Araç dokularının en yüksek kalitesi.
+vehicle_hd_count	HD araç sayısı	Aynı anda en yüksek ayrıntıda gösterilen araç sınırı.
+volumetrics_lighting_quality	Hacimsel aydınlatma	Hacimsel siste ışık saçılımı hesabının hassasiyeti.
+volumetrics_raymarch_resolution_unclamped	Ray marching çözünürlüğü	Hacimsel ray marching çözünürlüğünü sınırlamaz.
+water_lighting_quality	Su aydınlatması	Suyun yüzeyinde ve altında ışık saçılımının kalitesi.
+water_reflection_res_x	Su yansıma çözünürlüğü X	Su yansıma dokusunun piksel cinsinden genişliği.
+water_reflection_res_y	Su yansıma çözünürlüğü Y	Su yansıma dokusunun piksel cinsinden yüksekliği.
+water_reflection_ssr	Su SSR yansımaları	Suda ekran uzayı yansımalarını (SSR) etkinleştirir.
+water_simulation_quality	Su simülasyonu	Akışkan simülasyonu ve dalga etkileşimlerinin kalitesi.
+water_surface_wave_sim_quality	Dalga simülasyonu	Deniz ve su yüzeyi dalgalarının fizik simülasyonu kalitesi.
+water_tessellation_quality	Su mozaikleme	Su yüzeyi ağının alt parçalara bölünme hassasiyeti.
+weapon_max_texture_quality	Silah dokuları	Silah dokularının en yüksek kalitesi.
+world_height_shadow_quality	Yüksekliğe göre gölgeler	Yükseklik haritasından hesaplanan arazi gölgelerinin kalitesi.
+map_msaa	Harita MSAA	Duraklatma menüsü haritası için çok örnekli kenar yumuşatma (MSAA).
+vrs_enabled	Değişken gölgeleme (VRS)	Çizimi iyileştirmek için GPU'nun gölgeleme hızını değiştirmesine izin verir.
+timecycle_quality	Gün ve hava döngüsü	Günün saati, gökyüzü ve atmosfer geçişlerinin kalitesi.
+manual_mip_bias	Elle Mip sapması	Doku keskinliğini ayarlar: negatif değer keskinleştirir, pozitif değer yumuşatır.
+MoveUp	İleri / gaz	Yürürken ilerler, klavyeyle sürüşte gaz verir.
+MoveDown	Geri / fren	Yürürken geri gider, klavyeyle sürüşte fren ve geri vites görevi görür.
+MoveLeft	Sola git/dön	Sol çubuğu sola iter.
+MoveRight	Sağa git/dön	Sol çubuğu sağa iter.
+Sprint	Koşu (isteğe bağlı)	Otomatik koşu tuşu. Shift/Enter zaten A'ya atandığından varsayılanı boş.
+RT	Ateş et (RT)	RT'ye yarım basmak için O'yu tut. Araçta veya çift simge yoksa Alt kullan. Boş 9/0 ile ayarla.
+LT	Nişan al (LT)	LT'ye yarım basmak için U'yu tut. Araçta veya çift simge yoksa Alt kullan. Boş 7/8 ile ayarla.
+A	Koş / onayla (A)	A düğmesi: koş, hızlı yüz veya onayla (varsayılan Shift/Enter).
+B	Şarjör değiştir / iptal (B)	B düğmesi: şarjör değiştir, geri dön veya iptal et.
+X	Zıpla / yakın dövüş (X)	X düğmesi: zıpla, tırman, tekneyi zıplat veya araçta silah/kamera değiştir.
+Y	Araca bin/in (Y)	Y düğmesi: araç, tekne veya hava aracına bin ya da in.
+LB	Silah çarkı (LB)	LB düğmesi: silah çarkını aç veya ekipmanı değiştir.
+RB	Siper / araçtan ateş (RB)	RB düğmesi: sipere gir veya araçtan ateş et.
+LS	Çömel / iniş takımı (LS)	Yaya olarak çömelir. Araçta Shift/Ctrl ile eğil, uçuşta yunuslama tuşlarını kullan.
+Horn	Korna	Sürüşte korna çalar. Shift ve Ctrl eğilme için ayrılır.
+AircraftPitchForward	Burnu indir	Burnu aşağı eğer. İki yunuslama tuşu da atanınca ileri/geri gazı ayarlar.
+AircraftPitchBack	Burnu kaldır	Burnu yukarı eğer. İki tuştan biri silinince ileri/geri yine yunuslamayı denetler.
+AircraftGear	İniş takımı (LS)	Uçuşta iniş takımını açar veya toplar. Hızlı atışa göre önceliklidir.
+RS	Arkaya bak (RS)	Arkaya bakmak için sağ çubuğa basar.
+Focus	Odaklanma (LS+RS)	İki çubuğa aynı anda basar.
+Menu	Duraklatma menüsü (Start)	Duraklatma menüsünü açar veya kapatır.
+View	Kamera / harita (View)	Kamera mesafesini değiştirir. Uçakta büyük haritayı açar.
+DpadUp	Yön tuşu yukarı / telefon	Yukarı yönü. Telefonu açar.
+DpadDown	Yön tuşu aşağı	Aşağı yönü. Hızlı gezinmeyi açar.
+DpadLeft	Yön tuşu sol	Sol yönü. Araç etkileşim menüsünü açar.
+DpadRight	Yön tuşu sağ / etkileşim	Sağ yönü. Etkileşime girer veya yoldaş komutlarını açar.
+Handbrake	El freni (A)	Klavyeyle kara sürüşünde el freni. Teknede Boşluk hâlâ zıplatır (X).
+AircraftYawLeft	Sola sapma (X)	Hava aracını klavyeyle sola döndürür. Boşluk ateş etmeye geçer.
+AircraftYawRight	Sağa sapma (B)	Hava aracını klavyeyle sağa döndürür. Delete atamayı siler.
+Headlights	Farlar	Eğilmeden far değiştirir. Yerel eylemler gerekir.
+QuickThrow	Hızlı at / patlat	Nişan alırken patlayıcı atar veya patlatır. Yerel eylemler gerekir.
+SwitchShoulder	Omuz değiştir	Yaya nişan alırken zıplamadan omuz değiştirir. Yerel eylemler gerekir.
+Dive	Dal	Yüzerken dalmak için basılı tut. Yerel eylemler gerekir.
+VehicleAim	Araçtan nişan al	Araçta veya teknede sağ tıkla fren yapmadan ve silah çarkını açmadan nişan al.
+RightStickMouse	Fareyi sağ çubuk olarak kullan	Sağ çubuğu fareyle 360° kullanmak için tut (kilit açma, araç çalma, balık tutma).
+LookUp	Sağ çubuk yukarı	Çubuğu yukarı iter. Araçta tüm WASD tuşları için Alt'ı basılı tut.
+LookDown	Sağ çubuk aşağı	Kilit açma veya araç çalma gibi mini oyunlar için yedek klavye tuşu.
+LookLeft	Sağ çubuk sol	Kilit açma veya araç çalma gibi mini oyunlar için yedek klavye tuşu.
+LookRight	Sağ çubuk sağ	Kilit açma veya araç çalma gibi mini oyunlar için yedek klavye tuşu.
+aim_sens	Nişan hassasiyeti	Yerel 1:1 hassasiyet (rad/sayım). Oyunda [ ve ] ile ayarla.
+stick_sens	Çubuk hassasiyeti	Silah çarkı ve Alt'lı mini oyunlarda fareyle benzetilen çubuğun hızı.
+invert_y	Y eksenini ters çevir	1:1 fare nişanında dikey hareketi tersine çevirir.
+sprint_mode	Koşu modu	Otomatik koşu: A'ya art arda bas, A'yı tut, LS'ye bas veya LS'yi tut (standart FPS).
+kbd_driving	Klavyeyle sürüş	W/S gaz/fren, Shift/Ctrl eğilme, Boşluk fren/zıplama, Q/E sapma, G iniş takımı. F5 ile değiştir.
+veh_auto_center	Araç kamerasını ortala	Oto: fare 1,5 sn durunca; kapalı: asla; açık: oyunun aslı. F8 ile değiştir.
+native_actions	Yerel PC eylemleri	Tekerlek silah, H far, G at/patlat, X omuz, Ctrl dalış, sağ tık araçta nişan.
+wheel_switch	Fare tekeriyle silah değiştir	Yaya veya silah çarkındayken silah değiştirir. Harita ve menüyü etkilemez.
+auto_pad_layout	Otomatik kontrolcü düzeni	Yaya tuşlarını kontrolcü düzenine uyarlar; atanan tuşlar için kapatın.
+prompt_style	Tuş simgeleri	Simgeler: son aygıt (oto), klavye ve fare, Xbox veya PlayStation.
+reset_defaults	Kontrolleri sıfırla	bindings.ini içindeki tüm ayar ve tuş atamalarını sıfırlar.
+off	kapalı
+Game Default (TAAU)	Oyun (TAAU)
+on	açık
+title	oyun
+borderless	kenarlıksız
+windowed	pencereli
+native	yerel
+ultra quality	ultra kalite
+quality	kalite
+balanced	dengeli
+performance	performans
+ultra performance	ultra performans
+full	tam
+1 level down	1 seviye düşük
+2 levels down	2 seviye düşük
+boost	güçlendirme
+low	düşük
+medium	orta
+high	yüksek
+ultra	ultra
+auto (1.5s)	oto. (1,5 sn)
+auto	otomatik
+keys	klavye ve fare
+xbox	Xbox
+playstation	PlayStation
+tap	A'ya art arda bas
+holda	A'yı basılı tut
+click	LS'ye bas
+hold	LS'yi basılı tut
+DLSS where the card has it, else FSR	DLSS/FSR oto
+Game default	Oyun varsay.
+[Reset]	[Sıfırla]
+now	hemen
+fov_now	hemen
+a crash was reported after changing reflections during play	Oyun sırasında yansımalar değiştirilince çökme bildirildi
+the title makes its window and back buffers at this size once, at start	Pencere ve arka arabellekler açılışta oluşturulur
+the title queries HDR capability once at startup	Oyun HDR desteğini açılışta denetler
+the title's shaders are translated with it once, at start	Gölgelendiriciler açılışta bu ayarla çevrilir
+the title's code is patched for it once, before it runs	Oyun kodu çalıştırılmadan önce yamalanır
+no hook of the condition of the settings manager's update	Ayar güncelleme kancası eksik
+none of DLSS, FSR and XeSS is there, or no hook of the title's frame reset	DLSS/FSR/XeSS veya kare sıfırlama kancası eksik
+default	varsay.
+none	atanmamış
+press Enter	Enter'a bas
+now, resets	hemen sıfırlar
+next start	yeniden başlat
+Settings	Ayarlar
+Picture	Grafik
+Untested	Denenmemiş
+Controls	Kontroller
+subtitle_0	Grafik ve ölçekleme seçenekleri oyunda doğrulandı.
+subtitle_1	Oyun bu ayarları okur ancak etkileri doğrulanmadı.
+subtitle_2	Canlı klavye ve fare ayarları. Oyunda Classic'i seç.
+effect_now	Hemen uygulanır.
+effect_reset	Hemen uygulanır. Grafik kaynakları yeniden oluşturulur.
+effect_start	Sonraki açılışta uygulanır ({reason}).
+footer_rebind	Tuş/fare 1-5 ata   Esc iptal   Delete sil
+footer_edit	Sol/sağ seç   A/Enter uygula   B/Esc iptal
+footer_controls	Yukarı/aşağı gezin   Sol/sağ sekme   Enter düzenle   Esc kapat   F10 gizle
+footer_picture	Yukarı/aşağı gezin   Sol/sağ sekme   A/Enter düzenle   B/Esc/F10 çık
+fov_hints	Sol/sağ ayarla   Aşağı sıfırla   A/Enter kaydet   B/Esc iptal
+save_error	settings.ini kaydedilemedi. Dosya izinlerini denetle.
+rebind_cancelled	Atama iptal edildi.
+mnk_inactive_note	Klavye ve fare devre dışı. Enabled=1 ve bindings.ini'yi kontrol et.
+listening_placeholder	[ Bir tuşa bas ]
+listening_badge	bekleniyor
+rebind_badge	ata
+env_badge	ortam
+rebind_effect_prompt	Bir tuşa veya fare 1–5'e bas. Esc iptal eder, Delete siler.
+controls_effect_detail	Anında uygulanır ve bindings.ini'ye kaydolur. F5 sürüş, F6 imleç, F8 ortalama, [/] hassasiyet.
+bindings_inactive_status	Klavye ve fare kapalı (LARP_MNK=0, Enabled=0 veya bindings.ini geçersiz).
+no_hooks_status	Bu sürümde kanca yok. Oyunun yerel ayarları değişmez.
+cleared_binding	{label} ataması silindi ({file}).
+clear_failed	{label} ataması silindi ancak kaydedilemedi ({err}).
+bound_ok	{label}, {key_name} tuşuna atandı ({file}).
+bind_failed	{label}, {key_name} tuşuna atanamadı ({err}).
+saved_setting	{name}: {value} ({file} dosyasına kaydedildi)
+saved_prompt	Simgeler: {value} (sonraki açılışta, {file})
+save_failed	bindings.ini kaydedilemedi ({err}).
+reset_ok	Varsayılan kontroller geri yüklendi ({file}).
+reset_failed	bindings.ini sıfırlanamadı ({err}).
+env_locked_note	Bu ayar {var} ortam değişkeniyle kilitli.
+env_locked_detail	{var}={text} geçerli. Dosyadaki değer kullanılmaz.
+this_run_note	Etkin değer: {text}.
+bind_effect_detail	Varsayılan: {default_text}. Hemen uygulanır ve bindings.ini'ye kaydolur.
+bindings_file_status	Dosya: {path}

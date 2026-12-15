@@ -190,6 +190,21 @@ pub(crate) fn shown() -> bool {
     SHOWN.load(Ordering::Acquire)
 }
 
+/// Display columns consumed by `c` on the overlay grid (`2` for CJK wide, `1` otherwise).
+pub fn char_cols(c: char) -> usize {
+    font::char_cols(c)
+}
+
+/// Display width of `text` in half-width grid columns.
+pub fn display_width(text: &str) -> usize {
+    font::display_width(text)
+}
+
+/// Pre-rasterizes non-ASCII characters in `text` into the overlay glyph cache.
+pub fn prewarm_text(text: &str) {
+    font::prewarm_text(text);
+}
+
 /// A cell of the grid before scaling: the smoothed glyph (10 x 18) and a
 /// pixel of space on either side and below it.
 const CELL_W: u32 = 12;
@@ -652,33 +667,39 @@ fn raster(panel: &Panel, look: Look) -> Picture {
         fill(one, one, width.saturating_sub(one), (one + stripe).min(height), p.accent);
     }
     for (column, top, big, text, colour) in texts {
-        for (i, c) in text.chars().enumerate() {
-            let column = column + i as u32 * big;
-            if column + big > u32::from(panel.columns) {
+        let mut cursor = column;
+        for c in text.chars() {
+            let cols = font::char_cols(c) as u32 * big;
+            if cursor + cols > u32::from(panel.columns) {
                 break;
             }
             if c == ' ' {
+                cursor += cols;
                 continue;
             }
             let glyph = font::glyph(c);
-            let left = look.margin + column * CELL_W + big;
+            let left = look.margin + cursor * CELL_W + big;
+            cursor += cols;
             // The picture's pixels for one of the glyph's.
             let k = look.scale * big as f32;
             let (x0, y0) = (px(left), px(top));
             // Sampling below uses the rounded origin. Rounding the far
             // edge separately can lose the final partial column or row.
-            let x1 = (x0 + (glyph[0].len() as f32 * k).ceil() as u32).min(width);
+            let x1 = (x0 + (glyph.width() as f32 * k).ceil() as u32).min(width);
             let y1 = (y0 + (GLYPH_H as f32 * k).ceil() as u32).min(height);
             for y in y0..y1 {
                 let (v0, v1) = ((y - y0) as f32 / k, (y + 1 - y0) as f32 / k);
                 for x in x0..x1 {
                     let (u0, u1) = ((x - x0) as f32 / k, (x + 1 - x0) as f32 / k);
                     let mut cover = 0.0f32;
-                    for gy in (v0 as usize)..glyph.len().min(v1.ceil() as usize) {
+                    for gy in (v0 as usize)..(2 * font::HEIGHT).min(v1.ceil() as usize) {
                         let tall = v1.min(gy as f32 + 1.0) - v0.max(gy as f32);
-                        for gx in (u0 as usize)..glyph[gy].len().min(u1.ceil() as usize) {
-                            if glyph[gy][gx] {
-                                cover += tall * (u1.min(gx as f32 + 1.0) - u0.max(gx as f32));
+                        for gx in (u0 as usize)..glyph.width().min(u1.ceil() as usize) {
+                            let a = glyph.alpha(gy, gx);
+                            if a > 0 {
+                                cover += (f32::from(a) / 255.0)
+                                    * tall
+                                    * (u1.min(gx as f32 + 1.0) - u0.max(gx as f32));
                             }
                         }
                     }

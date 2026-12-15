@@ -1,0 +1,249 @@
+resolution	Resolução de saída	Define o tamanho da janela e dos buffers de imagem.
+display_mode	Modo de exibição	Sem bordas oferece Direct Flip e Alt+Tab rápido. Alterne com Alt+Enter.
+hdr	Saída HDR10	Saída BT.2020 PQ. Ative o HDR no Windows para não usar SDR.
+frame_rate	Limite de FPS	FPS alvo. Define o intervalo mínimo dos quadros e o passo da lógica do jogo.
+upscaler	Método de upscaling	Troca o upscaling interno de 2/3 por NVIDIA DLSS, AMD FSR ou Intel XeSS.
+upscaler_mode	Modo de upscaling	Nativo com DLSS usa DLAA. Qualidade: 0,67; ultra: 0,77. Series S: até 2560x1440 (teste).
+upscaler_sharpening	Nitidez do upscaling	Nitidez após o upscaling (desligada–1,0). DLSS usa AMD RCAS/CAS; FSR usa RCAS próprio.
+upscaler_sharpener	Filtro de nitidez DLSS	AMD RCAS (reduz ruído e halos; padrão) ou CAS (contraste adaptativo).
+ray_reconstruction	Reconstrução de raios (RR)	Reduz o ruído de reflexos e sombras RT com DLSS. Requer nvngx_dlssd.dll.
+frame_generation	Geração de quadros	Multiplicador de FPS: 2x, 3x ou 4x. Requer DLSS, FSR ou XeSS; FSR só usa 2x.
+frame_generator	Gerador de quadros	Escolha DLSS (RTX 40/50 ou MFG desbloqueado), AMD FSR ou Intel XeSS.
+reflex	NVIDIA Reflex	Reduz a latência ao ler a entrada antes de renderizar. Reforço mantém o clock máximo da GPU.
+frame_warp	Reflex 2 Frame Warp (teste)	Experimento em settings.ini (nvngx_latewarp.dll). Melhor em primeira pessoa, com FPS alto e sem geração de quadros.
+texture_detail	Detalhe das texturas	Reduz 1 ou 2 níveis de textura para poupar VRAM, útil em placas de 8 GB.
+depth_of_field	Profundidade de campo	Experimental. Desligue para manter o fundo e o primeiro plano nítidos.
+first_person	Primeira pessoa	Visão em primeira pessoa a pé e ao dirigir. Alterne com F7 (só 1.0.2.1).
+first_person_fov	FOV em 1ª pessoa	Campo de visão horizontal base em 16:9. Não altera o zoom.
+panel_scale	Tamanho do painel F9	Ajusta painel e texto de F9. Reduz se não couber na tela.
+vignette	Vinheta	Experimental. Desligue para não escurecer os cantos.
+aim_vignette	Vinheta ao mirar/acelerar	Experimental (1.0.2.1). Remove a vinheta de mira ou velocidade sem alterar a exposição.
+dark_edges	Bordas escuras	Experimental. Desligue para remover bordas escuras. Religue se aparecerem artefatos.
+heat_haze	Distorção por calor	Experimental. Desligue a distorção do ar quente sem alterar o céu ou a atmosfera.
+draw_scale	Distância de desenho	Muda a distância de objetos e grama. Abaixo de 100%, descarta mais objetos pequenos e alivia a CPU.
+crowd_density	Densidade de pedestres	Ajusta a aparição de pedestres e NPCs (0–150%). Reduzir alivia a CPU (1.0.2.1).
+traffic_density	Densidade do tráfego	Ajusta veículos em trânsito e estacionados (0–150%). Reduzir alivia a CPU (1.0.2.1).
+scaling_mode	Escala de renderização	Escala interna do jogo. O modo de DLSS, FSR ou XeSS tem prioridade quando ligado.
+taa	Antisserrilhado temporal (TAA)	TAA do jogo: 0 desliga, acima de 0 liga (padrão: 1).
+motion_blur	Desfoque de movimento	Ativa o desfoque de movimento do jogo.
+motion_blur_limit	Limite de desfoque	Comprimento máximo do desfoque (padrão: 16).
+motion_blur_scale	Intensidade do desfoque	Multiplica o comprimento do desfoque (padrão: 1).
+gamma	Gama	Curva gama = valor × 0,0533 + 1,6. O padrão 15 equivale a 2,4.
+sync_interval	Intervalo de VSync	Ciclos de atualização por quadro. Só controla os FPS com o limite em 0.
+desired_fps	FPS desejado	Meta adicional ao limite de FPS. Não foi encontrado uso no código.
+directional_shadow_quality	Sombras direcionais	Qualidade das sombras projetadas pelo sol.
+global_illumination_quality	Iluminação global	Qualidade da iluminação indireta (GI).
+graphics_quality_preset	Predefinição gráfica	Índice interno da predefinição. Não foi encontrado uso no código.
+lighting_quality	Qualidade da iluminação	Nível geral da iluminação da cena.
+local_shadow_quality	Sombras locais	Detalhe das sombras de holofotes e luzes pontuais.
+mirror_quality	Qualidade dos espelhos	Nitidez e qualidade dos reflexos nos espelhos.
+particle_quality	Qualidade das partículas	Detalhes de efeitos como fumaça e faíscas.
+reflection_quality	Qualidade dos reflexos	Qualidade dos reflexos globais e do ambiente.
+subsurface_scatter_quality	Espalhamento subsuperficial	Simula a dispersão da luz sob a superfície da pele e das folhas.
+tessellation	Tesselação	Precisão da subdivisão da geometria.
+texture_quality	Qualidade das texturas	Qualidade interna de texturas. Se faltar VRAM, reduza o detalhe das texturas.
+volumetrics_quality	Efeitos volumétricos	Qualidade de névoa, nuvens e outros efeitos volumétricos.
+water_quality	Qualidade da água	Nível geral de qualidade da água.
+async_compute_enabled	Computação assíncrona	Permite executar tarefas de computação em paralelo com a renderização.
+alpha_transmission	Transmissão alfa	Controla a passagem de luz por materiais com transparência alfa.
+bvh_quality	Qualidade de BVH (RT)	Qualidade da estrutura de aceleração usada no RT.
+damage_models_enabled	Modelos de danos	Ativa deformações visíveis nos veículos danificados.
+decal_quality	Qualidade dos decalques	Detalhe de marcas como impactos, manchas e pegadas.
+decoration_resolution_shift	Resolução das decorações	Ajusta a redução de resolução das texturas decorativas.
+deepsurface_quality	Superfícies deformáveis	Qualidade das deformações de superfícies como lama e neve.
+directional_screen_space_shadow_quality	Sombras direcionais SS	Qualidade das sombras solares calculadas em espaço de tela.
+fur_display_quality	Qualidade de pelos	Nível de detalhe de pelos e fibras.
+grass_lod	Distância da grama (LOD)	Distância em que a grama mantém os detalhes.
+hair_gpu_memory_budget	Memória de cabelo (GPU)	Orçamento de VRAM para simular e renderizar cabelo.
+hair_simulation_quality	Simulação de cabelo	Precisão da simulação de movimento do cabelo.
+lod_scale	Distância de detalhe (LOD)	Multiplica as distâncias de troca de detalhe dos modelos.
+tex_lod_scale_global	LOD de textura: global	Multiplica a distância de carregamento de texturas para todas as texturas do jogo.
+tex_lod_scale_mat_high	LOD de textura: alta	Multiplica a distância de carregamento de texturas para materiais de alta qualidade.
+tex_lod_scale_mat_med	LOD de textura: média	Multiplica a distância de carregamento de texturas para materiais de qualidade média.
+tex_lod_scale_mat_low	LOD de textura: baixa	Multiplica a distância de carregamento de texturas para materiais de baixa qualidade.
+tex_lod_scale_buildings	LOD de textura: prédios	Multiplica a distância de carregamento de texturas para os prédios.
+tex_lod_scale_objects	LOD de textura: objetos	Multiplica a distância de carregamento de texturas para os objetos da cena.
+tex_lod_scale_hd	LOD de textura: HD	Multiplica a distância de carregamento de texturas para os modelos HD.
+tex_lod_scale_orphan_hd	LOD de textura: HD isolado	Multiplica a distância de carregamento de texturas para os modelos HD independentes.
+tex_lod_scale_lod	LOD de textura: LOD	Multiplica a distância de carregamento de texturas para os modelos LOD distantes.
+tex_lod_scale_slod1	LOD de textura: SLOD1	Multiplica a distância de carregamento de texturas para os modelos SLOD1.
+tex_lod_scale_slod2	LOD de textura: SLOD2	Multiplica a distância de carregamento de texturas para os modelos SLOD2.
+tex_lod_scale_slod3	LOD de textura: SLOD3	Multiplica a distância de carregamento de texturas para os modelos SLOD3.
+tex_lod_scale_slod4	LOD de textura: SLOD4	Multiplica a distância de carregamento de texturas para os modelos SLOD4.
+small_cull_threshold	Descarte de objetos pequenos	Descarta objetos menores que esse limite na tela.
+max_tex_upgrades_per_frame	Cargas de textura por quadro	Limite de texturas que podem ganhar resolução por quadro.
+texture_streaming_quality	Streaming de texturas	Nível de qualidade no streaming de texturas.
+lens_flares_screen_res_div_exponent	Resolução do brilho de lente	Divide a resolução da tela por 2 elevado a este valor para renderizar os brilhos.
+ped_max_texture_quality	Texturas de pedestres	Qualidade máxima das texturas de pedestres e personagens.
+ped_prop_max_texture_quality	Texturas de acessórios	Qualidade máxima das texturas dos acessórios dos pedestres.
+pom_quality	Mapeamento de paralaxe (POM)	Detalhe do relevo das superfícies simulado por POM.
+rt_directional_shadows	Sombras direcionais RT	Qualidade das sombras RT do sol.
+rt_local_shadows	Sombras locais RT	Qualidade das sombras RT de luzes artificiais locais.
+rt_lod_light_shadows	Sombras RT de luz distante	Projeta sombras RT de fontes de luz distantes.
+rt_dynamic_shadows	Sombras dinâmicas RT	Faz objetos em movimento projetarem sombras RT.
+shadow_alpha_shadow_quality	Qualidade de sombras alfa	Qualidade das sombras de folhas, grades e outros materiais com alfa.
+shadow_alpha_tinted_shadows	Sombras alfa coloridas	Tinge as sombras de materiais como vidros coloridos.
+shadow_grass_shadows	Sombras da grama	Detalhe das sombras projetadas pela grama.
+shadow_long_shadows	Sombras longas	Ativa sombras alongadas ao amanhecer e ao anoitecer.
+shadow_particle_shadows	Sombras de partículas	Permite que fumaça e outras partículas projetem sombras.
+shadow_soft_shadows	Sombras suaves	Qualidade do filtro que suaviza as bordas das sombras.
+sharpen_intensity	Nitidez avançada	Ajuste adicional de nitidez. Não foi encontrado uso no código.
+ssro_sample_count	Amostras de SSRO	Amostras por pixel para reflexos e oclusão em espaço de tela (SSRO).
+transfer_queues_enabled	Filas de transferência	Usa filas de transferência assíncronas para carregar recursos.
+tree_quality	Qualidade das árvores	Detalhe de renderização de árvores e vegetação.
+tree_tessellation_enabled	Tesselação de árvores	Aplica tesselação a troncos, galhos e folhagem.
+imposter_quality	Modelos distantes (impostores)	Qualidade das representações planas de objetos muito distantes.
+vehicle_lod_bias	Viés de LOD de veículos	Valores negativos preservam o detalhe; positivos o reduzem mais cedo.
+vehicle_max_texture_quality	Texturas de veículos	Qualidade máxima das texturas dos veículos.
+vehicle_hd_count	Quantidade de veículos HD	Máximo de veículos com o maior nível de detalhe ao mesmo tempo.
+volumetrics_lighting_quality	Iluminação volumétrica	Precisão do espalhamento de luz na névoa volumétrica.
+volumetrics_raymarch_resolution_unclamped	Resolução do ray marching	Calcula o ray marching volumétrico sem limitar a resolução.
+water_lighting_quality	Iluminação da água	Qualidade do espalhamento de luz na superfície e sob a água.
+water_reflection_res_x	Resolução reflexo da água X	Largura em pixels da textura de reflexos da água.
+water_reflection_res_y	Resolução reflexo da água Y	Altura em pixels da textura de reflexos da água.
+water_reflection_ssr	Reflexos SSR da água	Ativa reflexos em espaço de tela (SSR) na água.
+water_simulation_quality	Simulação da água	Qualidade da simulação de fluidos e da interação com ondas.
+water_surface_wave_sim_quality	Simulação de ondas	Qualidade da simulação física das ondas, inclusive no mar.
+water_tessellation_quality	Tesselação da água	Precisão da subdivisão da malha da superfície da água.
+weapon_max_texture_quality	Texturas de armas	Qualidade máxima das texturas das armas.
+world_height_shadow_quality	Sombras por altura	Qualidade das sombras do terreno calculadas pelo mapa de alturas.
+map_msaa	MSAA do mapa	Antisserrilhado multiamostra (MSAA) do mapa no menu de pausa.
+vrs_enabled	Sombreamento variável (VRS)	Permite que a GPU varie a taxa de sombreamento para otimizar a renderização.
+timecycle_quality	Ciclo de dia e clima	Qualidade das transições de horário, céu e atmosfera.
+manual_mip_bias	Viés Mip manual	Ajusta a nitidez da amostragem de texturas. Valores negativos aguçam e positivos suavizam.
+MoveUp	Avançar / acelerar	Avance a pé ou acelere na direção por teclado.
+MoveDown	Recuar / frear	Recue a pé ou freie e dê ré na direção por teclado.
+MoveLeft	Mover/virar à esquerda	Simula o analógico esquerdo para a esquerda.
+MoveRight	Mover/virar à direita	Simula o analógico esquerdo para a direita.
+Sprint	Corrida (opcional)	Tecla para corrida automática. Sem vínculo por padrão: Shift/Enter já estão em A.
+RT	Atirar (RT)	Segure O para meio curso em RT. Use Alt em veículos ou sem ícones duplos. Ajuste com 9/0 livres.
+LT	Mirar (LT)	Segure U para meio curso em LT. Use Alt em veículos ou sem ícones duplos. Ajuste com 7/8 livres.
+A	Correr / confirmar (A)	Botão A: correr, nadar mais rápido ou confirmar (padrão Shift/Enter).
+B	Recarregar / cancelar (B)	Botão B: recarregar, voltar ou cancelar.
+X	Pular / corpo a corpo (X)	Botão X: pular, escalar, saltar com a lancha ou trocar arma/câmera a bordo.
+Y	Entrar/sair do veículo (Y)	Botão Y: entrar ou sair de carros, barcos e aeronaves.
+LB	Roda de armas (LB)	Botão LB: abrir a roda de armas ou trocar equipamento.
+RB	Cobertura / tiro a bordo (RB)	Botão RB: proteger-se ou atirar de dentro do veículo.
+LS	Agachar / trem de pouso (LS)	Agache a pé. Em veículos, Shift/Ctrl inclinam. Em voo use os comandos de arfagem.
+Horn	Buzina	Buzine ao dirigir. Shift e Ctrl ficam reservados para inclinação.
+AircraftPitchForward	Baixar o nariz	Inclina o nariz para baixo. Com ambos os comandos de arfagem vinculados, avançar/recuar controla a potência.
+AircraftPitchBack	Erguer o nariz	Inclina o nariz para cima. Sem um dos dois comandos, avançar/recuar volta a controlar a arfagem.
+AircraftGear	Trem de pouso (LS)	Recolhe ou baixa o trem de pouso em voo. Tem prioridade sobre o arremesso rápido.
+RS	Olhar para trás (RS)	Pressiona o analógico direito para olhar para trás.
+Focus	Foco (LS+RS)	Pressiona os dois analógicos ao mesmo tempo.
+Menu	Menu de pausa (Start)	Abre ou fecha o menu de pausa.
+View	Câmera / mapa (View)	Muda a distância da câmera. No avião abre o mapa grande.
+DpadUp	Direcional para cima / celular	Direcional para cima. Abre o celular.
+DpadDown	Direcional para baixo	Direcional para baixo. Abre a navegação rápida.
+DpadLeft	Direcional à esquerda	Direcional à esquerda. Abre o menu de interação do veículo.
+DpadRight	Direcional direito / interagir	Direcional à direita. Interage ou abre os comandos de companheiros.
+Handbrake	Freio de mão (A)	Freio de mão em terra no teclado. Em barcos, Espaço ainda pula (X).
+AircraftYawLeft	Guinada à esquerda (X)	Vira a aeronave à esquerda no teclado. Espaço passa a atirar.
+AircraftYawRight	Guinada à direita (B)	Vira a aeronave à direita no teclado. Delete limpa o vínculo.
+Headlights	Faróis	Alterna os faróis sem se abaixar. Requer ações nativas.
+QuickThrow	Arremesso rápido / detonar	Arremessa ou detona explosivos durante a mira. Requer ações nativas.
+SwitchShoulder	Trocar de ombro	Troca de ombro ao mirar a pé sem pular. Requer ações nativas.
+Dive	Mergulhar	Segure ao nadar para mergulhar. Requer ações nativas.
+VehicleAim	Mirar a bordo	Mire com o botão direito em carros ou barcos sem frear ou abrir a roda de armas.
+RightStickMouse	Mouse como analógico direito	Segure para controlar o analógico direito em 360° com o mouse (fechaduras, furto, pesca).
+LookUp	Analógico direito para cima	Move o analógico para cima. No veículo, segure Alt para usar todas as teclas WASD.
+LookDown	Analógico direito para baixo	Alternativa de teclado para abrir fechaduras ou furtar carros.
+LookLeft	Analógico direito à esquerda	Alternativa de teclado para abrir fechaduras ou furtar carros.
+LookRight	Analógico direito à direita	Alternativa de teclado para abrir fechaduras ou furtar carros.
+aim_sens	Sensibilidade de mira	Sensibilidade nativa 1:1 (rad/contagem). Ajuste com [ e ] no jogo.
+stick_sens	Sensibilidade do analógico	Velocidade do analógico emulado pelo mouse na roda de armas e minijogos com Alt.
+invert_y	Inverter eixo Y	Inverte o movimento vertical do mouse ao mirar no modo 1:1.
+sprint_mode	Modo de corrida	Corrida automática: repetir A, segurar A, apertar LS ou segurar LS (FPS padrão).
+kbd_driving	Direção com teclado	W/S acelera/freia, Shift/Ctrl inclina, Espaço freio/salto, Q/E guinada, G trem. F5 alterna.
+veh_auto_center	Centralizar câmera do veículo	Auto após 1,5 s sem mover o mouse, desligado para nunca, ligado para o original. F8 alterna.
+native_actions	Ações nativas de PC	Roda para armas, H faróis, G arremessa/detona, X ombro, Ctrl mergulha e clique direito mira a bordo.
+wheel_switch	Rolar para trocar armas	Troca armas a pé ou na roda de armas. Não afeta mapa nem menus.
+auto_pad_layout	Layout automático do controle	Adapta teclas a pé ao layout do controle; desative para enviar os mapeados.
+prompt_style	Ícones de botões	Ícones do último dispositivo (auto), teclado e mouse, Xbox ou PlayStation.
+reset_defaults	Restaurar controles	Restaura todos os ajustes e teclas de bindings.ini.
+off	desligado
+Game Default (TAAU)	Jogo (TAAU)
+on	ligado
+title	jogo
+borderless	sem bordas
+windowed	janela
+native	nativo
+ultra quality	qualidade ultra
+quality	qualidade
+balanced	equilibrado
+performance	desempenho
+ultra performance	ultradesempenho
+full	completo
+1 level down	1 nível abaixo
+2 levels down	2 níveis abaixo
+boost	reforço
+low	baixa
+medium	média
+high	alta
+ultra	ultra
+auto (1.5s)	auto (1,5 s)
+auto	auto
+keys	teclado e mouse
+xbox	Xbox
+playstation	PlayStation
+tap	repetir A
+holda	segurar A
+click	apertar LS
+hold	segurar LS
+DLSS where the card has it, else FSR	DLSS/FSR auto
+Game default	Padrão jogo
+[Reset]	[Redef.]
+now	imediato
+fov_now	agora
+a crash was reported after changing reflections during play	Houve relatos de travamento ao mudar os reflexos durante o jogo
+the title makes its window and back buffers at this size once, at start	A janela e os buffers são criados na inicialização
+the title queries HDR capability once at startup	O jogo verifica o HDR ao iniciar
+the title's shaders are translated with it once, at start	Os shaders são traduzidos com esta opção ao iniciar
+the title's code is patched for it once, before it runs	O código do jogo recebe o patch antes de rodar
+no hook of the condition of the settings manager's update	Falta o hook de atualização das configurações
+none of DLSS, FSR and XeSS is there, or no hook of the title's frame reset	Falta DLSS/FSR/XeSS ou o hook de reinício de quadro
+default	padrão
+none	sem atalho
+press Enter	pressione Enter
+now, resets	reinicia agora
+next start	ao reiniciar
+Settings	Configurações
+Picture	Gráficos
+Untested	Não testado
+Controls	Controles
+subtitle_0	Gráficos e upscaling verificados no jogo.
+subtitle_1	O jogo lê estas opções, mas o efeito não foi confirmado.
+subtitle_2	Teclado e mouse ao vivo. Selecione o esquema Classic.
+effect_now	Aplica imediatamente.
+effect_reset	Aplica imediatamente e recria os recursos gráficos.
+effect_start	Aplica ao reiniciar ({reason}).
+footer_rebind	Tecla/mouse 1-5 vincular   Esc cancelar   Delete limpar
+footer_edit	Esq/Dir escolher   A/Enter aplicar   B/Esc cancelar
+footer_controls	Cima/baixo mover   Esq/Dir aba   Enter editar   Esc fechar   F10 ocultar
+footer_picture	Cima/baixo mover   Esq/Dir aba   A/Enter editar   B/Esc sair   F10 ocultar
+fov_hints	Esq/Dir ajustar   Baixo redefinir   A/Enter salvar   B/Esc cancelar
+save_error	Não foi possível salvar settings.ini. Verifique as permissões.
+rebind_cancelled	Vínculo cancelado.
+mnk_inactive_note	Teclado e mouse inativos. Confira Enabled=1 e bindings.ini.
+listening_placeholder	[ Pressione uma tecla ]
+listening_badge	aguardando
+rebind_badge	vincular
+env_badge	ambiente
+rebind_effect_prompt	Pressione uma tecla ou botão do mouse de 1 a 5. Esc cancela e Delete limpa.
+controls_effect_detail	Aplica na hora e salva em bindings.ini. F5 direção, F6 cursor, F8 centralizar, [/] sensibilidade.
+bindings_inactive_status	Teclado e mouse inativos (LARP_MNK=0, Enabled=0 ou bindings.ini inválido).
+no_hooks_status	Versão sem hooks. As opções nativas não são aplicadas.
+cleared_binding	Vínculo de {label} removido ({file}).
+clear_failed	Vínculo de {label} removido, mas não foi possível salvar ({err}).
+bound_ok	{label} vinculado a {key_name} ({file}).
+bind_failed	Não foi possível vincular {label} a {key_name} ({err}).
+saved_setting	{name}: {value} (salvo em {file})
+saved_prompt	Ícones: {value} (ao reiniciar, {file})
+save_failed	Não foi possível salvar bindings.ini ({err}).
+reset_ok	Controles padrão restaurados ({file}).
+reset_failed	Não foi possível redefinir bindings.ini ({err}).
+env_locked_note	A variável {var} bloqueia esta opção.
+env_locked_detail	O ambiente define {var}={text}. O valor do arquivo é ignorado.
+this_run_note	Em uso: {text}.
+bind_effect_detail	Padrão: {default_text}. Aplica na hora e salva em bindings.ini.
+bindings_file_status	Arquivo: {path}

@@ -1,0 +1,249 @@
+resolution	輸出解析度	游戲算繪輸出解析度（決定視窗與後置緩衝區尺寸）。
+display_mode	視窗模式	無邊框全螢幕支持 Direct Flip 與秒切 Alt+Tab（預設）；Alt+Enter 可實時切換。
+hdr	HDR10 輸出	BT.2020 PQ HDR 輸出，需先在 Windows 中開啓顯示器 HDR；否則自動回退 SDR。
+frame_rate	幀率上限	游戲目標每秒幀數，控制內部幀間隔與游戲邏輯步長下限。
+upscaler	超解析度方案	替換游戲內置 2/3 解析度縮放：可選 NVIDIA DLSS、AMD FSR 或 Intel XeSS。
+upscaler_mode	超分算繪模式	DLSS 下原生即 DLAA，Series S 最高支持 2560x1440（實驗）；品質 0.67、超品質 0.77。
+upscaler_sharpening	超分銳化強度	超分後的銳化力度（關 ~ 1.0）：DLSS 下走 AMD RCAS/CAS，FSR 下走其內置 RCAS。
+upscaler_sharpener	DLSS 銳化濾鏡	搭配 DLSS 的銳化算法：AMD RCAS（抗振鈴+降噪，預設）或 CAS（自適應微對比度）。
+ray_reconstruction	光線重建 (RR)	使用 DLSS 光線重建降噪光線追蹤反射與陰影（需 nvngx_dlssd.dll；啓動時設定空間濾波）。
+frame_generation	幀生成倍率	每幀之間額外生成的幀數：2x / 3x / 4x（需配合 DLSS/FSR/XeSS；FSR 固定 2x）。
+frame_generator	幀生成器後端	選擇幀生成引擎：NVIDIA DLSS（RTX 40/50 或 MFG 解鎖）、AMD FSR 或 Intel XeSS。
+reflex	NVIDIA Reflex	推遲游戲邏輯採樣至算繪前最後一刻以降低輸入延遲；「增強」額外鎖定最高 GPU 頻率。
+frame_warp	Reflex 2 幀扭曲（實驗）	實驗性 NVIDIA Reflex 2 幀扭曲（需 nvngx_latewarp.dll）。僅限 settings.ini 設定，高幀率第一人稱且關閉幀生成時最佳，預設關。
+texture_detail	材質細節降級	流式材質整體降 1 或 2 級，可大幅削減 8 GB 顯示卡顯示記憶體佔用（每降一級約省 3/4 近景貼圖）。
+depth_of_field	景深效果	實驗項。關閉可取消景深模糊，使遠近畫面始終保持清晰。
+first_person	第一人稱視角	步行與駕駛切換為第一人稱視角（F7 鍵可隨時熱切換；僅支持 1.0.2.1）。
+first_person_fov	第一人稱視野角度	設定 16:9 畫面下的基礎水平視野角度，不影響鏡頭變焦。
+panel_scale	性能面板大小	調整 F9 性能面板和文字的大小。面板過大時會自動縮小以適應螢幕。
+vignette	畫面暈影	實驗項。關閉後不再壓暗畫面四角（末期後處理可能會稍慢一丁點）。
+aim_vignette	瞄准/高速暈影	實驗項，僅限 1.0.2.1。關閉可取消瞄准和高速移動時的暈影，並保持曝光不變。
+dark_edges	螢幕黑邊暗化	實驗項（部分生效）：若畫面出現方塊噪點請重開；關閉則不再壓暗螢幕上下左右邊緣。
+heat_haze	熱浪折射	實驗項。關閉可跳過熱浪空氣扭曲效果，同時完整保留天空與大氣效果。
+draw_scale	視距繪制縮放	實時縮放物體與草地細節距離，低於 100% 時強化小物體剔除以降低 CPU Draw 調用。
+crowd_density	行人密度	實時縮放環境行人及場景 NPC 生成密度（0%~150%）以降低 CPU 負擔（1.0.2.1）。
+traffic_density	車流密度	實時縮放道路行駛與停放車輛生成密度（0%~150%）以降低 CPU 模擬負載（1.0.2.1）。
+scaling_mode	原生算繪比例	游戲原生算繪尺寸比例；開啓 DLSS/FSR/XeSS 超分時將自動由超分模式接管。
+taa	時間抗鋸齒 (TAA)	游戲內置時間抗鋸齒：0 為關閉，大於 0 開啓（游戲預設為 1）。
+motion_blur	動態模糊	開關游戲自帶的動態模糊效果。
+motion_blur_limit	動態模糊上限	最大模糊長度上限（游戲預設 16）。
+motion_blur_scale	動態模糊強度	動態模糊長度縮放系數（游戲預設 1）。
+gamma	伽馬亮度 (Gamma)	調整畫面伽馬曲線，游戲預設 15 對應 2.4（計算公式：值 × 0.0533 + 1.6）。
+sync_interval	垂直同步間隔	每幀等待的顯示器刷新次數，僅在幀率上限設為 0 時控制幀率。
+desired_fps	期望幀率	除幀率上限外游戲記錄的期望幀率；未發現實際讀取代碼。
+directional_shadow_quality	太陽陰影品質	太陽方向光的陰影品質等級。
+global_illumination_quality	全局光照品質	全局光照 (GI) 品質等級。
+graphics_quality_preset	畫質預設編號	游戲內部畫質預設編號；未發現實際讀取代碼。
+lighting_quality	光照品質	場景光照總體品質等級。
+local_shadow_quality	局部陰影品質	點光源、聚光燈等局部光源陰影品質。
+mirror_quality	鏡面反射品質	鏡面反射清晰度與算繪品質。
+particle_quality	粒子特效品質	煙霧、火花等粒子特效品質。
+reflection_quality	反射品質	全局與環境反射效果品質。
+subsurface_scatter_quality	次表面散射	人物皮膚、樹葉等半透明材質的次表面散射品質。
+tessellation	曲面細分	幾何曲面細分精度等級。
+texture_quality	材質品質	材質品質參數；未發現實際讀取代碼（顯示記憶體壓力請改上頁「材質細節降級」）。
+volumetrics_quality	體積霧品質	體積霧、丁達爾光束等體積效果品質。
+water_quality	水面綜合品質	水體整體算繪品質。
+async_compute_enabled	異步計算隊列	允許游戲將計算任務提交至異步計算隊列。
+alpha_transmission	半透光影穿透	樹葉、布料等薄材質的透光品質。
+bvh_quality	光線追蹤加速結構品質	光線追蹤 BVH 加速結構精細度。
+damage_models_enabled	載具/物體損毀模型	是否啓用車輛與物體的物理損毀形變模型。
+decal_quality	貼花品質	彈孔、輪胎印等表面貼花算繪品質。
+decoration_resolution_shift	裝飾貼圖降採樣	裝飾物貼圖解析度的 2 次冪降檔倍數。
+deepsurface_quality	可形變地表品質	雪地、泥濘、沙地等可壓痕表面的形變細節品質。
+directional_screen_space_shadow_quality	太陽螢幕空間陰影	太陽光的螢幕空間接觸陰影品質。
+fur_display_quality	毛髮算繪品質	角色與動物毛髮顯示品質。
+grass_lod	草地細節距離	草地植被細節算繪距離倍率。
+hair_gpu_memory_budget	頭髮顯示記憶體預算	GPU 上用於頭髮算繪與模擬的內存預算模式。
+hair_simulation_quality	頭髮物理模擬	角色頭髮動態物理模擬品質。
+lod_scale	物體細節距離	建築與場景物體幾何細節距離倍率。
+tex_lod_scale_global	材質視距 (全局)	全部材質材質的高清加載距離倍率。
+tex_lod_scale_mat_high	材質視距 (高精度)	高精度材質材質的加載距離倍率。
+tex_lod_scale_mat_med	材質視距 (中精度)	中精度材質材質的加載距離倍率。
+tex_lod_scale_mat_low	材質視距 (低精度)	低精度材質材質的加載距離倍率。
+tex_lod_scale_buildings	材質視距 (建築)	建築物材質材質加載距離倍率。
+tex_lod_scale_objects	材質視距 (物件)	場景擺件與道具材質加載距離倍率。
+tex_lod_scale_hd	材質視距 (高清模型)	高清模型材質加載距離倍率。
+tex_lod_scale_orphan_hd	材質視距 (獨立高清)	無父級關聯的獨立高清模型材質距離倍率。
+tex_lod_scale_lod	材質視距 (遠景 LOD)	遠景模型材質加載距離倍率。
+tex_lod_scale_slod1	材質視距 (超遠 1)	超遠景 1 級模型材質加載距離倍率。
+tex_lod_scale_slod2	材質視距 (超遠 2)	超遠景 2 級模型材質加載距離倍率。
+tex_lod_scale_slod3	材質視距 (超遠 3)	超遠景 3 級模型材質加載距離倍率。
+tex_lod_scale_slod4	材質視距 (超遠 4)	超遠景 4 級模型材質加載距離倍率。
+small_cull_threshold	小物體剔除閾值	小於該螢幕尺寸的細小物件將被直接剔除不繪制。
+max_tex_upgrades_per_frame	每幀材質升級上限	流式加載器每幀最多執行幾次貼圖清晰度升級。
+texture_streaming_quality	材質流式加載品質	材質流式串流調度品質。
+lens_flares_screen_res_div_exponent	鏡頭光暈降採樣	鏡頭光暈相對螢幕解析度的 2 次冪縮小指數。
+ped_max_texture_quality	行人材質上限	路人與角色身上可加載的最高貼圖品質。
+ped_prop_max_texture_quality	行人配飾材質上限	行人隨身道具與配飾最高貼圖品質。
+pom_quality	視差遮擋貼圖 (POM)	表面凹凸視差遮擋貼圖細節品質。
+rt_directional_shadows	光線追蹤太陽陰影	光線追蹤太陽光陰影品質。
+rt_local_shadows	光線追蹤局部陰影	光線追蹤局部人工光源陰影品質。
+rt_lod_light_shadows	遠景燈光光線追蹤陰影	是否對遠距離光源啓用光線追蹤陰影。
+rt_dynamic_shadows	動態物體光線追蹤陰影	是否對移動物體投射光線追蹤陰影。
+shadow_alpha_shadow_quality	半透材質陰影品質	樹葉、鐵絲網等半透明物體陰影品質。
+shadow_alpha_tinted_shadows	彩色半透陰影	是否啓用彩色玻璃等半透明材質的著色陰影。
+shadow_grass_shadows	草地陰影	草地投射陰影精細度。
+shadow_long_shadows	長距離陰影	是否開啓黃昏/清晨超長拉伸陰影。
+shadow_particle_shadows	粒子投射陰影	是否允許煙霧等粒子投射陰影。
+shadow_soft_shadows	柔和陰影	陰影邊緣柔化與濾波品質。
+sharpen_intensity	進階銳化強度	游戲高級設定中的另一銳化參數；未發現實際讀取代碼。
+ssro_sample_count	螢幕空間採樣數	螢幕空間反射與環境遮蔽 (SSRO) 每像素採樣次數。
+transfer_queues_enabled	傳輸隊列異步上傳	允許游戲使用專用的異步傳輸隊列上傳資源。
+tree_quality	樹木品質	植被與樹木算繪精細度。
+tree_tessellation_enabled	樹木曲面細分	是否對樹幹與枝葉啓用曲面細分。
+imposter_quality	遠景替身 (Imposter)	超遠距離物體平面替身算繪品質。
+vehicle_lod_bias	載具細節偏移	車輛模型細節衰減偏移（負值越精細，正值越早降模）。
+vehicle_max_texture_quality	載具材質上限	車輛可加載的最高貼圖品質。
+vehicle_hd_count	高精度載具數量	同屏允許保持最高細節算繪的車輛數上限。
+volumetrics_lighting_quality	體積霧光照品質	體積霧散射光照的計算精度。
+volumetrics_raymarch_resolution_unclamped	體積光全解析度步進	以不受限制的高解析度執行體積光光線步進。
+water_lighting_quality	水體光照品質	水面及水下光照散射計算品質。
+water_reflection_res_x	水面反射寬度	水面反射貼圖的橫向像素解析度。
+water_reflection_res_y	水面反射高度	水面反射貼圖的縱向像素解析度。
+water_reflection_ssr	水面螢幕空間反射	是否啓用水面的螢幕空間反射 (SSR)。
+water_simulation_quality	水體模擬品質	流體動力學與水波互動模擬品質。
+water_surface_wave_sim_quality	水面波浪模擬	海洋與水面波浪物理模擬品質。
+water_tessellation_quality	水面曲面細分	水面波浪幾何網格曲面細分精度。
+weapon_max_texture_quality	武器材質上限	槍械與武器可加載的最高貼圖品質。
+world_height_shadow_quality	高度圖陰影品質	大地圖地形高度場宏觀陰影品質。
+map_msaa	地圖界面抗鋸齒	停頓菜單地圖界面的多重採樣抗鋸齒 (MSAA)。
+vrs_enabled	可變速率著色 (VRS)	是否啓用 GPU 可變速率著色優化。
+timecycle_quality	晝夜天氣循環品質	時間週期、天色與大氣過渡效果品質。
+manual_mip_bias	手動貼圖 Mip 偏移	手動微調貼圖採樣清晰度（負值更銳利，正值更柔和）。
+MoveUp	前移 / 油門 (左搖桿上)	步行前進；開啓鍵盤駕駛時作為地面載具油門。
+MoveDown	後退 / 剎車 (左搖桿下)	步行後退；開啓鍵盤駕駛時作為載具剎車與倒車。
+MoveLeft	左移 / 左轉	映射手柄左搖桿向左推。
+MoveRight	右移 / 右轉	映射手柄左搖桿向右推。
+Sprint	專用衝刺鍵 (可選)	配合自動衝刺模式使用（因 Shift/Enter 已綁定 A 鍵，預設未設）。
+RT	射擊 / 右扳機 (RT)	按住 O 半按右扳機，松開復位。非雙鍵提示時或在載具中需同時按 Alt。主鍵盤 9/0 減小或增大力度，僅限未綁定的鍵。
+LT	瞄准 / 左扳機 (LT)	按住 U 半按左扳機，松開復位。非雙鍵提示時或在載具中需同時按 Alt。主鍵盤 7/8 減小或增大力度，僅限未綁定的鍵。
+A	衝刺 / 確認 (A 鍵)	Xbox A 鍵：衝刺跑動、加速游泳、菜單確認（預設 Shift/Enter）。
+B	換彈 / 取消 (B 鍵)	Xbox B 鍵：裝填彈藥、返回/取消。
+X	跳躍 / 近戰 (X 鍵)	Xbox X 鍵：跳躍攀爬、快艇躍起、自動駕駛、車內切槍/切視角。
+Y	上下載具 (Y 鍵)	Xbox Y 鍵：進入或離開車輛/船隻/飛行器。
+LB	武器輪盤 (LB 鍵)	Xbox LB 鍵：呼出武器輪盤或切換裝備。
+RB	掩體 / 車載開火 (RB)	Xbox RB 鍵：貼靠掩體或在載具內射擊。
+LS	蹲伏 / 起落架 (LS)	步行時蹲伏，駕駛時用 Shift/Ctrl 傾身。飛行時優先使用專用俯仰鍵。
+Horn	鳴笛	駕駛時鳴笛。預設保留 Ctrl 和 Shift 用於傾身。
+AircraftPitchForward	壓低機頭	向下俯衝。綁定兩個俯仰鍵後，前進和後退鍵用於調節油門。
+AircraftPitchBack	抬高機頭	向上拉起。清除任一俯仰鍵綁定後，前進和後退鍵恢復控制俯仰。
+AircraftGear	飛機起落架 (LS)	飛行時收放起落架。此按鍵優先於快速投擲。
+RS	向後看 (RS 壓桿)	右搖桿按下：回望後方視角。
+Focus	專注 / 特殊技 (LS+RS)	一鍵同時觸發左右搖桿按下（LS + RS）。
+Menu	暫停菜單 (Start)	打開或關閉游戲暫停菜單。
+View	視角 / 地圖 (View)	切換遠近視角，或在飛機上直接打開大地圖。
+DpadUp	十字鍵 上 (手機)	方向鍵上 / 掏出手機。
+DpadDown	十字鍵 下	方向鍵下 / 快捷導航欄。
+DpadLeft	十字鍵 左	方向鍵左 / 載具交互菜單。
+DpadRight	十字鍵 右 / 交互	方向鍵右 / 場景互動 / 同伴指令菜單。
+Handbrake	駕駛手剎 (A 鍵)	鍵盤駕駛下的陸地載具手剎（船隻仍用 Space 觸發 X 鍵跳躍）。
+AircraftYawLeft	飛機左偏航 (X 鍵)	鍵盤駕駛模式下的飛行器向左偏航（Space 改為開火）。
+AircraftYawRight	飛機右偏航 (B 鍵)	鍵盤駕駛模式下的飛行器向右偏航（按 Delete 可清空解綁）。
+Headlights	開關車燈 (原生直控)	車內直接切換遠近光燈而不會誤觸發低頭躲避（需開啓原生直控）。
+QuickThrow	快速投擲 / 引爆	瞄准中直接快丟投擲物及手動引爆炸彈（需開啓原生直控）。
+SwitchShoulder	左右換肩視角 (瞄准中)	步行瞄準時直接左右換肩且不會誤跳（需開啓原生直控）。
+Dive	水下下潛 (原生直控)	游泳時按住直接下潛（需開啓原生直控）。
+VehicleAim	車內右鍵精准瞄准	駕駛汽車或船隻時直接右鍵開火瞄准，不再誤剎車或開武器輪盤。
+RightStickMouse	滑鼠模擬右搖桿	原生瞄准下按住可用滑鼠穩態控制 360 度右搖桿（撬鎖/偷車/釣魚）。
+LookUp	右搖桿上推 (小游戲)	用鍵盤模擬右搖桿上推。在載具中按住滑鼠右搖桿修飾鍵（預設 Alt）可使用全部 WASD 鍵。
+LookDown	右搖桿下推 (小游戲)	撬鎖/偷車等小游戲鍵盤備用。
+LookLeft	右搖桿左推 (小游戲)	撬鎖/偷車等小游戲鍵盤備用。
+LookRight	右搖桿右推 (小游戲)	撬鎖/偷車等小游戲鍵盤備用。
+aim_sens	滑鼠瞄准靈敏度	1:1 原生滑鼠視角靈敏度（弧度/計數）；游戲內按 [ / ] 可實時微調。
+stick_sens	右搖桿滑鼠速度	滑鼠映射右搖桿速度（用於武器輪盤選槍及 Alt 模擬右搖桿小游戲）。
+invert_y	Y 軸反轉	反轉 1:1 滑鼠瞄准的上下視角方向。
+sprint_mode	衝刺觸發模式	專用衝刺鍵策略：連點 A / 長按 A / 點擊 LS / 長按 LS（標準 FPS）。
+kbd_driving	鍵盤駕駛模式	W/S 油門或剎車，Shift/Ctrl 傾身或俯仰，空格拉手剎或讓船躍起，Q/E 偏航，G 收放起落架。F5 開關。
+veh_auto_center	載具視角自動回中	跟隨鏡頭回中：自動(停鼠 1.5 秒)、關閉(永不)、開啓(原版)；F8 切換。
+native_actions	PC 原生直控動作	滾輪切槍、H 車燈、G 快投/引爆、X 換肩、Ctrl 下潛及車內右鍵瞄准。
+wheel_switch	滾輪切換武器	滾輪在步行或武器輪盤內快速切換武器（不影響大地圖縮放和菜單翻頁）。
+auto_pad_layout	自動控制器佈局	按遊戲內控制器佈局自動調整步行按鍵；關閉後直接傳送你對應的按鍵。
+prompt_style	按鍵提示圖示風格	畫面按鍵圖示樣式：自動(隨最後設備)、鍵盤滑鼠圖示、Xbox 或 PS 手柄。
+reset_defaults	恢復預設鍵盤滑鼠設定	將 bindings.ini 中所有鍵盤滑鼠參數與改鍵恢復到出廠預設值。
+off	關
+Game Default (TAAU)	游戲預設 (TAAU)
+on	開
+title	游戲預設
+borderless	無邊框全螢幕
+windowed	視窗化
+native	原生
+ultra quality	超高品質
+quality	品質
+balanced	平衡
+performance	性能
+ultra performance	超級性能
+full	完整
+1 level down	降 1 級
+2 levels down	降 2 級
+boost	增強
+low	低
+medium	中
+high	高
+ultra	極高
+auto (1.5s)	自動 (1.5秒)
+auto	自動
+keys	鍵盤滑鼠圖示
+xbox	Xbox
+playstation	PS
+tap	連點 A
+holda	長按 A
+click	點擊 LS
+hold	長按 LS
+DLSS where the card has it, else FSR	DLSS/FSR 自動
+Game default	遊戲預設
+[Reset]	[重設]
+now	立即套用
+fov_now	立即
+a crash was reported after changing reflections during play	有玩家反饋在游戲中變更反射品質會導致崩潰
+the title makes its window and back buffers at this size once, at start	游戲僅在啓動時創建一次視窗與後置緩衝區
+the title queries HDR capability once at startup	游戲僅在啓動時查詢一次 HDR 能力
+the title's shaders are translated with it once, at start	著色器僅在啓動首次轉譯時編譯該開關
+the title's code is patched for it once, before it runs	該項需在游戲執行前注入代碼補丁
+no hook of the condition of the settings manager's update	目前版本未掛載設定管理器熱更新 Hook
+none of DLSS, FSR and XeSS is there, or no hook of the title's frame reset	未加載 DLSS/FSR/XeSS 或未掛載幀重設 Hook
+default	預設
+none	未綁定
+press Enter	按 Enter
+now, resets	即時重設
+next start	重啓生效
+Settings	設定
+Picture	畫面
+Untested	實驗項
+Controls	鍵盤滑鼠控制
+subtitle_0	已確認對應游戲內部邏輯的畫質與超分設定。
+subtitle_1	游戲會讀取，但在 PC 兼容層上的實際效果尚不明確。
+subtitle_2	實時鍵盤滑鼠設定（請先將游戲內控制預設設為「經典 / Classic」）。
+effect_now	修改後立即套用。
+effect_reset	立即套用：將重建游戲算繪器資源。
+effect_start	下次啓動生效（{reason}）。
+footer_rebind	按任意鍵或滑鼠1-5 綁定   Esc 取消   Delete 清除
+footer_edit	左/右 切換選項   A/Enter 確認   B/Esc 取消
+footer_controls	上/下 移動  左/右 翻頁  Enter 修改/改鍵  Esc 關閉  F10 隱藏
+footer_picture	上/下 移動   左/右 翻頁   A/Enter 修改   B/Esc 關閉   F10 隱藏
+fov_hints	左/右 調整   下 重設   A/Enter 儲存   B/Esc 取消
+save_error	無法儲存 settings.ini，請檢查檔案存取權限後重試。
+rebind_cancelled	已取消改鍵。
+mnk_inactive_note	鍵盤滑鼠模擬未啓用（請檢查 Enabled=1 或 bindings.ini 語法）。
+listening_placeholder	[ 請按下按鍵... ]
+listening_badge	監聽中
+rebind_badge	改鍵
+env_badge	環境變量
+rebind_effect_prompt	請按下任意鍵盤按鍵或滑鼠 1~5 鍵完成綁定；Esc 取消，Delete 清空。
+controls_effect_detail	修改立即套用並儲存至 bindings.ini。快捷鍵：F5 駕駛開關  F6 光標  F8 回中  [/] 靈敏度。
+bindings_inactive_status	鍵盤滑鼠模擬未啓用（LARP_MNK=0、Enabled=0 或 bindings.ini 格式錯誤）。
+no_hooks_status	目前版本未掛載 Hook：游戲內原生設定不會生效。
+cleared_binding	已清除「{label}」綁定（已儲存至 {file}）。
+clear_failed	已清除「{label}」，但儲存失敗（{err}）。
+bound_ok	已綁定「{label}」-> {key_name}（{file}）。
+bind_failed	無法綁定「{label}」-> {key_name}（{err}）。
+saved_setting	{name} -> {value}（已寫入 {file}）
+saved_prompt	圖示風格 -> {value}（下次啓動生效，{file}）
+save_failed	無法儲存 bindings.ini（{err}）。
+reset_ok	已恢復全部預設鍵盤滑鼠設定（{file}）。
+reset_failed	無法重設 bindings.ini（{err}）。
+env_locked_note	該項由環境變量 {var} 鎖定：無法在此菜單變更。
+env_locked_detail	已由環境變量 {var}={text} 鎖定；設定檔案中的數值不會生效。
+this_run_note	本次執行實際使用：{text}。
+bind_effect_detail	預設按鍵：{default_text}。改鍵立即套用並自動儲存至 bindings.ini。
+bindings_file_status	設定檔案：{path}

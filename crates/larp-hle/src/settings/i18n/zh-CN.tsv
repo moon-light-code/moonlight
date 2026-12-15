@@ -1,0 +1,249 @@
+resolution	输出分辨率	游戏渲染输出分辨率（决定窗口与后备缓冲尺寸）。
+display_mode	窗口模式	无边框全屏支持 Direct Flip 与秒切 Alt+Tab（默认）；Alt+Enter 可实时切换。
+hdr	HDR10 输出	BT.2020 PQ HDR 输出，需先在 Windows 中开启显示器 HDR；否则自动回退 SDR。
+frame_rate	帧率上限	游戏目标每秒帧数，控制内部帧间隔与游戏逻辑步长下限。
+upscaler	超分辨率方案	替换游戏内置 2/3 分辨率缩放：可选 NVIDIA DLSS、AMD FSR 或 Intel XeSS。
+upscaler_mode	超分渲染档位	DLSS 下原生即 DLAA，Series S 最高支持 2560x1440（实验）；质量 0.67、超质量 0.77。
+upscaler_sharpening	超分锐化强度	超分后的锐化力度（关 ~ 1.0）：DLSS 下走 AMD RCAS/CAS，FSR 下走其内置 RCAS。
+upscaler_sharpener	DLSS 锐化滤镜	搭配 DLSS 的锐化算法：AMD RCAS（抗振铃+降噪，默认）或 CAS（自适应微对比度）。
+ray_reconstruction	光线重建 (RR)	使用 DLSS 光线重建降噪光追反射与阴影（需 nvngx_dlssd.dll；启动时配置空间滤波）。
+frame_generation	帧生成倍率	每帧之间额外生成的帧数：2x / 3x / 4x（需配合 DLSS/FSR/XeSS；FSR 固定 2x）。
+frame_generator	帧生成器后端	选择帧生成引擎：NVIDIA DLSS（RTX 40/50 或 MFG 解锁）、AMD FSR 或 Intel XeSS。
+reflex	NVIDIA Reflex	推迟游戏逻辑采样至渲染前最后一刻以降低输入延迟；「增强」额外锁定最高 GPU 频率。
+frame_warp	Reflex 2 帧扭曲（实验）	实验性 NVIDIA Reflex 2 帧扭曲（需 nvngx_latewarp.dll）。仅限 settings.ini 配置，高帧率第一人称且关闭帧生成时最佳，默认关。
+texture_detail	纹理细节降级	流式纹理整体降 1 或 2 级，可大幅削减 8 GB 显卡显存占用（每降一级约省 3/4 近景贴图）。
+depth_of_field	景深效果	实验项。关闭可取消景深模糊，使远近画面始终保持清晰。
+first_person	第一人称视角	步行与驾驶切换为第一人称视角（F7 键可随时热切换；仅支持 1.0.2.1）。
+first_person_fov	第一人称视野角度	设置 16:9 画面下的基础水平视野角度，不影响镜头变焦。
+panel_scale	性能面板大小	调整 F9 性能面板和文字的大小。面板过大时会自动缩小以适应屏幕。
+vignette	画面暗角	实验项。关闭后不再压暗画面四角（末期后处理可能会稍慢一丁点）。
+aim_vignette	瞄准/高速暗角	实验项，仅限 1.0.2.1。关闭可取消瞄准和高速移动时的暗角，并保持曝光不变。
+dark_edges	屏幕黑边暗化	实验项（部分生效）：若画面出现方块噪点请重开；关闭则不再压暗屏幕上下左右边缘。
+heat_haze	热浪折射	实验项。关闭可跳过热浪空气扭曲效果，同时完整保留天空与大气效果。
+draw_scale	视距绘制缩放	实时缩放物体与草地细节距离，低于 100% 时强化小物体剔除以降低 CPU Draw 调用。
+crowd_density	行人密度	实时缩放环境行人及场景 NPC 生成密度（0%~150%）以降低 CPU 负担（1.0.2.1）。
+traffic_density	车流密度	实时缩放道路行驶与停放车辆生成密度（0%~150%）以降低 CPU 模拟负载（1.0.2.1）。
+scaling_mode	原生渲染比例	游戏原生渲染尺寸比例；开启 DLSS/FSR/XeSS 超分时将自动由超分档位接管。
+taa	时间抗锯齿 (TAA)	游戏内置时间抗锯齿：0 为关闭，大于 0 开启（游戏默认为 1）。
+motion_blur	动态模糊	开关游戏自带的动态模糊效果。
+motion_blur_limit	动态模糊上限	最大模糊长度上限（游戏默认 16）。
+motion_blur_scale	动态模糊强度	动态模糊长度缩放系数（游戏默认 1）。
+gamma	伽马亮度 (Gamma)	调整画面伽马曲线，游戏默认 15 对应 2.4（计算公式：值 × 0.0533 + 1.6）。
+sync_interval	垂直同步间隔	每帧等待的显示器刷新次数，仅在帧率上限设为 0 时控制帧率。
+desired_fps	期望帧率	除帧率上限外游戏记录的期望帧率；未发现实际读取代码。
+directional_shadow_quality	太阳阴影质量	太阳方向光的阴影质量等级。
+global_illumination_quality	全局光照质量	全局光照 (GI) 质量等级。
+graphics_quality_preset	画质预设编号	游戏内部画质预设编号；未发现实际读取代码。
+lighting_quality	光照质量	场景光照总体质量等级。
+local_shadow_quality	局部阴影质量	点光源、聚光灯等局部光源阴影质量。
+mirror_quality	镜面反射质量	镜面反射清晰度与渲染质量。
+particle_quality	粒子特效质量	烟雾、火花等粒子特效质量。
+reflection_quality	反射质量	全局与环境反射效果质量。
+subsurface_scatter_quality	次表面散射	人物皮肤、树叶等半透明材质的次表面散射质量。
+tessellation	曲面细分	几何曲面细分精度等级。
+texture_quality	纹理质量	纹理质量参数；未发现实际读取代码（显存压力请改上页「纹理细节降级」）。
+volumetrics_quality	体积雾质量	体积雾、丁达尔光束等体积效果质量。
+water_quality	水面综合质量	水体整体渲染质量。
+async_compute_enabled	异步计算队列	允许游戏将计算任务提交至异步计算队列。
+alpha_transmission	半透光影穿透	树叶、布料等薄材质的透光质量。
+bvh_quality	光追加速结构质量	光线追踪 BVH 加速结构精细度。
+damage_models_enabled	载具/物体损毁模型	是否启用车辆与物体的物理损毁形变模型。
+decal_quality	贴花质量	弹孔、轮胎印等表面贴花渲染质量。
+decoration_resolution_shift	装饰贴图降采样	装饰物贴图分辨率的 2 次幂降档倍数。
+deepsurface_quality	可形变地表质量	雪地、泥泞、沙地等可压痕表面的形变细节质量。
+directional_screen_space_shadow_quality	太阳屏幕空间阴影	太阳光的屏幕空间接触阴影质量。
+fur_display_quality	毛发渲染质量	角色与动物毛发显示质量。
+grass_lod	草地细节距离	草地植被细节渲染距离倍率。
+hair_gpu_memory_budget	头发显存预算	GPU 上用于头发渲染与模拟的内存预算档位。
+hair_simulation_quality	头发物理模拟	角色头发动态物理模拟质量。
+lod_scale	物体细节距离	建筑与场景物体几何细节距离倍率。
+tex_lod_scale_global	纹理视距 (全局)	全部材质纹理的高清加载距离倍率。
+tex_lod_scale_mat_high	纹理视距 (高精度)	高精度材质纹理的加载距离倍率。
+tex_lod_scale_mat_med	纹理视距 (中精度)	中精度材质纹理的加载距离倍率。
+tex_lod_scale_mat_low	纹理视距 (低精度)	低精度材质纹理的加载距离倍率。
+tex_lod_scale_buildings	纹理视距 (建筑)	建筑物材质纹理加载距离倍率。
+tex_lod_scale_objects	纹理视距 (物件)	场景摆件与道具纹理加载距离倍率。
+tex_lod_scale_hd	纹理视距 (高清模型)	高清模型纹理加载距离倍率。
+tex_lod_scale_orphan_hd	纹理视距 (独立高清)	无父级关联的独立高清模型纹理距离倍率。
+tex_lod_scale_lod	纹理视距 (远景 LOD)	远景模型纹理加载距离倍率。
+tex_lod_scale_slod1	纹理视距 (超远 1)	超远景 1 级模型纹理加载距离倍率。
+tex_lod_scale_slod2	纹理视距 (超远 2)	超远景 2 级模型纹理加载距离倍率。
+tex_lod_scale_slod3	纹理视距 (超远 3)	超远景 3 级模型纹理加载距离倍率。
+tex_lod_scale_slod4	纹理视距 (超远 4)	超远景 4 级模型纹理加载距离倍率。
+small_cull_threshold	小物体剔除阈值	小于该屏幕尺寸的细小物件将被直接剔除不绘制。
+max_tex_upgrades_per_frame	每帧纹理升级上限	流式加载器每帧最多执行几次贴图清晰度升级。
+texture_streaming_quality	纹理流式加载质量	纹理流式串流调度质量。
+lens_flares_screen_res_div_exponent	镜头光晕降采样	镜头光晕相对屏幕分辨率的 2 次幂缩小指数。
+ped_max_texture_quality	行人纹理上限	路人与角色身上可加载的最高贴图质量。
+ped_prop_max_texture_quality	行人配饰纹理上限	行人随身道具与配饰最高贴图质量。
+pom_quality	视差遮挡贴图 (POM)	表面凹凸视差遮挡贴图细节质量。
+rt_directional_shadows	光追太阳阴影	光线追踪太阳光阴影质量。
+rt_local_shadows	光追局部阴影	光线追踪局部人工光源阴影质量。
+rt_lod_light_shadows	远景灯光光追阴影	是否对远距离光源启用光追阴影。
+rt_dynamic_shadows	动态物体光追阴影	是否对移动物体投射光追阴影。
+shadow_alpha_shadow_quality	半透材质阴影质量	树叶、铁丝网等半透明物体阴影质量。
+shadow_alpha_tinted_shadows	彩色半透阴影	是否启用彩色玻璃等半透明材质的着色阴影。
+shadow_grass_shadows	草地阴影	草地投射阴影精细度。
+shadow_long_shadows	长距离阴影	是否开启黄昏/清晨超长拉伸阴影。
+shadow_particle_shadows	粒子投射阴影	是否允许烟雾等粒子投射阴影。
+shadow_soft_shadows	柔和阴影	阴影边缘柔化与滤波质量。
+sharpen_intensity	进阶锐化强度	游戏高级设置中的另一锐化参数；未发现实际读取代码。
+ssro_sample_count	屏幕空间采样数	屏幕空间反射与环境遮蔽 (SSRO) 每像素采样次数。
+transfer_queues_enabled	传输队列异步上传	允许游戏使用专用的异步传输队列上传资源。
+tree_quality	树木质量	植被与树木渲染精细度。
+tree_tessellation_enabled	树木曲面细分	是否对树干与枝叶启用曲面细分。
+imposter_quality	远景替身 (Imposter)	超远距离物体平面替身渲染质量。
+vehicle_lod_bias	载具细节偏移	车辆模型细节衰减偏移（负值越精细，正值越早降模）。
+vehicle_max_texture_quality	载具纹理上限	车辆可加载的最高贴图质量。
+vehicle_hd_count	高精度载具数量	同屏允许保持最高细节渲染的车辆数上限。
+volumetrics_lighting_quality	体积雾光照质量	体积雾散射光照的计算精度。
+volumetrics_raymarch_resolution_unclamped	体积光全分辨率步进	以不受限制的高分辨率执行体积光光线步进。
+water_lighting_quality	水体光照质量	水面及水下光照散射计算质量。
+water_reflection_res_x	水面反射宽度	水面反射贴图的横向像素分辨率。
+water_reflection_res_y	水面反射高度	水面反射贴图的纵向像素分辨率。
+water_reflection_ssr	水面屏幕空间反射	是否启用水面的屏幕空间反射 (SSR)。
+water_simulation_quality	水体模拟质量	流体动力学与水波互动模拟质量。
+water_surface_wave_sim_quality	水面波浪模拟	海洋与水面波浪物理模拟质量。
+water_tessellation_quality	水面曲面细分	水面波浪几何网格曲面细分精度。
+weapon_max_texture_quality	武器纹理上限	枪械与武器可加载的最高贴图质量。
+world_height_shadow_quality	高度图阴影质量	大地图地形高度场宏观阴影质量。
+map_msaa	地图界面抗锯齿	停顿菜单地图界面的多重采样抗锯齿 (MSAA)。
+vrs_enabled	可变速率着色 (VRS)	是否启用 GPU 可变速率着色优化。
+timecycle_quality	昼夜天气循环质量	时间周期、天色与大气过渡效果质量。
+manual_mip_bias	手动贴图 Mip 偏移	手动微调贴图采样清晰度（负值更锐利，正值更柔和）。
+MoveUp	前移 / 油门 (左摇杆上)	步行前进；开启键盘驾驶时作为地面载具油门。
+MoveDown	后退 / 刹车 (左摇杆下)	步行后退；开启键盘驾驶时作为载具刹车与倒车。
+MoveLeft	左移 / 左转	映射手柄左摇杆向左推。
+MoveRight	右移 / 右转	映射手柄左摇杆向右推。
+Sprint	专用冲刺键 (可选)	配合自动冲刺模式使用（因 Shift/Enter 已绑定 A 键，默认未设）。
+RT	射击 / 右扳机 (RT)	按住 O 半按右扳机，松开复位。非双键提示时或在载具中需同时按 Alt。主键盘 9/0 减小或增大力度，仅限未绑定的键。
+LT	瞄准 / 左扳机 (LT)	按住 U 半按左扳机，松开复位。非双键提示时或在载具中需同时按 Alt。主键盘 7/8 减小或增大力度，仅限未绑定的键。
+A	冲刺 / 确认 (A 键)	Xbox A 键：冲刺跑动、加速游泳、菜单确认（默认 Shift/Enter）。
+B	换弹 / 取消 (B 键)	Xbox B 键：装填弹药、返回/取消。
+X	跳跃 / 近战 (X 键)	Xbox X 键：跳跃攀爬、快艇跃起、自动驾驶、车内切枪/切视角。
+Y	上下载具 (Y 键)	Xbox Y 键：进入或离开车辆/船只/飞行器。
+LB	武器轮盘 (LB 键)	Xbox LB 键：呼出武器轮盘或切换装备。
+RB	掩体 / 车载开火 (RB)	Xbox RB 键：贴靠掩体或在载具内射击。
+LS	蹲伏 / 起落架 (LS)	步行时蹲伏，驾驶时用 Shift/Ctrl 倾身。飞行时优先使用专用俯仰键。
+Horn	鸣笛	驾驶时鸣笛。默认保留 Ctrl 和 Shift 用于倾身。
+AircraftPitchForward	压低机头	向下俯冲。绑定两个俯仰键后，前进和后退键用于调节油门。
+AircraftPitchBack	抬高机头	向上拉起。清除任一俯仰键绑定后，前进和后退键恢复控制俯仰。
+AircraftGear	飞机起落架 (LS)	飞行时收放起落架。此按键优先于快速投掷。
+RS	向后看 (RS 压杆)	右摇杆按下：回望后方视角。
+Focus	专注 / 特殊技 (LS+RS)	一键同时触发左右摇杆按下（LS + RS）。
+Menu	暂停菜单 (Start)	打开或关闭游戏暂停菜单。
+View	视角 / 地图 (View)	切换远近视角，或在飞机上直接打开大地图。
+DpadUp	十字键 上 (手机)	方向键上 / 掏出手机。
+DpadDown	十字键 下	方向键下 / 快捷导航栏。
+DpadLeft	十字键 左	方向键左 / 载具交互菜单。
+DpadRight	十字键 右 / 交互	方向键右 / 场景互动 / 同伴指令菜单。
+Handbrake	驾驶手刹 (A 键)	键盘驾驶下的陆地载具手刹（船只仍用 Space 触发 X 键跳跃）。
+AircraftYawLeft	飞机左偏航 (X 键)	键盘驾驶模式下的飞行器向左偏航（Space 改为开火）。
+AircraftYawRight	飞机右偏航 (B 键)	键盘驾驶模式下的飞行器向右偏航（按 Delete 可清空解绑）。
+Headlights	开关车灯 (原生直控)	车内直接切换远近光灯而不会误触发低头躲避（需开启原生直控）。
+QuickThrow	快速投掷 / 引爆	瞄准中直接快丢投掷物及手动引爆炸弹（需开启原生直控）。
+SwitchShoulder	左右换肩视角 (瞄准中)	步行瞄准时直接左右换肩且不会误跳（需开启原生直控）。
+Dive	水下下潜 (原生直控)	游泳时按住直接下潜（需开启原生直控）。
+VehicleAim	车内右键精准瞄准	驾驶汽车或船只时直接右键开火瞄准，不再误刹车或开武器轮盘。
+RightStickMouse	鼠标模拟右摇杆	原生瞄准下按住可用鼠标稳态控制 360 度右摇杆（撬锁/偷车/钓鱼）。
+LookUp	右摇杆上推 (小游戏)	用键盘模拟右摇杆上推。在载具中按住鼠标右摇杆修饰键（默认 Alt）可使用全部 WASD 键。
+LookDown	右摇杆下推 (小游戏)	撬锁/偷车等小游戏键盘备用。
+LookLeft	右摇杆左推 (小游戏)	撬锁/偷车等小游戏键盘备用。
+LookRight	右摇杆右推 (小游戏)	撬锁/偷车等小游戏键盘备用。
+aim_sens	鼠标瞄准灵敏度	1:1 原生鼠标视角灵敏度（弧度/计数）；游戏内按 [ / ] 可实时微调。
+stick_sens	右摇杆鼠标速度	鼠标映射右摇杆速度（用于武器轮盘选枪及 Alt 模拟右摇杆小游戏）。
+invert_y	Y 轴反转	反转 1:1 鼠标瞄准的上下视角方向。
+sprint_mode	冲刺触发模式	专用冲刺键策略：连点 A / 长按 A / 点击 LS / 长按 LS（标准 FPS）。
+kbd_driving	键盘驾驶模式	W/S 油门或刹车，Shift/Ctrl 倾身或俯仰，空格拉手刹或让船跃起，Q/E 偏航，G 收放起落架。F5 开关。
+veh_auto_center	载具视角自动回正	跟随镜头回正：自动(停鼠 1.5 秒)、关闭(永不)、开启(原版)；F8 切换。
+native_actions	PC 原生直控动作	滚轮切枪、H 车灯、G 快投/引爆、X 换肩、Ctrl 下潜及车内右键瞄准。
+wheel_switch	滚轮切换武器	滚轮在步行或武器轮盘内快速切换武器（不影响大地图缩放和菜单翻页）。
+auto_pad_layout	自动手柄布局	按游戏内手柄布局自动调整步行按键；关闭后直接发送你映射的按键。
+prompt_style	按键提示图标风格	画面按键图标样式：自动(随最后设备)、键鼠图标、Xbox 或 PS 手柄。
+reset_defaults	恢复默认键鼠配置	将 bindings.ini 中所有键鼠参数与改键恢复到出厂默认值。
+off	关
+Game Default (TAAU)	游戏默认 (TAAU)
+on	开
+title	游戏默认
+borderless	无边框全屏
+windowed	窗口化
+native	原生
+ultra quality	超高质量
+quality	质量
+balanced	平衡
+performance	性能
+ultra performance	超级性能
+full	完整
+1 level down	降 1 级
+2 levels down	降 2 级
+boost	增强
+low	低
+medium	中
+high	高
+ultra	极高
+auto (1.5s)	自动 (1.5秒)
+auto	自动
+keys	键鼠图标
+xbox	Xbox
+playstation	PS
+tap	连点 A
+holda	长按 A
+click	点击 LS
+hold	长按 LS
+DLSS where the card has it, else FSR	DLSS/FSR 自动
+Game default	游戏默认
+[Reset]	[重置]
+now	立即生效
+fov_now	立即
+a crash was reported after changing reflections during play	有玩家反馈在游戏中更改反射质量会导致崩溃
+the title makes its window and back buffers at this size once, at start	游戏仅在启动时创建一次窗口与后备缓冲
+the title queries HDR capability once at startup	游戏仅在启动时查询一次 HDR 能力
+the title's shaders are translated with it once, at start	着色器仅在启动首次转译时编译该开关
+the title's code is patched for it once, before it runs	该项需在游戏运行前注入代码补丁
+no hook of the condition of the settings manager's update	当前版本未挂载设置管理器热更新 Hook
+none of DLSS, FSR and XeSS is there, or no hook of the title's frame reset	未加载 DLSS/FSR/XeSS 或未挂载帧重置 Hook
+default	默认
+none	未绑定
+press Enter	按 Enter
+now, resets	即时重置
+next start	重启生效
+Settings	设置
+Picture	画面
+Untested	实验项
+Controls	键鼠控制
+subtitle_0	已确认对应游戏内部逻辑的画质与超分设置。
+subtitle_1	游戏会读取，但在 PC 兼容层上的实际效果尚不明确。
+subtitle_2	实时键鼠设置（请先将游戏内控制预设设为「经典 / Classic」）。
+effect_now	修改后立即生效。
+effect_reset	立即生效：将重建游戏渲染器资源。
+effect_start	下次启动生效（{reason}）。
+footer_rebind	按任意键或鼠标1-5 绑定   Esc 取消   Delete 清除
+footer_edit	左/右 切换选项   A/Enter 确认   B/Esc 取消
+footer_controls	上/下 移动  左/右 翻页  Enter 修改/改键  Esc 关闭  F10 隐藏
+footer_picture	上/下 移动   左/右 翻页   A/Enter 修改   B/Esc 关闭   F10 隐藏
+fov_hints	左/右 调整   下 重置   A/Enter 保存   B/Esc 取消
+save_error	无法保存 settings.ini，请检查文件访问权限后重试。
+rebind_cancelled	已取消改键。
+mnk_inactive_note	键鼠模拟未启用（请检查 Enabled=1 或 bindings.ini 语法）。
+listening_placeholder	[ 请按下按键... ]
+listening_badge	监听中
+rebind_badge	改键
+env_badge	环境变量
+rebind_effect_prompt	请按下任意键盘按键或鼠标 1~5 键完成绑定；Esc 取消，Delete 清空。
+controls_effect_detail	修改立即生效并保存至 bindings.ini。热键：F5 驾驶开关  F6 光标  F8 回正  [/] 灵敏度。
+bindings_inactive_status	键鼠模拟未启用（LARP_MNK=0、Enabled=0 或 bindings.ini 格式错误）。
+no_hooks_status	当前版本未挂载 Hook：游戏内原生设置不会生效。
+cleared_binding	已清除「{label}」绑定（已保存至 {file}）。
+clear_failed	已清除「{label}」，但保存失败（{err}）。
+bound_ok	已绑定「{label}」-> {key_name}（{file}）。
+bind_failed	无法绑定「{label}」-> {key_name}（{err}）。
+saved_setting	{name} -> {value}（已写入 {file}）
+saved_prompt	图标风格 -> {value}（下次启动生效，{file}）
+save_failed	无法保存 bindings.ini（{err}）。
+reset_ok	已恢复全部默认键鼠设置（{file}）。
+reset_failed	无法重置 bindings.ini（{err}）。
+env_locked_note	该项由环境变量 {var} 锁定：无法在此菜单更改。
+env_locked_detail	已由环境变量 {var}={text} 锁定；配置文件中的数值不会生效。
+this_run_note	本次运行实际使用：{text}。
+bind_effect_detail	默认按键：{default_text}。改键立即生效并自动保存至 bindings.ini。
+bindings_file_status	配置文件：{path}

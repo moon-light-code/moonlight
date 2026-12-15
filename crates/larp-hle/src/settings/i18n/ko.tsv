@@ -1,0 +1,249 @@
+resolution	출력 해상도	창과 백 버퍼의 크기를 결정합니다.
+display_mode	화면 모드	테두리 없음은 Direct Flip과 빠른 Alt+Tab을 지원합니다. Alt+Enter로 전환합니다.
+hdr	HDR10 출력	BT.2020 PQ 출력입니다. Windows에서 HDR을 켜지 않으면 SDR이 사용됩니다.
+frame_rate	프레임 제한	최소 프레임 간격과 게임 로직 처리 간격을 결정하는 목표 FPS입니다.
+upscaler	업스케일링 방식	기본 2/3 해상도 스케일링을 DLSS, FSR 또는 XeSS로 대체합니다.
+upscaler_mode	업스케일링 모드	DLSS 네이티브는 DLAA입니다. 품질 0.67, 울트라 품질 0.77. Series S 최대 2560x1440(실험).
+upscaler_sharpening	업스케일링 선명도	업스케일링 후 선명도(끄기~1.0)입니다. DLSS는 AMD RCAS/CAS, FSR은 내장 RCAS를 사용합니다.
+upscaler_sharpener	DLSS 선명도 필터	AMD RCAS(노이즈와 링잉 감소, 기본값) 또는 CAS(적응형 대비)를 선택합니다.
+ray_reconstruction	레이 재구성 (RR)	DLSS로 RT 반사와 그림자의 노이즈를 줄입니다. nvngx_dlssd.dll이 필요합니다.
+frame_generation	프레임 생성	FPS 배율은 2x, 3x 또는 4x입니다. DLSS, FSR, XeSS가 필요하며 FSR은 2x만 지원합니다.
+frame_generator	프레임 생성 엔진	DLSS(RTX 40/50 또는 MFG 잠금 해제), AMD FSR, Intel XeSS 중에서 선택합니다.
+reflex	NVIDIA Reflex	렌더링 직전에 입력을 읽어 지연을 줄입니다. 부스트는 GPU 최고 클럭을 유지합니다.
+frame_warp	Reflex 2 Frame Warp (실험)	settings.ini 전용 실험 기능(nvngx_latewarp.dll)입니다. 1인칭에서 높은 FPS로 프레임 생성 없이 사용하면 좋습니다.
+texture_detail	텍스처 디테일	텍스처를 1~2단계 낮춰 VRAM을 절약합니다. 8 GB 그래픽 카드에 유용합니다.
+depth_of_field	피사계 심도	실험 기능입니다. 끄면 가까운 곳과 먼 곳이 모두 선명하게 표시됩니다.
+first_person	1인칭 시점	도보와 운전 시 1인칭 시점을 사용합니다. F7로 전환합니다(1.0.2.1 전용).
+first_person_fov	1인칭 시야각	16:9 기준 기본 수평 시야각입니다. 카메라 줌에는 영향을 주지 않습니다.
+panel_scale	F9 패널 크기	F9 패널과 글자 크기를 조정합니다. 화면에 맞게 자동으로 축소됩니다.
+vignette	비네팅	실험 기능입니다. 끄면 화면 모서리가 어두워지지 않습니다.
+aim_vignette	조준·고속 비네팅	실험 기능(1.0.2.1)입니다. 끄면 노출은 유지하면서 조준·고속 비네팅을 제거합니다.
+dark_edges	화면 테두리 어둡게	실험 기능입니다. 끄면 화면 테두리가 밝아집니다. 화면이 깨지면 다시 켜세요.
+heat_haze	열기 왜곡	실험 기능입니다. 끄면 하늘과 대기 효과는 유지되고 열기 왜곡만 제거됩니다.
+draw_scale	표시 거리	물체와 잔디의 표시 거리를 즉시 조정합니다. 100% 미만이면 작은 물체를 더 많이 생략해 CPU 부하를 줄입니다.
+crowd_density	보행자 밀도	보행자와 NPC 생성 밀도(0~150%)입니다. 낮추면 CPU 부하가 줄어듭니다(1.0.2.1).
+traffic_density	교통 밀도	주행·주차 차량 생성 밀도(0~150%)입니다. 낮추면 CPU 부하가 줄어듭니다(1.0.2.1).
+scaling_mode	렌더링 배율	게임의 내부 렌더링 배율입니다. DLSS, FSR 또는 XeSS를 켜면 해당 모드의 배율을 사용합니다.
+taa	시간적 안티앨리어싱 (TAA)	게임 내 TAA입니다. 0은 끄기, 0보다 크면 켜기입니다(기본값 1).
+motion_blur	모션 블러	게임 내 모션 블러 효과를 켭니다.
+motion_blur_limit	모션 블러 한도	모션 블러의 최대 길이입니다(기본값 16).
+motion_blur_scale	모션 블러 강도	모션 블러 길이에 적용할 배율입니다(기본값 1).
+gamma	감마	감마는 값 × 0.0533 + 1.6입니다. 기본값 15는 2.4에 해당합니다.
+sync_interval	VSync 간격	프레임마다 대기할 화면 새로 고침 횟수입니다. 프레임 제한이 0일 때만 FPS를 제어합니다.
+desired_fps	희망 FPS	프레임 제한과 별도로 기록되는 목표 FPS입니다. 코드에서 읽는 부분은 확인되지 않았습니다.
+directional_shadow_quality	방향광 그림자	태양광이 만드는 그림자의 품질입니다.
+global_illumination_quality	전역 조명	간접 조명(GI)의 품질입니다.
+graphics_quality_preset	그래픽 프리셋	그래픽 프리셋 내부 번호입니다. 코드에서 읽는 부분은 확인되지 않았습니다.
+lighting_quality	조명 품질	장면 조명의 전반적인 품질입니다.
+local_shadow_quality	지역광 그림자	점광원과 스포트라이트가 만드는 그림자의 디테일입니다.
+mirror_quality	거울 품질	거울 반사의 선명도와 품질입니다.
+particle_quality	파티클 품질	연기, 불꽃 등 파티클 효과의 디테일입니다.
+reflection_quality	반사 품질	전역 반사와 환경 반사의 품질입니다.
+subsurface_scatter_quality	표면하 산란	피부나 나뭇잎 등 표면 아래의 빛 산란을 시뮬레이션합니다.
+tessellation	테셀레이션	지오메트리의 세분화 정밀도입니다.
+texture_quality	텍스처 품질	게임 내 텍스처 품질입니다. VRAM이 부족하면 텍스처 디테일을 낮추세요.
+volumetrics_quality	볼류메트릭 효과	안개, 구름 등 볼류메트릭 효과의 품질입니다.
+water_quality	물 품질	물 효과의 전반적인 품질입니다.
+async_compute_enabled	비동기 컴퓨팅	컴퓨팅 작업을 렌더링과 병렬로 처리합니다.
+alpha_transmission	알파 투과	알파 투명 재질을 통과하는 빛을 제어합니다.
+bvh_quality	BVH 품질 (RT)	RT에 사용되는 가속 구조의 품질입니다.
+damage_models_enabled	파손 모델	파손된 차량에 눈에 보이는 변형을 적용합니다.
+decal_quality	데칼 품질	탄흔, 얼룩, 발자국 등 표면에 남는 표시의 디테일입니다.
+decoration_resolution_shift	장식 해상도	장식용 텍스처의 해상도를 낮추는 정도를 조정합니다.
+deepsurface_quality	변형 표면	진흙, 눈 등 변형되는 표면의 품질입니다.
+directional_screen_space_shadow_quality	화면 공간 방향광 그림자	화면 공간에서 계산하는 태양광 그림자의 품질입니다.
+fur_display_quality	털 품질	털과 섬유 표현의 디테일입니다.
+grass_lod	잔디 표시 거리 (LOD)	잔디의 디테일을 유지하는 거리입니다.
+hair_gpu_memory_budget	모발 GPU 메모리	모발 시뮬레이션과 렌더링에 사용할 VRAM 한도입니다.
+hair_simulation_quality	모발 시뮬레이션	모발 움직임 시뮬레이션의 정밀도입니다.
+lod_scale	디테일 표시 거리 (LOD)	모델의 디테일 단계가 바뀌는 거리에 배율을 적용합니다.
+tex_lod_scale_global	텍스처 LOD: 전체	게임 전체 텍스처의 텍스처 로딩 거리에 적용할 배율입니다.
+tex_lod_scale_mat_high	텍스처 LOD: 높음	고품질 재질의 텍스처 로딩 거리에 적용할 배율입니다.
+tex_lod_scale_mat_med	텍스처 LOD: 중간	중간 품질 재질의 텍스처 로딩 거리에 적용할 배율입니다.
+tex_lod_scale_mat_low	텍스처 LOD: 낮음	낮은 품질 재질의 텍스처 로딩 거리에 적용할 배율입니다.
+tex_lod_scale_buildings	텍스처 LOD: 건물	건물의 텍스처 로딩 거리에 적용할 배율입니다.
+tex_lod_scale_objects	텍스처 LOD: 물체	장면 내 물체의 텍스처 로딩 거리에 적용할 배율입니다.
+tex_lod_scale_hd	텍스처 LOD: HD	HD 모델의 텍스처 로딩 거리에 적용할 배율입니다.
+tex_lod_scale_orphan_hd	텍스처 LOD: 독립 HD	독립 HD 모델의 텍스처 로딩 거리에 적용할 배율입니다.
+tex_lod_scale_lod	텍스처 LOD: LOD	원거리 LOD 모델의 텍스처 로딩 거리에 적용할 배율입니다.
+tex_lod_scale_slod1	텍스처 LOD: SLOD1	SLOD1 모델의 텍스처 로딩 거리에 적용할 배율입니다.
+tex_lod_scale_slod2	텍스처 LOD: SLOD2	SLOD2 모델의 텍스처 로딩 거리에 적용할 배율입니다.
+tex_lod_scale_slod3	텍스처 LOD: SLOD3	SLOD3 모델의 텍스처 로딩 거리에 적용할 배율입니다.
+tex_lod_scale_slod4	텍스처 LOD: SLOD4	SLOD4 모델의 텍스처 로딩 거리에 적용할 배율입니다.
+small_cull_threshold	작은 물체 컬링	화면에서 이 크기보다 작게 보이는 물체는 그리지 않습니다.
+max_tex_upgrades_per_frame	프레임당 텍스처 업그레이드	프레임마다 해상도를 높일 수 있는 텍스처의 최대 수입니다.
+texture_streaming_quality	텍스처 스트리밍	텍스처 스트리밍의 품질 단계입니다.
+lens_flares_screen_res_div_exponent	렌즈 플레어 해상도	화면 해상도를 2의 이 값 제곱으로 나누어 렌즈 플레어 해상도를 정합니다.
+ped_max_texture_quality	보행자 텍스처	보행자와 캐릭터에 사용할 수 있는 최대 텍스처 품질입니다.
+ped_prop_max_texture_quality	소품 텍스처	보행자 소품에 사용할 수 있는 최대 텍스처 품질입니다.
+pom_quality	시차 오클루전 (POM)	POM으로 표현하는 표면 요철의 디테일입니다.
+rt_directional_shadows	방향광 RT 그림자	태양광 RT 그림자의 품질입니다.
+rt_local_shadows	지역광 RT 그림자	가까운 인공 광원의 RT 그림자 품질입니다.
+rt_lod_light_shadows	원거리 조명 RT 그림자	원거리 광원에 RT 그림자를 켭니다.
+rt_dynamic_shadows	동적 RT 그림자	움직이는 물체가 RT 그림자를 드리우도록 합니다.
+shadow_alpha_shadow_quality	알파 그림자 품질	나뭇잎, 철망 등 알파 재질 그림자의 품질입니다.
+shadow_alpha_tinted_shadows	색상 알파 그림자	색유리 등 반투명 재질의 그림자에 색상을 적용합니다.
+shadow_grass_shadows	잔디 그림자	잔디가 만드는 그림자의 디테일입니다.
+shadow_long_shadows	긴 그림자	새벽과 해질녘에 길게 늘어지는 그림자를 켭니다.
+shadow_particle_shadows	파티클 그림자	연기 등 파티클이 그림자를 드리우도록 합니다.
+shadow_soft_shadows	부드러운 그림자	그림자 가장자리를 부드럽게 하는 필터의 품질입니다.
+sharpen_intensity	고급 선명도	추가 선명도 설정입니다. 코드에서 읽는 부분은 확인되지 않았습니다.
+ssro_sample_count	SSRO 샘플 수	화면 공간 반사와 오클루전(SSRO)의 픽셀당 샘플 수입니다.
+transfer_queues_enabled	전송 큐	비동기 전송 큐를 사용해 리소스를 업로드합니다.
+tree_quality	나무 품질	나무와 초목을 렌더링하는 디테일입니다.
+tree_tessellation_enabled	나무 테셀레이션	나무줄기, 가지, 잎에 테셀레이션을 적용합니다.
+imposter_quality	원거리 대체 모델	아주 먼 물체를 대신하는 평면 모델의 품질입니다.
+vehicle_lod_bias	차량 LOD 바이어스	음수는 차량 디테일을 오래 유지하고 양수는 더 빨리 낮춥니다.
+vehicle_max_texture_quality	차량 텍스처	차량에 사용할 수 있는 최대 텍스처 품질입니다.
+vehicle_hd_count	HD 차량 수	동시에 최고 디테일로 표시할 수 있는 최대 차량 수입니다.
+volumetrics_lighting_quality	볼류메트릭 조명	볼류메트릭 안개에서 빛 산란을 계산하는 정밀도입니다.
+volumetrics_raymarch_resolution_unclamped	레이 마칭 해상도	볼류메트릭 레이 마칭을 해상도 제한 없이 계산합니다.
+water_lighting_quality	물 조명	물 표면과 물속에서 빛 산란의 품질입니다.
+water_reflection_res_x	물 반사 해상도 X	물 반사 텍스처의 가로 픽셀 수입니다.
+water_reflection_res_y	물 반사 해상도 Y	물 반사 텍스처의 세로 픽셀 수입니다.
+water_reflection_ssr	물 SSR 반사	물에 화면 공간 반사(SSR)를 켭니다.
+water_simulation_quality	물 시뮬레이션	유체와 물결의 상호작용을 시뮬레이션하는 품질입니다.
+water_surface_wave_sim_quality	파도 시뮬레이션	바다와 수면의 파도를 물리적으로 시뮬레이션하는 품질입니다.
+water_tessellation_quality	물 테셀레이션	수면 메시의 세분화 정밀도입니다.
+weapon_max_texture_quality	무기 텍스처	무기에 사용할 수 있는 최대 텍스처 품질입니다.
+world_height_shadow_quality	고도 기반 그림자	높이 맵을 기반으로 계산한 지형 그림자의 품질입니다.
+map_msaa	지도 MSAA	일시 정지 메뉴의 지도에 멀티샘플 안티앨리어싱(MSAA)을 적용합니다.
+vrs_enabled	가변 레이트 셰이딩 (VRS)	GPU의 셰이딩 빈도를 조절해 렌더링을 최적화합니다.
+timecycle_quality	시간·날씨 주기	시간대, 하늘, 대기 변화의 품질입니다.
+manual_mip_bias	수동 Mip 바이어스	텍스처 샘플링 선명도를 조정합니다. 음수는 더 선명하고 양수는 더 부드럽습니다.
+MoveUp	전진 / 가속	도보 시 전진하고 키보드 운전 시 가속합니다.
+MoveDown	후진 / 제동	도보 시 뒤로 이동하고 키보드 운전 시 제동·후진합니다.
+MoveLeft	왼쪽 이동/회전	왼쪽 스틱을 왼쪽으로 기울입니다.
+MoveRight	오른쪽 이동/회전	왼쪽 스틱을 오른쪽으로 기울입니다.
+Sprint	달리기 (선택)	자동 달리기 키입니다. Shift/Enter가 이미 A에 지정되어 있어 기본값은 미지정입니다.
+RT	사격 (RT)	O를 길게 눌러 RT를 반만 누릅니다. 차량 안이나 이중 안내가 없을 때는 Alt를 함께 누르세요. 미지정 9/0으로 조절합니다.
+LT	조준 (LT)	U를 길게 눌러 LT를 반만 누릅니다. 차량 안이나 이중 안내가 없을 때는 Alt를 함께 누르세요. 미지정 7/8로 조절합니다.
+A	달리기 / 확인 (A)	A 버튼입니다. 달리기, 빠르게 수영하기, 메뉴 확인에 사용합니다(기본 Shift/Enter).
+B	재장전 / 취소 (B)	B 버튼입니다. 재장전, 뒤로 가기, 취소에 사용합니다.
+X	점프 / 근접 공격 (X)	X 버튼입니다. 점프, 오르기, 보트 점프, 차량 내 무기·시점 전환에 사용합니다.
+Y	탑승/하차 (Y)	Y 버튼입니다. 자동차, 보트, 항공기에 타거나 내립니다.
+LB	무기 휠 (LB)	LB 버튼입니다. 무기 휠을 열거나 장비를 바꿉니다.
+RB	엄폐 / 차량 사격 (RB)	RB 버튼입니다. 엄폐하거나 차량에서 사격합니다.
+LS	웅크리기 / 착륙 장치 (LS)	도보 시 웅크립니다. 차량에서는 Shift/Ctrl로 기울이고 비행 중에는 전용 피치 키를 사용하세요.
+Horn	경적	운전할 때 경적을 울립니다. Shift와 Ctrl은 몸 기울이기에 사용합니다.
+AircraftPitchForward	기수 내리기	기수를 내립니다. 피치 키를 둘 다 지정하면 전진/후진 키로 추력을 조절합니다.
+AircraftPitchBack	기수 올리기	기수를 올립니다. 피치 키 중 하나를 지우면 전진/후진 키가 다시 피치를 제어합니다.
+AircraftGear	착륙 장치 (LS)	비행 중 착륙 장치를 접거나 펼칩니다. 빠른 투척보다 우선합니다.
+RS	뒤돌아보기 (RS)	오른쪽 스틱을 눌러 뒤를 봅니다.
+Focus	집중 (LS+RS)	왼쪽과 오른쪽 스틱을 동시에 누릅니다.
+Menu	일시 정지 메뉴 (Start)	일시 정지 메뉴를 열거나 닫습니다.
+View	시점 / 지도 (View)	카메라 거리를 전환합니다. 비행기에서는 전체 지도를 엽니다.
+DpadUp	방향 패드 위 / 휴대전화	방향 패드 위 입력으로 휴대전화를 꺼냅니다.
+DpadDown	방향 패드 아래	방향 패드 아래 입력으로 빠른 탐색을 엽니다.
+DpadLeft	방향 패드 왼쪽	방향 패드 왼쪽 입력으로 차량 상호작용 메뉴를 엽니다.
+DpadRight	방향 패드 오른쪽 / 상호작용	방향 패드 오른쪽 입력으로 상호작용하거나 동료 명령 메뉴를 엽니다.
+Handbrake	핸드브레이크 (A)	키보드로 지상 차량을 운전할 때 핸드브레이크입니다. 보트에서 Space는 계속 점프(X)입니다.
+AircraftYawLeft	기체 좌회전 (X)	키보드로 기체를 왼쪽으로 돌립니다. Space는 사격 키로 바뀝니다.
+AircraftYawRight	기체 우회전 (B)	키보드로 기체를 오른쪽으로 돌립니다. Delete로 지정을 지웁니다.
+Headlights	전조등	몸을 숙이지 않고 전조등을 전환합니다. PC 기본 동작이 필요합니다.
+QuickThrow	빠른 투척 / 기폭	조준 중 폭발물을 던지거나 기폭합니다. PC 기본 동작이 필요합니다.
+SwitchShoulder	어깨 시점 전환	도보 조준 중 점프 없이 반대쪽 어깨 시점으로 전환합니다. PC 기본 동작이 필요합니다.
+Dive	잠수	수영 중 길게 눌러 잠수합니다. PC 기본 동작이 필요합니다.
+VehicleAim	차량에서 조준	차량이나 보트에서 우클릭으로 조준합니다. 브레이크나 무기 휠은 작동하지 않습니다.
+RightStickMouse	마우스로 오른쪽 스틱	길게 눌러 마우스로 오른쪽 스틱을 360° 조작합니다(자물쇠 따기, 차량 탈취, 낚시).
+LookUp	오른쪽 스틱 위	스틱을 위로 기울입니다. 차량에서는 Alt를 길게 눌러 모든 WASD 키를 사용할 수 있습니다.
+LookDown	오른쪽 스틱 아래	자물쇠 따기나 차량 탈취 미니게임에서 사용할 보조 키입니다.
+LookLeft	오른쪽 스틱 왼쪽	자물쇠 따기나 차량 탈취 미니게임에서 사용할 보조 키입니다.
+LookRight	오른쪽 스틱 오른쪽	자물쇠 따기나 차량 탈취 미니게임에서 사용할 보조 키입니다.
+aim_sens	조준 감도	기본 1:1 마우스 감도(rad/count)입니다. 게임 중 [와 ]로 조절합니다.
+stick_sens	스틱 감도	무기 휠과 Alt 미니게임에서 마우스로 스틱을 움직이는 속도입니다.
+invert_y	Y축 반전	1:1 마우스 조준의 수직 방향을 반전합니다.
+sprint_mode	달리기 모드	자동 달리기 방식입니다. A 연타, A 길게 누르기, LS 누르기 또는 LS 길게 누르기(표준 FPS)를 선택합니다.
+kbd_driving	키보드 운전	W/S 가속·제동, Shift/Ctrl 기울기, Space 핸드브레이크·보트 점프, Q/E 방향 전환, G 착륙 장치. F5로 전환합니다.
+veh_auto_center	차량 카메라 자동 중앙 정렬	자동은 마우스 정지 1.5초 후, 끄기는 정렬 안 함, 켜기는 게임 기본 동작입니다. F8로 전환합니다.
+native_actions	PC 기본 동작	휠 무기 전환, H 전조등, G 투척·기폭, X 어깨 전환, Ctrl 잠수, 차량 내 우클릭 조준입니다.
+wheel_switch	휠로 무기 전환	도보나 무기 휠에서 무기를 전환합니다. 지도와 메뉴에는 영향을 주지 않습니다.
+auto_pad_layout	자동 컨트롤러 레이아웃	도보 키를 컨트롤러 레이아웃에 맞춥니다. 끄면 지정한 버튼을 그대로 보냅니다.
+prompt_style	버튼 아이콘	마지막으로 사용한 장치(자동), 키보드·마우스, Xbox, PlayStation 아이콘을 선택합니다.
+reset_defaults	조작 설정 초기화	bindings.ini의 조작 설정과 키 지정을 모두 초기화합니다.
+off	끄기
+Game Default (TAAU)	게임 기본 (TAAU)
+on	켜기
+title	게임
+borderless	테두리 없음
+windowed	창 모드
+native	네이티브
+ultra quality	울트라 품질
+quality	품질
+balanced	균형
+performance	성능
+ultra performance	울트라 성능
+full	전체
+1 level down	1단계 낮춤
+2 levels down	2단계 낮춤
+boost	부스트
+low	낮음
+medium	중간
+high	높음
+ultra	울트라
+auto (1.5s)	자동 (1.5초)
+auto	자동
+keys	키보드·마우스
+xbox	Xbox
+playstation	PlayStation
+tap	A 연타
+holda	A 길게 누르기
+click	LS 누르기
+hold	LS 길게 누르기
+DLSS where the card has it, else FSR	DLSS/FSR 자동
+Game default	게임 기본값
+[Reset]	[초기화]
+now	즉시
+fov_now	즉시
+a crash was reported after changing reflections during play	플레이 중 반사를 변경하면 충돌한다는 보고가 있음
+the title makes its window and back buffers at this size once, at start	시작 시 창과 백 버퍼가 생성됨
+the title queries HDR capability once at startup	시작 시 HDR 지원 여부를 확인함
+the title's shaders are translated with it once, at start	시작 시 이 설정으로 셰이더가 변환됨
+the title's code is patched for it once, before it runs	게임 코드 실행 전에 패치가 적용됨
+no hook of the condition of the settings manager's update	설정 업데이트용 후크가 없음
+none of DLSS, FSR and XeSS is there, or no hook of the title's frame reset	DLSS/FSR/XeSS 또는 프레임 초기화 후크가 없음
+default	기본값
+none	미지정
+press Enter	Enter 누르기
+now, resets	즉시 재설정
+next start	재시작 시
+Settings	설정
+Picture	그래픽
+Untested	미검증
+Controls	조작
+subtitle_0	게임에서 확인된 그래픽 및 업스케일링 설정입니다.
+subtitle_1	게임이 읽는 설정이며 효과는 아직 확인되지 않았습니다.
+subtitle_2	실시간 키보드·마우스 설정. 게임에서 Classic을 선택하세요.
+effect_now	즉시 적용됩니다.
+effect_reset	즉시 적용되며 렌더링 리소스가 재생성됩니다.
+effect_start	다음 실행 시 적용됩니다({reason}).
+footer_rebind	키/마우스 1-5 지정   Esc 취소   Delete 지우기
+footer_edit	좌/우 선택   A/Enter 확인   B/Esc 취소
+footer_controls	위/아래 이동   좌/우 탭   Enter 변경   Esc 닫기   F10 숨기기
+footer_picture	위/아래 이동   좌/우 탭   A/Enter 변경   B/Esc 닫기   F10 숨기기
+fov_hints	좌/우 조정   아래 초기화   A/Enter 저장   B/Esc 취소
+save_error	settings.ini를 저장할 수 없습니다. 파일 권한을 확인하세요.
+rebind_cancelled	키 지정이 취소되었습니다.
+mnk_inactive_note	키보드·마우스가 비활성 상태입니다. Enabled=1과 bindings.ini를 확인하세요.
+listening_placeholder	[ 키 입력 ]
+listening_badge	입력 대기
+rebind_badge	키 지정
+env_badge	환경 변수
+rebind_effect_prompt	키보드 키나 마우스 버튼 1~5를 누르세요. Esc는 취소, Delete는 지우기입니다.
+controls_effect_detail	즉시 적용되어 bindings.ini에 저장됩니다. F5 운전, F6 커서, F8 중앙 정렬, [/] 감도.
+bindings_inactive_status	키보드·마우스 비활성(LARP_MNK=0, Enabled=0 또는 bindings.ini 오류).
+no_hooks_status	이 버전에는 후크가 없어 게임 기본 설정이 변경되지 않습니다.
+cleared_binding	{label} 키 지정을 지웠습니다({file}).
+clear_failed	{label} 키 지정을 지웠으나 저장하지 못했습니다({err}).
+bound_ok	{label}에 {key_name} 키를 지정했습니다({file}).
+bind_failed	{label}에 {key_name} 키를 지정하지 못했습니다({err}).
+saved_setting	{name}: {value}({file}에 저장됨)
+saved_prompt	버튼 아이콘: {value}(다음 실행 시 적용, {file})
+save_failed	bindings.ini를 저장하지 못했습니다({err}).
+reset_ok	조작 설정을 초기화했습니다({file}).
+reset_failed	bindings.ini를 초기화하지 못했습니다({err}).
+env_locked_note	환경 변수 {var}에 의해 잠긴 설정입니다.
+env_locked_detail	환경 변수 {var}={text}가 우선 적용됩니다.
+this_run_note	현재 적용된 값: {text}.
+bind_effect_detail	기본 키: {default_text}. 즉시 적용되어 bindings.ini에 저장됩니다.
+bindings_file_status	파일: {path}
