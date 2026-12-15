@@ -151,6 +151,7 @@ const RUNTIME_ONLY: &[&str] = &[
     "LARP_PERF_OVERLAY",
     "LARP_PANEL_SCALE",
     "LARP_OVERLAY_THEME",
+    "LARP_OVERLAY_LANG",
     "LARP_DLSS_PRESET",
     "LARP_XESS_FG",
     // Frame pacing and memory reporting do not change pipeline descriptions.
@@ -982,6 +983,27 @@ mod tests {
             "LARP_MFG_UNLOCKER", "LARP_RT", "LARP_AMD_GLASS_PREPASS", "VKD3D_CONFIG",
         ] {
             assert!(with(key).is_none(), "{key} must stay in the identity");
+        }
+    }
+
+    #[test]
+    fn overlay_language_reuses_the_warm_manifest() {
+        let with = |key: &str, value: &str| {
+            let mut p = parts();
+            p.env.extend(blob_env([(OsString::from(key), OsString::from(value))].into_iter()));
+            p.identity()
+        };
+        let english = with("LARP_OVERLAY_LANG", "en");
+        let bytes = encode(&english, vec![(name(1), name(2))]);
+        for lang in ["zh-CN", "zh-TW"] {
+            let id = with("LARP_OVERLAY_LANG", lang);
+            let entries = decode(&bytes, &id).unwrap_or_else(|| panic!("cache miss for {lang}"));
+            assert_eq!(entries.get(&name(1)), Some(&name(2)));
+        }
+        assert_eq!(english, parts().identity(), "language unset");
+        assert_eq!(english, with("larp_overlay_lang", "zh-CN"));
+        for key in ["LARP_OVERLAY_LANG_EXTRA", "LARP_SHADER_OPT", "VKD3D_CONFIG"] {
+            assert!(decode(&bytes, &with(key, "1")).is_none(), "{key} must affect the identity");
         }
     }
 
