@@ -241,6 +241,33 @@ pub fn set_vehicle(on: bool) {
     VEHICLE.store(on, Ordering::Relaxed);
 }
 
+/// The start of a stick push (`LARP_FRAME_WARP_STICK_START=0` turns it off). The
+/// stick's turn is foretold from the title camera's own rate, which is zero until
+/// the title answers the stick: at the start of a push, and of a push the other
+/// way, the warp adds nothing exactly where the wait is felt. With this on the
+/// warp starts from part of the rate the camera is known to turn at for the stick
+/// as it is held now (learned while the stick is held steady), and hands over to
+/// the camera's own rate once that has begun.
+fn stick_start_on() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        !matches!(
+            std::env::var("LARP_FRAME_WARP_STICK_START").as_deref().map(str::trim),
+            Ok("0" | "off" | "false" | "no")
+        )
+    })
+}
+
+/// The part of the camera's known turn for the stick that a push begins with.
+const PUSH_PART: f64 = 0.5;
+/// How long a push counts as begun in full (seconds), and over how long that then
+/// fades: after it the camera's own turn foretells it, as before.
+const PUSH_FULL_S: f64 = 0.12;
+const PUSH_FADE_S: f64 = 0.18;
+/// A learned stick rate is dropped once the field of view is this far (radians)
+/// from where it was learned: a zoomed camera turns slower for the same stick.
+const PUSH_FOV_HOLD: f32 = 0.09;
+
 #[inline]
 fn look_locked() -> bool {
     BLOCK_LOCKED.load(Ordering::Acquire) || MENU_LOCKED.load(Ordering::Acquire)
@@ -759,6 +786,20 @@ struct PoseTracker {
     /// Previous real rendered camera & its consumed input snapshot.
     prev_view: Option<View>,
     prev_consumed: Option<ConsumedInput>,
+    /// The camera's turn a second for a stick held full over (right and up; signed,
+    /// as the title turns for it), learned while the stick is held steady, and the
+    /// camera (first person, vehicle, field of view) it was learned in. 0: unknown.
+    stick_gain: [f64; 2],
+    stick_gain_cam: Option<(bool, bool)>,
+    stick_gain_fov: f32,
+    /// Whether the camera was last seen to answer the stick: not after a reset, nor
+    /// once the stick was held and the camera stood still (a wheel, a menu).
+    stick_answers: bool,
+    /// Each axis' push: which way (0 at rest), since when, and the most the camera
+    /// has turned a second during it.
+    push_sign: [i8; 2],
+    push_ns: [u64; 2],
+    push_peak: [f64; 2],
 }
 
 impl PoseTracker {
@@ -785,6 +826,91 @@ impl PoseTracker {
             span: 0.0,
             prev_view: None,
             prev_consumed: None,
+            stick_gain: [0.0; 2],
+            stick_gain_cam: None,
+            stick_gain_fov: 0.0,
+            stick_answers: false,
+            push_sign: [0; 2],
+            push_ns: [0; 2],
+            push_peak: [0.0; 2],
+        }
+    }
+
+    /// The stick as it is held now (right and up, shaped as the title shapes it);
+    /// none once its reports have stopped.
+    fn stick_live(&self, now: u64) -> [f64; 2] {
+        if self.stick_last_ts_ns == 0 || now.saturating_sub(self.stick_last_ts_ns) >= 50_000_000 {
+            return [0.0; 2];
+        }
+        let (x, y) = stick_curve(self.stick_rx, self.stick_ry);
+        [x, y]
+    }
+
+    /// The stick's turn a second for the warp: [`Self::stick_rate`], and where a
+    /// push has just begun (or turned round) at least part of what the camera is
+    /// known to turn at for the stick as it is held now ([`stick_start_on`]).
+    fn push_rate(&self, now: u64) -> [f64; 2] {
+        let mut rate = self.stick_rate(now);
+        if !self.stick_answers || !stick_start_on() {
+            return rate;
+        }
+        let live = self.stick_live(now);
+        for i in 0..2 {
+            if self.push_ns[i] == 0 || self.stick_gain[i] == 0.0 {
+                continue;
+            }
+            let since = now.saturating_sub(self.push_ns[i]) as f64 * 1e-9;
+            let part = PUSH_PART * (1.0 - ((since - PUSH_FULL_S) / PUSH_FADE_S).clamp(0.0, 1.0));
+            let mut model = self.stick_gain[i] * live[i] * part * if i == 1 { self.tuning.stick_pitch } else { 1.0 };
+            model *= slow_fade(model.abs());
+            if model.abs() > rate[i].abs() {
+                rate[i] = model;
+            }
+        }
+        rate
+    }
+
+    /// Follows each axis' push from frame to frame and learns what the camera
+    /// turns at for the stick ([`Self::push_rate`]).
+    fn observe_push(&mut self, c: ConsumedInput, fov: f32, now: u64) {
+        let cam = (c.first, c.vehicle);
+        if self.stick_gain_cam != Some(cam) || (fov - self.stick_gain_fov).abs() > PUSH_FOV_HOLD {
+            self.stick_gain = [0.0; 2];
+            self.stick_gain_cam = Some(cam);
+            self.stick_gain_fov = fov;
+        }
+        let live = self.stick_live(now);
+        for i in 0..2 {
+            let sign = if live[i].abs() < 0.08 { 0 } else if live[i] > 0.0 { 1 } else { -1 };
+            if sign != self.push_sign[i] {
+                self.push_sign[i] = sign;
+                self.push_ns[i] = if sign == 0 { 0 } else { now };
+                self.push_peak[i] = 0.0;
+            }
+            if sign == 0 {
+                continue;
+            }
+            self.push_peak[i] = self.push_peak[i].max(self.cam_rate[i].abs());
+            let held_s = now.saturating_sub(self.push_ns[i]) as f64 * 1e-9;
+            // Held to the side and the camera stands still: it is not the stick's now.
+            if i == 0 && held_s > 0.25 && live[i].abs() > 0.3 && self.push_peak[i] < 0.035 {
+                self.stick_answers = false;
+            }
+            let mean = self.stick_mean[i];
+            if held_s > 0.35 && mean.abs() > 0.25 && (live[i] - mean).abs() < 0.2 * mean.abs()
+                && self.cam_rate[i].abs() > 0.087
+            {
+                let ratio = self.cam_rate[i] / mean;
+                if self.stick_gain[i] == 0.0 || self.stick_gain[i] * ratio < 0.0 {
+                    self.stick_gain[i] = ratio;
+                    tracing::debug!(axis = i, deg_a_second = format_args!("{:.0}", ratio.to_degrees()),
+                        "frame warp: the camera's turn for the stick learned");
+                } else {
+                    self.stick_gain[i] += (ratio - self.stick_gain[i]) * 0.1;
+                }
+                self.stick_gain_fov = fov;
+                self.stick_answers = true;
+            }
         }
     }
 
@@ -854,6 +980,12 @@ impl PoseTracker {
         for a in [&mut self.mouse_yaw, &mut self.mouse_pitch] {
             a.reset();
         }
+        // The first push after a reset is not foretold from its start: the camera
+        // must be seen to answer the stick again first.
+        self.stick_answers = false;
+        self.push_sign = [0; 2];
+        self.push_ns = [0; 2];
+        self.push_peak = [0.0; 2];
     }
 
     /// The mouse's turn rate (radians/s) from its last reports up to `cutoff`:
@@ -1006,6 +1138,7 @@ impl PoseTracker {
         }
         self.cam_rate_ns = now;
         self.stick_mean = new_stick_mean;
+        self.observe_push(c, view.fov, now);
         let input_turn = mouse != [0.0; 2] || stick != [0.0; 2];
         if !c.first && !c.vehicle {
             self.orbit.observe(&v, view, input_turn);
@@ -1070,7 +1203,7 @@ impl PoseTracker {
                 let part = if reach > 0.0 { slow_fade(turn[0].hypot(turn[1]) / reach) } else { 1.0 };
                 turn.map(|t| t * part)
             } else if pad != [0.0; 2] {
-                self.stick_rate(now).map(|r| r * reach)
+                self.push_rate(now).map(|r| r * reach)
             } else {
                 [0.0; 2]
             };
