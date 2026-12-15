@@ -15600,6 +15600,8 @@ fn hitch_copy_samples_straddle_the_second_counter_reset() {
 struct Meter {
     since: std::time::Instant,
     frames: u32,
+    /// Submit-ahead statistics accumulate across all seconds in a report.
+    submit_frames: u64,
     #[cfg(feature = "diagnostics")]
     copy_stats_frames: u64,
     drawn: u64,
@@ -15622,6 +15624,7 @@ impl Meter {
         Meter {
             since: now,
             frames: 0,
+            submit_frames: 0,
             #[cfg(feature = "diagnostics")]
             copy_stats_frames: 0,
             drawn: crate::draw::drawn(),
@@ -15746,6 +15749,7 @@ impl Meter {
         }
         let drawn = crate::draw::drawn();
         let frames = f64::from(self.frames);
+        self.submit_frames += u64::from(self.frames);
         let fps = frames / elapsed.as_secs_f64();
         let ms = elapsed.as_secs_f64() * 1000.0 / frames;
         let draws = (drawn - self.drawn) as f64 / frames;
@@ -15936,7 +15940,7 @@ impl Meter {
         if self.logged.elapsed() >= std::time::Duration::from_secs(5) {
             self.logged = std::time::Instant::now();
             self.intervals_line();
-            crate::submitahead::line(frames);
+            crate::submitahead::line(std::mem::take(&mut self.submit_frames) as f64);
             crate::reflex::line();
             #[cfg(feature = "diagnostics")]
             crate::descriptor::makings_line();
