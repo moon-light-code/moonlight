@@ -35,5 +35,7 @@ jobs:
         run: node --test scripts/tests/issue-logs.test.mjs
       - name: Install pnpm
         run: npm install --global pnpm@11.21.0
+      - name: Test HLE input mapper independently
+        run: cargo test --locked --lib -p larp-hle
       - name: Check runtime and launcher
         run: .\scripts\check.ps1

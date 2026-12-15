@@ -138,6 +138,10 @@ Use the top row of number keys. Release the number to keep that pressure, then r
 
 - **Live hotkeys:** `F5` Force On-Foot toggle · `F6` cursor lock/unlock · `F7` First-Person View · `F8` cycle vehicle camera auto-center (`auto` 1.5 s / `off` / `on`) · `[` / `]` live AimSensitivity · `F9` performance HUD · `F10` settings & live Controls · `Alt+Enter` borderless fullscreen toggle.
 
+### Steam Controller (2026) — experimental
+
+VODKA has an opt-in SDL3 input mapper for Valve's 2026 Steam Controller: left touchpad D-pad/analog, right touchpad camera input, gyro gating and four configurable rear paddles. The paired controller works with Steam Client closed. The existing XInput path has also been tested with a Bluetooth Flydigi Direwolf 2, with live switching between controllers and no game restart. Trackpad haptics do not work and are unsupported. See the [Steam Controller 2026 guide](docs/steam-controller-2026.md) for requirements and current limitations.
+
 ### Post-Processing & Screen Effects
 
 In **Settings → Graphics → Post-Processing & Screen Effects** (also in `settings.ini` and the in-game `F10` menu), you can toggle:

@@ -68,6 +68,25 @@ export interface LaunchOptions {
   dsTriggerStrength: string
   dsLightbar: string
   dsHaptics: boolean
+  steamController: boolean
+  steamLeftEnabled: boolean
+  steamLeftMode: 'dpad' | 'analog'
+  steamLeftAlgorithm: 'hybrid' | 'absolute'
+  steamLeftSensitivity: number
+  steamLeftDeadzone: number
+  steamRightEnabled: boolean
+  steamRightSensitivity: number
+  steamGyroEnabled: boolean
+  steamGyroSensitivity: number
+  steamGyroDeadzone: number
+  steamGyroInvertX: boolean
+  steamGyroInvertY: boolean
+  steamGyroRightPad: boolean
+  steamGyroRightStick: boolean
+  steamPaddleLeftTop: string
+  steamPaddleLeftBottom: string
+  steamPaddleRightTop: string
+  steamPaddleRightBottom: string
   dstorageCacheGb: number | null
   useMfgUnlocker: boolean
   mfgUnlocker: string

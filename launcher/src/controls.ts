@@ -160,6 +160,136 @@ export const launchFields: LaunchFieldMeta[] = [
     control: 'toggle',
   },
   {
+    key: 'steamController',
+    label: 'Steam Controller 2026',
+    description: 'Enable the SDL3 input mapper for Valve Triton controllers. Steam Client is not required at runtime.',
+    control: 'toggle',
+  },
+  {
+    key: 'steamLeftEnabled',
+    label: 'Enable Left Touchpad',
+    description: 'Disable only the left trackpad mapper; the right pad and gyro remain independent.',
+    control: 'toggle',
+  },
+  {
+    key: 'steamLeftMode',
+    label: 'Steam Left Touchpad',
+    description: 'D-pad requires a physical click. Analog mode creates a virtual left stick.',
+    control: 'select',
+    choices: [['dpad', '8-way D-pad'], ['analog', 'Analog stick']],
+  },
+  {
+    key: 'steamLeftAlgorithm',
+    label: 'Left Pad Analog Algorithm',
+    description: 'Hybrid uses the first touch as the temporary stick center; Absolute uses the pad center.',
+    control: 'select',
+    choices: [['hybrid', 'Hybrid / relative'], ['absolute', 'Absolute']],
+  },
+  {
+    key: 'steamLeftSensitivity',
+    label: 'Left Pad Sensitivity',
+    description: 'Virtual stick sensitivity in analog mode.',
+    control: 'decimal',
+    min: 0.1,
+    max: 3,
+  },
+  {
+    key: 'steamLeftDeadzone',
+    label: 'Left Pad Dead Zone',
+    description: 'Analog center dead zone and D-pad center rejection.',
+    control: 'decimal',
+    min: 0,
+    max: 0.5,
+  },
+  {
+    key: 'steamRightEnabled',
+    label: 'Right Touchpad Camera',
+    description: 'Use relative touchpad movement as camera input. Does not move the system cursor.',
+    control: 'toggle',
+  },
+  {
+    key: 'steamRightSensitivity',
+    label: 'Right Pad Sensitivity',
+    description: 'Relative camera counts for one full touchpad width or height.',
+    control: 'decimal',
+    min: 100,
+    max: 6000,
+  },
+  {
+    key: 'steamGyroEnabled',
+    label: 'Gyroscope Camera',
+    description: 'Add gyro movement while at least one configured activation condition is held.',
+    control: 'toggle',
+  },
+  {
+    key: 'steamGyroSensitivity',
+    label: 'Gyro Sensitivity',
+    description: 'Multiplier applied to integrated angular velocity.',
+    control: 'decimal',
+    min: 0.05,
+    max: 5,
+  },
+  {
+    key: 'steamGyroDeadzone',
+    label: 'Gyro Dead Zone',
+    description: 'Reject low angular velocities to reduce sensor drift.',
+    control: 'decimal',
+    min: 0,
+    max: 0.5,
+  },
+  {
+    key: 'steamGyroInvertX',
+    label: 'Invert Gyro Horizontal',
+    description: 'Invert the yaw contribution to camera movement.',
+    control: 'toggle',
+  },
+  {
+    key: 'steamGyroInvertY',
+    label: 'Invert Gyro Vertical',
+    description: 'Invert the pitch contribution to camera movement.',
+    control: 'toggle',
+  },
+  {
+    key: 'steamGyroRightPad',
+    label: 'Gyro on Right Pad Touch',
+    description: 'Enable gyro while the right touchpad is touched.',
+    control: 'toggle',
+  },
+  {
+    key: 'steamGyroRightStick',
+    label: 'Gyro on Right Stick Touch',
+    description: 'Enable gyro while the right stick capacitive surface is touched.',
+    control: 'toggle',
+  },
+  {
+    key: 'steamPaddleLeftTop',
+    label: 'Left Upper Paddle',
+    description: 'Choose a gamepad button or hold-to-activate gyro.',
+    control: 'select',
+    choices: [['none', 'Unassigned'], ['gyro', 'Gyro while held'], ['a', 'A'], ['b', 'B'], ['x', 'X'], ['y', 'Y'], ['lb', 'Left Shoulder'], ['rb', 'Right Shoulder'], ['view', 'View'], ['menu', 'Menu'], ['ls', 'Left Stick Click'], ['rs', 'Right Stick Click']],
+  },
+  {
+    key: 'steamPaddleLeftBottom',
+    label: 'Left Lower Paddle',
+    description: 'Choose a gamepad button or hold-to-activate gyro.',
+    control: 'select',
+    choices: [['none', 'Unassigned'], ['gyro', 'Gyro while held'], ['a', 'A'], ['b', 'B'], ['x', 'X'], ['y', 'Y'], ['lb', 'Left Shoulder'], ['rb', 'Right Shoulder'], ['view', 'View'], ['menu', 'Menu'], ['ls', 'Left Stick Click'], ['rs', 'Right Stick Click']],
+  },
+  {
+    key: 'steamPaddleRightTop',
+    label: 'Right Upper Paddle',
+    description: 'Choose a gamepad button or hold-to-activate gyro.',
+    control: 'select',
+    choices: [['none', 'Unassigned'], ['gyro', 'Gyro while held'], ['a', 'A'], ['b', 'B'], ['x', 'X'], ['y', 'Y'], ['lb', 'Left Shoulder'], ['rb', 'Right Shoulder'], ['view', 'View'], ['menu', 'Menu'], ['ls', 'Left Stick Click'], ['rs', 'Right Stick Click']],
+  },
+  {
+    key: 'steamPaddleRightBottom',
+    label: 'Right Lower Paddle',
+    description: 'Choose a gamepad button or hold-to-activate gyro.',
+    control: 'select',
+    choices: [['none', 'Unassigned'], ['gyro', 'Gyro while held'], ['a', 'A'], ['b', 'B'], ['x', 'X'], ['y', 'Y'], ['lb', 'Left Shoulder'], ['rb', 'Right Shoulder'], ['view', 'View'], ['menu', 'Menu'], ['ls', 'Left Stick Click'], ['rs', 'Right Stick Click']],
+  },
+  {
     key: 'ultrawide',
     label: 'Ultrawide',
     description: '',
@@ -484,6 +614,13 @@ export const graphicsTabFields: string[] = [
 
 /** Controller settings. */
 export const dualsenseFields: string[] = ['dsInput', 'dsTriggers', 'dsTriggerStrength', 'dsLightbar', 'dsHaptics']
+
+export const steamControllerFields: string[] = [
+  'steamController', 'steamLeftEnabled', 'steamLeftMode', 'steamLeftAlgorithm', 'steamLeftSensitivity', 'steamLeftDeadzone',
+  'steamRightEnabled', 'steamRightSensitivity', 'steamGyroEnabled', 'steamGyroSensitivity', 'steamGyroDeadzone',
+  'steamGyroInvertX', 'steamGyroInvertY', 'steamGyroRightPad', 'steamGyroRightStick',
+  'steamPaddleLeftTop', 'steamPaddleLeftBottom', 'steamPaddleRightTop', 'steamPaddleRightBottom',
+]
 
 /** Screen effects and camera settings. */
 export const postfxFields: string[] = [

@@ -1,6 +1,6 @@
 import { renderPins } from '../../runner-settings'
 import {
-  advancedEngineFields, advancedGroup, advancedGroups, advancedOverrideFields,
+  advancedEngineFields, advancedGroup, advancedGroups, advancedOverrideFields, dualsenseFields, steamControllerFields,
   gameTabLaunchFields, gameTabPathKeys, icons,
 } from '../../controls'
 import { LAUNCHER_LANGUAGES, t } from '../../i18n'
@@ -157,6 +157,8 @@ export function renderSection(section: Section, filtering: boolean): string {
       return renderKeybindsTab()
     case 'game':
       return gameRows()
+    case 'controller':
+      return `${group('PlayStation controllers', fields(section.keys.filter(key => dualsenseFields.includes(key))))}\n        ${group('Steam Controller (2026)', fields(section.keys.filter(key => steamControllerFields.includes(key))))}`
     case 'folders':
       return folderRows()
     case 'advanced':

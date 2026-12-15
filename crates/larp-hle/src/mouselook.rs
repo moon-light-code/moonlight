@@ -189,11 +189,36 @@ pub fn installed() -> bool {
     BASE.load(Ordering::Acquire) != 0
 }
 
+/// Adds relative camera motion from a controller without moving the OS cursor.
+/// The mouse and controller share the same atomic accumulator and freshness checks.
+pub(crate) fn add_controller_delta(dx: i32, dy: i32) {
+    if installed() && CAPTURED.load(Ordering::Relaxed) {
+        RAW_DELTA.add(dx, dy, now_us());
+    }
+}
+
 /// Installs the look hook if mouse and keyboard is on (`bindings.ini`), its
 /// `NativeAim` not off and the image (`blake3_hex`) is [`BUILD`]. Call
 /// before the title runs.
 pub fn install_for(blake3_hex: &str, base: usize) {
-    let Some(aim) = crate::modules::gameinput::aim_settings() else { return };
+    let steam_enabled = crate::modules::gameinput::steam_controller_enabled();
+    let aim = match crate::modules::gameinput::aim_settings() {
+        Some(aim) if aim.native => aim,
+        Some(aim) if steam_enabled => crate::modules::gameinput::mnk::AimSettings {
+            native: true,
+            sensitivity: aim.sensitivity,
+            invert_y: aim.invert_y,
+            menus: false,
+        },
+        Some(aim) => aim,
+        None if steam_enabled => crate::modules::gameinput::mnk::AimSettings {
+            native: true,
+            sensitivity: None,
+            invert_y: false,
+            menus: false,
+        },
+        None => return,
+    };
     if !aim.native {
         tracing::info!("mouse aiming: through the right stick (NativeAim = 0)");
         return;
