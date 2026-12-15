@@ -25,7 +25,7 @@ use windows::core::Interface;
 use crate::host::HostList;
 use crate::object::This;
 use crate::pipeline::host::{HostPipeline, RectMode};
-use crate::shadow::UploadUnavailable;
+use crate::shadow::{UploadUnavailable, joined};
 use crate::tablefill::Described;
 
 mod water;
@@ -3570,30 +3570,6 @@ impl<T> Picks<T> {
             _ => None,
         }
     }
-}
-
-/// `ranges` in order, those that meet joined.
-fn joined(mut ranges: Vec<(u64, u64)>) -> Vec<(u64, u64)> {
-    ranges.sort_unstable();
-    // Reuse the change snapshot under the heap lock. Write each span
-    // only when complete, always behind the next unread range.
-    let Some(&(mut start, mut end)) = ranges.first() else {
-        return ranges;
-    };
-    let mut kept = 0;
-    for i in 1..ranges.len() {
-        let (from, to) = ranges[i];
-        if from <= end {
-            end = end.max(to);
-        } else {
-            ranges[kept] = (start, end);
-            kept += 1;
-            (start, end) = (from, to);
-        }
-    }
-    ranges[kept] = (start, end);
-    ranges.truncate(kept + 1);
-    ranges
 }
 
 /// Whether one of the ranges of [`joined`] meets `[start, end)`.
