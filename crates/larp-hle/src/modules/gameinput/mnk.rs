@@ -713,6 +713,10 @@ fn key(name: &str) -> Option<u8> {
         return Some(name.as_bytes()[0]);
     }
     if let Some(hex) = name.strip_prefix("0X") {
+        // `from_str_radix` takes a leading sign, so `0x+41` would read as 0x41.
+        if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
+        }
         return u8::from_str_radix(hex, 16).ok().filter(|v| *v > 0 && *v < 255);
     }
     Some(match name.as_str() {
@@ -2963,6 +2967,17 @@ pub(crate) fn window_message(hwnd: *mut std::ffi::c_void, message: u32, wparam: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hex_key_code_takes_digits_only() {
+        assert_eq!(key("0x41"), Some(0x41));
+        assert_eq!(key(" 0XfE "), Some(0xFE));
+        // `from_str_radix` accepts a leading sign: `0x+41` must not be key A.
+        assert_eq!(key("0x+41"), None);
+        assert_eq!(key("0x+1"), None);
+        assert_eq!(key("0x"), None);
+        assert!(parse_bindings("Handbrake = 0x+20\n", false).is_err());
+    }
 
     #[test]
     fn old_single_key_lists_keep_the_rest_of_the_map_active() {
