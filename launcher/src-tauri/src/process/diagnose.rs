@@ -264,12 +264,8 @@ pub(super) fn diagnose_run(
                 "Crash (0xC0000005 in AMD shader compiler): Update your AMD Radeon driver, try Series S, and share launcher.log if the crash repeats.".into()
             } else if matches!(module, "nvwgf2umx.dll" | "sl.interposer.dll") || module.contains("mfgunlocker") {
                 "Crash (0xC0000005 in NVIDIA / Frame Gen driver): Try turning off Built-in MFG-Unlocker or Frame Generation, and update your NVIDIA driver.".into()
-            } else if game_offset.is_some() {
-                if crate::platform::WRAPPED {
-                    "Crash (0xC0000005 inside game code): Check free memory and verify the game files."
-                } else {
-                    "Crash (0xC0000005 inside game code): Check that your Windows pagefile is System Managed (at least 2x RAM) and verify your game .rpf files are not corrupted."
-                }.into()
+            } else if let Some(offset) = game_offset {
+                format!("The game tried to access invalid memory. The cause is unknown. (0xC0000005, larp-image+0x{offset:x})")
             } else {
                 if crate::platform::WRAPPED {
                     "Crash (0xC0000005 access violation): Try disabling Built-in MFG-Unlocker and check crashes.log in Logs."

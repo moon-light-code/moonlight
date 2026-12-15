@@ -803,6 +803,9 @@ test('catalogs cover launcher controls, messages and runtime descriptions', asyn
     assert.notEqual(backendText('Custom, up to 42 GB.'), 'Custom, up to 42 GB.')
     assert.notEqual(backendText('The cache folder does not exist yet. Prepare shaders first.'), 'The cache folder does not exist yet. Prepare shaders first.')
     assert.notEqual(backendText('The game could not read packs.rpf. Verify your game files and try again.'), 'The game could not read packs.rpf. Verify your game files and try again.')
+    const access = 'The game tried to access invalid memory. The cause is unknown.'
+    const location = ' (0xC0000005, larp-image+0x43b750)'
+    assert.equal(backendText(access + location), t(access) + location, code)
     assert.equal(backendText('untouched diagnostic 0x1234'), 'untouched diagnostic 0x1234')
     const trap = 'VODKA could not resolve the import libHttpClient.GDK.dll!HCInitialize (0xC0000409). See launcher.log for details.'
     const translated = backendText(trap)

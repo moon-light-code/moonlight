@@ -536,6 +536,25 @@ fn crash_record_is_scoped_to_this_process_and_launch() {
 }
 
 #[test]
+fn game_access_violation_preserves_the_site_without_guessing_the_cause() {
+    let code = Some(0xc0000005_u32 as i32);
+    let diagnose = |tail: &str| diagnose_run(Kind::Play, code, None, tail);
+    let header = "larp: unhandled exception 0xc0000005 at larp-image-b99f876b74d4a77f.dll";
+    for offset in ["43b750", "55ae14c"] {
+        let message = diagnose(&format!("{header}+0x{offset} (read 0x0)"));
+        assert_eq!(
+            message,
+            format!("The game tried to access invalid memory. The cause is unknown. (0xC0000005, larp-image+0x{offset})")
+        );
+    }
+    let site = format!("{header}+0x43b750");
+    assert!(!diagnose(&format!("title said: {site}")).contains("43b750"));
+    assert!(!diagnose(&site.replace("0xc0000005", "0x80000003")).contains("43b750"));
+    assert!(diagnose(&format!("{header}+0x2215c35")).contains("Watchdog"));
+    assert!(diagnose(&format!("{site}\nos error 1455")).contains("os error 1455"));
+}
+
+#[test]
 fn illegal_instruction_only_reports_a_matching_site() {
     let code = Some(0xC000_001D_u32 as i32);
     let tail = "larp: unhandled exception 0xc000001d at vodka.exe+0x28589f (code 07 85 e9)";

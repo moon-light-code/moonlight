@@ -51,6 +51,8 @@ export function backendText(source: string): string {
     return t('Scanning game shader archives (~1–2 min on first pass)…')
   }
   if (getLanguage() === 'en') return source
+  const access = /^(The game tried to access invalid memory\. The cause is unknown\.)( \(0xC0000005, larp-image\+0x[0-9a-f]+\))$/.exec(source)
+  if (access) return t(access[1]) + access[2]
   const conflict = /^The selected core differs from this installation\. Select (.+)\.$/.exec(source)
   if (conflict) return t('The selected core differs from this installation. Select {0}.', conflict[1])
   const script = /^Missing or linked launcher script: (.+)$/.exec(source)
