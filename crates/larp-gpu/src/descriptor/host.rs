@@ -1473,7 +1473,8 @@ impl DynamicSlots {
                     let bit = set.trailing_zeros() as usize;
                     set &= set - 1;
                     let slot = &kept[base + w * 64 + bit];
-                    if let Some(resource) = slot.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                    let mut guard = slot.lock().unwrap_or_else(|e| e.into_inner());
+                    if let Some(resource) = guard.take() {
                         old.push(resource);
                     }
                 }
@@ -1933,7 +1934,13 @@ impl HostHeap {
         let mut guard = self.next.lock().unwrap_or_else(|e| e.into_inner());
         // Keep extraction and recycling under the same allocator lock so
         // the next owner can install its resource as soon as it takes the slot.
-        let old = guard.take_kept(start, end, self.dynamic_base as usize, &self.kept_dynamic, &self.kept);
+        let old = guard.take_kept(
+            start,
+            end,
+            self.dynamic_base as usize,
+            &self.kept_dynamic,
+            &self.kept,
+        );
         let given = guard.clear_range_count(start, end);
         if given > 0 {
             self.free.fetch_add(given, std::sync::atomic::Ordering::Relaxed);
@@ -2092,12 +2099,14 @@ impl HostHeap {
     /// Install the new hold before publishing the slot. A running submission
     /// may still read the displaced resource, so the caller must retire it.
     fn replace_kept(&self, index: u32, resource: Option<ID3D12Resource>) -> Option<ID3D12Resource> {
+        use windows::core::Interface;
         #[cfg(feature = "diagnostics")]
         if let Some(resource) = &resource {
             crate::host::shown_after_let_go(resource, index, "kept by the slot");
         }
         if let Some(slot) = self.kept.get(index as usize) {
-            let has = resource.is_some();
+            let new_raw = resource.as_ref().map_or(0, |r| r.as_raw() as usize);
+            let has = new_raw != 0;
             let mut kept = slot.lock().unwrap_or_else(|e| e.into_inner());
             // A mip range can change without replacing the resource. The
             // existing reference already protects every reader of this slot.
@@ -2108,8 +2117,8 @@ impl HostHeap {
                 return None;
             }
             let old = std::mem::replace(&mut *kept, resource);
-            drop(kept);
             self.mark_kept_dynamic(index, has);
+            drop(kept);
             return old;
         }
         None
@@ -2131,8 +2140,8 @@ impl HostHeap {
                 return;
             }
             let old = kept.replace(resource.clone());
-            drop(kept);
             self.mark_kept_dynamic(index, true);
+            drop(kept);
             // As in `keep`.
             if let Some(old) = old {
                 crate::host::retire(old);

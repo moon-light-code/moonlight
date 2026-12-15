@@ -414,6 +414,22 @@ fn spare_list(compute: bool) -> Option<crate::host::HostList> {
 /// (their allocators with them) and kept for [`fresh_list`] and
 /// [`spare_list`].
 pub(crate) fn recycle(lists: Vec<Detached>, ran: &[usize]) {
+    let mut ran_bits = [0u64; 4];
+    let mut ran_large = false;
+    for &idx in ran {
+        if idx < 256 {
+            ran_bits[idx >> 6] |= 1u64 << (idx & 63);
+        } else {
+            ran_large = true;
+        }
+    }
+    let was_ran = |i: usize| -> bool {
+        if i < 256 {
+            (ran_bits[i >> 6] & (1u64 << (i & 63))) != 0
+        } else {
+            ran_large && ran.contains(&i)
+        }
+    };
     for (i, Detached { host, _uploads, _state }) in lists.into_iter().enumerate() {
         // The descriptor slots and the upload memory its commands named
         // (the state cleared as dropping it did, and kept for another).
@@ -425,7 +441,7 @@ pub(crate) fn recycle(lists: Vec<Detached>, ran: &[usize]) {
             }
         }
         drop(_uploads);
-        if !ran.contains(&i) {
+        if !was_ran(i) {
             #[cfg(feature = "diagnostics")]
             crate::copystat::add(crate::copystat::C::HostListsNotRun, 1);
             continue;

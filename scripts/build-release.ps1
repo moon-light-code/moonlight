@@ -308,6 +308,13 @@ $retiredShaders = foreach ($entry in $retiredBlock.Split(',')) {
     }
     $Matches[1]
 }
+# These retired foliage replacements are shipped as opt-in candidates. The runtime
+# still ignores them unless LARP_NATIVE_FOLIAGE=1, but packaging must include their DXIL.
+$optionalFoliageShaders = @(
+    'adc5c689b0552cc2.mesh',
+    '89a622617919c92a.mesh',
+    'a6a6702e5c2a8ba9.mesh'
+)
 $latestInclude = Get-ChildItem -LiteralPath (Join-Path $repo 'shaders') -File -Recurse |
     Where-Object Extension -In '.hlsli', '.h' |
     Sort-Object LastWriteTimeUtc -Descending |
@@ -316,7 +323,7 @@ $sources = @(Get-ChildItem -LiteralPath $shaderSource -File |
     Where-Object Extension -In '.hlsl', '.views', '.interface', '.cbvs', '.srvs', '.tsrvs', '.tuavs' |
     Where-Object {
         $stem = [IO.Path]::GetFileNameWithoutExtension($_.Name).ToLowerInvariant()
-        $retiredShaders -notcontains $stem
+        ($retiredShaders -notcontains $stem -or $optionalFoliageShaders -contains $stem)
     })
 if (-not ($sources | Where-Object Extension -EQ '.hlsl')) { throw 'No replacement shader sources found.' }
 

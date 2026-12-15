@@ -617,9 +617,37 @@ fn folder() -> Result<PathBuf, String> {
 
 include!("retired_shaders.rs");
 
+const NATIVE_FOLIAGE: [&str; 3] = [
+    "adc5c689b0552cc2.mesh",
+    "89a622617919c92a.mesh",
+    "a6a6702e5c2a8ba9.mesh",
+];
+
+fn is_native_foliage(name: &str) -> bool {
+    NATIVE_FOLIAGE.iter().any(|stem| name.strip_prefix(stem).is_some_and(|rest| rest.starts_with('.')))
+}
+
+fn native_foliage_enabled_from(raw: Option<&str>) -> bool {
+    raw.is_some_and(|value| matches!(value.trim().to_ascii_lowercase().as_str(), "1" | "true" | "on" | "yes"))
+}
+
+fn native_foliage_enabled() -> bool {
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    *ENABLED.get_or_init(|| {
+        native_foliage_enabled_from(std::env::var("LARP_NATIVE_FOLIAGE").ok().as_deref())
+    })
+}
+
 /// Whether `name` (`<hash>.<stage>.<extension>`) belongs to a retired replacement.
-fn retired(name: &str) -> bool {
+fn retired_with(name: &str, native_foliage: bool) -> bool {
+    if native_foliage && is_native_foliage(name) {
+        return false;
+    }
     RETIRED.iter().any(|r| name.strip_prefix(r).is_some_and(|rest| rest.starts_with('.')))
+}
+
+fn retired(name: &str) -> bool {
+    retired_with(name, native_foliage_enabled())
 }
 
 fn read(dir: &Path, bundled: bool) -> Result<Replacements, String> {
@@ -1728,7 +1756,7 @@ pub(crate) fn report() {
 
 #[cfg(test)]
 mod tests {
-    use super::{File, ReplacementHash, Replacements, SHADOW, key, needs_shadow_od, retired};
+    use super::{File, ReplacementHash, Replacements, SHADOW, key, needs_shadow_od, retired_with};
     use std::sync::OnceLock;
 
     #[test]
@@ -2018,13 +2046,31 @@ mod tests {
 
     #[test]
     fn retired_replacements_match_whole_names_only() {
-        assert!(retired("adc5c689b0552cc2.mesh.dxil"));
-        assert!(retired("b7a81f5b96f4ca93.mesh.views"));
-        assert!(retired("6697dff15287e544.compute.dxil"));
-        assert!(!retired("6697dff15287e544.pixel.dxil"));
-        assert!(!retired("adc5c689b0552cc2.meshx.dxil"));
-        assert!(!retired("adc5c689b0552cc2.pixel.dxil"));
-        assert!(!retired("0000caed66eea3b1.compute.dxil"));
+        assert!(retired_with("adc5c689b0552cc2.mesh.dxil", false));
+        assert!(retired_with("b7a81f5b96f4ca93.mesh.views", false));
+        assert!(retired_with("6697dff15287e544.compute.dxil", false));
+        assert!(!retired_with("6697dff15287e544.pixel.dxil", false));
+        assert!(!retired_with("adc5c689b0552cc2.meshx.dxil", false));
+        assert!(!retired_with("adc5c689b0552cc2.pixel.dxil", false));
+        assert!(!retired_with("0000caed66eea3b1.compute.dxil", false));
+        assert!(!retired_with("adc5c689b0552cc2.mesh.dxil", true));
+        assert!(!retired_with("89a622617919c92a.mesh.dxil", true));
+        assert!(!retired_with("a6a6702e5c2a8ba9.mesh.dxil", true));
+        assert!(retired_with("b7a81f5b96f4ca93.mesh.dxil", true));
+    }
+
+    #[test]
+    fn native_foliage_requires_explicit_opt_in() {
+        use super::{is_native_foliage, native_foliage_enabled_from};
+        for off in [None, Some(""), Some("0"), Some("off"), Some("false"), Some("junk")] {
+            assert!(!native_foliage_enabled_from(off), "{off:?}");
+        }
+        for on in [Some("1"), Some(" on "), Some("TRUE"), Some("yes")] {
+            assert!(native_foliage_enabled_from(on), "{on:?}");
+        }
+        assert!(is_native_foliage("adc5c689b0552cc2.mesh.dxil"));
+        assert!(!is_native_foliage("adc5c689b0552cc2.meshx.dxil"));
+        assert!(!is_native_foliage("adc5c689b0552cc2.pixel.dxil"));
     }
 
     #[test]

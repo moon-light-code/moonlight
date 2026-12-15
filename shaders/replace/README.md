@@ -1,5 +1,12 @@
 # Replacement shaders
 
+The retired foliage mesh replacements `adc5c689b0552cc2.mesh`, `89a622617919c92a.mesh`, and
+`a6a6702e5c2a8ba9.mesh` are bundled only as an experiment. The runtime ignores them unless
+`LARP_NATIVE_FOLIAGE=1` is set before launch. The replacement path applies separate packed vertex
+and primitive meshlet indices and capacity strides, but it has not yet been visually verified in
+the title's foliage scenes. Leave it off unless you are doing an A/B test; unset it to restore the
+translated shaders.
+
 HLSL of our own for title programs whose translation is the wrong shape: written by hand, or made from
 the translation (below, "From a translation"). Each file here,
 `<hash>.<stage>.hlsl`, compiles to `target/shader-replace/<hash>.<stage>.dxil`; every run uses the compiled
