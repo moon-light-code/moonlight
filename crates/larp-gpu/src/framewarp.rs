@@ -55,7 +55,8 @@ impl Mode {
 
     pub fn parse(s: &str) -> Option<Self> {
         match s.trim().to_ascii_lowercase().as_str() {
-            "0" | "off" | "false" | "no" | "disabled" | "default" => Some(Self::Off),
+            "0" | "off" | "false" | "no" | "disabled" => Some(Self::Off),
+            "default" => Some(Self::On),
             "1" | "on" | "true" | "yes" | "enabled" | "auto" | "nvidia" | "reflex2" | "reflex 2"
             | "latewarp" | "ngx" => Some(Self::On),
             _ => None,
@@ -330,7 +331,9 @@ pub fn active() -> bool {
 /// Whether `dlssfg::dispatched` should capture depth + camera inputs for Frame Warp.
 #[inline]
 pub(crate) fn wants_inputs() -> bool {
-    active()
+    // On unless set off: where the runtime could not be had (no nvngx_latewarp.dll,
+    // not an RTX card) no inputs are taken for it.
+    active() && !NGX_FAILED.load(Ordering::Relaxed)
 }
 
 /// Whether Frame Warp should also warp the HUDless frame when DLSS FG / MFG is on.
@@ -2261,10 +2264,10 @@ mod tests {
     }
 
     #[test]
-    fn mode_parser_handles_reflex2_aliases_and_defaults_off() {
+    fn mode_parser_handles_reflex2_aliases_and_defaults_on() {
         assert_eq!(Mode::parse("off"), Some(Mode::Off));
         assert_eq!(Mode::parse("0"), Some(Mode::Off));
-        assert_eq!(Mode::parse("default"), Some(Mode::Off));
+        assert_eq!(Mode::parse("default"), Some(Mode::On));
         assert_eq!(Mode::parse("on"), Some(Mode::On));
         assert_eq!(Mode::parse("1"), Some(Mode::On));
         assert_eq!(Mode::parse("auto"), Some(Mode::On));

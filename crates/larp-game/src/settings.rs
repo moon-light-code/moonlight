@@ -33,7 +33,7 @@ pub enum Target {
     /// The driver's low latency mode (`larp_gpu::reflex`): 0 off, 1 on,
     /// 2 on with boost.
     Reflex,
-    /// Experimental NVIDIA Reflex 2 Frame Warp: 0 off (default), 1 on.
+    /// Experimental NVIDIA Reflex 2 Frame Warp: 0 off, 1 on (default).
     FrameWarp,
     /// The most Frame Warp turns a frame, in degrees
     /// (`larp_gpu::framewarp::set_reach`).
@@ -107,7 +107,7 @@ impl Target {
             Target::NeuralRenderingScale => Some("100%"),
             Target::Sharpener => Some("rcas"),
             Target::Reflex => Some("on"),
-            Target::FrameWarp => Some("off"),
+            Target::FrameWarp => Some("on"),
             Target::FrameWarpReach => Some("1.9"),
             Target::FrameGeneration => Some("off"),
             Target::FrameGenerator => Some("DLSS where the card has it, else FSR"),
@@ -582,7 +582,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "frame_warp",
         page: Page::Picture,
         label: "Reflex 2 Frame Warp",
-        about: "Experimental. Warps the 3D view to your aim. RTX, nvngx_latewarp.dll and an upscaler. Alone or with DLSS FG, not FSR/XeSS FG. Off by default.",
+        about: "Experimental. Warps the 3D view to your aim. RTX, nvngx_latewarp.dll and an upscaler. Alone or with DLSS FG, not FSR/XeSS FG. On by default.",
         target: Target::FrameWarp,
         choices: &[c("off", 0.0), c("on", 1.0)],
         when: When::Now,
@@ -1030,13 +1030,13 @@ mod tests {
     fn frame_warp_is_a_live_f10_option_with_its_reach() {
         let warp = SETTINGS.iter().find(|s| s.key == "frame_warp").unwrap();
         assert_eq!(warp.page, Page::Picture);
-        assert_eq!(warp.target.layer_default(), Some("off"));
+        assert_eq!(warp.target.layer_default(), Some("on"));
         assert_eq!(warp.when, When::Now);
         assert!(!warp.target.in_block() && !warp.at_launch() && !warp.ini_only());
         // F10 draws the value at column 34 and two 74-column rows of help.
         assert!(warp.label.len() < 32 && lines(warp.about, 74) <= 2, "{}", warp.about);
         assert!(warp.about.starts_with("Experimental"));
-        for needed in ["RTX", "nvngx_latewarp.dll", "upscaler", "DLSS FG", "not FSR/XeSS", "Off by default"] {
+        for needed in ["RTX", "nvngx_latewarp.dll", "upscaler", "DLSS FG", "not FSR/XeSS", "On by default"] {
             assert!(warp.about.contains(needed), "{needed}");
         }
         let reach = SETTINGS.iter().find(|s| s.key == "frame_warp_reach").unwrap();

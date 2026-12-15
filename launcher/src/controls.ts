@@ -597,7 +597,7 @@ export const titleSwitchOff: Partial<Record<string, string>> = {
   first_person: 'off',
   ray_reconstruction: 'off',
   neural_rendering: 'off',
-  frame_warp: 'off',
+  frame_warp: 'on',
 }
 
 export const automaticSwitchOptions: SegmentedOption[] = [
