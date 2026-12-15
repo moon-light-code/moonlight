@@ -96,3 +96,61 @@ pub fn read_u64(data: &[u8], at: usize) -> Option<u64> {
     let end = at.checked_add(8)?;
     Some(u64::from_le_bytes(data.get(at..end)?.try_into().ok()?))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Headers only: `e_lfanew` and a count of data directories.
+    fn headers(lfanew: u32, directories: u32) -> Vec<u8> {
+        let mut data = vec![0u8; 0x400];
+        data[DOS_E_LFANEW..DOS_E_LFANEW + 4].copy_from_slice(&lfanew.to_le_bytes());
+        if let Some(at) = optional_header_offset(&data)
+            .map(|opt| opt + OPT_NUMBER_OF_RVA_AND_SIZES)
+            .filter(|at| at + 4 <= data.len())
+        {
+            data[at..at + 4].copy_from_slice(&directories.to_le_bytes());
+        }
+        data
+    }
+
+    #[test]
+    fn reads_stop_at_the_end_of_the_data() {
+        let data = [1, 2, 3, 4, 5, 6, 7, 8, 9];
+        assert_eq!(read_u32(&data, 0), Some(0x0403_0201));
+        assert_eq!(read_u32(&data, 5), Some(0x0908_0706));
+        assert_eq!(read_u32(&data, 6), None);
+        assert_eq!(read_u32(&data, usize::MAX), None);
+        assert_eq!(read_u64(&data, 1), Some(0x0908_0706_0504_0302));
+        assert_eq!(read_u64(&data, 2), None);
+        assert_eq!(read_u64(&data, usize::MAX - 3), None);
+    }
+
+    #[test]
+    fn header_offsets_follow_e_lfanew() {
+        let data = headers(0x80, 16);
+        assert_eq!(file_header_offset(&data), Some(0x84));
+        assert_eq!(optional_header_offset(&data), Some(0x98));
+        assert_eq!(file_header_offset(&data[..0x3F]), None);
+        assert_eq!(optional_header_offset(&[]), None);
+    }
+
+    #[test]
+    fn a_data_directory_is_found_only_below_the_recorded_count() {
+        let data = headers(0x80, 12);
+        assert_eq!(data_directory_offset(&data, 0), Some(0x98 + 112));
+        assert_eq!(
+            data_directory_offset(&data, dir::BOUND_IMPORT),
+            Some(0x98 + 112 + 11 * 8)
+        );
+        assert_eq!(data_directory_offset(&data, dir::IAT), None);
+        assert_eq!(data_directory_offset(&headers(0x80, 0), 0), None);
+        // The count itself lies past the end of the file.
+        assert_eq!(data_directory_offset(&headers(0x3F0, 16), 0), None);
+        assert_eq!(data_directory_offset(&headers(u32::MAX, 16), 0), None);
+        assert_eq!(
+            data_directory_offset(&headers(0x80, u32::MAX), usize::MAX),
+            None
+        );
+    }
+}
