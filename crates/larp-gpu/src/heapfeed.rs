@@ -484,7 +484,9 @@ fn coalesce_spans_into<W: SmallEntry>(
     if writes.is_empty() {
         return;
     }
-    writes.sort_unstable_by_key(|w| (w.at(), w.order_key()));
+    if !writes.is_sorted_by_key(|w| (w.at(), w.order_key())) {
+        writes.sort_unstable_by_key(|w| (w.at(), w.order_key()));
+    }
     let mut bridged_gap_total: u64 = 0;
     let large_gap_budget = (max_total_gap * 3) / 4;
     for (idx, &w) in writes.iter().enumerate() {
@@ -1296,6 +1298,7 @@ struct SubmitCoalescer {
     writes: Vec<ShardedSmallWrite>,
     overlap_writes: Vec<ShardedSmallWrite>,
     scratch_pool: Vec<Vec<u8>>,
+    queued_pool: Vec<Vec<Queued>>,
     blocks: Vec<CoalescedBlock>,
     block_buf: Vec<u8>,
     skip_ranges: Vec<(usize, usize)>,
@@ -1310,6 +1313,7 @@ static SUBMIT_COALESCE: Mutex<SubmitCoalescer> = Mutex::new(SubmitCoalescer {
     writes: Vec::new(),
     overlap_writes: Vec::new(),
     scratch_pool: Vec::new(),
+    queued_pool: Vec::new(),
     blocks: Vec::new(),
     block_buf: Vec::new(),
     skip_ranges: Vec::new(),
@@ -1612,6 +1616,7 @@ struct ShardWriting([std::sync::atomic::AtomicUsize; 2]);
 static SHARD_WRITING: [ShardWriting; MAX_SHARDS] =
     [const { ShardWriting([const { std::sync::atomic::AtomicUsize::new(0) }; 2]) }; MAX_SHARDS];
 const MAX_SHARDS: usize = 32;
+const ACTIVE_SHARDS: usize = if SHARDS_MADE < MAX_SHARDS { SHARDS_MADE } else { MAX_SHARDS };
 
 /// Whether [`CARDS_OWN`] holds any range: when not, an announcement skips it.
 static CARDS_OWN_ANY: AtomicBool = AtomicBool::new(false);
@@ -1619,7 +1624,7 @@ static CARDS_OWN_ANY: AtomicBool = AtomicBool::new(false);
 fn shards() -> &'static [Mutex<Shard>] {
     static SHARDS: OnceLock<Box<[Mutex<Shard>]>> = OnceLock::new();
     SHARDS.get_or_init(|| {
-        let n = SHARDS_MADE.min(MAX_SHARDS);
+        let n = ACTIVE_SHARDS;
         tracing::info!(shards = n, "the fed graphics heap: announcements through shards of their own");
         (0..n)
             .map(|_| {
@@ -1701,17 +1706,18 @@ fn written_sharded(address: usize, end: usize, start: usize, stop: usize, event:
         return true;
     }
     // The usual case, no card's own range met: one piece, nothing allocated.
-    let split = if CARDS_OWN_ANY.load(Ordering::Acquire) {
+    // Even when `cards_own` splits the range, `OutsidePieces` keeps up to
+    // `OUTSIDE_INLINE` pieces on the stack with zero heap allocations.
+    let pieces = if CARDS_OWN_ANY.load(Ordering::Acquire) {
         cards_own_mine(|own| {
             let own = own?;
             let i = own.partition_point(|&(_, b)| b <= from);
-            own.get(i).is_some_and(|&(a, _)| a < to).then(|| outside(from, to, own).into_iter().collect::<Vec<_>>())
+            own.get(i).is_some_and(|&(a, _)| a < to).then(|| outside(from, to, own))
         })
     } else {
         None
-    };
-    let single = [(from, to)];
-    let pieces: &[(usize, usize)] = split.as_deref().unwrap_or(&single);
+    }
+    .unwrap_or_else(|| OutsidePieces::single(from, to));
     let kept: usize = pieces.iter().map(|&(a, b)| b - a).sum();
     if kept < to - from {
         count(REFUSED, 1);
@@ -1729,7 +1735,7 @@ fn written_sharded(address: usize, end: usize, start: usize, stop: usize, event:
         {
             let mut s = shard.lock().unwrap_or_else(|e| e.into_inner());
             while i < pieces.len() && n < pending.len() {
-                let (a, b) = pieces[i];
+                let (a, b) = pieces.get(i);
                 let byte_len = b - a;
                 // Fast path: snapshot small writes directly into this shard's
                 // cached-RAM scratch buffer under its uncontended lock — zero
@@ -1819,13 +1825,16 @@ fn written_sharded(address: usize, end: usize, start: usize, stop: usize, event:
 /// Returns `(generation, small_min_at, small_max_end)`.
 fn take_all(number: u64, feed_queued: &mut Vec<Queued>, sc: &mut SubmitCoalescer) -> (usize, u64, u64) {
     let shards = shards();
-    if sc.scratch_pool.len() < shards.len() {
-        sc.scratch_pool.resize_with(shards.len(), Vec::new);
+    let n_shards = shards.len();
+    if sc.scratch_pool.len() < n_shards {
+        sc.scratch_pool.resize_with(n_shards, Vec::new);
+    }
+    if sc.queued_pool.len() < n_shards {
+        sc.queued_pool.resize_with(n_shards, Vec::new);
     }
     sc.writes.clear();
     let mut small_min = u64::MAX;
     let mut small_max = 0u64;
-    let mut sources = usize::from(!feed_queued.is_empty());
     let generation = {
         let mut held: [Option<std::sync::MutexGuard<'static, Shard>>; MAX_SHARDS] =
             [const { None }; MAX_SHARDS];
@@ -1833,14 +1842,6 @@ fn take_all(number: u64, feed_queued: &mut Vec<Queued>, sc: &mut SubmitCoalescer
             *slot = Some(shard.lock().unwrap_or_else(|e| e.into_inner()));
         }
         let generation = next_generation();
-        let extra: usize = held[..shards.len()]
-            .iter()
-            .flatten()
-            .map(|s| s.queued.len())
-            .sum();
-        if extra != 0 {
-            feed_queued.reserve(extra);
-        }
         for (idx, slot) in held[..shards.len()].iter_mut().enumerate() {
             let Some(guard) = slot.as_mut() else {
                 continue;
@@ -1856,16 +1857,12 @@ fn take_all(number: u64, feed_queued: &mut Vec<Queued>, sc: &mut SubmitCoalescer
             } = &mut **guard;
             if !queued.is_empty() {
                 take_queued_pieces(queued, |x| (x.arena, x.pieces), |arena| staging.taken(arena, number));
-                feed_queued.extend(queued.drain(..));
-                if queued.capacity() > 4096 {
-                    queued.shrink_to(4096);
-                }
-                sources += 1;
+                std::mem::swap(queued, &mut sc.queued_pool[idx]);
             }
             if !pending_small.is_empty() {
                 std::mem::swap(scratch, &mut sc.scratch_pool[idx]);
                 scratch.clear();
-                sc.writes.extend(pending_small.drain(..));
+                sc.writes.append(pending_small);
                 small_min = small_min.min(*pending_min_at);
                 small_max = small_max.max(*pending_max_end);
                 *pending_min_at = u64::MAX;
@@ -1874,23 +1871,32 @@ fn take_all(number: u64, feed_queued: &mut Vec<Queued>, sc: &mut SubmitCoalescer
         }
         generation
     };
-    if sources > 1 {
-        feed_queued.sort_unstable_by_key(|q| q.seq);
-    }
+    merge_in_seq(feed_queued, &mut sc.queued_pool[..n_shards], |q| q.seq);
     (generation, small_min, small_max)
 }
 
 /// The feed's queue (`into`) with the shards' queues merged in, in [`SEQ`] order.
-#[cfg_attr(not(test), allow(dead_code))]
-fn merge_in_seq<T>(into: &mut Vec<T>, queues: impl IntoIterator<Item = Vec<T>>, seq: impl Fn(&T) -> u64) {
-    let mut sources = usize::from(!into.is_empty());
+/// Each queue is ordered under its own lock, so only boundaries can be out of order.
+fn merge_in_seq<T>(into: &mut Vec<T>, queues: &mut [Vec<T>], seq: impl Fn(&T) -> u64) {
+    into.reserve(queues.iter().map(Vec::len).sum());
+    let mut needs_sort = false;
+    let mut last_seq = into.last().map(&seq);
     for q in queues {
-        if !q.is_empty() {
-            sources += 1;
-            into.extend(q);
+        if q.is_empty() {
+            continue;
+        }
+        if let Some(prev) = last_seq
+            && seq(&q[0]) < prev
+        {
+            needs_sort = true;
+        }
+        last_seq = Some(seq(q.last().unwrap()));
+        into.append(q);
+        if q.capacity() > 4096 {
+            q.shrink_to(4096);
         }
     }
-    if sources > 1 {
+    if needs_sort {
         into.sort_unstable_by_key(|x| seq(x));
     }
 }
@@ -1974,7 +1980,7 @@ impl WriterWaiters {
 /// With the locks released: waits until every writer of `generation` has
 /// finished copying its bytes into upload memory.
 fn writers_done(generation: usize) {
-    let active_shards = &SHARD_WRITING[..SHARDS_MADE.min(MAX_SHARDS)];
+    let active_shards = &SHARD_WRITING[..ACTIVE_SHARDS];
     let mut spins = 0u32;
     let busy = || {
         WRITING[generation].load(Ordering::Acquire) != 0
@@ -2234,7 +2240,28 @@ impl OutsidePieces {
         }
     }
 
-    #[cfg(any(feature = "diagnostics", test))]
+    #[inline]
+    fn single(from: usize, to: usize) -> Self {
+        let mut inline = [(0, 0); OUTSIDE_INLINE];
+        inline[0] = (from, to);
+        Self { inline, inline_len: 1, spilled: Vec::new() }
+    }
+
+    #[inline]
+    fn len(&self) -> usize {
+        self.inline_len + self.spilled.len()
+    }
+
+    #[inline]
+    fn get(&self, i: usize) -> (usize, usize) {
+        if i < self.inline_len {
+            self.inline[i]
+        } else {
+            self.spilled[i - self.inline_len]
+        }
+    }
+
+    #[inline]
     fn iter(&self) -> impl Iterator<Item = &(usize, usize)> {
         self.inline[..self.inline_len].iter().chain(self.spilled.iter())
     }
@@ -3560,19 +3587,19 @@ pub(crate) fn send(number: u64, send: impl FnOnce(&[CopyUp<&ID3D12Resource>])) {
     take_queued_pieces(&queued, |q| (q.arena, q.pieces), |arena| guard.staging.taken(arena, number));
     let (generation, small_min, small_max) = take_all(number, &mut queued, &mut sc);
     direct::sent(queued.iter().map(|q| (q.at, q.len)), number);
-    let heap_info = (!queued.is_empty() || !sc.writes.is_empty()).then(|| {
-        let heap = guard.heap.as_ref().expect("queued copies have a fed heap");
-        (heap.start, heap.shadow.buffer.clone())
+    let heap_start = (!queued.is_empty() || !sc.writes.is_empty()).then(|| {
+        guard.heap.as_ref().expect("queued copies have a fed heap").start
     });
     drop(guard);
     held.finish();
-    let Some((heap_start, buffer)) = heap_info else {
+    let Some(heap_start) = heap_start else {
         drop(sc);
         drop(made);
         writers_done(generation);
         SPARE.set(queued);
         return;
     };
+    let buffer: &ID3D12Resource = &FED.get().expect("queued copies have a fed heap").buffer;
     if !sc.writes.is_empty() {
         let own_gen = CARDS_OWN_GEN.load(Ordering::Acquire);
         if sc.cards_own_gen != own_gen {
@@ -3703,7 +3730,7 @@ pub(crate) fn send(number: u64, send: impl FnOnce(&[CopyUp<&ID3D12Resource>])) {
         for (dst, q) in stack.iter_mut().zip(queued.iter()) {
             dst.write(CopyUp {
                 class: CopyClass::Heap,
-                to: &buffer,
+                to: buffer,
                 from: &q.buffer,
                 offset: q.offset,
                 at: q.at,
@@ -3721,7 +3748,7 @@ pub(crate) fn send(number: u64, send: impl FnOnce(&[CopyUp<&ID3D12Resource>])) {
             .iter()
             .map(|q| CopyUp {
                 class: CopyClass::Heap,
-                to: &buffer,
+                to: buffer,
                 from: &q.buffer,
                 offset: q.offset,
                 at: q.at,
@@ -4721,7 +4748,7 @@ mod tests {
         assert_ne!(naive, expected, "the steps must overlap so that the order shows");
 
         let mut drained = feed;
-        merge_in_seq(&mut drained, [a, b, c], |c| c.seq);
+        merge_in_seq(&mut drained, &mut [a, b, c], |c| c.seq);
         assert_eq!(drained.len(), steps.len());
         assert!(drained.windows(2).all(|w| w[0].seq < w[1].seq));
         let values: Vec<u8> = drained.iter().map(|c| c.value).collect();
@@ -4765,7 +4792,7 @@ mod tests {
             assert_eq!(queue_run(&mut one, c, 8, &[3; 8]), c_first, "C merges into A only when numbered next after it");
 
             let mut drained = one;
-            merge_in_seq(&mut drained, [two], |r| r.seq);
+            merge_in_seq(&mut drained, &mut [two], |r| r.seq);
             assert!(drained.windows(2).all(|w| w[0].seq < w[1].seq));
             let mut card = [0u8; 16];
             for r in &drained {
@@ -4796,7 +4823,7 @@ mod tests {
         });
         let mut queues: Vec<Vec<(Card, usize, usize)>> = shards.into_iter().map(|m| m.into_inner().unwrap()).collect();
         let mut drained = queues.remove(0);
-        merge_in_seq(&mut drained, queues, |x| x.0.seq);
+        merge_in_seq(&mut drained, &mut queues, |x| x.0.seq);
 
         assert_eq!(drained.len(), THREADS * EACH);
         assert!(drained.windows(2).all(|w| w[0].0.seq < w[1].0.seq));
@@ -5102,11 +5129,42 @@ mod tests {
     #[test]
     fn merge_in_seq_preserves_single_source_order_and_merges_multiple() {
         let mut single: Vec<(u64, u8)> = Vec::new();
-        merge_in_seq(&mut single, [vec![(10, 1), (20, 2), (30, 3)], vec![]], |x| x.0);
+        merge_in_seq(&mut single, &mut [vec![(10, 1), (20, 2), (30, 3)], vec![]], |x| x.0);
         assert_eq!(single, [(10, 1), (20, 2), (30, 3)]);
 
         let mut multi = vec![(10, 1), (30, 3)];
-        merge_in_seq(&mut multi, [vec![(20, 2)], vec![(5, 0), (25, 4)]], |x| x.0);
+        merge_in_seq(&mut multi, &mut [vec![(20, 2)], vec![(5, 0), (25, 4)]], |x| x.0);
         assert_eq!(multi, [(5, 0), (10, 1), (20, 2), (25, 4), (30, 3)]);
+    }
+
+    #[test]
+    fn ordered_shards_keep_their_storage_across_submissions() {
+        let mut queues = [vec![2, 3], vec![], vec![4]];
+        let capacity = queues.each_ref().map(Vec::capacity);
+        let mut feed = vec![1];
+        merge_in_seq(&mut feed, &mut queues, |&seq| seq);
+        assert_eq!(feed, [1, 2, 3, 4]);
+        assert!(queues.iter().all(Vec::is_empty));
+        assert_eq!(queues.each_ref().map(Vec::capacity), capacity);
+        queues[0].push(6);
+        queues[2].push(5);
+        merge_in_seq(&mut feed, &mut queues, |&seq| seq);
+        assert_eq!(feed, [1, 2, 3, 4, 5, 6]);
+    }
+
+    #[test]
+    fn outside_pieces_single_and_split_match_iter() {
+        let s = OutsidePieces::single(0x1000, 0x2000);
+        assert_eq!(s.len(), 1);
+        assert_eq!(s.get(0), (0x1000, 0x2000));
+        assert_eq!(s.iter().copied().collect::<Vec<_>>(), vec![(0x1000, 0x2000)]);
+
+        // Spilled > OUTSIDE_INLINE (4) pieces.
+        let skip: Vec<(usize, usize)> = (0..6).map(|i| (0x1000 + i * 0x200 + 0x100, 0x1000 + i * 0x200 + 0x180)).collect();
+        let pieces = outside(0x1000, 0x2000, &skip);
+        assert!(pieces.len() > OUTSIDE_INLINE);
+        let by_idx: Vec<_> = (0..pieces.len()).map(|i| pieces.get(i)).collect();
+        let by_iter: Vec<_> = pieces.iter().copied().collect();
+        assert_eq!(by_idx, by_iter);
     }
 }
