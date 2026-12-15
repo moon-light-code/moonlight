@@ -992,9 +992,9 @@ impl Lanes {
 
     /// Moves a queue's enqueued commands to the workers (on the title's
     /// Submit, or because the queue fills).
-    fn submit(&mut self, id: u64) {
+    fn submit(&mut self, id: u64) -> SubmitWake {
         let Some(class) = self.lanes.get(&id).map(|l| l.class) else {
-            return;
+            return SubmitWake::default();
         };
         // A class that had nothing waiting starts from now, not from the
         // credit it left behind.
@@ -1006,7 +1006,7 @@ impl Lanes {
             self.clock[class] = self.clock[class].max(self.now);
         }
         let Some(lane) = self.lanes.get_mut(&id) else {
-            return;
+            return SubmitWake::default();
         };
         if lane.reads.is_empty() {
             lane.clock = lane.clock.max(self.lane_now[class]);
@@ -1018,6 +1018,7 @@ impl Lanes {
         // Reuse the lane's allocation across batches (larpcity/larp #1984).
         let mut batch = lane.unsubmitted.lock().unwrap_or_else(|e| e.into_inner());
         tracing::trace!(commands = batch.commands.len(), "dstorage: submit");
+        let reads = lane.reads.len();
         for command in batch.commands.drain(..) {
             let seq = self.next_seq;
             self.next_seq += 1;
@@ -1032,9 +1033,32 @@ impl Lanes {
             }
         }
         batch.limit = lane.room();
+        let statuses = lane.statuses.len();
         drop(batch);
         lane.flush();
+        let wake = SubmitWake {
+            new_reads: lane.reads.len() > reads,
+            freed_entries: lane.statuses.len() < statuses,
+        };
         stats::depth(self.lanes.values().map(|l| l.reads.len()).sum());
+        wake
+    }
+}
+
+#[derive(Default, Debug, PartialEq, Eq)]
+struct SubmitWake {
+    new_reads: bool,
+    freed_entries: bool,
+}
+
+impl SubmitWake {
+    fn notify(self, scheduler: &Scheduler) {
+        if self.new_reads {
+            scheduler.work.notify_all();
+        }
+        if self.freed_entries {
+            scheduler.finished.notify_all();
+        }
     }
 }
 
@@ -1419,8 +1443,7 @@ impl Scheduler {
             let submit = !batch.commands.is_empty();
             drop(batch);
             if submit {
-                lanes.submit(id);
-                self.work.notify_all();
+                lanes.submit(id).notify(self);
                 continue;
             }
             lanes.finished_waiters += 1;
@@ -1440,11 +1463,10 @@ extern "system" fn submit(this: QueueRef) {
         return;
     };
     let mut lanes = scheduler.lock();
-    lanes.submit(id);
-    // Workers recheck the lane predicate under this lock. Release it first
-    // so a woken worker can start a read without contending with Submit.
+    let wake = lanes.submit(id);
+    // Both readers and blocked producers recheck their predicates under this lock.
     drop(lanes);
-    scheduler.work.notify_all();
+    wake.notify(scheduler);
 }
 
 /// Ends the queue whatever its reference count: what was not started never
@@ -1979,6 +2001,48 @@ mod queue_tests {
         assert_eq!(full, [0xA5; 4]);
         zero_rest(&mut full, 9);
         assert_eq!(full, [0xA5; 4]);
+    }
+
+    #[test]
+    fn only_a_read_submission_wakes_readers_and_ready_statuses_free_capacity() {
+        let mut lanes = test_lanes(STAGING);
+        lanes.lanes.insert(1, Lane::new(0, 4));
+        assert_eq!(lanes.submit(1), SubmitWake::default());
+
+        let array = Instance::create(
+            Object::new("dstorage test status", &STATUS_VTABLE),
+            StatusArray { entries: Box::new([AtomicI32::new(E_PENDING)]) },
+        ).cast::<Instance<StatusArray>>();
+        // Retain a test reference after the status entry releases its own.
+        add_ref_instance::<StatusArray>(array);
+        lanes.lanes.get_mut(&1).unwrap().unsubmitted.lock().unwrap().commands.push(Command::Status(Status {
+            array,
+            index: 0,
+            submitted: Stamp::now(),
+        }));
+        assert_eq!(lanes.submit(1), SubmitWake { new_reads: false, freed_entries: true });
+        // SAFETY: the test still holds a reference and owns the sole status slot.
+        assert_eq!(unsafe { &*array }.state.entries[0].load(Ordering::Acquire), S_OK);
+        let lane = lanes.lanes.get_mut(&1).unwrap();
+        lane.unsubmitted.lock().unwrap().commands.push(Command::Read(QueuedRequest::new(test_req(4096, ZLIB)), None));
+        // A status after the read stays pending, so it frees no slot yet.
+        // SAFETY: the test still owns the array and no worker is running.
+        let entry = unsafe { &*array }.state.entries.first().unwrap();
+        entry.store(E_PENDING, Ordering::Release);
+        add_ref_instance::<StatusArray>(array);
+        lane.unsubmitted.lock().unwrap().commands.push(Command::Status(Status {
+            array,
+            index: 0,
+            submitted: Stamp::now(),
+        }));
+        assert_eq!(lanes.submit(1), SubmitWake { new_reads: true, freed_entries: false });
+        assert_eq!(lanes.lanes[&1].statuses.len(), 1);
+        assert_eq!(lanes.submit(1), SubmitWake::default());
+        assert_eq!(entry.load(Ordering::Acquire), E_PENDING);
+        let job = lanes.start().unwrap();
+        lanes.finish(&job, Ok(()));
+        assert_eq!(entry.load(Ordering::Acquire), S_OK);
+        release(array);
     }
 
     #[test]
