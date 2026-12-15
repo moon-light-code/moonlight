@@ -26,6 +26,7 @@ pub const PARAMETER: u32 = 6;
 /// Description types (`ffx_api.h`, `ffx_api_dx12.h`, `ffx_upscale.h`,
 /// `ffx_framegeneration.h`).
 pub const QUERY_GET_VERSIONS: u64 = 4;
+pub const CREATE_OVERRIDE_VERSION: u64 = 5;
 pub const QUERY_GET_PROVIDER_VERSION: u64 = 6;
 pub const CREATE_BACKEND_DX12: u64 = 0x0000_0002;
 pub const CREATE_UPSCALE: u64 = 0x0001_0000;
@@ -236,6 +237,14 @@ struct GetVersions {
     count: *mut u64,
     ids: *mut u64,
     names: *mut *const u8,
+}
+
+/// `ffxOverrideVersion`: the version (an id of [`versions`]) a context is
+/// made with instead of the runtime's default.
+#[repr(C)]
+pub struct OverrideVersion {
+    pub header: Header,
+    pub id: u64,
 }
 
 /// `ffxQueryGetProviderVersion`.

@@ -330,23 +330,31 @@ impl Context {
         if let Some(why) = unfit_context(size, render, ffx::surface_format(format)) {
             return Err(format!("the context is not asked for: {why}"));
         }
-        let mut backend = ffx::backend().ok_or("no host device")?;
-        let mut version =
-            CreateVersion { header: Header { kind: ffx::CREATE_FRAMEGENERATION_VERSION, next: &mut backend.header }, version: HEADERS_VERSION };
-        let mut desc = CreateDesc {
-            header: Header { kind: ffx::CREATE_FRAMEGENERATION, next: &mut version.header },
-            flags,
-            display: size,
-            max_render: render,
-            format: ffx::surface_format(format),
+        let mut handle = match create(size, format, render, flags, None) {
+            Ok(handle) => handle,
+            Err(first) => {
+                // The default version can fail where an older one works (the
+                // 4.0.1 of a Linux upgrade shim on RADV, #2601): the next
+                // versions the runtime offers, newest first.
+                let offered = ffx::versions(ffx::CREATE_FRAMEGENERATION);
+                let mut tried = vec![format!("default: FidelityFX {first}")];
+                let mut made = None;
+                for (id, name) in offered.iter().skip(1) {
+                    match create(size, format, render, flags, Some(*id)) {
+                        Ok(handle) => {
+                            tracing::warn!(
+                                version = %name,
+                                "FSR frame generation: the default version's context could not be made (FidelityFX {first}); {name} is used"
+                            );
+                            made = Some(handle);
+                            break;
+                        }
+                        Err(code) => tried.push(format!("{name}: FidelityFX {code}")),
+                    }
+                }
+                made.ok_or_else(|| format!("the context could not be made ({})", tried.join(", ")))?
+            }
         };
-        let mut handle: ffx::Context = std::ptr::null_mut();
-        // SAFETY: a chain of descriptions that live until the call returns;
-        // no allocation callbacks.
-        let result = unsafe { (api.create)(&mut handle, &mut desc.header, std::ptr::null()) };
-        if result != OK || handle.is_null() {
-            return Err(format!("the context could not be made (FidelityFX {result})"));
-        }
         let provider = ffx::provider(&mut handle).unwrap_or_else(|| "?".to_owned());
         let mut usage = MemoryUsage::default();
         let mut query = MemoryQuery { header: Header::new(ffx::QUERY_FRAMEGENERATION_GPU_MEMORY_USAGE), usage: &mut usage };
@@ -354,7 +362,34 @@ impl Context {
         let memory = if unsafe { (api.query)(&mut handle, &mut query.header) } == OK { usage.total } else { 0 };
         Ok(Context { handle, size, max_render: render, next: AtomicU64::new(0), provider, memory })
     }
+}
 
+/// A context made by the runtime, with the `version` of [`ffx::versions`]
+/// or its default; Err: the runtime's code.
+fn create(size: [u32; 2], format: DXGI_FORMAT, render: [u32; 2], flags: u32, version: Option<u64>) -> Result<ffx::Context, u32> {
+    let api = ffx::api().ok_or(ffx::ERROR)?;
+    let mut backend = ffx::backend().ok_or(ffx::ERROR)?;
+    let mut chosen = ffx::OverrideVersion { header: Header { kind: ffx::CREATE_OVERRIDE_VERSION, next: &mut backend.header }, id: version.unwrap_or(0) };
+    let tail: *mut Header = if version.is_some() { &mut chosen.header } else { &mut backend.header };
+    let mut headers = CreateVersion { header: Header { kind: ffx::CREATE_FRAMEGENERATION_VERSION, next: tail }, version: HEADERS_VERSION };
+    let mut desc = CreateDesc {
+        header: Header { kind: ffx::CREATE_FRAMEGENERATION, next: &mut headers.header },
+        flags,
+        display: size,
+        max_render: render,
+        format: ffx::surface_format(format),
+    };
+    let mut handle: ffx::Context = std::ptr::null_mut();
+    // SAFETY: a chain of descriptions that live until the call returns;
+    // no allocation callbacks.
+    let result = unsafe { (api.create)(&mut handle, &mut desc.header, std::ptr::null()) };
+    if result != OK || handle.is_null() {
+        return Err(if result == OK { ffx::ERROR } else { result });
+    }
+    Ok(handle)
+}
+
+impl Context {
     /// Records the generation of the frame before `f`'s picture on `list`;
     /// Err: the call that failed and its code.
     pub(crate) fn generate(&self, list: &ID3D12GraphicsCommandList, f: &Frame) -> Result<(), String> {
