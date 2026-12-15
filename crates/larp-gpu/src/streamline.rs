@@ -395,6 +395,15 @@ pub(crate) fn load_mfg_unlocker() {
             );
             return;
         }
+        if let Some(device_id) = native_mfg_card()
+            && !matches!(std::env::var("LARP_MFG_UNLOCKER_NATIVE").as_deref().map(str::trim), Ok("1"))
+        {
+            tracing::info!(
+                device_id = format_args!("{device_id:#06x}"),
+                "MFG Unlocker: not loaded; this card has multi frame generation of its own (RTX 50). LARP_MFG_UNLOCKER_NATIVE=1 loads it anyway"
+            );
+            return;
+        }
         let path = match std::path::absolute(&path) {
             Ok(path) => path,
             Err(error) => {
@@ -413,6 +422,24 @@ pub(crate) fn load_mfg_unlocker() {
             tracing::info!(path = %path.display(), "MFG Unlocker: DLL loaded");
         }
     });
+}
+
+/// The device ID of the default adapter (the one the host device is made on,
+/// `D3D12CreateDevice(None, ..)`) when it is an NVIDIA card with multi frame
+/// generation of its own: Blackwell (RTX 50) and later, device IDs from
+/// 0x2B00 (GB202 0x2B8x, GB203 0x2C0x, GB206/GB207 0x2D0x/0x2D8x, GB205
+/// 0x2F0x; Ada ends below 0x2900). Streamline already offers up to 4x there,
+/// so the MFG Unlocker adds nothing, and with it loaded re-enabling DLSS-G
+/// after a pause (the map, `no_inputs`) was seen to stall the present for
+/// 8.7 s on an RTX 5080; with it not loaded the stall was gone.
+fn native_mfg_card() -> Option<u32> {
+    use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIFactory1};
+    // SAFETY: DXGI calls on interfaces we own.
+    let desc = unsafe {
+        let factory: IDXGIFactory1 = CreateDXGIFactory1().ok()?;
+        factory.EnumAdapters1(0).ok()?.GetDesc1().ok()?
+    };
+    (desc.VendorId == 0x10de && desc.DeviceId >= 0x2B00).then_some(desc.DeviceId)
 }
 
 /// The MFG Unlocker's DLL is loaded ([`load_mfg_unlocker`]).
