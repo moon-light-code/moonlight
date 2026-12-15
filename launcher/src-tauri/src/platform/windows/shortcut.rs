@@ -60,6 +60,10 @@ pub(crate) fn inspect(path: &Path, exe: &Path) -> Result<Option<Entry>> {
     inspect_file(&File::open(path)?, exe)
 }
 
+fn same_path(a: &Path, b: &Path) -> bool {
+    a == b || same_file::is_same_file(a, b).unwrap_or(false)
+}
+
 fn inspect_file(file: &File, exe: &Path) -> Result<Option<Entry>> {
     // Parse the exact handle we will mark for deletion. Never reopen the
     // desktop name through COM, and bound reads of unrelated desktop files.
@@ -83,7 +87,7 @@ fn inspect_file(file: &File, exe: &Path) -> Result<Option<Entry>> {
             link.GetArguments(&mut args)?;
             link.GetDescription(&mut description)?;
         }
-        if Path::new(&string(&target)) != exe {
+        if !same_path(Path::new(&string(&target)), exe) {
             return Ok(None);
         }
         let args = string(&args);
@@ -102,9 +106,11 @@ fn inspect_file(file: &File, exe: &Path) -> Result<Option<Entry>> {
             link.GetWorkingDirectory(&mut folder)?;
             link.GetIconLocation(&mut icon, &mut index)?;
             let flags = link.cast::<IShellLinkDataList>()?.GetFlags()?;
-            Ok((Path::new(&string(&icon)) == exe
+            Ok((same_path(Path::new(&string(&icon)), exe)
                 && index == 0
-                && Some(Path::new(&string(&folder))) == exe.parent()
+                && exe
+                    .parent()
+                    .is_some_and(|parent| same_path(Path::new(&string(&folder)), parent))
                 && link.GetHotkey()? == 0
                 && link.GetShowCmd()? == SW_SHOWNORMAL
                 && flags & SLDF_RUNAS_USER.0 as u32 == 0)
@@ -207,4 +213,20 @@ fn shell_link_has_the_launcher_icon_and_working_directory() {
         Ok(())
     })
     .unwrap();
+}
+
+#[test]
+fn inspect_matches_shortcut_regardless_of_invocation_path_casing() {
+    let dir = tempfile::tempdir().unwrap();
+    let exe = dir.path().join("Vodka-Launcher.exe");
+    std::fs::write(&exe, b"fixture").unwrap();
+    let alt_casing = std::path::PathBuf::from(exe.to_string_lossy().to_ascii_lowercase());
+    assert_ne!(alt_casing, exe);
+
+    for entry in [Entry::QuickPlay, Entry::Launcher] {
+        let path = dir.path().join(NAME);
+        write(&path, &alt_casing, entry).unwrap();
+        assert!(inspect_file(&File::open(&path).unwrap(), &alt_casing).unwrap() == Some(entry));
+        assert!(inspect_file(&File::open(&path).unwrap(), &exe).unwrap() == Some(entry));
+    }
 }
