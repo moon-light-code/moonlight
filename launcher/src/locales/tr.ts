@@ -790,6 +790,8 @@ export default {
   "Minigame Right-Stick Controls": "Mini oyunlarda sağ çubuk kontrolleri",
   "Minimize": "Simge durumuna küçült",
   "Minimize Launcher While Playing": "Oyun sırasında başlatıcıyı simge durumuna küçült",
+  "Run as larp.exe for Clip Recorders": "Klip kaydediciler için larp.exe olarak çalıştır",
+  "Lets recorders such as Medal recognize the game. Starts a hard link named larp.exe.": "Medal gibi kayıt programlarının oyunu tanımasını sağlar. larp.exe adlı bir sabit bağlantı başlatır.",
   "Minimize window": "Pencereyi simge durumuna küçült",
   "Mirror quality": "Ayna kalitesi",
   "Missing": "Eksik",

@@ -885,6 +885,8 @@ export default {
   "Minigame Right-Stick Controls": "Правый стик в мини-играх",
   "Minimize": "Свернуть",
   "Minimize Launcher While Playing": "Сворачивать лаунчер во время игры",
+  "Run as larp.exe for Clip Recorders": "Запускать как larp.exe для программ записи клипов",
+  "Lets recorders such as Medal recognize the game. Starts a hard link named larp.exe.": "Позволяет программам записи, таким как Medal, распознавать игру. Запускает жёсткую ссылку с именем larp.exe.",
   "Minimize window": "Свернуть окно",
   "Minimizes the launcher window when the game starts and restores it on exit. Also prevents the launcher window from interfering with NVIDIA Instant Replay.": "Сворачивает лаунчер при запуске игры и разворачивает его по выходе. Это также позволяет избежать конфликта с NVIDIA Instant Replay.",
   "Mip bias must be a finite number": "Смещение MIP-уровня должно быть конечным числом",

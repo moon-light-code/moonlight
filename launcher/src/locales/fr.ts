@@ -904,6 +904,8 @@ export default {
   "Minigame Right-Stick Controls": "Commandes du joystick droit dans les mini-jeux",
   "Minimize": "Réduire",
   "Minimize Launcher While Playing": "Réduire le lanceur en jeu",
+  "Run as larp.exe for Clip Recorders": "Lancer en tant que larp.exe pour les enregistreurs de clips",
+  "Lets recorders such as Medal recognize the game. Starts a hard link named larp.exe.": "Permet aux enregistreurs comme Medal de reconnaître le jeu. Lance un lien physique nommé larp.exe.",
   "Minimize window": "Réduire la fenêtre",
   "Minimizes the launcher window when the game starts and restores it on exit. Also prevents the launcher window from interfering with NVIDIA Instant Replay.": "Réduit le lanceur au lancement du jeu et le restaure à la fermeture. Évite aussi les conflits avec NVIDIA Instant Replay.",
   "Mirror quality": "Qualité des miroirs",

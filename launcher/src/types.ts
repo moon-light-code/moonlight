@@ -54,6 +54,7 @@ export interface LaunchOptions {
   perfOverlay: boolean
   hidePipelineBanner: boolean
   autoMinimize: boolean
+  recordingAlias: boolean
   gameLanguage: string
   ultrawide: boolean
   disableNativeMods: boolean

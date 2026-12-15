@@ -24,6 +24,9 @@ pub(crate) fn run_nvprofile_elevated(_: &Path, _: &Path) -> bool {
     false
 }
 pub(crate) fn ensure_nvprofile(_: &Path, _: &Path, _: &mut crate::process::Output) {}
+pub(crate) fn is_wrapper_runner(_: &Path) -> bool {
+    false
+}
 
 use crate::config::Config;
 pub(crate) fn host_facts(

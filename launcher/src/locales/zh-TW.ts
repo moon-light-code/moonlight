@@ -880,6 +880,8 @@ export default {
   "Minigame Right-Stick Controls": "小遊戲右搖桿操作",
   "Minimize": "最小化",
   "Minimize Launcher While Playing": "遊玩時自動最小化啟動器",
+  "Run as larp.exe for Clip Recorders": "以 larp.exe 執行（供錄影軟體識別）",
+  "Lets recorders such as Medal recognize the game. Starts a hard link named larp.exe.": "讓 Medal 等錄影軟體識別遊戲。啟動名為 larp.exe 的硬連結。",
   "Minimize window": "最小化視窗",
   "Minimizes the launcher window when the game starts and restores it on exit. Also prevents the launcher window from interfering with NVIDIA Instant Replay.": "遊戲啟動時最小化啟動器視窗並在結束時恢復，亦可避免干擾 NVIDIA 即時重播錄影。",
   "Mirror quality": "鏡子畫質",

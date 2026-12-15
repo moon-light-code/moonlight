@@ -721,6 +721,8 @@ export default {
   "Minigame Right-Stick Controls": "ミニゲームの右スティック操作",
   "Minimize": "最小化",
   "Minimize Launcher While Playing": "プレイ中はランチャーを最小化",
+  "Run as larp.exe for Clip Recorders": "クリップ録画ツール用に larp.exe として実行",
+  "Lets recorders such as Medal recognize the game. Starts a hard link named larp.exe.": "Medal などの録画ツールがゲームを認識できるようにします。larp.exe という名前のハード リンクで起動します。",
   "Minimize window": "ウィンドウを最小化",
   "Mirror quality": "鏡の品質",
   "Missing": "不足",

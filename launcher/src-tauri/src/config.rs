@@ -97,6 +97,9 @@ pub struct LaunchOptions {
     pub perf_overlay: bool,
     pub hide_pipeline_banner: bool,
     pub auto_minimize: bool,
+    /// Start the game as `larp.exe` (a hard link to vodka.exe) so recorders
+    /// that identify games by image name, such as Medal, recognize it.
+    pub recording_alias: bool,
     pub game_language: String,
     pub ultrawide: bool,
     pub disable_native_mods: bool,
@@ -139,6 +142,7 @@ impl Default for LaunchOptions {
             perf_overlay: false,
             hide_pipeline_banner: false,
             auto_minimize: true,
+            recording_alias: false,
             game_language: "auto".into(),
             ultrawide: false,
             disable_native_mods: false,

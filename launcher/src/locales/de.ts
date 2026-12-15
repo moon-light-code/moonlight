@@ -809,6 +809,8 @@ export default {
   "Minigame Right-Stick Controls": "Rechter Stick in Minispielen",
   "Minimize": "Minimieren",
   "Minimize Launcher While Playing": "Launcher beim Spielen minimieren",
+  "Run as larp.exe for Clip Recorders": "Als larp.exe für Clip-Recorder starten",
+  "Lets recorders such as Medal recognize the game. Starts a hard link named larp.exe.": "Damit Aufnahmeprogramme wie Medal das Spiel erkennen. Startet einen Hardlink namens larp.exe.",
   "Minimize window": "Fenster minimieren",
   "Mirror quality": "Spiegelqualität",
   "Missing": "Fehlt",

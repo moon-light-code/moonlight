@@ -1,4 +1,5 @@
 use super::*;
+use crate::platform::recording_alias;
 
 #[test]
 fn truekeys_requires_both_loaders_and_the_ini() {
@@ -748,4 +749,55 @@ fn powershell_quoting_doubles_every_quote_powershell_reads_as_one() {
         ps_single_quote("\u{2018}a\u{201A}b\u{201B}"),
         "'\u{2018}\u{2018}a\u{201A}\u{201A}b\u{201B}\u{201B}'"
     );
+}
+
+#[test]
+fn recording_alias_links_larp_exe_and_follows_updates() {
+    let temp = tempfile::tempdir().unwrap();
+    let exe = temp.path().join("vodka.exe");
+    fs::write(&exe, b"one").unwrap();
+    let alias = recording_alias(&exe).unwrap();
+    assert_eq!(alias, temp.path().join("larp.exe"));
+    assert_eq!(fs::read(&alias).unwrap(), b"one");
+    assert_eq!(recording_alias(&exe).unwrap(), alias);
+
+    // An update writes a new vodka.exe; the alias follows it.
+    fs::remove_file(&exe).unwrap();
+    fs::write(&exe, b"two!").unwrap();
+    assert_eq!(fs::read(recording_alias(&exe).unwrap()).unwrap(), b"two!");
+
+    // A core already named larp.exe is started as it is.
+    assert_eq!(recording_alias(&alias).unwrap(), alias);
+}
+
+#[test]
+fn recording_alias_keeps_the_medal_shim_target() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let vodka = root.join("vodka.exe");
+    let larp = root.join("larp.exe");
+    let mut shim = b"MZ".to_vec();
+    shim.extend("VODKA-MEDAL-SHIM".encode_utf16().flat_map(u16::to_le_bytes));
+    fs::write(&vodka, &shim).unwrap();
+    fs::write(&larp, b"the real runner").unwrap();
+
+    // The shim already starts the real build as larp.exe: start the shim as
+    // configured and never replace larp.exe with a link to the shim.
+    assert_eq!(recording_alias(&vodka).unwrap(), vodka);
+    assert_eq!(fs::read(&vodka).unwrap(), shim);
+    assert_eq!(fs::read(&larp).unwrap(), b"the real runner");
+
+    let mut cfg = shader_config(root);
+    cfg.paths.larp_exe = vodka.clone();
+    cfg.launch.recording_alias = true;
+    let play = prepare_command(&cfg, root, Kind::Play).unwrap();
+    assert_eq!(PathBuf::from(play.get_program()), vodka);
+    let shaders = prepare_command(&cfg, root, Kind::Shaders).unwrap();
+    assert_eq!(PathBuf::from(shaders.get_program()), vodka);
+    assert_eq!(fs::read(&larp).unwrap(), b"the real runner");
+
+    // With no target beside the shim, no recursive larp.exe is created.
+    fs::remove_file(&larp).unwrap();
+    assert_eq!(recording_alias(&vodka).unwrap(), vodka);
+    assert!(!larp.exists());
 }

@@ -790,6 +790,8 @@ export default {
   "Minigame Right-Stick Controls": "التحكم بالعصا اليمنى في الألعاب المصغّرة",
   "Minimize": "تصغير",
   "Minimize Launcher While Playing": "تصغير المشغّل أثناء اللعب",
+  "Run as larp.exe for Clip Recorders": "تشغيل باسم larp.exe لبرامج تسجيل المقاطع",
+  "Lets recorders such as Medal recognize the game. Starts a hard link named larp.exe.": "يتيح لبرامج التسجيل مثل Medal التعرف على اللعبة. يشغّل رابطًا ثابتًا باسم larp.exe.",
   "Minimize window": "تصغير النافذة",
   "Mirror quality": "جودة المرايا",
   "Missing": "غير موجود",
