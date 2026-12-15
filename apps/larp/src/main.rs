@@ -18,6 +18,7 @@ mod run;
 mod shader;
 mod subrender;
 mod translate;
+mod waypoint;
 mod weather;
 
 use std::path::PathBuf;

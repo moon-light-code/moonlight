@@ -36,6 +36,8 @@ If a PlayStation controller does not respond, install **SDL3** under **Runtimes*
 
 If the mouse pointer stays visible while you use a controller, try setting `LARP_HIDE_PAD_CURSOR=1`. You can also edit `bindings.ini` during play. The game reloads saved changes automatically.
 
+If placing a waypoint on an empty road takes several presses, try setting `LARP_MAP_PICK=1` before launching. On game build 1.0.2.1 this uses the map cursor's projected position when the returned point is missing or far away. Check the result on bridges and steep terrain. Unset the variable to restore the default.
+
 ### GUI launcher
 
 Keep `vodka-launcher.exe` beside `vodka.exe`. Start on **Play**, choose your game folder and install the recommended files under **Runtimes**. Use **Repair** for files that fail verification. Set graphics options on **Play** and remap keys in **Settings → Controls**. Changes save automatically. If the launcher reports a missing Microsoft Edge WebView2 Runtime, install or repair the Evergreen Runtime and reopen the launcher. The `vodka.exe` command line works without WebView2.
