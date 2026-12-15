@@ -80,6 +80,10 @@ export interface LaunchFieldMeta {
 
 const pairChoices = (...values: string[]): [string, string][] => values.map(v => [v, v])
 
+export const padLevelChoices: [import('./types').PadLevel, string][] = [
+  ['gentle', 'Gentle'], ['original', 'Original'], ['boost', 'Boost'], ['strong', 'Strong'], ['max', 'Extra strong'],
+]
+
 export const launchFields: LaunchFieldMeta[] = [
   {
     key: 'console',
@@ -158,6 +162,20 @@ export const launchFields: LaunchFieldMeta[] = [
     label: 'DualSense Haptics (USB)',
     description: 'Connect by USB for detailed vibration effects.',
     control: 'toggle',
+  },
+  {
+    key: 'dsHapticLevel',
+    label: 'Grip haptics',
+    description: 'Adjusts both grips independently of the triggers. Applies on the next launch.',
+    control: 'select',
+    choices: padLevelChoices,
+  },
+  {
+    key: 'dsSpeakerLevel',
+    label: 'Controller speaker volume',
+    description: 'Applies on the next launch. Windows volume stays unchanged.',
+    control: 'select',
+    choices: padLevelChoices,
   },
   {
     key: 'ultrawide',
@@ -483,7 +501,9 @@ export const graphicsTabFields: string[] = [
 ]
 
 /** Controller settings. */
-export const dualsenseFields: string[] = ['dsInput', 'dsTriggers', 'dsTriggerStrength', 'dsLightbar', 'dsHaptics']
+export const dualsenseFields: string[] = [
+  'dsInput', 'dsTriggers', 'dsTriggerStrength', 'dsLightbar', 'dsHaptics', 'dsHapticLevel', 'dsSpeakerLevel',
+]
 
 /** Screen effects and camera settings. */
 export const postfxFields: string[] = [

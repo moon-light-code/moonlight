@@ -35,6 +35,8 @@ export interface Paths {
   modsDir: string
 }
 
+export type PadLevel = 'gentle' | 'original' | 'boost' | 'strong' | 'max'
+
 export interface LaunchOptions {
   console: string
   resolution: string
@@ -68,6 +70,8 @@ export interface LaunchOptions {
   dsTriggerStrength: string
   dsLightbar: string
   dsHaptics: boolean
+  dsHapticLevel: PadLevel
+  dsSpeakerLevel: PadLevel
   dstorageCacheGb: number | null
   useMfgUnlocker: boolean
   mfgUnlocker: string
@@ -96,6 +100,7 @@ export interface PlatformFacts {
   profile: boolean
   agility: boolean
   shortcut: boolean
+  padAudio: boolean
   requiredChecks: string[]
   actions: string[]
   runtimeDir: string | null

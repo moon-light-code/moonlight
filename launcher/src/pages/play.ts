@@ -24,6 +24,7 @@ import {
 import { playWhenDone, shadersReady } from '../preparation'
 import { ShaderStats } from '../shaderStats'
 import { state } from '../state'
+import { mountPadAudio } from './pad-audio'
 import { type LogLine, type ProcessKind } from '../types'
 import { esc } from '../ui'
 import { type Page, views } from '../views'
@@ -293,6 +294,9 @@ function renderPlay(): string {
 
 const playPage: Page = {
   render: renderPlay, restoreFocus: true,
+  mounted() {
+    if (!showFirstRun()) mountPadAudio(document.querySelector<HTMLElement>('.play-stack'))
+  },
   update() {
     if (showFirstRun()) updateFirstRunActions()
     updateFactsBar()

@@ -225,6 +225,9 @@ function getFieldDimState(key: string): { disabled: boolean; offHint?: string } 
   if (state.config.launch.dsInput === 'sdl' && ['dsTriggers', 'dsTriggerStrength', 'dsLightbar'].includes(key)) {
     return { disabled: true }
   }
+  if (state.config.launch.dsHaptics === false && ['dsHapticLevel', 'dsSpeakerLevel'].includes(key)) {
+    return { disabled: true, offHint: t('USB haptics are off.') }
+  }
   const up = settingValue('upscaler')
   const fg = settingValue('frame_generation')
   const fgOff = fg === 'default' || fg === 'off'

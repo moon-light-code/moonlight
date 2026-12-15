@@ -1691,6 +1691,28 @@ html[dir="rtl"] .console-empty {
   font-weight: 600;
 }
 
+.pad-audio-panel .callout-text {
+  flex: 1 1 310px;
+  overflow-wrap: anywhere;
+}
+
+.play-stack .pad-audio-panel {
+  border-inline-start-color: var(--warn);
+}
+
+.pad-audio-row + .pad-audio-row {
+  margin-top: 8px;
+}
+
+.pad-audio-details {
+  margin-inline-start: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.pad-audio-ready {
+  color: var(--ok);
+}
+
 .callout-actions {
   display: flex;
   align-items: center;

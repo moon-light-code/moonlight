@@ -11,6 +11,7 @@ import type { LaunchOptions, SettingsTab } from '../types'
 import { esc } from '../ui'
 import { type Page, views } from '../views'
 import { persistBindings } from './keybinds'
+import { mountPadAudio } from './pad-audio'
 import { renderSection } from './settings/rows'
 import { settingsSections } from './settings/sections'
 import { filterRow, highlighted, searchTerms } from './settings/search'
@@ -232,6 +233,7 @@ function drawSettingsTabContent(): void {
   }
   const wasEditing = host.contains(document.activeElement)
   replaceContent(host, fragment)
+  if (!filtering && state.settingsTab === 'controller') mountPadAudio(host)
   if (wasEditing && document.activeElement === document.body) {
     const fallback = terms.length ? 'setting-search' : filtering ? 'changed-filter' : 'category-' + state.settingsTab
     el(fallback)?.focus({ preventScroll: true })

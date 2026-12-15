@@ -18,6 +18,7 @@ import {
 } from './pages/keybinds'
 import { appendLogs, refreshLogs, setAutoScroll, showProcessResult } from './pages/logs'
 import { changeMods, refreshMods, setMod } from './pages/mods'
+import { refreshPadAudio } from './pages/pad-audio'
 import {
   ingestLogMetrics,
   resetLiveMetrics,
@@ -408,11 +409,13 @@ function wireEvents(): void {
   window.addEventListener('focus', () => {
     if (state.tab === 'Mods') void refreshMods()
     void refreshSettings()
+    void refreshPadAudio(true)
   })
 
   window.setInterval(() => {
     if (!document.hidden && (state.tab === 'Settings' || state.tab === 'Play')) {
       void refreshSettings()
+      if (document.hasFocus()) void refreshPadAudio()
     }
   }, 2500)
 

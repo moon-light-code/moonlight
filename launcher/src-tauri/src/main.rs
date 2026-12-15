@@ -42,6 +42,8 @@ struct Launcher {
     settings_io: Arc<Mutex<bool>>,
     session: Arc<Mutex<quick_play::Session>>,
     runner: process::Runner,
+    #[cfg(windows)]
+    feedback: Arc<platform::pad_audio::feedback::Control>,
 }
 
 impl Launcher {
@@ -53,6 +55,8 @@ impl Launcher {
             settings_io: Arc::default(),
             session: Arc::default(),
             runner: process::Runner::default(),
+            #[cfg(windows)]
+            feedback: Arc::default(),
         }
     }
 }
@@ -495,8 +499,10 @@ async fn install_update(
     .map_err(|error| error.to_string())?
 }
 
-/// Community links the launcher may open. Only these fixed URLs are accepted.
+/// Only these fixed destinations may be opened from the launcher.
 const COMMUNITY_LINKS: &[(&str, &str)] = &[
+    #[cfg(windows)]
+    ("sound-settings", "ms-settings:sound"),
     ("sdk-license", "https://learn.microsoft.com/legal/windows-sdk/license"),
     ("releases", "https://github.com/skuza-oss/vodka/releases"),
     ("report-issue", diagnostics::ISSUE_URL),
@@ -686,10 +692,18 @@ fn main() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            if let WindowEvent::CloseRequested { api, .. } = event
-                && (window.state::<Launcher>().runner.busy() || !updater::begin_close())
-            {
-                api.prevent_close();
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                let state = window.state::<Launcher>();
+                if state.runner.busy() || !updater::begin_close() {
+                    api.prevent_close();
+                } else {
+                    #[cfg(windows)]
+                    state.feedback.shutdown();
+                }
+            }
+            #[cfg(windows)]
+            if matches!(event, WindowEvent::Focused(false)) {
+                window.state::<Launcher>().feedback.stop(None);
             }
             window_state::event(window, event);
         })
@@ -699,6 +713,16 @@ fn main() {
             platform::install_compiler_ipc,
             platform::import_launcher_settings,
             hardware_info,
+            #[cfg(windows)]
+            platform::pad_audio::dualsense_audio,
+            #[cfg(windows)]
+            platform::pad_audio::feedback::test_pad_feedback,
+            #[cfg(windows)]
+            platform::pad_audio::feedback::stop_pad_feedback,
+            #[cfg(windows)]
+            platform::pad_audio::feedback::buttons::watch_pad_buttons,
+            #[cfg(windows)]
+            platform::pad_audio::feedback::buttons::stop_pad_buttons,
             check_path,
             first_run::inspect_game_dir,
             save_config,

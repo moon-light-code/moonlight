@@ -1,6 +1,7 @@
 pub(crate) mod lease;
 pub(crate) mod instance;
 pub(crate) mod shortcut;
+pub(crate) mod pad_audio;
 mod desktop;
 pub(crate) use desktop::{open, startup_error};
 pub(crate) mod checks;

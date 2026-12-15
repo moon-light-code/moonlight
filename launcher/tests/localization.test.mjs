@@ -116,14 +116,15 @@ test('rendering thread choices save numeric overrides and return to Auto', async
 test('PlayStation input uses one localized select and preserves effects while SDL is selected', async () => {
   const [input, ...effects] = dualsenseFields
   assert.equal(input, 'dsInput')
-  assert.deepEqual(effects, ['dsTriggers', 'dsTriggerStrength', 'dsLightbar', 'dsHaptics'])
+  assert.deepEqual(effects, ['dsTriggers', 'dsTriggerStrength', 'dsLightbar', 'dsHaptics', 'dsHapticLevel', 'dsSpeakerLevel'])
   const field = key => launchFields.find(f => f.key === key)
   assert.equal(field(input).control, 'select')
   assert.deepEqual(field(input).choices.map(([id]) => id), ['auto', 'native', 'sdl'])
   const names = ['renderLaunchFieldRow', 'getFieldDimState', 'launchChoiceLabel', 'isLaunchModified',
     'handleLaunchInput', 'setLaunchOptionValue']
   const functions = statements.filter(node => ts.isFunctionDeclaration(node) && names.includes(node.name?.text))
-  const prefs = { dsTriggers: true, dsTriggerStrength: 'weak', dsLightbar: 'amber', dsHaptics: false }
+  const prefs = { dsTriggers: true, dsTriggerStrength: 'weak', dsLightbar: 'amber', dsHaptics: false,
+    dsHapticLevel: 'boost', dsSpeakerLevel: 'gentle' }
   const config = { launch: { dsInput: 'auto', ...prefs } }
   const sdl = { id: 'sdl', missing: [], mismatched: [] }
   let notice
@@ -149,8 +150,11 @@ test('PlayStation input uses one localized select and preserves effects while SD
       assert.ok(html.includes('<option value="' + value + '" selected>' + esc(label) + '</option>'), code)
       for (const key of effects) {
         const row = render(key)
-        assert.equal(/<(?:select|input)\b[^>]* disabled>/.test(row), value === 'sdl' && key !== 'dsHaptics', code + ' ' + key)
-        assert.equal(/<button\b[^>]* disabled>/.test(row), value === 'sdl' && key !== 'dsHaptics', code + ' ' + key)
+        const volume = ['dsHapticLevel', 'dsSpeakerLevel'].includes(key)
+        const disabled = volume ? !config.launch.dsHaptics : value === 'sdl' && key !== 'dsHaptics'
+        assert.equal(/<(?:select|input)\b[^>]* disabled>/.test(row), disabled, code + ' ' + key)
+        assert.equal(/<button\b[^>]* disabled>/.test(row), disabled, code + ' ' + key)
+        if (volume) assert.ok(row.includes('value="' + prefs[key] + '" selected'))
       }
       if (value !== 'sdl') continue
       assert.ok(html.includes('SDL3.dll') && html.includes('USB'), code)

@@ -94,6 +94,8 @@ pub(super) const MANAGED_LARP_ENV_KEYS: &[&str] = &[
     "LARP_RAIN_FIX",
     "LARP_DS_TRIGGERS",
     "LARP_DS_HAPTICS",
+    "LARP_HAPTICS_GAIN_DB",
+    "LARP_DS_SPEAKER_GAIN_DB",
     "LARP_DS_TRIGGER_STRENGTH",
     "LARP_DS_LIGHTBAR",
     "LARP_MIP_BIAS",
@@ -449,6 +451,16 @@ pub(super) fn build(
     }
     if !launch.ds_haptics {
         child.env("LARP_DS_HAPTICS", "0");
+    } else if kind == Kind::Play {
+        use crate::config::PadLevel;
+        // Original defers to the runtime. Each explicit level controls
+        // only its own channels, independent of trigger strength.
+        if launch.ds_haptic_level != PadLevel::Original {
+            child.env("LARP_HAPTICS_GAIN_DB", launch.ds_haptic_level.grip_db().to_string());
+        }
+        if launch.ds_speaker_level != PadLevel::Original {
+            child.env("LARP_DS_SPEAKER_GAIN_DB", launch.ds_speaker_level.speaker_db().to_string());
+        }
     }
     if matches!(
         launch.ds_trigger_strength.as_str(),

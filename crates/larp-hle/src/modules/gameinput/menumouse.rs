@@ -62,6 +62,29 @@ static HOVER_TAKEN: AtomicU64 = AtomicU64::new(0);
 static MAP_CURSOR_ACTIVE: AtomicBool = AtomicBool::new(false);
 static ZOOM_WHEEL: AtomicI32 = AtomicI32::new(0);
 static DRAG: Mutex<Option<DragStep>> = Mutex::new(None);
+// Independent of the mouse queues: on_pad_activity clears those every poll.
+static TOUCH: Mutex<([f32; 2], i32)> = Mutex::new(([0.0; 2], 0));
+
+pub(super) fn touch_map(pan: [f32; 2], zoom: i32) {
+    if !pan.iter().all(|v| v.is_finite()) { return; }
+    set_map_cursor_active(false);
+    let mut pending = lock(&TOUCH);
+    for (v, delta) in pending.0.iter_mut().zip(pan) {
+        *v = (*v + delta).clamp(-0.35, 0.35);
+    }
+    pending.1 = pending.1.saturating_add(zoom).clamp(-1440,1440);
+}
+
+pub(crate) fn take_touch_map() -> (Option<DragStep>, i32) {
+    let ([x, y], wheel) = std::mem::take(&mut *lock(&TOUCH));
+    let drag = (x != 0.0 || y != 0.0).then_some(DragStep {
+        prev_norm: [0.5; 2],
+        cur_norm: [0.5 + x, 0.5 + y],
+        dx_px: (x * 1280.0).round() as i32,
+        dy_px: (y * 1280.0).round() as i32,
+    });
+    (drag, wheel)
+}
 
 fn lock<T>(m: &'static Mutex<T>) -> MutexGuard<'static, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -98,6 +121,7 @@ pub fn take_drag() -> Option<DragStep> {
 }
 
 fn clear_map_inputs() {
+    let _ = take_touch_map();
     ZOOM_WHEEL.store(0, Ordering::Relaxed);
     *lock(&DRAG) = None;
 }
@@ -493,6 +517,17 @@ mod tests {
         ui.lmb.press((100, 100), [0.5; 2]);
         ui.poll_buttons(0);
         assert!(!ui.lmb.down);
+    }
+
+    #[test]
+    fn centered_touch_accumulates_and_drains_once() {
+        touch_map([0.125, -0.125], 60);
+        touch_map([0.125, 0.0], 60);
+        touch_map([f32::NAN, 0.0], 120);
+        let (drag, zoom) = take_touch_map();
+        assert_eq!(drag.unwrap().cur_norm, [0.75, 0.375]);
+        assert_eq!(zoom, 120);
+        assert_eq!(take_touch_map(), (None, 0));
     }
 
     #[test]
