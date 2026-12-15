@@ -75,6 +75,7 @@
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
+use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, Once, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -1149,6 +1150,44 @@ struct Feature {
     made_for: Made,
 }
 
+/// Something made for `K` on a thread of its own. The title's thread that
+/// presents asks for it, and the driver can take as long to answer as the
+/// title's watchdog allows.
+struct Behind<K, T> {
+    made_for: K,
+    from: Receiver<Option<T>>,
+}
+
+impl<K: Copy + PartialEq, T: Send + 'static> Behind<K, T> {
+    /// What `make` made for `wanted`, kept in `slot` until then: the first
+    /// call starts it, and none waits for it. `Some(None)` if it failed.
+    /// One is made at a time: what is under way for something else is let
+    /// finish, and dropped.
+    fn poll(slot: &mut Option<Self>, wanted: K, make: impl FnOnce() -> Option<T> + Send + 'static) -> Option<Option<T>> {
+        if let Some(under_way) = slot {
+            let made = match under_way.from.try_recv() {
+                Ok(made) => made,
+                Err(TryRecvError::Empty) => return None,
+                Err(TryRecvError::Disconnected) => None,
+            };
+            let for_this = under_way.made_for == wanted;
+            *slot = None;
+            if for_this {
+                return Some(made);
+            }
+        }
+        let (send, from) = mpsc::channel();
+        // Nobody may be there to take it any more: it is dropped then.
+        let work = move || _ = send.send(make());
+        if let Err(error) = std::thread::Builder::new().name("larp-fsr-framegen".into()).spawn(work) {
+            tracing::error!(%error, "FSR frame generation: no thread to make its context on");
+            return Some(None);
+        }
+        *slot = Some(Behind { made_for: wanted, from });
+        None
+    }
+}
+
 /// One of our pictures to show.
 #[derive(Clone, Copy, PartialEq)]
 enum Shown {
@@ -1168,6 +1207,8 @@ struct Presenting {
     lists: Vec<OwnList>,
     pictures: Option<Arc<Pictures>>,
     feature: Option<Arc<Feature>>,
+    /// The feature being made, if one is.
+    making: Option<Behind<Made, Feature>>,
     /// What a feature that could not be made was asked for: not asked again.
     refused: Option<Made>,
     warp_field: Option<crate::framewarp::field::Field>,
@@ -1210,6 +1251,7 @@ impl Presenting {
             lists: Vec::new(),
             pictures: None,
             feature: None,
+            making: None,
             refused: None,
             warp_field: None,
             field_refused: false,
@@ -1430,6 +1472,9 @@ impl Presenting {
 
 /// Makes FSR's context for `made`.
 fn make_feature(made: Made) -> Option<Feature> {
+    // Off and on again while one is made asks for a second: in turn.
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    let _turn = held(&ONE_AT_A_TIME);
     let _zone = larp_tracy::zone!("frame generation: make the feature");
     let (picture, render) = (made.picture, made.render);
     // (What the context takes of the card is in no pool of the account:
@@ -1688,22 +1733,32 @@ pub(crate) fn present(
     if p.refused == Some(wanted) {
         return aside(p, failed);
     }
+    if p.feature.as_ref().is_none_or(|f| f.made_for != wanted) {
+        // Until it is made the title's frames are presented as they are.
+        match Behind::poll(&mut p.making, wanted, move || make_feature(wanted)) {
+            None => return aside(p, &STEPPED_ASIDE),
+            Some(None) => {
+                p.refused = Some(wanted);
+                return aside(p, failed);
+            }
+            Some(Some(new)) => {
+                if let Some(old) = p.feature.replace(Arc::new(new)) {
+                    p.retire(Box::new(old));
+                }
+            }
+        }
+    }
     let Some(pictures) = p.pictures_for(size, format, each as usize, over) else {
         give_up(generator, format_args!("no textures for the generated frames"));
         return aside(p, failed);
     };
     let reset = p.anew || inputs.reset || p.earlier.is_none();
-    let mut feature = p.feature.clone().filter(|f| f.made_for == wanted);
-    let mut made = None;
+    let feature = p.feature.clone();
     // Why the generation failed, if it did.
     let mut failure: Option<String> = None;
     let swap_chain = p.swap_chain.as_raw();
     let frame_ms = p.step.as_secs_f32() * 1000.0;
     let ran = p.run(host, |list| {
-        if feature.is_none() {
-            made = Some(make_feature(wanted).map(Arc::new));
-            feature = made.clone().flatten();
-        }
         // SAFETY: an open list of ours; the title's textures, read where
         // the layouts they have hold a copy's read or bracketed to where
         // one does (`crate::barriers::bracket`); our pictures and copies in
@@ -1774,15 +1829,6 @@ pub(crate) fn present(
     // covers evaluation, while this list has a later, independent fence.
     if shown.rest().is_some() {
         p.retire(Box::new(shown.texture.clone()));
-    }
-    match made {
-        Some(Some(new)) => {
-            if let Some(old) = p.feature.replace(new) {
-                p.retire(Box::new(old));
-            }
-        }
-        Some(None) => p.refused = Some(wanted),
-        None => {}
     }
     if !ran {
         // Nothing of ours ran: the caller's copy shows the frame.
@@ -2681,6 +2727,40 @@ mod tests {
         for invalid in [None, Some((1, 2, 1)), Some((0, 0, 1)), Some((0, u32::MAX, 1))] {
             assert_eq!(recent_presents(prior, true, invalid), 0);
         }
+    }
+
+    #[test]
+    fn a_slow_context_is_made_behind_and_never_waited_for() {
+        use super::{Behind, mpsc};
+        use std::time::Duration;
+        let (release, held) = mpsc::channel::<()>();
+        let mut slot = None;
+        // A driver that answers only once the caller has gone on: a caller
+        // that waited for it would be handed `None`.
+        let slow = move || held.recv_timeout(Duration::from_secs(5)).is_ok().then_some(7);
+        assert_eq!(Behind::poll(&mut slot, 1, slow), None, "nothing is made yet");
+        // Asked again meanwhile, also for something else: not made twice.
+        assert_eq!(Behind::poll(&mut slot, 1, || panic!("made twice")), None);
+        assert_eq!(Behind::poll(&mut slot, 2, || panic!("two at once")), None);
+        release.send(()).unwrap();
+        let until_made = |slot: &mut Option<Behind<i32, i32>>, wanted| {
+            (0..5000).find_map(|_| {
+                std::thread::sleep(Duration::from_millis(1));
+                Behind::poll(slot, wanted, move || Some(wanted * 10))
+            })
+        };
+        assert_eq!(until_made(&mut slot, 1), Some(Some(7)), "the first caller waited");
+        assert!(slot.is_none());
+        // What was made for another size is dropped, and the one wanted made.
+        assert_eq!(Behind::poll(&mut slot, 3, || Some(30)), None);
+        assert_eq!(until_made(&mut slot, 4), Some(Some(40)));
+        // A failure is said too.
+        assert_eq!(Behind::poll(&mut slot, 5, || None), None);
+        let failed = (0..5000).find_map(|_| {
+            std::thread::sleep(Duration::from_millis(1));
+            Behind::poll(&mut slot, 5, || panic!("made twice"))
+        });
+        assert_eq!(failed, Some(None));
     }
 
     #[test]

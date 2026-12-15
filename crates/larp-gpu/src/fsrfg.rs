@@ -23,8 +23,9 @@
 //! reset, starts the generation anew.
 //!
 //! The context is not thread-safe (`frame-interpolation-api.md`, "Thread
-//! safety"): it is made, used and destroyed under [`crate::dlssfg`]'s lock
-//! of its presenting side.
+//! safety"): it is made on a thread of its own, which nothing else has it
+//! from until it is done, then used and destroyed under
+//! [`crate::dlssfg`]'s lock of its presenting side.
 
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
