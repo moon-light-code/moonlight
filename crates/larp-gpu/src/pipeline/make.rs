@@ -2375,6 +2375,9 @@ struct Queue {
     /// worker, until that worker pops again ([`Queue::done`]).
     compiling: Vec<(usize, usize)>,
     bulk_limit: BulkLimit,
+    // Headroom thresholds for `bulk_limit`; set from the host's RAM when the
+    // workers start (tests keep the defaults).
+    bulk: BulkThresholds,
     // Only opt-in reserves can grow the fitted pool. The first phase to
     // finish closes admission permanently, even during worker creation.
     recovery: Option<StartupRecovery>,
@@ -2397,6 +2400,7 @@ impl Queue {
             requested: VecDeque::new(),
             compiling: Vec::new(),
             bulk_limit: BulkLimit::Full,
+            bulk: BULK_DEFAULT,
             recovery: None,
             reserves_retired: false,
             tighter: super::MemoryLimit::Ram,
@@ -2461,7 +2465,7 @@ impl Queue {
             self.tighter = super::MemoryLimit::tighter(sample);
         }
         let headroom = available.map(|(commit, phys)| commit.min(phys));
-        let next = self.bulk_limit.update(headroom);
+        let next = self.bulk_limit.update(headroom, self.bulk);
         if next != self.bulk_limit {
             self.bulk_limit = next;
             if let Some((commit, phys)) = available
@@ -3089,11 +3093,46 @@ enum BulkLimit {
     Critical,
 }
 
+/// Memory headroom thresholds for [`BulkLimit`]: below `critical` one worker
+/// compiles, below `low` two, and a throttled queue returns to full only at
+/// `resume`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct BulkThresholds {
+    critical: u64,
+    low: u64,
+    resume: u64,
+}
+
+const BULK_DEFAULT: BulkThresholds = BulkThresholds {
+    critical: CRITICAL_BYTES,
+    low: COMMIT_LOW_BYTES,
+    resume: RESUME_BYTES,
+};
+
+/// On 16 GiB PCs the title and Windows leave about 1-2 GiB of free physical
+/// RAM during startup, so the default thresholds held the startup pipeline
+/// queue to one or two workers and the title waited minutes for it. Halve
+/// them there: commit headroom is still several GiB and the workers' memory
+/// can be paged.
+const BULK_16G: BulkThresholds = BulkThresholds {
+    critical: 512 << 20,
+    low: 1 << 30,
+    resume: 1536 << 20,
+};
+
+fn bulk_thresholds() -> BulkThresholds {
+    static T: OnceLock<BulkThresholds> = OnceLock::new();
+    *T.get_or_init(|| match total_ram_gib() {
+        Some(gb) if gb <= 16 => BULK_16G,
+        _ => BULK_DEFAULT,
+    })
+}
+
 impl BulkLimit {
-    fn update(self, headroom: Option<u64>) -> Self {
+    fn update(self, headroom: Option<u64>, t: BulkThresholds) -> Self {
         match headroom {
-            Some(n) if n < CRITICAL_BYTES || (self == Self::Critical && n < COMMIT_LOW_BYTES) => Self::Critical,
-            Some(n) if n < COMMIT_LOW_BYTES || (self != Self::Full && n < RESUME_BYTES) => Self::Low,
+            Some(n) if n < t.critical || (self == Self::Critical && n < t.low) => Self::Critical,
+            Some(n) if n < t.low || (self != Self::Full && n < t.resume) => Self::Low,
             _ => Self::Full,
         }
     }
@@ -3111,7 +3150,11 @@ impl BulkLimit {
 /// The offline pool polls before each admission. Use the same entry thresholds
 /// as the live queue, without carrying hysteresis between independent runs.
 pub(crate) fn effective_compile_slots(max_threads: usize, headroom: Option<u64>) -> usize {
-    BulkLimit::Full.update(headroom).slots(max_threads)
+    effective_compile_slots_with(max_threads, headroom, bulk_thresholds())
+}
+
+fn effective_compile_slots_with(max_threads: usize, headroom: Option<u64>, t: BulkThresholds) -> usize {
+    BulkLimit::Full.update(headroom, t).slots(max_threads)
 }
 
 /// Whether bulk startup/loading pipeline compilation is active (menu hold or
@@ -3367,6 +3410,7 @@ fn workers() -> bool {
         let _ = crate::host::host();
         crate::drivercache::start();
         let plan = worker_count();
+        QUEUE.lock().unwrap_or_else(|e| e.into_inner()).bulk = bulk_thresholds();
         let prebind_on_worker = prebind::enabled();
         for _ in 0..plan.spawn {
             // Failed spawns must not leave a hole at worker zero, the only
@@ -3832,18 +3876,22 @@ mod tests {
     #[test]
     fn offline_compile_slots_follow_the_bulk_throttle() {
         // Not known, or at the throttle's line and over: every thread.
-        assert_eq!(effective_compile_slots(24, None), 24);
-        assert_eq!(effective_compile_slots(24, Some(64 * GIB)), 24);
-        assert_eq!(effective_compile_slots(24, Some(COMMIT_LOW_BYTES)), 24);
+        assert_eq!(effective_compile_slots_with(24, None, BULK_DEFAULT), 24);
+        assert_eq!(effective_compile_slots_with(24, Some(64 * GIB), BULK_DEFAULT), 24);
+        assert_eq!(effective_compile_slots_with(24, Some(COMMIT_LOW_BYTES), BULK_DEFAULT), 24);
         // Under it: as many as a throttled run keeps compiling.
-        assert_eq!(effective_compile_slots(24, Some(COMMIT_LOW_BYTES - 1)), THROTTLED_WORKERS);
-        assert_eq!(effective_compile_slots(24, Some(CRITICAL_BYTES)), THROTTLED_WORKERS);
-        assert_eq!(effective_compile_slots(24, Some(CRITICAL_BYTES - 1)), 1);
-        assert_eq!(effective_compile_slots(24, Some(0)), 1);
+        assert_eq!(effective_compile_slots_with(24, Some(COMMIT_LOW_BYTES - 1), BULK_DEFAULT), THROTTLED_WORKERS);
+        assert_eq!(effective_compile_slots_with(24, Some(CRITICAL_BYTES), BULK_DEFAULT), THROTTLED_WORKERS);
+        assert_eq!(effective_compile_slots_with(24, Some(CRITICAL_BYTES - 1), BULK_DEFAULT), 1);
+        assert_eq!(effective_compile_slots_with(24, Some(0), BULK_DEFAULT), 1);
+        // 16 GiB hosts keep every worker at 1 GiB and two below it.
+        assert_eq!(effective_compile_slots_with(24, Some(BULK_16G.low), BULK_16G), 24);
+        assert_eq!(effective_compile_slots_with(24, Some(BULK_16G.low - 1), BULK_16G), THROTTLED_WORKERS);
+        assert_eq!(effective_compile_slots_with(24, Some(BULK_16G.critical - 1), BULK_16G), 1);
         // Never more than asked, never none.
-        assert_eq!(effective_compile_slots(1, Some(0)), 1);
-        assert_eq!(effective_compile_slots(0, None), 1);
-        assert_eq!(effective_compile_slots(0, Some(0)), 1);
+        assert_eq!(effective_compile_slots_with(1, Some(0), BULK_DEFAULT), 1);
+        assert_eq!(effective_compile_slots_with(0, None, BULK_DEFAULT), 1);
+        assert_eq!(effective_compile_slots_with(0, Some(0), BULK_DEFAULT), 1);
     }
 
     fn test_shader(stage: &'static str, hash: &str) -> Arc<Shader> {
@@ -4280,10 +4328,26 @@ mod tests {
             (RESUME_BYTES - 1, 2),
             (RESUME_BYTES, 8),
         ] {
-            limit = limit.update(Some(bytes));
+            limit = limit.update(Some(bytes), BULK_DEFAULT);
             assert_eq!(limit.slots(8), count);
         }
-        assert_eq!(BulkLimit::Critical.update(None), BulkLimit::Full);
+        assert_eq!(BulkLimit::Critical.update(None, BULK_DEFAULT), BulkLimit::Full);
+        // 16 GiB hosts halve the thresholds so the startup queue keeps two or
+        // three workers while the title holds most of the physical RAM.
+        let mut limit = BulkLimit::Full;
+        for (bytes, count) in [
+            (BULK_16G.low, 8),
+            (BULK_16G.low - 1, 2),
+            (BULK_16G.critical - 1, 1),
+            (BULK_16G.low - 1, 1),
+            (BULK_16G.low, 2),
+            (BULK_16G.resume - 1, 2),
+            (BULK_16G.resume, 8),
+        ] {
+            limit = limit.update(Some(bytes), BULK_16G);
+            assert_eq!(limit.slots(8), count);
+        }
+        assert_eq!(BulkLimit::Critical.update(None, BULK_16G), BulkLimit::Full);
     }
 
     #[test]
