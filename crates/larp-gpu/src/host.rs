@@ -6440,10 +6440,7 @@ fn plan_card_order(
     let shaders_write = |copy: usize, before_list: usize, from: usize, to: usize| {
         gpu_writes.get(&copy).is_some_and(|w| w.iter().any(|&(l, a, b)| l < before_list && a < to && from < b))
     };
-    if fill_late() {
-        let met = items.iter().filter(|t| t.kind == CardKind::Fill && any_written(t.from, t.to)).count();
-        FILL_LATE[3].fetch_add(met as u64, Ordering::Relaxed);
-    }
+    let mut met = 0u64;
     let one_owner = |from: usize, to: usize| -> Option<usize> {
         let mut owners = by_copy.iter().filter(|&&(_, a, b)| a < to && from < b).map(|&(o, _, _)| o);
         let first = owners.next()?;
@@ -6474,6 +6471,7 @@ fn plan_card_order(
                 if !any_written(src, src + len) {
                     continue;
                 }
+                met += 1;
                 if let Some(owner) = one_owner(src, src + len)
                     && let Some(shadow) = crate::shadow::find(src as u64, len as u64)
                     && key(&shadow) == owner
@@ -6639,6 +6637,9 @@ fn plan_card_order(
             }
             _ => {}
         }
+    }
+    if met != 0 {
+        FILL_LATE[3].fetch_add(met, Ordering::Relaxed);
     }
     PLANNED.set(plan);
 }
