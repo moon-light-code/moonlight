@@ -227,19 +227,13 @@ function createLogRowElement(line: StoredLogLine, highlights?: RegExp): HTMLDivE
 
   const src = document.createElement('span')
   src.className = 'log-src'
-  src.textContent = line.category
   src.title = line.source
+  const label = document.createElement('span')
+  label.className = 'log-severity'
+  label.textContent = line.level.toUpperCase()
+  src.append(label, line.category)
   if (line.level === 'warn' || line.level === 'error') {
-    const warning = line.level === 'warn'
-    const marker = document.createElement('span')
-    marker.className = 'log-severity'
-    marker.title = warning ? t('Warning') : t('Error')
-    marker.setAttribute('role', 'img')
-    marker.setAttribute('aria-label', marker.title)
-    marker.innerHTML = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">
-      ${warning ? '<path d="M8 1.5 15 14H1Z M8 6v3 M8 11.5v.1"/>' : '<circle cx="8" cy="8" r="6.5"/><path d="m5.5 5.5 5 5m0-5-5 5"/>'}
-    </svg>`
-    src.append(marker)
+    label.title = line.level === 'warn' ? t('Warning') : t('Error')
   }
 
   const msg = document.createElement('span')

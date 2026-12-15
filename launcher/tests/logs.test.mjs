@@ -87,9 +87,8 @@ test('filtered rows append once per frame, preserve matching text, and expire wi
   const first = rows.firstElementChild
   assert.equal(rows.childElementCount, 1)
   const marker = first.children[1].children[0]
-  assert.equal(marker['aria-label'], 'Warning')
-  assert.equal(marker.role, 'img')
-  assert.match(marker.innerHTML, /<svg/)
+  assert.equal(marker.textContent, 'WARN')
+  assert.equal(marker.title, 'Warning')
   assert.deepEqual(first.children[2].children.filter(c => c.tag === 'mark').map(c => c.textContent), ['[foo.*]', '[FOO.*]'])
   output.scrollTop = 150
   listeners.scroll()
@@ -113,6 +112,20 @@ test('filtered rows append once per frame, preserve matching text, and expire wi
   assert.equal(empty.textContent, 'No lines match.')
   await runLogAction('clear-logs')
   assert.match(empty.textContent, /No logs yet/)
+
+  state.logFilter = 'all'
+  state.logSearch = ''
+  appendLogs([{ ...game, text: 'INFO vodka: ready' }, launcher], '13:04')
+  queue.shift()()
+  const [info, error] = rows.children
+  assert.equal(info.children[1].title, 'stderr')
+  assert.equal(info.children[1].children[0].textContent, 'INFO')
+  assert.equal(info.children[1].children[1], 'game')
+  assert.equal(info.children[2].textContent, 'INFO vodka: ready')
+  assert.equal(error.children[1].children[0].textContent, 'ERROR')
+  state.logFilter = 'problems'
+  state.logSearch = '[foo.*]'
+  await runLogAction('clear-logs')
 })
 
 const crash = {

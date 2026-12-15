@@ -2099,7 +2099,7 @@ html[dir="rtl"] .link-btn[data-jump-settings="graphics"] > svg {
 
 .log-row {
   display: grid;
-  grid-template-columns: 62px 10ch minmax(0, 1fr);
+  grid-template-columns: 62px 15ch minmax(0, 1fr);
   gap: 10px;
   padding: 1px 16px;
   white-space: pre-wrap;
@@ -2125,11 +2125,17 @@ html[dir="rtl"] .link-btn[data-jump-settings="graphics"] > svg {
   user-select: none;
 }
 
-.log-severity svg {
-  display: block;
-  width: 14px;
-  height: 14px;
-  margin-top: 2px;
+.log-severity {
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.log-row[data-level="info"] .log-severity {
+  color: #7dc8ff;
+}
+
+:root:is([data-theme="paper"], [data-theme="chalk"]) .log-row[data-level="info"] .log-severity {
+  color: #075b95;
 }
 
 .log-row[data-level="warn"] :is(.log-msg, .log-severity) {
