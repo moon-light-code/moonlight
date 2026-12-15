@@ -1,0 +1,2586 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Moonlight Launcher UI</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    :root { --background: #070b14; --sidebar: #0c1324; --card: #111c33; --card-border: #243559; --border: #243559; --foreground: #eef4ff; --muted-foreground: #99add1; --secondary: #182747; --secondary-foreground: #eef4ff; --primary: #60a5fa; --primary-foreground: #041226; --accent: #a78bfa; --success: #4ade80; --warning: #fbbf24; --error: #f87171; }
+    @keyframes orbDrift {
+      0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
+      50% { transform: translate3d(24px, -18px, 0) scale(1.06); }
+    }
+    @keyframes orbDriftReverse {
+      0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
+      50% { transform: translate3d(-22px, 16px, 0) scale(1.08); }
+    }
+    @keyframes panelReveal {
+      from { opacity: 0; transform: translateY(10px) scale(0.992); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+    @keyframes shimmerSweep {
+      0% { transform: translateX(-100%); }
+      100% { transform: translateX(220%); }
+    }
+    @keyframes drawerSlideIn {
+      from { opacity: 0; transform: translateX(28px); }
+      to { opacity: 1; transform: translateX(0); }
+    }
+    @keyframes modalPop {
+      from { opacity: 0; transform: scale(0.96) translateY(8px); }
+      to { opacity: 1; transform: scale(1) translateY(0); }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+      }
+    }
+
+    .orb-1 { animation: orbDrift 14s ease-in-out infinite; }
+    .orb-2 { animation: orbDriftReverse 18s ease-in-out infinite; }
+    .panel-anim { animation: panelReveal 260ms cubic-bezier(0.16, 1, 0.3, 1) both; }
+    .drawer-anim { animation: drawerSlideIn 260ms cubic-bezier(0.16, 1, 0.3, 1) both; }
+    .modal-anim { animation: modalPop 220ms cubic-bezier(0.16, 1, 0.3, 1) both; }
+
+    .glass-surface {
+      background: var(--card);
+      background: color-mix(in srgb, var(--card) 70%, transparent);
+      backdrop-filter: blur(20px) saturate(150%);
+      -webkit-backdrop-filter: blur(20px) saturate(150%);
+      border: 1px solid var(--border);
+      border-color: color-mix(in srgb, var(--foreground) 12%, var(--border));
+      box-shadow: 0 10px 32px -12px color-mix(in srgb, var(--background) 70%, transparent),
+                  inset 0 1px 0 0 color-mix(in srgb, var(--foreground) 8%, transparent);
+    }
+
+    .glass-sub {
+      background: var(--background);
+      background: color-mix(in srgb, var(--background) 56%, transparent);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid var(--border);
+      border-color: color-mix(in srgb, var(--foreground) 10%, var(--border));
+    }
+
+    .glass-dock {
+      background: var(--sidebar);
+      background: color-mix(in srgb, var(--sidebar) 76%, transparent);
+      backdrop-filter: blur(24px) saturate(165%);
+      -webkit-backdrop-filter: blur(24px) saturate(165%);
+      border-color: color-mix(in srgb, var(--foreground) 12%, var(--border));
+    }
+
+    .glass-btn {
+      transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1), background-color 180ms ease, border-color 180ms ease, box-shadow 180ms ease;
+    }
+    .glass-btn:hover:not(:disabled) {
+      transform: translateY(-1px);
+    }
+    .glass-btn:active:not(:disabled) {
+      transform: translateY(0) scale(0.98);
+    }
+
+    .shimmer-bar::after {
+      content: '';
+      position: absolute;
+      inset: 0;
+      width: 45%;
+      background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--foreground) 28%, transparent), transparent);
+      animation: shimmerSweep 2.4s ease-in-out infinite;
+    }
+
+    input[type="range"] {
+      accent-color: var(--primary);
+    }
+
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+  </style>
+</head>
+<body class="bg-[var(--background)] text-[var(--foreground)] antialiased m-0 p-0">
+  <div id="moonlight-root" class="relative min-w-0 overflow-x-hidden flex flex-col bg-[var(--background)] text-[var(--foreground)]">
+    <!-- Ambient Animated Moonlight Orbs -->
+    <div aria-hidden="true" class="pointer-events-none fixed inset-0 overflow-hidden z-0">
+      <div class="orb-1 absolute -top-24 -left-16 w-80 h-80 rounded-full opacity-25 blur-3xl" style="background: radial-gradient(circle, var(--primary), transparent 70%);"></div>
+      <div class="orb-2 absolute top-1/3 -right-20 w-96 h-96 rounded-full opacity-20 blur-3xl" style="background: radial-gradient(circle, var(--accent), transparent 72%);"></div>
+      <div class="orb-1 absolute -bottom-24 left-1/3 w-72 h-72 rounded-full opacity-15 blur-3xl" style="background: radial-gradient(circle, var(--primary), transparent 70%);"></div>
+    </div>
+
+    <!-- Floating Glass Top Command Dock -->
+    <header class="sticky top-0 z-30 glass-dock border-b px-4 py-2.5">
+      <div class="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3">
+        <!-- Moonlight Brand Identity -->
+        <div class="flex items-center gap-3 min-w-0">
+          <div class="w-9 h-9 rounded-xl flex items-center justify-center bg-[var(--primary)] text-[var(--primary-foreground)] shadow-md shrink-0">
+            <svg class="w-5 h-5" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path d="M21 12.79A9 9 0 1 1 11.21 3a7 7 0 0 0 9.79 9.79Z" />
+            </svg>
+          </div>
+          <div class="min-w-0">
+            <div class="flex items-center gap-2">
+              <span class="font-extrabold tracking-wide text-sm uppercase text-[var(--foreground)]">Moonlight</span>
+              <span class="px-2 py-0.5 rounded-full text-xs font-mono glass-sub text-[var(--muted-foreground)]">v0.7.5</span>
+            </div>
+            <div class="text-xs text-[var(--muted-foreground)] truncate">D3D12 Compatibility Launcher · by Moonlight</div>
+          </div>
+        </div>
+
+        <!-- Center Navigation Dock -->
+        <nav id="primary-nav" role="tablist" aria-label="Launcher views" class="flex flex-wrap items-center gap-1 p-1 rounded-xl glass-sub max-w-full">
+          <!-- Rendered by JS -->
+        </nav>
+
+        <!-- Right Quick Actions -->
+        <div class="flex items-center gap-2 shrink-0">
+          <button type="button" id="btn-open-palette" class="glass-btn px-3 py-1.5 rounded-xl text-xs font-medium glass-sub text-[var(--foreground)]">
+            Glass Studio
+          </button>
+          <button type="button" id="btn-view-config" class="glass-btn px-3 py-1.5 rounded-xl text-xs font-medium glass-sub text-[var(--foreground)]">
+            Export Config
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Workspace -->
+    <main id="workspace" class="relative z-10 flex-1 w-full max-w-7xl mx-auto p-4 md:p-6 space-y-5">
+      <!-- Rendered by JS -->
+    </main>
+
+    <!-- Floating Glass Bottom Launch Bar -->
+    <footer class="sticky bottom-0 z-20 glass-dock border-t px-4 py-3">
+      <div class="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3">
+        <div class="flex items-center gap-3 min-w-0">
+          <span id="status-dot" class="inline-block w-2.5 h-2.5 rounded-full bg-[var(--success)] shrink-0"></span>
+          <div class="min-w-0">
+            <div id="footer-status-title" class="text-xs font-semibold text-[var(--foreground)] truncate">Moonlight Ready · Series S · Auto upscaler</div>
+            <div id="footer-status-sub" class="text-xs text-[var(--muted-foreground)] truncate">All interactive controls update live INI & JSON configuration</div>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-3">
+          <label class="flex items-center gap-2 text-xs text-[var(--muted-foreground)] cursor-pointer select-none">
+            <input type="checkbox" id="chk-play-when-done" class="accent-[var(--primary)]" />
+            Launch when compiled
+          </label>
+          <div class="inline-flex rounded-xl overflow-hidden shadow-lg border border-[var(--border)]">
+            <button type="button" id="btn-play-primary" class="glass-btn px-4 py-2 text-xs font-semibold bg-[var(--primary)] text-[var(--primary-foreground)]">
+              Launch Moonlight
+            </button>
+            <button type="button" id="btn-launch-menu" class="glass-btn px-2.5 py-2 text-xs font-semibold bg-[var(--primary)] text-[var(--primary-foreground)] border-l border-[var(--border)]" title="Launch options">
+              ▾
+            </button>
+          </div>
+        </div>
+      </div>
+    </footer>
+
+    <!-- Launch Popover -->
+    <div id="launch-menu-popover" class="hidden fixed right-4 bottom-20 z-40 w-64 rounded-2xl glass-surface p-2 space-y-1 modal-anim">
+      <button type="button" data-launch-action="prepare" class="w-full text-left px-3 py-2 rounded-xl text-xs hover:bg-[var(--secondary)] text-[var(--foreground)]">Prepare shaders only</button>
+      <button type="button" data-launch-action="skip-prep" class="w-full text-left px-3 py-2 rounded-xl text-xs hover:bg-[var(--secondary)] text-[var(--foreground)]">Launch without shader prep</button>
+      <button type="button" data-launch-action="export" class="w-full text-left px-3 py-2 rounded-xl text-xs hover:bg-[var(--secondary)] text-[var(--foreground)]">Inspect generated settings.ini</button>
+      <button type="button" data-launch-action="reset-all" class="w-full text-left px-3 py-2 rounded-xl text-xs hover:bg-[var(--secondary)] text-[var(--error)]">Reset all Moonlight settings</button>
+    </div>
+
+    <!-- Toast Notification Pill + Hidden File Picker -->
+    <div id="ml-toast" role="status" class="hidden fixed left-1/2 -translate-x-1/2 bottom-24 z-50 px-4 py-2 rounded-full glass-surface text-xs font-medium text-[var(--foreground)] shadow-xl modal-anim pointer-events-none"></div>
+    <input type="file" id="ml-file-picker" class="hidden" />
+
+    <!-- Glass Studio Slide-Over Drawer -->
+    <aside id="palette-drawer" class="hidden fixed inset-y-0 right-0 z-50 w-full max-w-sm glass-dock border-l flex flex-col shadow-2xl drawer-anim">
+      <div class="px-4 py-3.5 border-b border-[var(--border)] flex items-center justify-between">
+        <div>
+          <h2 class="text-sm font-semibold text-[var(--foreground)]">Moonlight Glass Studio</h2>
+          <p class="text-xs text-[var(--muted-foreground)]">Frosted themes & accent overrides</p>
+        </div>
+        <button type="button" id="btn-close-palette" class="glass-btn px-3 py-1 rounded-xl text-xs glass-sub text-[var(--foreground)]">Close</button>
+      </div>
+      <div id="palette-drawer-body" class="p-4 space-y-4 overflow-y-auto flex-1"></div>
+    </aside>
+
+    <!-- Export / Confirm Modal -->
+    <div id="modal-backdrop" class="hidden fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-center justify-center p-4">
+      <div class="w-full max-w-2xl rounded-2xl glass-surface overflow-hidden flex flex-col max-h-[85vh] modal-anim">
+        <div class="px-4 py-3 border-b border-[var(--border)] flex items-center justify-between gap-3">
+          <h3 id="modal-title" class="text-sm font-semibold text-[var(--foreground)]">Generated Moonlight Configuration</h3>
+          <button type="button" id="btn-close-modal" class="glass-btn px-2.5 py-1 rounded-xl text-xs glass-sub text-[var(--foreground)]">Close</button>
+        </div>
+        <div id="modal-body" class="p-4 overflow-y-auto space-y-3 text-xs"></div>
+        <div id="modal-footer" class="px-4 py-3 border-t border-[var(--border)] flex items-center justify-end gap-2"></div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // =========================================================================
+    // Moonlight Launcher UI — Interactive Glassy Edition (GPL-3.0-or-later)
+    // =========================================================================
+
+    const MOONLIGHT_THEMES = {
+      'host': { label: 'Host Glass (Auto)', mode: 'adaptive', tokens: null },
+      'aurora': {
+        label: 'Moonlight Aurora',
+        mode: 'dark',
+        tokens: {
+          '--background': '#070b14',
+          '--sidebar': '#0c1324',
+          '--card': '#111c33',
+          '--card-border': '#243559',
+          '--border': '#243559',
+          '--foreground': '#eef4ff',
+          '--muted-foreground': '#99add1',
+          '--secondary': '#182747',
+          '--secondary-foreground': '#eef4ff',
+          '--primary': '#60a5fa',
+          '--primary-foreground': '#041226',
+          '--accent': '#a78bfa',
+          '--success': '#4ade80',
+          '--warning': '#fbbf24',
+          '--error': '#f87171'
+        }
+      },
+      'lunar': {
+        label: 'Lunar Frost',
+        mode: 'light',
+        tokens: {
+          '--background': '#eef3fb',
+          '--sidebar': '#e3ebf8',
+          '--card': '#ffffff',
+          '--card-border': '#cbd7ea',
+          '--border': '#cbd7ea',
+          '--foreground': '#0f172a',
+          '--muted-foreground': '#475569',
+          '--secondary': '#dce6f7',
+          '--secondary-foreground': '#0f172a',
+          '--primary': '#2563eb',
+          '--primary-foreground': '#ffffff',
+          '--accent': '#6366f1',
+          '--success': '#15803d',
+          '--warning': '#b45309',
+          '--error': '#dc2626'
+        }
+      },
+      'eclipse': {
+        label: 'Eclipse Ember',
+        mode: 'dark',
+        tokens: {
+          '--background': '#0b0a09',
+          '--sidebar': '#141110',
+          '--card': '#1c1816',
+          '--card-border': '#332b26',
+          '--border': '#332b26',
+          '--foreground': '#f6f2ed',
+          '--muted-foreground': '#a89f96',
+          '--secondary': '#27211d',
+          '--secondary-foreground': '#f6f2ed',
+          '--primary': '#fb923c',
+          '--primary-foreground': '#180900',
+          '--accent': '#f472b6',
+          '--success': '#4ade80',
+          '--warning': '#fbbf24',
+          '--error': '#f87171'
+        }
+      },
+      'obsidian': {
+        label: 'Obsidian Glass',
+        mode: 'dark',
+        tokens: {
+          '--background': '#09090b',
+          '--sidebar': '#101014',
+          '--card': '#18181f',
+          '--card-border': '#2e2e38',
+          '--border': '#2e2e38',
+          '--foreground': '#f4f4f5',
+          '--muted-foreground': '#a1a1aa',
+          '--secondary': '#24242d',
+          '--secondary-foreground': '#f4f4f5',
+          '--primary': '#e4e4e7',
+          '--primary-foreground': '#09090b',
+          '--accent': '#818cf8',
+          '--success': '#4ade80',
+          '--warning': '#fbbf24',
+          '--error': '#f87171'
+        }
+      },
+      'paper': {
+        label: 'Paper Glass',
+        mode: 'light',
+        tokens: {
+          '--background': '#f5f4f0',
+          '--sidebar': '#eceae4',
+          '--card': '#ffffff',
+          '--card-border': '#d8d4cb',
+          '--border': '#d8d4cb',
+          '--foreground': '#181715',
+          '--muted-foreground': '#5e5b54',
+          '--secondary': '#e5e2d9',
+          '--secondary-foreground': '#181715',
+          '--primary': '#181715',
+          '--primary-foreground': '#ffffff',
+          '--accent': '#4f46e5',
+          '--success': '#15803d',
+          '--warning': '#b45309',
+          '--error': '#b91c1c'
+        }
+      }
+    };
+
+    const PANEL_SCALE_CHOICES = ['75%', '100%', '125%', '150%', '200%'];
+    const SHARPEN_CHOICES = ['off', '0.1', '0.2', '0.3', '0.4', '0.5', '0.6', '0.7', '0.8', '0.9', '1'];
+    const DRAW_SCALE_CHOICES = ['20%', '30%', '40%', '50%', '60%', '70%', '80%', '90%', '100%', '125%', '150%'];
+    const DENSITY_CHOICES = ['0%', '10%', '25%', '40%', '50%', '65%', '75%', '85%', '100%', '125%', '150%'];
+    const QUALITY_LEVELS = ['Low', 'Medium', 'High', 'Ultra'];
+    const LOD_STANDARD = ['0.25', '0.5', '0.75', '1', '1.5', '2', '4'];
+
+    const EXPERIMENTAL_GROUPS = [
+      {
+        title: 'Shadows & Ray Tracing',
+        items: [
+          { key: 'directional_shadow_quality', label: 'Sun shadow quality', type: 'select', choices: QUALITY_LEVELS },
+          { key: 'local_shadow_quality', label: 'Local shadow quality', type: 'select', choices: QUALITY_LEVELS },
+          { key: 'rt_directional_shadows', label: 'Ray-traced sun shadows', type: 'select', choices: QUALITY_LEVELS },
+          { key: 'rt_local_shadows', label: 'Ray-traced local shadows', type: 'select', choices: QUALITY_LEVELS },
+          { key: 'rt_lod_light_shadows', label: 'Ray-traced distant lights', type: 'tristate' },
+          { key: 'rt_dynamic_shadows', label: 'Ray-traced moving shadows', type: 'tristate' },
+          { key: 'shadow_alpha_shadow_quality', label: 'See-through shadow quality', type: 'select', choices: QUALITY_LEVELS },
+          { key: 'shadow_alpha_tinted_shadows', label: 'Tinted see-through shadows', type: 'tristate' },
+          { key: 'shadow_grass_shadows', label: 'Grass shadows', type: 'select', choices: QUALITY_LEVELS },
+          { key: 'shadow_long_shadows', label: 'Long shadows', type: 'tristate' },
+          { key: 'shadow_particle_shadows', label: 'Particle shadows', type: 'tristate' },
+          { key: 'shadow_soft_shadows', label: 'Soft shadows', type: 'select', choices: QUALITY_LEVELS },
+          { key: 'directional_screen_space_shadow_quality', label: 'Sun screen-space shadows', type: 'select', choices: ['0', '1', '2', '3'] },
+          { key: 'bvh_quality', label: 'Ray-tracing structure quality', type: 'select', choices: QUALITY_LEVELS },
+          { key: 'world_height_shadow_quality', label: 'Height-map shadow quality', type: 'select', choices: ['0', '1', '2', '3'] }
+        ]
+      },
+      {
+        title: 'Lighting & Global Illumination',
+        items: [
+          { key: 'global_illumination_quality', label: 'Global illumination quality', type: 'select', choices: QUALITY_LEVELS },
+          { key: 'lighting_quality', label: 'Lighting quality', type: 'select', choices: QUALITY_LEVELS },
+          { key: 'subsurface_scatter_quality', label: 'Subsurface scattering', type: 'select', choices: QUALITY_LEVELS },
+          { key: 'volumetrics_quality', label: 'Volumetrics quality', type: 'select', choices: QUALITY_LEVELS },
+          { key: 'volumetrics_lighting_quality', label: 'Volumetrics lighting quality', type: 'select', choices: QUALITY_LEVELS },
+          { key: 'alpha_transmission', label: 'Light through thin surfaces', type: 'select', choices: QUALITY_LEVELS },
+          { key: 'lens_flares_screen_res_div_exponent', label: 'Lens flare resolution shift', type: 'select', choices: ['0', '1', '2', '3', '4'] },
+          { key: 'volumetrics_raymarch_resolution_unclamped', label: 'Volumetric full resolution', type: 'tristate' },
+          { key: 'timecycle_quality', label: 'Time-of-day quality', type: 'select', choices: QUALITY_LEVELS }
+        ]
+      },
+      {
+        title: 'Water & Reflections',
+        items: [
+          { key: 'mirror_quality', label: 'Mirror quality', type: 'select', choices: QUALITY_LEVELS },
+          { key: 'reflection_quality', label: 'Reflection quality', type: 'select', choices: QUALITY_LEVELS },
+          { key: 'water_quality', label: 'Water quality', type: 'select', choices: QUALITY_LEVELS },
+          { key: 'ssro_sample_count', label: 'Screen-space samples', type: 'select', choices: ['1', '2', '4', '8'] },
+          { key: 'water_lighting_quality', label: 'Water lighting quality', type: 'select', choices: QUALITY_LEVELS },
+          { key: 'water_reflection_res_x', label: 'Water reflection width', type: 'select', choices: ['256', '512', '1024', '2048'] },
+          { key: 'water_reflection_res_y', label: 'Water reflection height', type: 'select', choices: ['128', '256', '512', '1024'] },
+          { key: 'water_reflection_ssr', label: 'Water screen-space reflection', type: 'tristate' },
+          { key: 'water_simulation_quality', label: 'Water simulation quality', type: 'select', choices: QUALITY_LEVELS },
+          { key: 'water_surface_wave_sim_quality', label: 'Water wave simulation', type: 'select', choices: QUALITY_LEVELS },
+          { key: 'water_tessellation_quality', label: 'Water tessellation', type: 'select', choices: QUALITY_LEVELS }
+        ]
+      },
+      {
+        title: 'LOD & Streaming',
+        items: [
+          { key: 'texture_quality', label: 'Texture quality', type: 'select', choices: QUALITY_LEVELS },
+          { key: 'decoration_resolution_shift', label: 'Decoration texture shift', type: 'select', choices: ['0', '1', '2', '3'] },
+          { key: 'grass_lod', label: 'Grass detail distance', type: 'select', choices: LOD_STANDARD },
+          { key: 'lod_scale', label: 'Object detail distance', type: 'select', choices: LOD_STANDARD },
+          { key: 'tex_lod_scale_global', label: 'Global texture LOD scale', type: 'select', choices: LOD_STANDARD },
+          { key: 'tex_lod_scale_mat_high', label: 'Material high texture LOD', type: 'select', choices: ['0.0625', '0.125', '0.25', '0.5', '1'] },
+          { key: 'tex_lod_scale_mat_med', label: 'Material medium texture LOD', type: 'select', choices: ['0.125', '0.25', '0.5', '1', '2'] },
+          { key: 'tex_lod_scale_mat_low', label: 'Material low texture LOD', type: 'select', choices: LOD_STANDARD },
+          { key: 'tex_lod_scale_buildings', label: 'Buildings texture LOD', type: 'select', choices: LOD_STANDARD },
+          { key: 'tex_lod_scale_objects', label: 'Objects texture LOD', type: 'select', choices: LOD_STANDARD },
+          { key: 'tex_lod_scale_hd', label: 'HD texture LOD', type: 'select', choices: LOD_STANDARD },
+          { key: 'tex_lod_scale_orphan_hd', label: 'Orphan HD texture LOD', type: 'select', choices: LOD_STANDARD },
+          { key: 'tex_lod_scale_lod', label: 'LOD texture scale', type: 'select', choices: ['0.5', '1', '2', '4', '8'] },
+          { key: 'tex_lod_scale_slod1', label: 'SLOD1 texture scale', type: 'select', choices: ['1', '2', '4', '8', '16'] },
+          { key: 'tex_lod_scale_slod2', label: 'SLOD2 texture scale', type: 'select', choices: ['2', '4', '8', '16', '32'] },
+          { key: 'tex_lod_scale_slod3', label: 'SLOD3 texture scale', type: 'select', choices: ['4', '8', '16', '32', '64'] },
+          { key: 'tex_lod_scale_slod4', label: 'SLOD4 texture scale', type: 'select', choices: ['8', '16', '32', '64', '128'] },
+          { key: 'small_cull_threshold', label: 'Small object cull size', type: 'select', choices: ['0', '0.5', '1', '2', '4'] },
+          { key: 'max_tex_upgrades_per_frame', label: 'Texture upgrades a frame', type: 'select', choices: ['1', '2', '5', '10', '20', '40'] },
+          { key: 'texture_streaming_quality', label: 'Texture streaming quality', type: 'select', choices: QUALITY_LEVELS },
+          { key: 'imposter_quality', label: 'Imposter quality', type: 'select', choices: QUALITY_LEVELS },
+          { key: 'manual_mip_bias', label: 'Texture level bias', type: 'select', choices: ['-2', '-1', '-0.5', '0', '0.5', '1'] }
+        ]
+      },
+      {
+        title: 'World, Vehicles & Peds',
+        items: [
+          { key: 'desired_fps', label: 'Desired FPS target', type: 'select', choices: ['30', '40', '60'] },
+          { key: 'graphics_quality_preset', label: 'Graphics quality preset', type: 'select', choices: ['0', '1', '2', '3'] },
+          { key: 'particle_quality', label: 'Particle quality', type: 'select', choices: QUALITY_LEVELS },
+          { key: 'tessellation', label: 'Tessellation', type: 'select', choices: QUALITY_LEVELS },
+          { key: 'async_compute_enabled', label: 'Async compute enabled', type: 'tristate' },
+          { key: 'damage_models_enabled', label: 'Damage models enabled', type: 'tristate' },
+          { key: 'decal_quality', label: 'Decal quality', type: 'select', choices: QUALITY_LEVELS },
+          { key: 'deepsurface_quality', label: 'Deep surface quality', type: 'select', choices: QUALITY_LEVELS },
+          { key: 'fur_display_quality', label: 'Fur display quality', type: 'select', choices: QUALITY_LEVELS },
+          { key: 'hair_gpu_memory_budget', label: 'Hair GPU memory budget', type: 'select', choices: QUALITY_LEVELS },
+          { key: 'hair_simulation_quality', label: 'Hair simulation quality', type: 'select', choices: QUALITY_LEVELS },
+          { key: 'ped_max_texture_quality', label: 'Ped max texture quality', type: 'select', choices: QUALITY_LEVELS },
+          { key: 'ped_prop_max_texture_quality', label: 'Ped prop max texture quality', type: 'select', choices: QUALITY_LEVELS },
+          { key: 'pom_quality', label: 'Parallax occlusion mapping', type: 'select', choices: QUALITY_LEVELS },
+          { key: 'sharpen_intensity', label: 'Sharpen intensity', type: 'select', choices: ['0', '0.25', '0.5', '0.75', '1', '1.25', '1.5', '2'] },
+          { key: 'transfer_queues_enabled', label: 'Transfer queues enabled', type: 'tristate' },
+          { key: 'tree_quality', label: 'Tree quality', type: 'select', choices: QUALITY_LEVELS },
+          { key: 'tree_tessellation_enabled', label: 'Tree tessellation enabled', type: 'tristate' },
+          { key: 'vehicle_lod_bias', label: 'Vehicle LOD bias', type: 'select', choices: ['-1', '-0.5', '0', '0.5', '1'] },
+          { key: 'vehicle_max_texture_quality', label: 'Vehicle max texture quality', type: 'select', choices: QUALITY_LEVELS },
+          { key: 'vehicle_hd_count', label: 'Vehicle HD count', type: 'select', choices: ['0', '1', '2', '3', '4', '6', '8'] },
+          { key: 'weapon_max_texture_quality', label: 'Weapon max texture quality', type: 'select', choices: QUALITY_LEVELS },
+          { key: 'map_msaa', label: 'Map MSAA', type: 'tristate' },
+          { key: 'vrs_enabled', label: 'Variable Rate Shading (VRS)', type: 'tristate' }
+        ]
+      }
+    ];
+
+    const KEYBIND_GROUPS = [
+      {
+        title: 'Native PC Actions',
+        collapsible: false,
+        items: [
+          { key: 'headlights', label: 'Headlights' },
+          { key: 'quickThrow', label: 'Quick Throw / Detonate' },
+          { key: 'swapShoulder', label: 'Swap Camera Shoulder' },
+          { key: 'dive', label: 'Dive Underwater' },
+          { key: 'driveByAim', label: 'Drive-By Aim' },
+          { key: 'specialAbility', label: 'Focus / Special Ability' }
+        ]
+      },
+      {
+        title: 'Vehicles & Aircraft',
+        collapsible: false,
+        items: [
+          { key: 'horn', label: 'Horn' },
+          { key: 'handbrake', label: 'Handbrake' },
+          { key: 'yawLeft', label: 'Aircraft Yaw Left' },
+          { key: 'yawRight', label: 'Aircraft Yaw Right' },
+          { key: 'pitchForward', label: 'Aircraft Pitch Forward' },
+          { key: 'pitchBack', label: 'Aircraft Pitch Back' },
+          { key: 'landingGear', label: 'Aircraft Landing Gear' }
+        ]
+      },
+      {
+        title: 'Movement & Sprint',
+        collapsible: false,
+        items: [
+          { key: 'moveForward', label: 'Move Forward / Accelerate' },
+          { key: 'moveBackward', label: 'Move Backward / Brake' },
+          { key: 'moveLeft', label: 'Move Left / Steer Left' },
+          { key: 'moveRight', label: 'Move Right / Steer Right' },
+          { key: 'autoSprintKey', label: 'Auto-Sprint Key (Optional)' }
+        ]
+      },
+      {
+        title: 'Combat & Actions',
+        collapsible: false,
+        items: [
+          { key: 'fire', label: 'Fire / Attack' },
+          { key: 'aim', label: 'Aim / Brake' },
+          { key: 'sprint', label: 'Run / Sprint / Confirm' },
+          { key: 'reload', label: 'Reload / Cancel / Melee' },
+          { key: 'jump', label: 'Jump / Climb / Boat Jump' },
+          { key: 'enterVehicle', label: 'Enter / Exit Vehicle' },
+          { key: 'weaponWheel', label: 'Weapon Wheel' },
+          { key: 'cover', label: 'Cover / Car Fire' },
+          { key: 'crouch', label: 'Crouch / Gear' },
+          { key: 'lookBehind', label: 'Look Behind' }
+        ]
+      },
+      {
+        title: 'Menus & D-Pad',
+        collapsible: false,
+        items: [
+          { key: 'pauseMenu', label: 'Pause Menu' },
+          { key: 'mapView', label: 'Map / View' },
+          { key: 'dpadUp', label: 'D-Pad Up / Phone' },
+          { key: 'dpadDown', label: 'D-Pad Down' },
+          { key: 'dpadLeft', label: 'D-Pad Left' },
+          { key: 'interact', label: 'Interact / D-Pad Right' }
+        ]
+      },
+      {
+        title: 'Minigame Right-Stick Controls',
+        collapsible: true,
+        items: [
+          { key: 'holdMouseRs', label: 'Hold for Mouse Right-Stick' },
+          { key: 'rsUp', label: 'Right Stick Up' },
+          { key: 'rsDown', label: 'Right Stick Down' },
+          { key: 'rsLeft', label: 'Right Stick Left' },
+          { key: 'rsRight', label: 'Right Stick Right' }
+        ]
+      }
+    ];
+
+    function createDefaultState() {
+      const experimentalDefaults = {};
+      EXPERIMENTAL_GROUPS.forEach((g) => {
+        g.items.forEach((it) => { experimentalDefaults[it.key] = 'default'; });
+      });
+
+      return {
+        activePage: 'settings',
+        activeSection: 'graphics',
+        gpuVendor: 'nvidia',
+        searchQuery: '',
+        onlyChanged: false,
+        paletteOpen: false,
+        selectedTheme: 'aurora',
+        customAccent: '',
+        uiScale: 'auto',
+        launcherLanguage: 'auto',
+        rememberWindowState: true,
+        playWhenDone: false,
+        running: false,
+        prepProgress: 100,
+        prepStatus: 'Ready (2,140 cached · 184 pipelines)',
+        presetActive: null,
+        capturingBind: null,
+        catStripScrollLeft: 0,
+        paths: {
+          gameDir: 'C:\\Games\\TitleRoot',
+          coreExe: 'C:\\Moonlight\\moonlight.exe',
+          dataDir: 'C:\\Users\\Moonlight\\AppData\\Roaming\\Moonlight\\data',
+          cacheDir: 'C:\\Users\\Moonlight\\AppData\\Local\\Moonlight\\cache',
+          bindings: '',
+          shaderReplace: ''
+        },
+        launch: {
+          console: 'series-s',
+          resolution: 'default',
+          ultrawide: false,
+          allowTearing: true,
+          vsync: false,
+          perfOverlay: false,
+          hidePipelineBanner: false,
+          useMfgUnlocker: true,
+          dsInput: 'auto',
+          dsTriggers: true,
+          dsTriggerStrength: 'strong',
+          dsLightbar: 'dynamic',
+          dsHaptics: true,
+          gameLanguage: 'auto',
+          autoMinimize: true,
+          skipIntro: true,
+          weatherFix: false,
+          rainFix: false,
+          dlssPreset: 'default',
+          dlssInt8: 'off',
+          asyncCompute: true,
+          prepareMode: 'full',
+          lazyPipelines: false,
+          gpuCrashDiagnostics: false,
+          subrenderWorkers: '0',
+          mipBias: '',
+          streamBudget: '',
+          cardBudget: '',
+          keptMipsMb: '',
+          dstorageCacheGb: '',
+          mfgUnlocker: '',
+          ultimateEdition: false,
+          viceCityPack: false
+        },
+        ini: {
+          display_mode: 'default',
+          hdr: 'default',
+          frame_rate: 'default',
+          gamma: 15,
+          panel_scale: 1,
+          upscaler: 'default',
+          upscaler_mode: 'default',
+          ray_reconstruction: 'off',
+          neural_rendering: 'off',
+          neural_rendering_scale: 'default',
+          upscaler_sharpening: 2,
+          frame_generation: 'default',
+          frame_generator: 'default',
+          reflex: 'default',
+          frame_warp: 'off',
+          frame_warp_reach: 'default',
+          texture_detail: 'default',
+          draw_scale: 8,
+          crowd_density: 8,
+          traffic_density: 8,
+          motion_blur: 'default',
+          depth_of_field: 'default',
+          vignette: 'default',
+          aim_vignette: 'default',
+          dark_edges: 'default',
+          heat_haze: 'default',
+          first_person: 'off',
+          first_person_fov: 0,
+          rain_fix: 'default',
+          upscaler_sharpener: 'default',
+          scaling_mode: 'default',
+          taa: 'default',
+          motion_blur_limit: 'default',
+          motion_blur_scale: 'default',
+          sync_interval: 'default',
+          ...experimentalDefaults
+        },
+        bindings: {
+          nativeAim: true,
+          aimSensitivity: 0.0015,
+          sensitivity: 0.135,
+          invertY: false,
+          menuMouse: true,
+          prompts: 'auto',
+          nativeActions: true,
+          autoPadLayout: true,
+          wheelWeaponSwitch: true,
+          keyboardDriving: true,
+          vehicleAutoCenter: 'auto',
+          sprintMode: 'tap',
+          keys: {
+            headlights: ['H'],
+            quickThrow: ['G'],
+            swapShoulder: ['X'],
+            dive: ['Ctrl'],
+            driveByAim: ['Mouse2'],
+            specialAbility: ['CapsLock', 'Mouse4'],
+            horn: ['N'],
+            handbrake: ['Space'],
+            yawLeft: ['Q'],
+            yawRight: ['E'],
+            pitchForward: ['Shift'],
+            pitchBack: ['Ctrl'],
+            landingGear: ['G'],
+            moveForward: ['W'],
+            moveBackward: ['S'],
+            moveLeft: ['A'],
+            moveRight: ['D'],
+            autoSprintKey: [],
+            fire: ['Mouse1'],
+            aim: ['Mouse2'],
+            sprint: ['Shift', 'Enter'],
+            reload: ['R', 'Backspace'],
+            jump: ['Space', 'X'],
+            enterVehicle: ['F'],
+            weaponWheel: ['Tab'],
+            cover: ['Q', 'Mouse5'],
+            crouch: ['Ctrl'],
+            lookBehind: ['C', 'Mouse3'],
+            pauseMenu: ['Esc'],
+            mapView: ['V'],
+            dpadUp: ['Up'],
+            dpadDown: ['Down'],
+            dpadLeft: ['Left'],
+            interact: ['E', 'Right'],
+            holdMouseRs: ['Alt'],
+            rsUp: ['I'],
+            rsDown: ['K'],
+            rsLeft: ['J'],
+            rsRight: ['L']
+          }
+        },
+        mods: {
+          nativeEnabled: true,
+          viseEnabled: false,
+          nativeFiles: [
+            { name: 'UltrawideHUD.asi', enabled: true, folder: 'mods' },
+            { name: 'NoIntroSkip.dll', enabled: true, folder: 'mods' },
+            { name: 'DebugCamera.asi', enabled: false, folder: 'extra' }
+          ],
+          viseFiles: [
+            { name: 'FreeCam.cs', enabled: true, folder: 'plugins' },
+            { name: 'WeatherSync.lua', enabled: false, folder: 'scripts' }
+          ]
+        },
+        system: {
+          checksFixed: { hags: true, gameMode: true, powerPlan: false, shaderCache: false },
+          runtimes: {
+            dlss: 'Verified',
+            dlssg: 'Verified',
+            dlssd: 'Not installed',
+            dlssnr: 'Not installed',
+            latewarp: 'Not installed',
+            xess: 'Verified',
+            fsr3: 'Verified'
+          }
+        },
+        logFilter: 'all',
+        logQuery: '',
+        autoScrollLogs: true,
+        logs: [
+          { cat: 'Launcher', level: 'info', time: '19:58:01', msg: 'Moonlight Launcher v0.7.5 initialized (Glassy UI).' },
+          { cat: 'Shaders', level: 'info', time: '19:58:02', msg: 'Pipeline cache ready: 2,140 cached shaders, 184 compiled pipelines.' },
+          { cat: 'Game', level: 'info', time: '19:58:03', msg: 'Console profile active: Series S (1920x1080 default).' },
+          { cat: 'Launcher', level: 'warn', time: '19:58:04', msg: 'Optional runtime nvngx_latewarp.dll not installed (needed only for Reflex 2 Frame Warp).' }
+        ]
+      };
+    }
+
+    const STORAGE_KEY = 'moonlight.ui.v1';
+    const DEFAULTS = createDefaultState();
+
+    function loadPersistedState() {
+      const base = createDefaultState();
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (!raw) return base;
+        const saved = JSON.parse(raw);
+        return {
+          ...base,
+          ...saved,
+          paths: { ...base.paths, ...(saved.paths || {}) },
+          launch: { ...base.launch, ...(saved.launch || {}) },
+          ini: { ...base.ini, ...(saved.ini || {}) },
+          bindings: {
+            ...base.bindings,
+            ...(saved.bindings || {}),
+            keys: { ...base.bindings.keys, ...(saved.bindings?.keys || {}) }
+          },
+          mods: { ...base.mods, ...(saved.mods || {}) },
+          system: {
+            checksFixed: { ...base.system.checksFixed, ...(saved.system?.checksFixed || {}) },
+            runtimes: { ...base.system.runtimes, ...(saved.system?.runtimes || {}) }
+          }
+        };
+      } catch {
+        return base;
+      }
+    }
+
+    function savePersistedState() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify({
+          activePage: state.activePage,
+          activeSection: state.activeSection,
+          gpuVendor: state.gpuVendor,
+          selectedTheme: state.selectedTheme,
+          customAccent: state.customAccent,
+          uiScale: state.uiScale,
+          launcherLanguage: state.launcherLanguage,
+          rememberWindowState: state.rememberWindowState,
+          presetActive: state.presetActive,
+          paths: state.paths,
+          launch: state.launch,
+          ini: state.ini,
+          bindings: state.bindings,
+          mods: state.mods,
+          system: state.system
+        }));
+      } catch {
+        // Ignore storage quota / sandbox restrictions
+      }
+    }
+
+    let state = loadPersistedState();
+    let toastTimer = null;
+    let pendingPathPick = null;
+
+    function showToast(msg) {
+      const el = document.getElementById('ml-toast');
+      if (!el) return;
+      el.textContent = msg;
+      el.classList.remove('hidden');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => el.classList.add('hidden'), 2600);
+      const sub = document.getElementById('footer-status-sub');
+      if (sub) sub.textContent = msg;
+    }
+
+    function downloadTextFile(filename, content, mime = 'text/plain;charset=utf-8') {
+      const blob = new Blob([content], { type: mime });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      showToast(`Downloaded ${filename}`);
+    }
+
+    const SECTIONS = [
+      { id: 'graphics', label: 'Display' },
+      { id: 'upscaling', label: 'Upscaling & Frame Gen' },
+      { id: 'quality', label: 'Quality & World' },
+      { id: 'effects', label: 'Effects & Camera' },
+      { id: 'keybinds', label: 'Mouse & Keyboard' },
+      { id: 'controller', label: 'Controller' },
+      { id: 'game', label: 'Moonlight & Game' },
+      { id: 'folders', label: 'Folders' },
+      { id: 'advanced', label: 'Advanced' },
+      { id: 'experimental', label: 'Experimental' }
+    ];
+
+    const PAGES = [
+      { id: 'play', label: 'Overview' },
+      { id: 'settings', label: 'Settings' },
+      { id: 'saves', label: 'Saves' },
+      { id: 'mods', label: 'Mods' },
+      { id: 'system', label: 'System' },
+      { id: 'logs', label: 'Logs' }
+    ];
+
+    function esc(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function getResolutionDims() {
+      const r = state.launch.resolution;
+      if (r && r !== 'default' && r.includes('x')) {
+        const [w, h] = r.split('x').map(Number);
+        if (w && h) return [w, h];
+      }
+      return state.launch.console === 'series-x' ? [3840, 2160] : [1920, 1080];
+    }
+
+    function getUpscalerFactor(mode) {
+      const effective = mode === 'default' ? 'performance' : mode;
+      switch (effective) {
+        case 'native': return 1;
+        case 'ultra quality': return 0.77;
+        case 'quality': return 2 / 3;
+        case 'balanced': return 0.58;
+        case 'performance': return 0.5;
+        case 'ultra performance': return 1 / 3;
+        default: return 0.5;
+      }
+    }
+
+    function formatGamma(idx) {
+      const val = (idx * 0.0533 + 1.6).toFixed(2);
+      return idx === 15 ? `Auto (${val})` : `${idx} · ${val}γ`;
+    }
+
+    function isItemChanged(store, key) {
+      if (store === 'launch') return state.launch[key] !== DEFAULTS.launch[key];
+      if (store === 'ini') return state.ini[key] !== DEFAULTS.ini[key];
+      if (store === 'paths') return state.paths[key] !== DEFAULTS.paths[key];
+      if (store === 'bindings') return JSON.stringify(state.bindings[key]) !== JSON.stringify(DEFAULTS.bindings[key]);
+      if (store === 'root') return state[key] !== DEFAULTS[key];
+      return false;
+    }
+
+    function countAllChanged() {
+      let count = 0;
+      for (const k of Object.keys(DEFAULTS.launch)) if (state.launch[k] !== DEFAULTS.launch[k]) count++;
+      for (const k of Object.keys(DEFAULTS.ini)) if (state.ini[k] !== DEFAULTS.ini[k]) count++;
+      for (const k of Object.keys(DEFAULTS.paths)) if (state.paths[k] !== DEFAULTS.paths[k]) count++;
+      for (const k of Object.keys(DEFAULTS.bindings)) {
+        if (k === 'keys') {
+          for (const bk of Object.keys(DEFAULTS.bindings.keys)) {
+            if (JSON.stringify(state.bindings.keys[bk]) !== JSON.stringify(DEFAULTS.bindings.keys[bk])) count++;
+          }
+        } else if (state.bindings[k] !== DEFAULTS.bindings[k]) {
+          count++;
+        }
+      }
+      if (state.selectedTheme !== DEFAULTS.selectedTheme) count++;
+      if (state.uiScale !== DEFAULTS.uiScale) count++;
+      if (state.launcherLanguage !== DEFAULTS.launcherLanguage) count++;
+      if (state.rememberWindowState !== DEFAULTS.rememberWindowState) count++;
+      return count;
+    }
+
+    function countSectionChanged(sectionId) {
+      if (sectionId === 'keybinds') {
+        let c = 0;
+        for (const k of Object.keys(DEFAULTS.bindings)) {
+          if (k === 'keys') {
+            for (const bk of Object.keys(DEFAULTS.bindings.keys)) {
+              if (JSON.stringify(state.bindings.keys[bk]) !== JSON.stringify(DEFAULTS.bindings.keys[bk])) c++;
+            }
+          } else if (state.bindings[k] !== DEFAULTS.bindings[k]) c++;
+        }
+        return c;
+      }
+      return getSectionItems(sectionId).filter((it) => it.store !== 'custom' && isItemChanged(it.store, it.key)).length;
+    }
+
+    function applyPreset(presetName) {
+      state.presetActive = presetName;
+      const isNv = state.gpuVendor === 'nvidia';
+      state.launch.useMfgUnlocker = isNv;
+      state.ini.upscaler = isNv ? 'dlss' : 'fsr';
+      state.ini.frame_generator = isNv ? 'dlss' : 'fsr';
+      state.ini.frame_generation = '2x';
+      if (isNv) state.ini.reflex = 'on';
+
+      if (presetName === 'performance') {
+        state.launch.console = 'series-s';
+        state.ini.upscaler_mode = 'performance';
+        state.ini.texture_detail = '1 level down';
+        state.ini.draw_scale = 6;
+        state.ini.crowd_density = 5;
+        state.ini.traffic_density = 5;
+        state.ini.motion_blur = 'off';
+      } else if (presetName === 'balanced') {
+        state.launch.console = 'series-s';
+        state.ini.upscaler_mode = 'quality';
+        state.ini.texture_detail = 'default';
+        state.ini.draw_scale = 8;
+        state.ini.crowd_density = 8;
+        state.ini.traffic_density = 8;
+        state.ini.motion_blur = 'default';
+      } else if (presetName === 'quality') {
+        state.launch.console = 'series-x';
+        state.ini.upscaler_mode = 'native';
+        state.ini.texture_detail = 'default';
+        state.ini.draw_scale = 9;
+        state.ini.crowd_density = 8;
+        state.ini.traffic_density = 8;
+        state.ini.motion_blur = 'default';
+      }
+      addLog('Launcher', 'info', `Applied ${presetName.toUpperCase()} preset (${isNv ? 'NVIDIA RTX' : 'FSR'}).`);
+      render();
+    }
+
+    function addLog(cat, level, msg) {
+      const time = new Date().toTimeString().slice(0, 8);
+      state.logs.push({ cat, level, time, msg });
+      if (state.logs.length > 200) state.logs.shift();
+    }
+
+    function applyThemeTokens() {
+      const root = document.getElementById('moonlight-root');
+      const preset = MOONLIGHT_THEMES[state.selectedTheme] || MOONLIGHT_THEMES.host;
+      const allKeys = Object.keys(MOONLIGHT_THEMES.aurora.tokens);
+      allKeys.forEach((k) => root.style.removeProperty(k));
+      if (preset.tokens) {
+        Object.entries(preset.tokens).forEach(([k, v]) => root.style.setProperty(k, v));
+      }
+      if (state.customAccent) {
+        root.style.setProperty('--primary', state.customAccent);
+        root.style.setProperty('--accent', state.customAccent);
+      }
+    }
+
+    function getResolutionOptions() {
+      const defLabel = state.launch.console === 'series-x'
+        ? 'Default (3840×2160 · Series X)'
+        : 'Default (1920×1080 · Series S)';
+      return [
+        { value: 'default', label: defLabel },
+        { value: '3840x2400', label: '3840×2400' },
+        { value: '3840x2160', label: '3840×2160 (4K)' },
+        { value: '3440x1440', label: '3440×1440 (Ultrawide)' },
+        { value: '2560x1600', label: '2560×1600' },
+        { value: '2560x1440', label: '2560×1440 (1440p)' },
+        { value: '1920x1200', label: '1920×1200' },
+        { value: '1920x1080', label: '1920×1080 (1080p)' },
+        { value: '1680x1050', label: '1680×1050' },
+        { value: '1664x936', label: '1664×936' },
+        { value: '1280x800', label: '1280×800' },
+        { value: '1280x720', label: '1280×720 (720p)' }
+      ];
+    }
+
+    function getUpscalerModeOptions() {
+      const [w, h] = getResolutionDims();
+      const fmt = (m, label) => {
+        const f = getUpscalerFactor(m);
+        return `${label} · ${Math.round(w * f)}×${Math.round(h * f)}`;
+      };
+      const allowNative = !(state.launch.console === 'series-s' && state.gpuVendor !== 'nvidia') && w <= 2560;
+      const opts = [{ value: 'default', label: fmt('default', 'Auto') }];
+      if (allowNative) opts.push({ value: 'native', label: fmt('native', 'Native / DLAA') });
+      opts.push(
+        { value: 'ultra quality', label: fmt('ultra quality', 'Ultra Quality') },
+        { value: 'quality', label: fmt('quality', 'Quality') },
+        { value: 'balanced', label: fmt('balanced', 'Balanced') },
+        { value: 'performance', label: fmt('performance', 'Performance') },
+        { value: 'ultra performance', label: fmt('ultra performance', 'Ultra Performance') }
+      );
+      return opts;
+    }
+
+    function getSectionItems(sectionId) {
+      const isNv = state.gpuVendor === 'nvidia';
+      const upscalerOff = state.ini.upscaler === 'off';
+      const upscalerIsDlss = state.ini.upscaler === 'dlss' || (state.ini.upscaler === 'default' && isNv);
+      const fgOff = state.ini.frame_generation === 'default' || state.ini.frame_generation === 'off';
+      const fgIsNonDlss = state.ini.frame_generator === 'fsr' || state.ini.frame_generator === 'xess';
+
+      if (sectionId === 'graphics') {
+        return [
+          {
+            store: 'launch', key: 'console', label: 'Console Profile', type: 'segmented',
+            desc: 'Series S uses less video memory. Series X shows more detail.',
+            options: [{ value: 'series-s', label: 'Series S' }, { value: 'series-x', label: 'Series X' }]
+          },
+          {
+            store: 'ini', key: 'display_mode', label: 'Window mode', type: 'segmented',
+            desc: 'Press Alt+Enter to switch between windowed and borderless.',
+            options: [{ value: 'default', label: 'Borderless' }, { value: 'windowed', label: 'Windowed' }]
+          },
+          { store: 'ini', key: 'hdr', label: 'HDR10', type: 'toggle-ini', desc: 'Turn on HDR in your display settings first.' },
+          { store: 'launch', key: 'resolution', label: 'Resolution', type: 'select', desc: 'Display output resolution.', options: getResolutionOptions() },
+          { store: 'launch', key: 'ultrawide', label: 'Ultrawide', type: 'toggle', desc: 'Enable 21:9 / ultrawide presentation support.' },
+          { store: 'launch', key: 'allowTearing', label: 'Allow tearing', type: 'toggle', desc: 'Reduces input delay. Turn off if you see horizontal lines.' },
+          { store: 'launch', key: 'vsync', label: 'VSync', type: 'toggle', desc: 'Prevents screen tearing but can add input delay.' },
+          {
+            store: 'ini', key: 'frame_rate', label: 'Frame-rate cap', type: 'segmented', desc: 'Maximum frame rate target.',
+            options: [{ value: 'default', label: 'Auto' }, { value: '20', label: '20' }, { value: '30', label: '30' }, { value: '40', label: '40' }, { value: '60', label: '60' }]
+          },
+          { store: 'ini', key: 'gamma', label: 'Gamma', type: 'slider', min: 0, max: 30, step: 1, desc: 'Display gamma calibration (1.60γ – 3.20γ).', format: (v) => formatGamma(Number(v)) },
+          { store: 'launch', key: 'perfOverlay', label: 'Performance Overlay', type: 'toggle', desc: 'Press F9 to show FPS, frame time and video memory use.' },
+          { store: 'ini', key: 'panel_scale', label: 'Performance overlay size', type: 'slider', min: 0, max: 4, step: 1, desc: 'Size of the F9 performance overlay. Smaller covers less of the HUD.', format: (v) => PANEL_SCALE_CHOICES[Number(v)] || '100%' },
+          { store: 'launch', key: 'hidePipelineBanner', label: 'Hide compilation progress', type: 'toggle', desc: 'Hides the progress bar. Compilation continues in the background.' }
+        ];
+      }
+
+      if (sectionId === 'upscaling') {
+        const upOpts = [
+          { value: 'default', label: 'Auto' },
+          { value: 'off', label: 'Game Default (TAAU)' },
+          ...(isNv ? [{ value: 'dlss', label: 'DLSS' }] : []),
+          { value: 'fsr', label: 'FSR' },
+          { value: 'xess', label: 'XeSS' }
+        ];
+        const fgOpts = [
+          { value: 'default', label: 'Auto' },
+          ...(isNv ? [{ value: 'dlss', label: 'DLSS' }] : []),
+          { value: 'fsr', label: 'FSR' },
+          { value: 'xess', label: 'XeSS' }
+        ];
+        return [
+          { store: 'ini', key: 'upscaler', label: 'Upscaler', type: 'segmented', desc: 'Auto uses DLSS where the card has it, else FSR.', options: upOpts },
+          { store: 'ini', key: 'upscaler_mode', label: 'Upscaler mode', type: 'select', desc: 'Internal render resolution before upscaling.', disabled: upscalerOff, options: getUpscalerModeOptions() },
+          { store: 'ini', key: 'ray_reconstruction', label: 'Ray Reconstruction', type: 'toggle-ini', disabled: !isNv || upscalerOff || state.ini.upscaler === 'fsr' || state.ini.upscaler === 'xess', desc: 'Uses DLSS to reduce noise in reflections and lighting.' },
+          { store: 'ini', key: 'neural_rendering', label: 'Neural Rendering (DLSS 5)', type: 'toggle-ini', disabled: !isNv || upscalerOff, desc: 'Experimental DLSS 5 lighting and detail, off by default. Requires native Windows RTX 20–50 GPU, a current driver, and an active upscaler. Reduces FPS and uses more VRAM.' },
+          {
+            store: 'ini', key: 'neural_rendering_scale', label: 'Neural Rendering resolution', type: 'segmented',
+            disabled: state.ini.neural_rendering !== 'on' || !isNv || upscalerOff,
+            desc: 'At 25%, the model processes fewer pixels, but lighting and fine detail may look softer. Display resolution stays the same.',
+            options: [{ value: 'default', label: '100%' }, { value: '75%', label: '75%' }, { value: '50%', label: '50%' }, { value: '25%', label: '25%' }]
+          },
+          { store: 'ini', key: 'upscaler_sharpening', label: 'Upscaler sharpening', type: 'slider', min: 0, max: 10, step: 1, disabled: upscalerOff, desc: 'Post-upscale sharpening strength.', format: (v) => Number(v) === 2 ? 'Auto (0.2)' : SHARPEN_CHOICES[Number(v)] },
+          { store: 'ini', key: 'frame_generation', label: 'Frame generation', type: 'segmented', desc: 'Adds extra frames for smoother motion.', options: [{ value: 'default', label: 'Off' }, { value: '2x', label: '2×' }, { value: '3x', label: '3×' }, { value: '4x', label: '4×' }] },
+          { store: 'ini', key: 'frame_generator', label: 'Frame generator', type: 'segmented', disabled: fgOff, desc: 'DLSS needs an RTX card. FSR works on most GPUs.', options: fgOpts },
+          { store: 'launch', key: 'useMfgUnlocker', label: 'Frame generation unlocker', type: 'toggle', disabled: !isNv || fgOff || fgIsNonDlss, desc: 'Enables DLSS frame generation on RTX 20, 30 and 40 series cards.' },
+          { store: 'ini', key: 'reflex', label: 'NVIDIA Reflex', type: 'segmented', disabled: !isNv, desc: 'Reduces the delay between input and what you see.', options: [{ value: 'default', label: 'Auto' }, { value: 'off', label: 'Off' }, { value: 'on', label: 'On' }, { value: 'boost', label: 'Boost' }] },
+          { store: 'ini', key: 'frame_warp', label: 'Reflex 2 Frame Warp', type: 'toggle-ini', disabled: !isNv || upscalerOff, desc: 'Experimental. Adjusts the camera just before display without moving the HUD. Requires NVIDIA RTX, nvngx_latewarp.dll, and an active upscaler. FSR/XeSS FG unsupported.' },
+          {
+            store: 'ini', key: 'frame_warp_reach', label: 'Frame Warp reach', type: 'select',
+            disabled: state.ini.frame_warp !== 'on' || !isNv || upscalerOff,
+            desc: 'Limits how far Frame Warp can rotate each frame. Default 1.9° matches the NGX single-pass gather kernel.',
+            options: [{ value: 'default', label: 'Auto (1.9)' }, { value: '1.0', label: '1.0' }, { value: '1.5', label: '1.5' }, { value: '1.9', label: '1.9' }, { value: '2.5', label: '2.5' }, { value: '3.0', label: '3.0' }, { value: '4.0', label: '4.0' }]
+          }
+        ];
+      }
+
+      if (sectionId === 'quality') {
+        return [
+          { store: 'ini', key: 'texture_detail', label: 'Texture detail', type: 'segmented', desc: 'Lower this if you run out of video memory.', options: [{ value: 'default', label: 'Full' }, { value: '1 level down', label: '−1 Level' }, { value: '2 levels down', label: '−2 Levels' }] },
+          { store: 'ini', key: 'draw_scale', label: 'Draw distance scale', type: 'slider', min: 0, max: 10, step: 1, desc: 'Lower this to show fewer distant objects and improve FPS.', format: (v) => Number(v) === 8 ? 'Auto (100%)' : DRAW_SCALE_CHOICES[Number(v)] },
+          { store: 'ini', key: 'crowd_density', label: 'Crowd density', type: 'slider', min: 0, max: 10, step: 1, desc: 'Fewer pedestrians can improve FPS in busy areas.', format: (v) => Number(v) === 8 ? 'Auto (100%)' : DENSITY_CHOICES[Number(v)] },
+          { store: 'ini', key: 'traffic_density', label: 'Traffic density', type: 'slider', min: 0, max: 10, step: 1, desc: 'Fewer vehicles can improve FPS in busy areas.', format: (v) => Number(v) === 8 ? 'Auto (100%)' : DENSITY_CHOICES[Number(v)] }
+        ];
+      }
+
+      if (sectionId === 'effects') {
+        const triOpts = [{ value: 'default', label: 'Auto' }, { value: 'off', label: 'Off' }, { value: 'on', label: 'On' }];
+        return [
+          { store: 'ini', key: 'motion_blur', label: 'Motion blur', type: 'segmented', desc: 'Camera and object motion blur.', options: triOpts },
+          { store: 'ini', key: 'depth_of_field', label: 'Depth of field', type: 'segmented', desc: 'Blurs objects outside the focus area.', options: triOpts },
+          { store: 'ini', key: 'vignette', label: 'Vignette', type: 'segmented', desc: 'Darkens the corners of the screen.', options: triOpts },
+          { store: 'ini', key: 'aim_vignette', label: 'Aim and speed vignette', type: 'segmented', desc: 'Darkens corners when aiming or driving fast.', options: triOpts },
+          { store: 'ini', key: 'dark_edges', label: 'Dark screen edges', type: 'segmented', desc: 'Turn back on if you see blocky edges.', options: triOpts },
+          { store: 'ini', key: 'heat_haze', label: 'Heat haze', type: 'segmented', desc: 'Adds a shimmer above hot surfaces.', options: triOpts },
+          { store: 'ini', key: 'first_person', label: 'First-person view', type: 'toggle-ini', desc: "Switches to the character's view on foot and while driving. F7 also toggles it. Game build 1.0.2.1 only." },
+          { store: 'ini', key: 'first_person_fov', label: 'First-person FOV', type: 'slider', min: 0, max: 51, step: 1, desc: 'Base horizontal field of view at 16:9. Zoom still works.', format: (v) => Number(v) === 0 ? 'Default' : `${69 + Number(v)}°` }
+        ];
+      }
+
+      if (sectionId === 'controller') {
+        const sdl = state.launch.dsInput === 'sdl';
+        return [
+          { store: 'launch', key: 'dsInput', label: 'PlayStation input', type: 'select', desc: 'Auto keeps your input overrides. Try SDL if your controller does not respond.', options: [{ value: 'auto', label: 'Auto' }, { value: 'native', label: 'Native input' }, { value: 'sdl', label: 'SDL' }] },
+          { store: 'launch', key: 'dsTriggers', label: 'DualSense Adaptive Triggers', type: 'toggle', disabled: sdl, desc: 'Enable resistive adaptive trigger feedback.' },
+          { store: 'launch', key: 'dsTriggerStrength', label: 'Trigger Strength', type: 'select', disabled: sdl, desc: 'Adaptive trigger resistance level.', options: [{ value: 'strong', label: 'Strong (PS5)' }, { value: 'medium', label: 'Medium' }, { value: 'weak', label: 'Weak' }, { value: 'off', label: 'Off' }] },
+          { store: 'launch', key: 'dsLightbar', label: 'Light Bar', type: 'select', disabled: sdl, desc: 'DualSense LED light bar color behavior.', options: [{ value: 'dynamic', label: 'Dynamic (game)' }, { value: 'off', label: 'Off' }, { value: 'blue', label: 'Blue' }, { value: 'red', label: 'Red' }, { value: 'amber', label: 'Amber' }, { value: 'magenta', label: 'Magenta' }, { value: 'white', label: 'White' }] },
+          { store: 'launch', key: 'dsHaptics', label: 'DualSense Haptics (USB)', type: 'toggle', desc: 'Connect by USB for detailed vibration effects.' }
+        ];
+      }
+
+      if (sectionId === 'game') {
+        return [
+          {
+            store: 'root', key: 'launcherLanguage', label: 'Moonlight Language', type: 'select',
+            desc: 'Language used by the Moonlight launcher interface.',
+            options: [
+              { value: 'auto', label: 'Follow system language' }, { value: 'en', label: 'English' }, { value: 'ar', label: 'العربية' },
+              { value: 'zh-CN', label: '简体中文' }, { value: 'zh-TW', label: '繁體中文' }, { value: 'es', label: 'Español' },
+              { value: 'pt-BR', label: 'Português (Brasil)' }, { value: 'fr', label: 'Français' }, { value: 'de', label: 'Deutsch' },
+              { value: 'ru', label: 'Русский' }, { value: 'it', label: 'Italiano' }, { value: 'pl', label: 'Polski' },
+              { value: 'tr', label: 'Türkçe' }, { value: 'ja', label: '日本語' }, { value: 'ko', label: '한국어' }
+            ]
+          },
+          { store: 'root', key: 'uiScale', label: 'Interface size', type: 'segmented', desc: 'Moonlight UI zoom scale.', options: [{ value: 'auto', label: 'Auto' }, { value: '0.9', label: '90%' }, { value: '1', label: '100%' }, { value: '1.15', label: '115%' }, { value: '1.3', label: '130%' }] },
+          { store: 'root', key: 'selectedTheme', label: 'Glass Color Theme', type: 'theme-chips', desc: 'Switch between Moonlight frosted glass themes or inherit your host theme.' },
+          { store: 'custom', key: 'palette', label: 'Glass Studio', type: 'action-btn', btnLabel: 'Open Glass Studio', desc: 'Customize Moonlight glass presets and accent glow.' },
+          { store: 'custom', key: 'version', label: 'Moonlight build', type: 'action-btn', btnLabel: 'v0.7.5 · Check releases', desc: 'Moonlight build version (upstream GPL-3.0 engine).' },
+          { store: 'root', key: 'rememberWindowState', label: 'Remember window size and maximized state', type: 'toggle', desc: 'Restores launcher geometry on next open.' },
+          { store: 'custom', key: 'desktopShortcut', label: 'Desktop shortcut', type: 'shortcut-btns', desc: 'One click starts the game with these Moonlight settings.' },
+          {
+            store: 'launch', key: 'gameLanguage', label: 'Game Language', type: 'select',
+            desc: 'In-game locale override.',
+            options: [
+              { value: 'auto', label: 'System Default' }, { value: 'en-US', label: 'English' }, { value: 'fr-FR', label: 'Français' },
+              { value: 'de-DE', label: 'Deutsch' }, { value: 'it-IT', label: 'Italiano' }, { value: 'es-ES', label: 'Español (España)' },
+              { value: 'es-MX', label: 'Español (Latinoamérica)' }, { value: 'pt-BR', label: 'Português (Brasil)' }, { value: 'pt-PT', label: 'Português (Portugal)' },
+              { value: 'ru-RU', label: 'Русский' }, { value: 'pl-PL', label: 'Polski' }, { value: 'ko-KR', label: '한국어' },
+              { value: 'zh-CN', label: '简体中文' }, { value: 'zh-TW', label: '繁體中文' }
+            ]
+          },
+          { store: 'launch', key: 'autoMinimize', label: 'Minimize Moonlight While Playing', type: 'toggle', desc: 'Restores Moonlight when you quit the game.' },
+          { store: 'launch', key: 'skipIntro', label: 'Skip Intro Movies', type: 'toggle', desc: 'Bypass startup logos on launch.' },
+          { store: 'launch', key: 'weatherFix', label: 'Dynamic Weather Fix (Experimental)', type: 'toggle', desc: 'Try this if the weather stops changing.' },
+          { store: 'launch', key: 'rainFix', label: 'Rain Fix (Experimental)', type: 'toggle', desc: 'Restores missing rain in free roam on build 1.0.2.1. Missions and cutscenes keep their own weather.' },
+          { store: 'ini', key: 'rain_fix', label: 'Rain Fix override (F10)', type: 'segmented', desc: 'Auto follows the launcher toggle. On or Off overrides it and is saved by F10.', options: [{ value: 'default', label: 'Auto' }, { value: 'off', label: 'Off' }, { value: 'on', label: 'On' }] }
+        ];
+      }
+
+      if (sectionId === 'folders') {
+        return [
+          { store: 'paths', key: 'gameDir', label: 'Game Folder', type: 'path', desc: 'Folder containing game_scarlett_master.exe' },
+          { store: 'paths', key: 'coreExe', label: 'Moonlight Core', type: 'path', desc: 'Path to the Moonlight compatibility core' },
+          { store: 'paths', key: 'dataDir', label: 'Data Directory', type: 'path', desc: 'Saves and settings.ini' },
+          { store: 'paths', key: 'cacheDir', label: 'Shader Cache Directory', type: 'path', desc: 'Compiled shaders and pipeline cache', extraBtn: 'Open shader cache' },
+          { store: 'paths', key: 'bindings', label: 'Mouse & Keyboard Bindings', type: 'path', clearable: true, desc: 'Optional custom bindings.ini file' },
+          { store: 'custom', key: 'importSaves', label: 'Saves', type: 'action-btn', btnLabel: 'Import saves', desc: 'Open Saves tab to import or back up save slots.' },
+          ...(isNv ? [{ store: 'custom', key: 'driverProfile', label: 'NVIDIA Driver Shader Profile', type: 'action-btn', btnLabel: 'Apply NV Profile', desc: 'Changes NVIDIA driver settings. May ask for administrator approval.' }] : [])
+        ];
+      }
+
+      if (sectionId === 'advanced') {
+        return [
+          { group: 'DLSS & Performance', store: 'launch', key: 'dlssPreset', label: 'DLSS model preset', type: 'select', disabled: !isNv || !upscalerIsDlss, desc: 'Changes how DLSS rebuilds the image. Leave on Auto if unsure.', options: ['default', 'M', 'L', 'K', 'J', 'E', 'D', 'C', 'B', 'A'].map((v) => ({ value: v, label: v === 'default' ? 'Default (K)' : v })) },
+          {
+            group: 'DLSS & Performance', store: 'launch', key: 'dlssInt8', label: 'DLSS INT8 Acceleration (RTX 20/30)', type: 'select',
+            desc: 'Speeds up DLSS on RTX 20 and 30 series cards. Replaces the frame generation unlocker when active.',
+            options: [
+              { value: 'off', label: 'Off (Stock FP16)' }, { value: 'auto-precision', label: 'Auto · Precision (INT8)' },
+              { value: 'auto-performance', label: 'Auto · Performance (INT8 2:4)' }, { value: 'm-int8', label: 'Preset M · Precision (INT8)' },
+              { value: 'm-perf', label: 'Preset M · Performance (INT8 2:4)' }, { value: 'l-int8', label: 'Preset L · Precision (INT8)' },
+              { value: 'l-perf', label: 'Preset L · Performance (INT8 2:4)' }
+            ]
+          },
+          { group: 'DLSS & Performance', store: 'ini', key: 'upscaler_sharpener', label: 'DLSS sharpener', type: 'segmented', disabled: !upscalerIsDlss || Number(state.ini.upscaler_sharpening) === 0, desc: 'RCAS reduces halos. CAS brings out fine detail.', options: [{ value: 'default', label: 'RCAS' }, { value: 'cas', label: 'CAS' }] },
+          { group: 'DLSS & Performance', store: 'launch', key: 'asyncCompute', label: 'Async Compute Queue', type: 'toggle', desc: 'Can improve smoothness. Turn off if your graphics driver crashes.' },
+          { group: 'DLSS & Performance', store: 'launch', key: 'prepareMode', label: 'Shader preparation', type: 'select', desc: 'Full prepares the most before play. Balanced uses your play history. Fast saves time but may cause more stutter in new areas.', options: [{ value: 'full', label: 'Full' }, { value: 'balanced', label: 'Balanced' }, { value: 'fast', label: 'Fast' }] },
+          { group: 'DLSS & Performance', store: 'launch', key: 'lazyPipelines', label: 'Lazy Pipeline Compilation', type: 'toggle', desc: 'Loads faster but new areas may stutter the first time.' },
+          { group: 'DLSS & Performance', store: 'launch', key: 'gpuCrashDiagnostics', label: 'GPU crash details', type: 'toggle', desc: 'Save extra details in moonlight.log after a GPU crash. May reduce performance.' },
+          { group: 'DLSS & Performance', store: 'launch', key: 'subrenderWorkers', label: 'Rendering threads', type: 'select', desc: 'Choose Auto to match your CPU or select 5 to 8 rendering threads.', options: [{ value: '0', label: 'Auto' }, { value: '5', label: '5' }, { value: '6', label: '6' }, { value: '7', label: '7' }, { value: '8', label: '8' }] },
+          { group: 'DLSS & Performance', store: 'launch', key: 'mipBias', label: 'Texture Mip Bias', type: 'number', step: 'any', placeholder: 'Auto', desc: 'Lower values sharpen textures but may cause shimmer.' },
+          { group: 'DLSS & Performance', store: 'launch', key: 'streamBudget', label: 'Stream Budget', type: 'number', min: 1, step: '1', unit: 'MB', placeholder: 'Default', desc: 'Streaming memory cap in MB.' },
+          { group: 'DLSS & Performance', store: 'launch', key: 'cardBudget', label: 'Video memory limit', type: 'number', min: 1, step: '1', unit: 'MB', placeholder: 'Default', desc: 'Reported GPU video memory budget in MB.' },
+          { group: 'DLSS & Performance', store: 'launch', key: 'keptMipsMb', label: 'Texture cache', type: 'number', min: 1, step: '1', unit: 'MiB', placeholder: 'Auto', desc: 'Keeps textures in video memory to reduce reloading. Leave blank for Auto.' },
+          { group: 'DLSS & Performance', store: 'launch', key: 'dstorageCacheGb', label: 'DirectStorage Cache Cap', type: 'number', min: 0, step: '1', unit: 'GB', placeholder: '256', desc: 'Disk cache size cap for DirectStorage.' },
+          { group: 'DLSS & Performance', store: 'ini', key: 'scaling_mode', label: "Render scale (title's)", type: 'select', desc: 'Sets the render resolution when upscaling is off.', options: ['default', '1/1', '1/2', '2/3', '3/4', '4/5', '5/6', '7/8', '9/10', '11/12', '14/15', '29/30'].map((v) => ({ value: v, label: v === 'default' ? 'Auto' : v })) },
+          { group: 'DLSS & Performance', store: 'ini', key: 'taa', label: 'Temporal anti-aliasing', type: 'segmented', desc: 'Smooths jagged edges over several frames.', options: [{ value: 'default', label: 'Auto' }, { value: '0', label: 'Off (0)' }, { value: '1', label: '1' }, { value: '2', label: '2' }] },
+          { group: 'DLSS & Performance', store: 'ini', key: 'motion_blur_limit', label: 'Motion blur limit', type: 'select', desc: 'Maximum motion blur sample budget.', options: ['default', '4', '8', '12', '16', '24', '32'].map((v) => ({ value: v, label: v === 'default' ? 'Auto' : v })) },
+          { group: 'DLSS & Performance', store: 'ini', key: 'motion_blur_scale', label: 'Motion blur scale', type: 'select', desc: 'Motion blur vector multiplier.', options: ['default', '0.25', '0.5', '0.75', '1', '1.5', '2'].map((v) => ({ value: v, label: v === 'default' ? 'Auto' : v })) },
+          { group: 'DLSS & Performance', store: 'ini', key: 'sync_interval', label: 'Sync interval', type: 'select', desc: 'How many screen refreshes each frame stays visible.', options: ['default', '1', '2', '3', '4'].map((v) => ({ value: v, label: v === 'default' ? 'Auto' : v })) },
+          { group: 'Overrides & Entitlements', store: 'launch', key: 'mfgUnlocker', label: 'Custom MFG-Unlocker DLL', type: 'path', clearable: true, desc: 'Leave blank to use the built-in file.' },
+          { group: 'Overrides & Entitlements', store: 'launch', key: 'ultimateEdition', label: 'Ultimate Edition', type: 'toggle', desc: 'Enable if you own this edition.' },
+          { group: 'Overrides & Entitlements', store: 'launch', key: 'viceCityPack', label: 'Vice City Pack', type: 'toggle', desc: 'Enable if you own this pack.' },
+          { group: 'Overrides & Entitlements', store: 'paths', key: 'shaderReplace', label: 'Shader Replacements Folder', type: 'path', clearable: true, desc: 'Leave blank to use bundled shader-replace/' }
+        ];
+      }
+
+      if (sectionId === 'experimental') {
+        const list = [];
+        EXPERIMENTAL_GROUPS.forEach((g) => {
+          g.items.forEach((it) => {
+            list.push({
+              group: g.title,
+              store: 'ini',
+              key: it.key,
+              label: it.label,
+              desc: `settings.ini key: ${it.key}`,
+              type: it.type === 'tristate' ? 'segmented' : 'select',
+              options: it.type === 'tristate'
+                ? [{ value: 'default', label: 'Auto' }, { value: 'off', label: 'Off' }, { value: 'on', label: 'On' }]
+                : [{ value: 'default', label: 'Auto' }, ...it.choices.map((c) => ({ value: c.toLowerCase(), label: c }))]
+            });
+          });
+        });
+        return list;
+      }
+
+      return [];
+    }
+
+    function renderPrimaryNav() {
+      const nav = document.getElementById('primary-nav');
+      const issuesCount = Object.values(state.system.checksFixed).filter((v) => !v).length;
+      nav.innerHTML = PAGES.map((p) => {
+        const active = state.activePage === p.id;
+        let badge = '';
+        if (p.id === 'system' && issuesCount > 0) {
+          badge = `<span class="px-1.5 py-0.5 rounded-full text-xs font-semibold bg-[var(--warning)] text-[var(--primary-foreground)]">${issuesCount}</span>`;
+        } else if (p.id === 'logs' && state.running) {
+          badge = `<span class="inline-block w-2 h-2 rounded-full bg-[var(--success)] animate-pulse"></span>`;
+        }
+        return `
+          <button type="button" role="tab" aria-selected="${active}" data-page="${p.id}"
+            class="glass-btn flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
+              active
+                ? 'bg-[var(--primary)] text-[var(--primary-foreground)] shadow-sm'
+                : 'text-[var(--muted-foreground)] hover:text-[var(--foreground)] hover:bg-[var(--secondary)]'
+            }">
+            <span>${esc(p.label)}</span>
+            ${badge}
+          </button>`;
+      }).join('');
+    }
+
+    function renderPlayPage() {
+      const [rw, rh] = getResolutionDims();
+      const scale = getUpscalerFactor(state.ini.upscaler_mode);
+      const renderWxH = `${Math.round(rw * scale)}×${Math.round(rh * scale)}`;
+      const upscalerVal = state.ini.upscaler;
+      const fgVal = state.ini.frame_generation;
+      const gpuLabel = state.gpuVendor === 'nvidia' ? 'NVIDIA GeForce RTX 4080 (16 GB)' : 'AMD Radeon RX 7900 XTX (24 GB)';
+      const missingCount = Object.values(state.system.runtimes).filter((v) => v !== 'Verified').length;
+      const circumference = 2 * Math.PI * 36;
+      const dashOffset = circumference - (state.prepProgress / 100) * circumference;
+
+      return `
+        <div class="panel-anim space-y-5">
+          <!-- Hero Glass Overview Card -->
+          <section class="glass-surface rounded-2xl p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+            <div class="space-y-2 max-w-2xl">
+              <div class="inline-flex items-center gap-2 px-2.5 py-1 rounded-full glass-sub text-xs text-[var(--primary)] font-medium">
+                <span class="w-2 h-2 rounded-full bg-[var(--primary)] animate-pulse"></span>
+                Moonlight Desktop Edition · v0.7.5
+              </div>
+              <h1 class="text-xl md:text-2xl font-bold tracking-tight text-[var(--foreground)]">Moonlight Command Center</h1>
+              <p class="text-xs text-[var(--muted-foreground)] leading-relaxed">
+                Configure D3D12 upscaling, frame generation, input bindings, mods, and experimental engine parameters with real-time INI output.
+              </p>
+              <div class="flex flex-wrap gap-2 pt-1">
+                <span class="px-2.5 py-1 rounded-lg glass-sub text-xs text-[var(--muted-foreground)]">GPU: <strong class="text-[var(--foreground)]">${esc(gpuLabel)}</strong></span>
+                <span class="px-2.5 py-1 rounded-lg glass-sub text-xs text-[var(--muted-foreground)]">Render Target: <strong class="font-mono text-[var(--foreground)]">${esc(renderWxH)}</strong></span>
+              </div>
+            </div>
+
+            <!-- Animated Shader Readiness Gauge -->
+            <div class="flex items-center gap-4 p-4 rounded-2xl glass-sub shrink-0">
+              <svg class="w-20 h-20 -rotate-90" viewBox="0 0 88 88">
+                <circle cx="44" cy="44" r="36" stroke="currentColor" stroke-width="7" fill="none" class="opacity-20 text-[var(--muted-foreground)]" />
+                <circle cx="44" cy="44" r="36" stroke="var(--primary)" stroke-width="7" fill="none" stroke-linecap="round"
+                  stroke-dasharray="${circumference}" stroke-dashoffset="${dashOffset}" style="transition: stroke-dashoffset 400ms cubic-bezier(0.16, 1, 0.3, 1);" />
+              </svg>
+              <div class="space-y-1">
+                <div class="text-xs text-[var(--muted-foreground)]">Shader Cache</div>
+                <div class="text-lg font-bold font-mono text-[var(--foreground)]">${state.prepProgress}%</div>
+                <button type="button" id="btn-sim-prep" class="glass-btn px-2.5 py-1 rounded-lg text-xs font-medium bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)]">
+                  Re-compile
+                </button>
+              </div>
+            </div>
+          </section>
+
+          <!-- Metric Glass Tiles -->
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <div class="glass-surface rounded-2xl p-4 space-y-1">
+              <div class="text-xs text-[var(--muted-foreground)]">Game Folder</div>
+              <div class="text-xs font-mono font-medium text-[var(--foreground)] truncate">${esc(state.paths.gameDir)}</div>
+            </div>
+            <div class="glass-surface rounded-2xl p-4 space-y-1">
+              <div class="text-xs text-[var(--muted-foreground)]">Runtimes</div>
+              <div class="text-xs font-semibold text-[var(--foreground)]">${7 - missingCount}/7 Verified · ${missingCount} Optional</div>
+            </div>
+            <div class="glass-surface rounded-2xl p-4 space-y-1">
+              <div class="text-xs text-[var(--muted-foreground)]">Pipelines</div>
+              <div class="text-xs font-semibold text-[var(--foreground)]">2,140 Cached · 184 Active</div>
+            </div>
+            <div class="glass-surface rounded-2xl p-4 space-y-1">
+              <div class="text-xs text-[var(--muted-foreground)]">PC Health</div>
+              <div class="text-xs font-semibold text-[var(--foreground)]">${Object.values(state.system.checksFixed).filter(Boolean).length}/4 Optimizations Active</div>
+            </div>
+          </div>
+
+          <!-- Interactive Preset Cards + Quick Tune -->
+          <section class="glass-surface rounded-2xl p-5 space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[var(--border)]">
+              <div>
+                <h2 class="text-sm font-semibold text-[var(--foreground)]">Quick Graphics Profiles</h2>
+                <p class="text-xs text-[var(--muted-foreground)]">Select a profile card or fine-tune individual graphics controls.</p>
+              </div>
+              <button type="button" data-jump-settings="graphics" class="text-xs font-medium text-[var(--primary)] hover:underline">
+                Open all 10 setting tabs →
+              </button>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              ${[
+                { id: 'performance', title: 'Performance', sub: 'Series S · Performance · 80% Draw · 65% Crowd' },
+                { id: 'balanced', title: 'Balanced', sub: 'Series S · Quality · Full Textures · 100% World' },
+                { id: 'quality', title: 'Quality', sub: 'Series X · Native DLAA · 125% Draw Distance' }
+              ].map((p) => {
+                const active = state.presetActive === p.id;
+                return `
+                  <button type="button" data-preset="${p.id}" class="glass-btn text-left p-4 rounded-2xl border transition-all ${
+                    active
+                      ? 'bg-[var(--primary)] text-[var(--primary-foreground)] border-[var(--primary)] shadow-md'
+                      : 'glass-sub text-[var(--foreground)] hover:border-[var(--primary)]'
+                  }">
+                    <div class="text-sm font-semibold">${esc(p.title)}</div>
+                    <div class="text-xs mt-1 ${active ? 'opacity-90' : 'text-[var(--muted-foreground)]'}">${esc(p.sub)}</div>
+                  </button>`;
+              }).join('')}
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
+              <div class="space-y-1.5">
+                <label class="text-xs font-medium text-[var(--foreground)] block">Console Profile</label>
+                <div class="inline-flex rounded-xl p-1 glass-sub">
+                  ${[{ v: 'series-s', l: 'Series S' }, { v: 'series-x', l: 'Series X' }].map((o) => `
+                    <button type="button" data-quick-launch="console" data-val="${o.v}" class="glass-btn px-3 py-1.5 rounded-lg text-xs font-medium ${
+                      state.launch.console === o.v ? 'bg-[var(--primary)] text-[var(--primary-foreground)]' : 'text-[var(--muted-foreground)]'
+                    }">${o.l}</button>
+                  `).join('')}
+                </div>
+              </div>
+
+              <div class="space-y-1.5">
+                <label class="text-xs font-medium text-[var(--foreground)] block">Resolution</label>
+                <select data-quick-select-launch="resolution" class="w-full px-3 py-2 rounded-xl text-xs glass-sub text-[var(--foreground)]">
+                  ${getResolutionOptions().map((o) => `<option value="${esc(o.value)}" ${state.launch.resolution === o.value ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}
+                </select>
+              </div>
+
+              <div class="space-y-1.5">
+                <label class="text-xs font-medium text-[var(--foreground)] block">Upscaler & Mode</label>
+                <div class="grid grid-cols-2 gap-2">
+                  <select data-quick-select-ini="upscaler" class="px-2.5 py-2 rounded-xl text-xs glass-sub text-[var(--foreground)]">
+                    <option value="default" ${upscalerVal === 'default' ? 'selected' : ''}>Auto</option>
+                    <option value="off" ${upscalerVal === 'off' ? 'selected' : ''}>TAAU (Off)</option>
+                    ${state.gpuVendor === 'nvidia' ? `<option value="dlss" ${upscalerVal === 'dlss' ? 'selected' : ''}>DLSS</option>` : ''}
+                    <option value="fsr" ${upscalerVal === 'fsr' ? 'selected' : ''}>FSR</option>
+                    <option value="xess" ${upscalerVal === 'xess' ? 'selected' : ''}>XeSS</option>
+                  </select>
+                  <select data-quick-select-ini="upscaler_mode" ${upscalerVal === 'off' ? 'disabled' : ''} class="px-2.5 py-2 rounded-xl text-xs glass-sub text-[var(--foreground)] disabled:opacity-50">
+                    ${getUpscalerModeOptions().map((o) => `<option value="${esc(o.value)}" ${state.ini.upscaler_mode === o.value ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}
+                  </select>
+                </div>
+              </div>
+
+              <div class="space-y-1.5">
+                <label class="text-xs font-medium text-[var(--foreground)] block">Frame Generation & FPS Cap</label>
+                <div class="grid grid-cols-2 gap-2">
+                  <select data-quick-select-ini="frame_generation" class="px-2.5 py-2 rounded-xl text-xs glass-sub text-[var(--foreground)]">
+                    <option value="default" ${fgVal === 'default' ? 'selected' : ''}>FG: Off</option>
+                    <option value="2x" ${fgVal === '2x' ? 'selected' : ''}>FG: 2×</option>
+                    <option value="3x" ${fgVal === '3x' ? 'selected' : ''}>FG: 3×</option>
+                    <option value="4x" ${fgVal === '4x' ? 'selected' : ''}>FG: 4×</option>
+                  </select>
+                  <select data-quick-select-ini="frame_rate" class="px-2.5 py-2 rounded-xl text-xs glass-sub text-[var(--foreground)]">
+                    ${[{ v: 'default', l: 'Cap: Auto' }, { v: '20', l: '20 FPS' }, { v: '30', l: '30 FPS' }, { v: '40', l: '40 FPS' }, { v: '60', l: '60 FPS' }].map((o) => `
+                      <option value="${o.v}" ${state.ini.frame_rate === o.v ? 'selected' : ''}>${o.l}</option>
+                    `).join('')}
+                  </select>
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
+      `;
+    }
+
+    function renderControlRow(item) {
+      const storeObj = item.store === 'launch' ? state.launch
+        : item.store === 'ini' ? state.ini
+        : item.store === 'paths' ? state.paths
+        : item.store === 'bindings' ? state.bindings
+        : state;
+      const val = storeObj[item.key];
+      const changed = item.store !== 'custom' && isItemChanged(item.store, item.key);
+      const disabledAttr = item.disabled ? 'disabled' : '';
+      const rowOpacity = item.disabled ? 'opacity-50' : '';
+
+      let controlHtml = '';
+
+      if (item.type === 'segmented') {
+        controlHtml = `
+          <div class="inline-flex flex-wrap rounded-xl p-1 glass-sub gap-0.5">
+            ${item.options.map((opt) => {
+              const active = String(val) === String(opt.value);
+              return `<button type="button" ${disabledAttr} data-ctrl="segmented" data-store="${item.store}" data-key="${item.key}" data-val="${esc(opt.value)}"
+                class="glass-btn px-2.5 py-1 rounded-lg text-xs font-medium ${
+                  active ? 'bg-[var(--primary)] text-[var(--primary-foreground)] shadow-sm' : 'text-[var(--muted-foreground)] hover:text-[var(--foreground)]'
+                } disabled:cursor-not-allowed">${esc(opt.label)}</button>`;
+            }).join('')}
+          </div>`;
+      } else if (item.type === 'toggle' || item.type === 'toggle-ini') {
+        const checked = item.type === 'toggle-ini' ? val === 'on' : Boolean(val);
+        controlHtml = `
+          <button type="button" role="switch" aria-checked="${checked}" ${disabledAttr}
+            data-ctrl="${item.type}" data-store="${item.store}" data-key="${item.key}"
+            class="glass-btn relative inline-flex h-6 w-12 shrink-0 items-center rounded-full border border-[var(--border)] transition-all ${
+              checked ? 'bg-[var(--primary)] shadow-sm' : 'glass-sub'
+            } disabled:cursor-not-allowed">
+            <span class="inline-block h-4 w-4 rounded-full transition-transform duration-200 ${
+              checked ? 'translate-x-7 bg-[var(--primary-foreground)]' : 'translate-x-1 bg-[var(--foreground)]'
+            }"></span>
+          </button>`;
+      } else if (item.type === 'select') {
+        controlHtml = `
+          <select ${disabledAttr} data-ctrl="select" data-store="${item.store}" data-key="${item.key}"
+            class="min-w-[185px] max-w-xs px-3 py-1.5 rounded-xl text-xs glass-sub text-[var(--foreground)] disabled:cursor-not-allowed">
+            ${item.options.map((opt) => `<option value="${esc(opt.value)}" ${String(val) === String(opt.value) ? 'selected' : ''}>${esc(opt.label)}</option>`).join('')}
+          </select>`;
+      } else if (item.type === 'slider') {
+        const display = item.format ? item.format(val) : val;
+        controlHtml = `
+          <div class="flex items-center gap-3 min-w-[220px]">
+            <input type="range" ${disabledAttr} min="${item.min}" max="${item.max}" step="${item.step}" value="${esc(val)}"
+              data-ctrl="slider" data-store="${item.store}" data-key="${item.key}" class="w-32 sm:w-40" />
+            <span class="px-2 py-0.5 rounded-lg glass-sub text-xs font-mono tabular-nums text-[var(--foreground)] min-w-[80px] text-center">${esc(display)}</span>
+          </div>`;
+      } else if (item.type === 'number') {
+        controlHtml = `
+          <div class="flex items-center gap-2">
+            <input type="number" ${disabledAttr} ${item.min !== undefined ? `min="${item.min}"` : ''} step="${item.step || '1'}"
+              value="${esc(val)}" placeholder="${esc(item.placeholder || '')}"
+              data-ctrl="number" data-store="${item.store}" data-key="${item.key}"
+              class="w-28 px-3 py-1.5 rounded-xl text-xs font-mono glass-sub text-[var(--foreground)]" />
+            ${item.unit ? `<span class="text-xs text-[var(--muted-foreground)]">${esc(item.unit)}</span>` : ''}
+          </div>`;
+      } else if (item.type === 'path') {
+        controlHtml = `
+          <div class="flex flex-wrap items-center gap-1.5 w-full sm:w-auto sm:min-w-[280px]">
+            <input type="text" value="${esc(val)}" placeholder="Default / unset"
+              data-ctrl="path" data-store="${item.store}" data-key="${item.key}"
+              class="flex-1 min-w-[160px] px-3 py-1.5 rounded-xl text-xs font-mono glass-sub text-[var(--foreground)]" />
+            ${item.clearable && val ? `<button type="button" data-clear-path="${item.store}:${item.key}" class="glass-btn px-2 py-1.5 rounded-xl text-xs glass-sub">✕</button>` : ''}
+            ${item.extraBtn ? `<button type="button" data-toast="${esc(item.extraBtn)}" class="glass-btn px-2.5 py-1.5 rounded-xl text-xs glass-sub">${esc(item.extraBtn)}</button>` : ''}
+            <button type="button" data-browse-path="${item.store}:${item.key}" class="glass-btn px-2.5 py-1.5 rounded-xl text-xs glass-sub">Browse</button>
+          </div>`;
+      } else if (item.type === 'theme-chips') {
+        controlHtml = `
+          <div class="flex flex-wrap gap-1.5">
+            ${Object.entries(MOONLIGHT_THEMES).map(([id, t]) => `
+              <button type="button" data-theme-chip="${id}" class="glass-btn px-2.5 py-1 rounded-xl text-xs font-medium border ${
+                state.selectedTheme === id
+                  ? 'bg-[var(--primary)] text-[var(--primary-foreground)] border-[var(--primary)] shadow-sm'
+                  : 'glass-sub text-[var(--foreground)] hover:border-[var(--primary)]'
+              }">${esc(t.label)}</button>
+            `).join('')}
+          </div>`;
+      } else if (item.type === 'action-btn') {
+        controlHtml = `<button type="button" data-custom-action="${item.key}" class="glass-btn px-3 py-1.5 rounded-xl text-xs font-medium glass-sub text-[var(--foreground)]">${esc(item.btnLabel)}</button>`;
+      } else if (item.type === 'shortcut-btns') {
+        controlHtml = `
+          <div class="flex items-center gap-2">
+            <button type="button" data-toast="Created Moonlight desktop shortcut (simulation)" class="glass-btn px-2.5 py-1.5 rounded-xl text-xs glass-sub">Create shortcut</button>
+            <button type="button" data-toast="Removed desktop shortcut (simulation)" class="glass-btn px-2.5 py-1.5 rounded-xl text-xs glass-sub text-[var(--muted-foreground)]">Remove</button>
+          </div>`;
+      }
+
+      return `
+        <div class="p-3.5 rounded-xl glass-sub flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-all hover:border-[var(--primary)] ${rowOpacity}">
+          <div class="min-w-0 space-y-0.5 pr-2">
+            <div class="flex items-center gap-2 flex-wrap">
+              <span class="text-xs font-semibold text-[var(--foreground)]">${esc(item.label)}</span>
+              ${changed ? `<span class="px-2 py-0.5 rounded-full text-xs font-medium bg-[var(--primary)] text-[var(--primary-foreground)]">Modified</span>` : ''}
+            </div>
+            ${item.desc ? `<p class="text-xs text-[var(--muted-foreground)] leading-relaxed">${esc(item.desc)}</p>` : ''}
+          </div>
+          <div class="shrink-0">${controlHtml}</div>
+        </div>
+      `;
+    }
+
+    function renderKeybindsSection(q, onlyChanged) {
+      const mouseSettings = [
+        { store: 'bindings', key: 'nativeAim', label: 'Native 1:1 Mouse Aim', type: 'toggle', desc: 'Hooks the game camera for raw 1:1 mouse input without stick acceleration.' },
+        { store: 'bindings', key: 'aimSensitivity', label: '1:1 Aim Sensitivity', type: 'aim-sens', min: 0.0001, max: 0.01, step: 0.0001, desc: 'Radians per mouse count when Native 1:1 Aim is enabled (default 0.0015).' },
+        { store: 'bindings', key: 'sensitivity', label: 'Stick Look Sensitivity', type: 'aim-sens', min: 0.01, max: 0.5, step: 0.005, desc: 'Fallback right-stick deflection per pixel when Native Aim is off or in weapon wheel (default 0.135).' },
+        { store: 'bindings', key: 'invertY', label: 'Invert Y-Axis', type: 'toggle', desc: 'Invert vertical camera look.' },
+        { store: 'bindings', key: 'menuMouse', label: 'Menu & Map Mouse Cursor', type: 'toggle', desc: 'Enables hover selection, left/right click, wheel scroll, and map dragging with the mouse.' },
+        { store: 'bindings', key: 'prompts', label: 'On-Screen Button Prompts', type: 'segmented', desc: 'Input glyph style shown in-game.', options: [{ value: 'auto', label: 'Auto (PC)' }, { value: 'keys', label: 'PC Keys' }, { value: 'xbox', label: 'Xbox' }, { value: 'playstation', label: 'PlayStation' }] },
+        { store: 'bindings', key: 'nativeActions', label: 'Native PC Actions', type: 'toggle', desc: 'Use the game’s keyboard controls for driving and other actions.' },
+        { store: 'bindings', key: 'autoPadLayout', label: 'Automatic controller layout', type: 'toggle', desc: 'Match on-foot keyboard controls to the in-game controller layout. Turn off to use your button bindings directly.' },
+        { store: 'bindings', key: 'wheelWeaponSwitch', label: 'Scroll-Wheel Weapon Switch', type: 'toggle', desc: 'Scroll wheel cycles weapons on foot and items inside the Weapon Wheel (Map zoom and Menus unaffected).' },
+        { store: 'bindings', key: 'keyboardDriving', label: 'Per-Seat Keyboard Driving & Aircraft', type: 'toggle', desc: 'W/S gas & brake, Space handbrake/boat jump/Auto Drive. Flight: Shift/Ctrl pitch, Q/E yaw, G landing gear. F5 toggles.' },
+        { store: 'bindings', key: 'vehicleAutoCenter', label: 'Vehicle Camera Auto-Center', type: 'segmented', desc: 'Auto keeps the camera free for 1.5 seconds after mouse movement. Press F8 to switch modes.', options: [{ value: 'auto', label: 'Auto (1.5s)' }, { value: 'off', label: 'Off' }, { value: 'on', label: 'Stock' }] },
+        { store: 'bindings', key: 'sprintMode', label: 'Sprint Mode', type: 'segmented', desc: 'How sprint input behaves on foot.', options: [{ value: 'tap', label: 'Tap A' }, { value: 'holda', label: 'Hold A' }, { value: 'click', label: 'Click LS' }, { value: 'hold', label: 'Hold LS' }] }
+      ];
+
+      const matches = (label, desc = '') => !q || label.toLowerCase().includes(q) || desc.toLowerCase().includes(q);
+      const filteredMouse = mouseSettings.filter((it) => matches(it.label, it.desc) && (!onlyChanged || isItemChanged('bindings', it.key)));
+
+      let html = `
+        <div class="flex flex-wrap items-center justify-between gap-2 pb-2">
+          <div class="text-xs font-mono text-[var(--muted-foreground)] truncate">${esc(state.paths.bindings || 'bindings.ini (default in Moonlight data directory)')}</div>
+          <button type="button" data-toast="Reloaded bindings.ini" class="glass-btn px-2.5 py-1 rounded-xl text-xs glass-sub">Reload</button>
+        </div>
+      `;
+
+      if (filteredMouse.length) {
+        html += `<div class="space-y-2"><h3 class="text-xs font-semibold uppercase tracking-wider text-[var(--muted-foreground)] pt-2">Mouse, Aim & Sprint</h3>`;
+        html += filteredMouse.map((it) => {
+          if (it.type === 'aim-sens') {
+            const val = state.bindings[it.key];
+            const changed = isItemChanged('bindings', it.key);
+            return `
+              <div class="p-3.5 rounded-xl glass-sub flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div class="min-w-0 space-y-0.5">
+                  <div class="flex items-center gap-2">
+                    <span class="text-xs font-semibold text-[var(--foreground)]">${esc(it.label)}</span>
+                    ${changed ? `<span class="px-2 py-0.5 rounded-full text-xs bg-[var(--primary)] text-[var(--primary-foreground)]">Modified</span>` : ''}
+                  </div>
+                  <p class="text-xs text-[var(--muted-foreground)]">${esc(it.desc)}</p>
+                </div>
+                <div class="flex items-center gap-2 shrink-0">
+                  <input type="range" min="${it.min}" max="${it.max}" step="${it.step}" value="${val}" data-bind-sens="${it.key}" class="w-28 sm:w-36" />
+                  <input type="number" min="${it.min / 2}" max="${it.max * 10}" step="${it.step}" value="${val}" data-bind-sens="${it.key}" class="w-24 px-2 py-1 rounded-xl text-xs font-mono glass-sub text-[var(--foreground)]" />
+                </div>
+              </div>`;
+          }
+          return renderControlRow(it);
+        }).join('');
+        html += `</div>`;
+      }
+
+      KEYBIND_GROUPS.forEach((grp) => {
+        const items = grp.items.filter((it) => {
+          if (!matches(it.label, grp.title)) return false;
+          if (onlyChanged && JSON.stringify(state.bindings.keys[it.key]) === JSON.stringify(DEFAULTS.bindings.keys[it.key])) return false;
+          return true;
+        });
+        if (!items.length) return;
+
+        const rowsHtml = items.map((it) => {
+          const bound = state.bindings.keys[it.key] || [];
+          const isCapturing = state.capturingBind === it.key;
+          const changed = JSON.stringify(bound) !== JSON.stringify(DEFAULTS.bindings.keys[it.key]);
+          return `
+            <div class="p-3 rounded-xl glass-sub flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div class="flex items-center gap-2">
+                <span class="text-xs font-medium text-[var(--foreground)]">${esc(it.label)}</span>
+                ${changed ? `<span class="px-2 py-0.5 rounded-full text-xs bg-[var(--primary)] text-[var(--primary-foreground)]">Modified</span>` : ''}
+              </div>
+              <div class="flex flex-wrap items-center gap-1.5">
+                ${bound.map((k, idx) => `
+                  <span class="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-mono glass-surface text-[var(--foreground)]">
+                    ${esc(k)}
+                    <button type="button" data-remove-key="${it.key}:${idx}" class="text-[var(--muted-foreground)] hover:text-[var(--error)]">×</button>
+                  </span>
+                `).join('')}
+                <button type="button" data-capture-key="${it.key}" class="glass-btn px-2.5 py-1 rounded-lg text-xs font-medium border ${
+                  isCapturing
+                    ? 'bg-[var(--primary)] text-[var(--primary-foreground)] border-[var(--primary)] animate-pulse'
+                    : 'glass-sub text-[var(--foreground)]'
+                }">${isCapturing ? 'Press any key… (Esc cancels)' : '+ Bind'}</button>
+              </div>
+            </div>`;
+        }).join('');
+
+        if (grp.collapsible) {
+          html += `
+            <details class="rounded-2xl glass-sub p-3.5 mt-3">
+              <summary class="text-xs font-semibold text-[var(--foreground)] cursor-pointer select-none">${esc(grp.title)} (${items.length})</summary>
+              <div class="mt-2.5 space-y-2">${rowsHtml}</div>
+            </details>`;
+        } else {
+          html += `
+            <div class="pt-4 space-y-2">
+              <h3 class="text-xs font-semibold uppercase tracking-wider text-[var(--muted-foreground)]">${esc(grp.title)}</h3>
+              <div class="space-y-2">${rowsHtml}</div>
+            </div>`;
+        }
+      });
+
+      return html;
+    }
+
+    function renderSettingsPage() {
+      const q = state.searchQuery.trim().toLowerCase();
+      const changedTotal = countAllChanged();
+
+      let bodyHtml = '';
+      if (state.activeSection === 'keybinds' && !q) {
+        bodyHtml = renderKeybindsSection('', state.onlyChanged);
+      } else {
+        const sectionsToSearch = q ? SECTIONS : SECTIONS.filter((s) => s.id === state.activeSection);
+        const chunks = [];
+
+        sectionsToSearch.forEach((sec) => {
+          if (sec.id === 'keybinds') {
+            const kbHtml = renderKeybindsSection(q, state.onlyChanged);
+            if (kbHtml.includes('glass-sub flex')) {
+              chunks.push(`<div class="space-y-2">${q ? `<h2 class="text-sm font-semibold text-[var(--primary)] pt-2">${esc(sec.label)}</h2>` : ''}${kbHtml}</div>`);
+            }
+            return;
+          }
+
+          let items = getSectionItems(sec.id).filter((it) => {
+            if (q && !(it.label.toLowerCase().includes(q) || (it.desc || '').toLowerCase().includes(q) || it.key.toLowerCase().includes(q))) return false;
+            if (state.onlyChanged && (it.store === 'custom' || !isItemChanged(it.store, it.key))) return false;
+            return true;
+          });
+
+          if (!items.length) return;
+
+          let secHeader = '';
+          if (!q && sec.id === 'upscaling') {
+            secHeader = `
+              <div class="p-3.5 rounded-xl glass-sub flex flex-wrap items-center justify-between gap-2 mb-3">
+                <div class="text-xs text-[var(--muted-foreground)]">Quick Upscaling Setup for <strong class="text-[var(--foreground)]">${state.gpuVendor === 'nvidia' ? 'NVIDIA RTX' : 'AMD / Generic GPU'}</strong></div>
+                <button type="button" data-preset="balanced" class="glass-btn px-3 py-1.5 rounded-xl text-xs font-medium bg-[var(--primary)] text-[var(--primary-foreground)]">
+                  ${state.gpuVendor === 'nvidia' ? 'Apply RTX Preset' : 'Apply FSR 2× Setup'}
+                </button>
+              </div>`;
+          } else if (!q && sec.id === 'advanced') {
+            secHeader = `
+              <div class="flex items-center justify-between gap-2 pb-2 mb-2">
+                <span class="text-xs text-[var(--muted-foreground)]">Low-level D3D12, DLSS & memory overrides</span>
+                <button type="button" data-toast="Reloaded settings.ini from disk" class="glass-btn px-2.5 py-1 rounded-xl text-xs glass-sub">Reload INI</button>
+              </div>`;
+          } else if (!q && sec.id === 'experimental') {
+            secHeader = `
+              <div class="p-3.5 rounded-xl glass-sub border border-[var(--warning)] text-xs text-[var(--warning)] mb-3">
+                Untested engine flags — Untested on PC. May cause rendering errors. (${items.length} flags grouped below)
+              </div>`;
+          }
+
+          let inner = '';
+          if (sec.id === 'experimental' && !q) {
+            const grouped = {};
+            items.forEach((it) => { (grouped[it.group] = grouped[it.group] || []).push(it); });
+            inner = Object.entries(grouped).map(([grpTitle, grpItems], idx) => `
+              <details ${idx === 0 ? 'open' : ''} class="rounded-2xl glass-sub p-3.5 mb-3">
+                <summary class="text-xs font-semibold text-[var(--foreground)] cursor-pointer select-none flex items-center justify-between">
+                  <span>${esc(grpTitle)}</span>
+                  <span class="font-mono text-[var(--muted-foreground)]">${grpItems.length} settings</span>
+                </summary>
+                <div class="mt-3 space-y-2">${grpItems.map(renderControlRow).join('')}</div>
+              </details>
+            `).join('');
+          } else {
+            let lastGroup = null;
+            items.forEach((it) => {
+              if (it.group && it.group !== lastGroup) {
+                lastGroup = it.group;
+                inner += `<h3 class="text-xs font-semibold uppercase tracking-wider text-[var(--muted-foreground)] pt-4 pb-1">${esc(it.group)}</h3>`;
+              }
+              inner += `<div class="mb-2">${renderControlRow(it)}</div>`;
+            });
+          }
+
+          chunks.push(`
+            <div class="space-y-1">
+              ${q ? `<h2 class="text-sm font-semibold text-[var(--primary)] pt-2">${esc(sec.label)}</h2>` : ''}
+              ${secHeader}
+              ${inner}
+            </div>
+          `);
+        });
+
+        bodyHtml = chunks.length
+          ? chunks.join('<div class="my-4 border-t border-[var(--border)]"></div>')
+          : `<div class="py-10 text-center text-xs text-[var(--muted-foreground)]">No Moonlight settings match your search or "Changed" filter.</div>`;
+      }
+
+      return `
+        <div class="panel-anim space-y-4">
+          <!-- Glass Search & Filter Bar -->
+          <div class="glass-surface rounded-2xl p-3.5 flex flex-wrap items-center justify-between gap-3">
+            <div class="flex flex-wrap items-center gap-2 flex-1 min-w-[200px]">
+              <input id="settings-search" type="search" value="${esc(state.searchQuery)}" placeholder="Search all Moonlight settings… (Ctrl+K)"
+                class="flex-1 min-w-[180px] px-3.5 py-2 rounded-xl text-xs glass-sub text-[var(--foreground)]" />
+              ${state.searchQuery ? `<button type="button" id="btn-clear-search" class="glass-btn px-3 py-2 rounded-xl text-xs glass-sub">Clear</button>` : ''}
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <button type="button" id="btn-toggle-changed" class="glass-btn px-3 py-2 rounded-xl text-xs font-medium border ${
+                state.onlyChanged
+                  ? 'bg-[var(--primary)] text-[var(--primary-foreground)] border-[var(--primary)]'
+                  : 'glass-sub text-[var(--foreground)]'
+              }">
+                Changed <span class="ml-1 font-mono">(${changedTotal})</span>
+              </button>
+              <button type="button" id="btn-reset-section" class="glass-btn px-3 py-2 rounded-xl text-xs font-medium glass-sub text-[var(--foreground)]">
+                Reset section
+              </button>
+            </div>
+          </div>
+
+          <!-- Horizontal Glass Category Strip with Left/Right Scroll Arrows -->
+          <div class="flex items-center gap-2 min-w-0">
+            <button type="button" id="btn-cat-left" aria-label="Scroll categories left" title="Scroll left"
+              class="glass-btn w-9 h-9 shrink-0 rounded-xl glass-surface flex items-center justify-center text-[var(--foreground)] hover:border-[var(--primary)] disabled:opacity-35 disabled:cursor-not-allowed">
+              <svg class="w-4 h-4 pointer-events-none" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M15 18l-6-6 6-6" />
+              </svg>
+            </button>
+
+            <nav id="settings-cat-strip" aria-label="Settings categories" class="flex-1 min-w-0 flex items-center gap-1.5 overflow-x-auto no-scrollbar whitespace-nowrap py-0.5 cursor-grab active:cursor-grabbing">
+              ${SECTIONS.map((s) => {
+                const active = !q && state.activeSection === s.id;
+                const modCount = countSectionChanged(s.id);
+                return `
+                  <button type="button" data-section="${s.id}" class="glass-btn inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-medium border shrink-0 ${
+                    active
+                      ? 'bg-[var(--primary)] text-[var(--primary-foreground)] border-[var(--primary)] shadow-sm'
+                      : 'glass-surface text-[var(--muted-foreground)] hover:text-[var(--foreground)]'
+                  }">
+                    <span>${esc(s.label)}</span>
+                    ${modCount > 0 ? `<span class="px-1.5 py-0.5 rounded-full text-xs font-mono ${active ? 'bg-black/20' : 'glass-sub text-[var(--primary)]'}">${modCount}</span>` : ''}
+                  </button>`;
+              }).join('')}
+            </nav>
+
+            <button type="button" id="btn-cat-right" aria-label="Scroll categories right" title="Scroll right"
+              class="glass-btn w-9 h-9 shrink-0 rounded-xl glass-surface flex items-center justify-center text-[var(--foreground)] hover:border-[var(--primary)] disabled:opacity-35 disabled:cursor-not-allowed">
+              <svg class="w-4 h-4 pointer-events-none" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M9 18l6-6-6-6" />
+              </svg>
+            </button>
+          </div>
+
+          <!-- Active Section Frosted Card -->
+          <section key="${esc(state.activeSection)}" class="panel-anim glass-surface rounded-2xl p-4 md:p-5 min-w-0">
+            ${!q ? `<div class="pb-3 mb-3 border-b border-[var(--border)] flex flex-wrap items-center justify-between gap-2">
+              <h2 class="text-base font-semibold text-[var(--foreground)]">${esc(SECTIONS.find((s) => s.id === state.activeSection)?.label || '')}</h2>
+              <span class="text-xs text-[var(--muted-foreground)]">${state.activeSection === 'experimental' ? '81 engine flags · click groups to expand' : state.activeSection === 'keybinds' ? '12 controls + 39 keybinds' : 'Live Moonlight config'}</span>
+            </div>` : ''}
+            ${bodyHtml}
+          </section>
+        </div>
+      `;
+    }
+
+    function renderSavesPage() {
+      return `
+        <div class="panel-anim space-y-4">
+          <div class="glass-surface rounded-2xl p-5 space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h1 class="text-lg font-bold text-[var(--foreground)]">Moonlight Saves</h1>
+                <div class="text-xs font-mono text-[var(--muted-foreground)]">${esc(state.paths.dataDir)}\\saves</div>
+              </div>
+              <div class="flex flex-wrap gap-2">
+                <button type="button" data-toast="Refreshed save slots" class="glass-btn px-3 py-1.5 rounded-xl text-xs glass-sub">Refresh</button>
+                <button type="button" data-toast="Created Moonlight save backup" class="glass-btn px-3 py-1.5 rounded-xl text-xs glass-sub">Backup</button>
+                <button type="button" data-toast="Restore requires local save backup" class="glass-btn px-3 py-1.5 rounded-xl text-xs glass-sub">Restore</button>
+                <button type="button" data-toast="Open saves folder (desktop only)" class="glass-btn px-3 py-1.5 rounded-xl text-xs glass-sub">Open</button>
+              </div>
+            </div>
+            <div class="space-y-2">
+              <div class="p-3 rounded-xl glass-sub flex items-center justify-between text-xs">
+                <div><span class="font-semibold text-[var(--foreground)]">Slot 01 · Autosave</span><span class="ml-2 text-[var(--muted-foreground)]">Updated 2h ago · 4.2 MB</span></div>
+                <span class="px-2 py-0.5 rounded-full glass-surface text-[var(--success)]">Active</span>
+              </div>
+              <div class="p-3 rounded-xl glass-sub flex items-center justify-between text-xs">
+                <div><span class="font-semibold text-[var(--foreground)]">Slot 02 · Manual Save</span><span class="ml-2 text-[var(--muted-foreground)]">Updated yesterday · 4.1 MB</span></div>
+                <span class="px-2 py-0.5 rounded-full glass-surface text-[var(--muted-foreground)]">Valid</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="glass-surface rounded-2xl p-5 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <div class="text-sm font-semibold text-[var(--foreground)]">Import saves from another source</div>
+              <div class="text-xs text-[var(--muted-foreground)]">Imports safely with automatic backup & undo support.</div>
+            </div>
+            <div class="flex gap-2">
+              <button type="button" data-toast="Browse save directory (desktop only)" class="glass-btn px-3 py-1.5 rounded-xl text-xs glass-sub">Browse</button>
+              <button type="button" data-toast="Imported save slot (simulation)" class="glass-btn px-3 py-1.5 rounded-xl text-xs font-medium bg-[var(--primary)] text-[var(--primary-foreground)]">Import</button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderModsPage() {
+      return `
+        <div class="panel-anim space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h1 class="text-lg font-bold text-[var(--foreground)]">Moonlight Mods</h1>
+              <p class="text-xs text-[var(--muted-foreground)]">Toggle native .dll / .asi mods and optional VISE scripting plugins.</p>
+            </div>
+            <div class="flex gap-2">
+              <button type="button" data-toast="Refreshed mods list" class="glass-btn px-3 py-1.5 rounded-xl text-xs glass-sub">Refresh</button>
+              <button type="button" data-toast="Open mods folder (desktop only)" class="glass-btn px-3 py-1.5 rounded-xl text-xs glass-sub">Open folder</button>
+            </div>
+          </div>
+
+          <div class="glass-surface rounded-2xl p-5 space-y-3">
+            <div class="flex items-center justify-between gap-3 pb-3 border-b border-[var(--border)]">
+              <div>
+                <div class="text-sm font-semibold text-[var(--foreground)]">Native mods (.dll / .asi)</div>
+                <div class="text-xs text-[var(--muted-foreground)]">Loads mods from Mods folder and Extra mods folder.</div>
+              </div>
+              <button type="button" data-mod-master="native" class="glass-btn px-3 py-1 rounded-full text-xs font-medium border ${
+                state.mods.nativeEnabled ? 'bg-[var(--primary)] text-[var(--primary-foreground)] border-[var(--primary)]' : 'glass-sub text-[var(--muted-foreground)]'
+              }">${state.mods.nativeEnabled ? 'Enabled' : 'Disabled'}</button>
+            </div>
+            <div class="space-y-2">
+              ${state.mods.nativeFiles.map((m, idx) => `
+                <div class="p-3 rounded-xl glass-sub flex items-center justify-between gap-2">
+                  <div>
+                    <div class="text-xs font-mono font-semibold text-[var(--foreground)]">${esc(m.name)}</div>
+                    <div class="text-xs text-[var(--muted-foreground)]">Folder: ${esc(m.folder)}</div>
+                  </div>
+                  <button type="button" data-mod-toggle="native:${idx}" class="glass-btn px-3 py-1 rounded-xl text-xs font-medium border ${
+                    m.enabled ? 'bg-[var(--primary)] text-[var(--primary-foreground)] border-[var(--primary)]' : 'glass-sub text-[var(--muted-foreground)]'
+                  }">${m.enabled ? 'On' : 'Off'}</button>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+
+          <div class="glass-surface rounded-2xl p-5 space-y-3">
+            <div class="flex items-center justify-between gap-3 pb-3 border-b border-[var(--border)]">
+              <div>
+                <div class="text-sm font-semibold text-[var(--foreground)]">VISE Script Host</div>
+                <div class="text-xs text-[var(--muted-foreground)]">Manage VISE plugins and scripts folders.</div>
+              </div>
+              <button type="button" data-mod-master="vise" class="glass-btn px-3 py-1 rounded-full text-xs font-medium border ${
+                state.mods.viseEnabled ? 'bg-[var(--primary)] text-[var(--primary-foreground)] border-[var(--primary)]' : 'glass-sub text-[var(--muted-foreground)]'
+              }">${state.mods.viseEnabled ? 'Enabled' : 'Disabled'}</button>
+            </div>
+            <div class="space-y-2">
+              ${state.mods.viseFiles.map((m, idx) => `
+                <div class="p-3 rounded-xl glass-sub flex items-center justify-between gap-2">
+                  <div>
+                    <div class="text-xs font-mono font-semibold text-[var(--foreground)]">${esc(m.name)}</div>
+                    <div class="text-xs text-[var(--muted-foreground)]">Folder: ${esc(m.folder)}</div>
+                  </div>
+                  <button type="button" data-mod-toggle="vise:${idx}" class="glass-btn px-3 py-1 rounded-xl text-xs font-medium border ${
+                    m.enabled ? 'bg-[var(--primary)] text-[var(--primary-foreground)] border-[var(--primary)]' : 'glass-sub text-[var(--muted-foreground)]'
+                  }">${m.enabled ? 'On' : 'Off'}</button>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderSystemPage() {
+      const checks = [
+        { id: 'hags', label: 'Hardware-accelerated GPU scheduling', tag: 'Restart' },
+        { id: 'gameMode', label: 'Windows Game Mode enabled', tag: 'Auto' },
+        { id: 'powerPlan', label: 'High Performance power plan', tag: 'Admin' },
+        { id: 'shaderCache', label: 'NVIDIA Unlimited Shader Cache', tag: 'Admin' }
+      ];
+      const runtimes = [
+        { id: 'dlss', name: 'DLSS Super Resolution (nvngx_dlss.dll)', group: 'Recommended' },
+        { id: 'dlssg', name: 'DLSS Frame Generation (nvngx_dlssg.dll)', group: 'Recommended' },
+        { id: 'dlssd', name: 'DLSS Ray Reconstruction (nvngx_dlssd.dll)', group: 'Optional' },
+        { id: 'dlssnr', name: 'Neural Rendering (nvngx_dlssnr.dll)', group: 'Optional' },
+        { id: 'latewarp', name: 'Reflex 2 Frame Warp (nvngx_latewarp.dll)', group: 'Optional' },
+        { id: 'xess', name: 'Intel XeSS (libxess.dll)', group: 'Optional' },
+        { id: 'fsr3', name: 'AMD FidelityFX FSR 3.1', group: 'Recommended' }
+      ];
+
+      return `
+        <div class="panel-anim space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h1 class="text-lg font-bold text-[var(--foreground)]">System & Runtimes</h1>
+              <p class="text-xs text-[var(--muted-foreground)]">Hardware profile, Windows recommendations, and upscaler DLL verification.</p>
+            </div>
+            <div class="inline-flex items-center gap-1 p-1 rounded-xl glass-surface">
+              <span class="text-xs text-[var(--muted-foreground)] px-2">Simulate GPU:</span>
+              <button type="button" data-gpu="nvidia" class="glass-btn px-2.5 py-1 rounded-lg text-xs font-medium ${state.gpuVendor === 'nvidia' ? 'bg-[var(--primary)] text-[var(--primary-foreground)]' : 'text-[var(--muted-foreground)]'}">NVIDIA RTX</button>
+              <button type="button" data-gpu="amd" class="glass-btn px-2.5 py-1 rounded-lg text-xs font-medium ${state.gpuVendor === 'amd' ? 'bg-[var(--primary)] text-[var(--primary-foreground)]' : 'text-[var(--muted-foreground)]'}">AMD Radeon</button>
+            </div>
+          </div>
+
+          <div class="glass-surface rounded-2xl p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 text-xs">
+            <div class="p-2.5 rounded-xl glass-sub"><div class="text-[var(--muted-foreground)]">Graphics</div><div class="font-semibold text-[var(--foreground)] mt-0.5">${state.gpuVendor === 'nvidia' ? 'RTX 4080' : 'RX 7900 XTX'}</div></div>
+            <div class="p-2.5 rounded-xl glass-sub"><div class="text-[var(--muted-foreground)]">VRAM</div><div class="font-semibold text-[var(--foreground)] mt-0.5">${state.gpuVendor === 'nvidia' ? '16 GB' : '24 GB'}</div></div>
+            <div class="p-2.5 rounded-xl glass-sub"><div class="text-[var(--muted-foreground)]">Driver</div><div class="font-mono text-[var(--foreground)] mt-0.5">${state.gpuVendor === 'nvidia' ? '591.44' : '26.11.1'}</div></div>
+            <div class="p-2.5 rounded-xl glass-sub"><div class="text-[var(--muted-foreground)]">CPU</div><div class="font-semibold text-[var(--foreground)] mt-0.5">Ryzen 7 7800X3D</div></div>
+            <div class="p-2.5 rounded-xl glass-sub"><div class="text-[var(--muted-foreground)]">OS</div><div class="font-semibold text-[var(--foreground)] mt-0.5">Windows 11 x64</div></div>
+          </div>
+
+          <div class="glass-surface rounded-2xl p-5 space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="text-sm font-semibold text-[var(--foreground)]">PC recommendations</div>
+              <button type="button" id="btn-apply-pc-all" class="glass-btn px-3 py-1.5 rounded-xl text-xs font-medium bg-[var(--primary)] text-[var(--primary-foreground)]">Apply all recommended</button>
+            </div>
+            <div class="space-y-2">
+              ${checks.map((c) => {
+                const ok = state.system.checksFixed[c.id];
+                return `
+                  <div class="p-3 rounded-xl glass-sub flex items-center justify-between gap-2 text-xs">
+                    <div class="flex items-center gap-2">
+                      <span class="font-medium text-[var(--foreground)]">${esc(c.label)}</span>
+                      <span class="px-2 py-0.5 rounded-full glass-surface text-[var(--muted-foreground)]">${esc(c.tag)}</span>
+                    </div>
+                    <button type="button" data-fix-check="${c.id}" class="glass-btn px-3 py-1 rounded-xl font-medium ${
+                      ok ? 'glass-surface text-[var(--success)]' : 'bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)]'
+                    }">${ok ? 'Passed' : 'Apply fix'}</button>
+                  </div>`;
+              }).join('')}
+            </div>
+          </div>
+
+          <div class="glass-surface rounded-2xl p-5 space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div class="text-sm font-semibold text-[var(--foreground)]">Runtimes</div>
+                <div class="text-xs text-[var(--muted-foreground)]">Verify, install, or import DLSS / Frame Warp / XeSS / FSR DLLs.</div>
+              </div>
+              <div class="flex gap-2">
+                <button type="button" id="btn-install-rec-rt" class="glass-btn px-3 py-1.5 rounded-xl text-xs font-medium bg-[var(--primary)] text-[var(--primary-foreground)]">Install recommended</button>
+                <button type="button" id="btn-verify-rt" class="glass-btn px-3 py-1.5 rounded-xl text-xs glass-sub">Verify all</button>
+              </div>
+            </div>
+            <div class="space-y-2">
+              ${runtimes.map((rt) => {
+                const status = state.system.runtimes[rt.id];
+                const verified = status === 'Verified';
+                return `
+                  <div class="p-3 rounded-xl glass-sub flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div>
+                      <div class="font-medium text-[var(--foreground)]">${esc(rt.name)}</div>
+                      <div class="text-[var(--muted-foreground)]">${esc(rt.group)} · Status: <span class="${verified ? 'text-[var(--success)]' : 'text-[var(--warning)]'}">${esc(status)}</span></div>
+                    </div>
+                    <div class="flex gap-1.5">
+                      <button type="button" data-install-rt="${rt.id}" class="glass-btn px-2.5 py-1 rounded-xl glass-surface">${verified ? 'Repair' : 'Install'}</button>
+                      <button type="button" data-toast="Import DLL file for ${rt.id} (desktop only)" class="glass-btn px-2.5 py-1 rounded-xl glass-sub text-[var(--muted-foreground)]">Import file…</button>
+                    </div>
+                  </div>`;
+              }).join('')}
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderLogsPage() {
+      const filters = ['all', 'Game', 'Shaders', 'Launcher', 'Problems'];
+      const q = state.logQuery.trim().toLowerCase();
+      const filtered = state.logs.filter((l) => {
+        if (state.logFilter === 'Problems' && l.level === 'info') return false;
+        if (state.logFilter !== 'all' && state.logFilter !== 'Problems' && l.cat !== state.logFilter) return false;
+        if (q && !(l.msg.toLowerCase().includes(q) || l.cat.toLowerCase().includes(q))) return false;
+        return true;
+      });
+
+      return `
+        <div class="panel-anim space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h1 class="text-lg font-bold text-[var(--foreground)]">Moonlight Logs</h1>
+              <p class="text-xs text-[var(--muted-foreground)]">Live runtime, shader compiler, and launcher diagnostics stream.</p>
+            </div>
+            <div class="flex gap-2">
+              <button type="button" id="btn-copy-diag" class="glass-btn px-3 py-1.5 rounded-xl text-xs glass-sub">Copy diagnostics</button>
+              <button type="button" data-toast="Open logs folder (desktop only)" class="glass-btn px-3 py-1.5 rounded-xl text-xs glass-sub">Open Logs Folder</button>
+            </div>
+          </div>
+
+          <div class="glass-surface rounded-2xl p-3 flex flex-wrap items-center justify-between gap-2">
+            <div class="inline-flex flex-wrap gap-1 p-1 rounded-xl glass-sub">
+              ${filters.map((f) => `
+                <button type="button" data-log-filter="${f}" class="glass-btn px-2.5 py-1 rounded-lg text-xs font-medium capitalize ${
+                  state.logFilter === f ? 'bg-[var(--primary)] text-[var(--primary-foreground)]' : 'text-[var(--muted-foreground)]'
+                }">${esc(f)}</button>
+              `).join('')}
+            </div>
+            <input id="log-search" type="search" value="${esc(state.logQuery)}" placeholder="Filter lines…"
+              class="min-w-[180px] px-3 py-1.5 rounded-xl text-xs glass-sub text-[var(--foreground)]" />
+          </div>
+
+          <div class="rounded-2xl glass-surface p-3.5 font-mono text-xs space-y-2 max-h-96 overflow-y-auto">
+            ${filtered.length ? filtered.map((l) => `
+              <div class="flex items-start gap-2 p-1.5 rounded-lg glass-sub">
+                <span class="text-[var(--muted-foreground)] shrink-0">${esc(l.time)}</span>
+                <span class="px-1.5 rounded glass-surface text-[var(--foreground)] shrink-0">${esc(l.cat)}</span>
+                <span class="${l.level === 'warn' ? 'text-[var(--warning)]' : l.level === 'err' ? 'text-[var(--error)]' : 'text-[var(--foreground)]'} break-words">${esc(l.msg)}</span>
+              </div>
+            `).join('') : `<div class="text-[var(--muted-foreground)] py-6 text-center">No log lines match the active filter.</div>`}
+          </div>
+
+          <div class="flex items-center justify-between text-xs">
+            <label class="flex items-center gap-2 text-[var(--muted-foreground)]">
+              <input type="checkbox" id="chk-autoscroll" ${state.autoScrollLogs ? 'checked' : ''} class="accent-[var(--primary)]" />
+              Auto-scroll
+            </label>
+            <div class="flex gap-2">
+              <button type="button" id="btn-copy-logs" class="glass-btn px-3 py-1.5 rounded-xl glass-sub">Copy</button>
+              <button type="button" id="btn-clear-logs" class="glass-btn px-3 py-1.5 rounded-xl glass-sub">Clear</button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderPaletteDrawer() {
+      const body = document.getElementById('palette-drawer-body');
+      body.innerHTML = `
+        <div class="space-y-2">
+          <div class="text-xs font-semibold uppercase tracking-wider text-[var(--muted-foreground)]">Moonlight Glass Presets</div>
+          <div class="grid grid-cols-2 gap-2">
+            ${Object.entries(MOONLIGHT_THEMES).map(([id, t]) => `
+              <button type="button" data-theme-chip="${id}" class="glass-btn p-3 rounded-xl border text-left text-xs font-medium ${
+                state.selectedTheme === id
+                  ? 'bg-[var(--primary)] text-[var(--primary-foreground)] border-[var(--primary)]'
+                  : 'glass-sub text-[var(--foreground)] hover:border-[var(--primary)]'
+              }">${esc(t.label)} <span class="block opacity-75 font-normal">${esc(t.mode)}</span></button>
+            `).join('')}
+          </div>
+        </div>
+
+        <div class="space-y-2 pt-3 border-t border-[var(--border)]">
+          <div class="text-xs font-semibold uppercase tracking-wider text-[var(--muted-foreground)]">Accent Glow Color</div>
+          <div class="flex items-center gap-2">
+            <input type="color" id="palette-accent-picker" value="${esc(state.customAccent || '#60a5fa')}" class="h-9 w-12 rounded-lg border border-[var(--border)] bg-transparent cursor-pointer" />
+            <button type="button" id="btn-reset-palette" class="glass-btn px-3 py-1.5 rounded-xl text-xs glass-sub">Reset Overrides</button>
+          </div>
+        </div>
+
+        <div class="space-y-2 pt-3 border-t border-[var(--border)]">
+          <div class="text-xs font-semibold uppercase tracking-wider text-[var(--muted-foreground)]">Export Tokens</div>
+          <button type="button" id="btn-copy-css-tokens" class="glass-btn w-full px-3 py-2 rounded-xl text-xs font-medium glass-sub">Copy CSS Tokens</button>
+        </div>
+
+        <div class="p-3 rounded-xl glass-sub text-xs text-[var(--muted-foreground)] leading-relaxed">
+          <strong class="text-[var(--foreground)]">Moonlight</strong> UI Preview · Licensed under <strong>GPL-3.0-or-later</strong> (upstream engine & settings spec by <span class="font-mono">skuza-oss/vodka</span>).
+        </div>
+      `;
+    }
+
+    function generateConfigSnapshot() {
+      const iniLines = [];
+      Object.entries(state.ini).forEach(([k, v]) => {
+        if (k === 'gamma') { if (Number(v) !== 15) iniLines.push(`gamma = ${(Number(v) * 0.0533 + 1.6).toFixed(2)}`); }
+        else if (k === 'panel_scale') { if (Number(v) !== 1) iniLines.push(`panel_scale = ${PANEL_SCALE_CHOICES[Number(v)]}`); }
+        else if (k === 'upscaler_sharpening') { if (Number(v) !== 2) iniLines.push(`upscaler_sharpening = ${SHARPEN_CHOICES[Number(v)]}`); }
+        else if (k === 'draw_scale') { if (Number(v) !== 8) iniLines.push(`draw_scale = ${DRAW_SCALE_CHOICES[Number(v)]}`); }
+        else if (k === 'crowd_density') { if (Number(v) !== 8) iniLines.push(`crowd_density = ${DENSITY_CHOICES[Number(v)]}`); }
+        else if (k === 'traffic_density') { if (Number(v) !== 8) iniLines.push(`traffic_density = ${DENSITY_CHOICES[Number(v)]}`); }
+        else if (k === 'first_person_fov') { if (Number(v) !== 0) iniLines.push(`first_person_fov = ${69 + Number(v)}`); }
+        else if (k === 'ray_reconstruction' || k === 'neural_rendering' || k === 'frame_warp' || k === 'first_person') { if (v === 'on') iniLines.push(`${k} = on`); }
+        else if (v !== 'default') { iniLines.push(`${k} = ${v}`); }
+      });
+
+      const launcherJson = {
+        app: 'Moonlight',
+        theme: { preset: state.selectedTheme, customAccent: state.customAccent || null },
+        language: state.launcherLanguage,
+        rememberWindowState: state.rememberWindowState,
+        paths: state.paths,
+        launch: state.launch
+      };
+
+      const bindingsLines = [
+        `native_aim = ${state.bindings.nativeAim}`,
+        `aim_sensitivity = ${state.bindings.aimSensitivity}`,
+        `sensitivity = ${state.bindings.sensitivity}`,
+        `invert_y = ${state.bindings.invertY}`,
+        `menu_mouse = ${state.bindings.menuMouse}`,
+        `prompts = ${state.bindings.prompts}`,
+        `native_actions = ${state.bindings.nativeActions}`,
+        `auto_pad_layout = ${state.bindings.autoPadLayout}`,
+        `wheel_weapon_switch = ${state.bindings.wheelWeaponSwitch}`,
+        `keyboard_driving = ${state.bindings.keyboardDriving}`,
+        `vehicle_auto_center = ${state.bindings.vehicleAutoCenter}`,
+        `sprint_mode = ${state.bindings.sprintMode}`,
+        '',
+        ...Object.entries(state.bindings.keys).map(([k, arr]) => `${k} = ${arr.join(', ')}`)
+      ].join('\n');
+
+      return {
+        settingsIni: iniLines.length ? iniLines.join('\n') : '; All title settings at Auto (default)',
+        launcherJson: JSON.stringify(launcherJson, null, 2),
+        bindingsIni: bindingsLines
+      };
+    }
+
+    function openConfigModal() {
+      const snap = generateConfigSnapshot();
+      document.getElementById('modal-title').textContent = 'Moonlight Configuration Export';
+      document.getElementById('modal-body').innerHTML = `
+        <div class="space-y-1">
+          <div class="font-semibold text-[var(--foreground)]">settings.ini (non-default overrides)</div>
+          <pre class="p-3 rounded-xl glass-sub font-mono text-xs overflow-x-auto text-[var(--foreground)]">${esc(snap.settingsIni)}</pre>
+        </div>
+        <div class="space-y-1">
+          <div class="font-semibold text-[var(--foreground)]">launcher-config.json</div>
+          <pre class="p-3 rounded-xl glass-sub font-mono text-xs overflow-x-auto max-h-48 overflow-y-auto text-[var(--foreground)]">${esc(snap.launcherJson)}</pre>
+        </div>
+        <div class="space-y-1">
+          <div class="font-semibold text-[var(--foreground)]">bindings.ini</div>
+          <pre class="p-3 rounded-xl glass-sub font-mono text-xs overflow-x-auto max-h-40 overflow-y-auto text-[var(--foreground)]">${esc(snap.bindingsIni)}</pre>
+        </div>
+      `;
+      document.getElementById('modal-footer').innerHTML = `
+        <button type="button" id="btn-dl-ini" class="glass-btn px-3 py-1.5 rounded-xl text-xs glass-sub">Download settings.ini</button>
+        <button type="button" id="btn-dl-json" class="glass-btn px-3 py-1.5 rounded-xl text-xs glass-sub">Download launcher-config.json</button>
+        <button type="button" id="btn-dl-binds" class="glass-btn px-3 py-1.5 rounded-xl text-xs glass-sub">Download bindings.ini</button>
+        <button type="button" id="btn-copy-ini-modal" class="glass-btn px-3 py-1.5 rounded-xl text-xs font-medium bg-[var(--primary)] text-[var(--primary-foreground)]">Copy settings.ini</button>
+      `;
+      document.getElementById('modal-backdrop').classList.remove('hidden');
+    }
+
+    function openConfirmResetSection() {
+      const secLabel = SECTIONS.find((s) => s.id === state.activeSection)?.label || state.activeSection;
+      document.getElementById('modal-title').textContent = `Reset ${secLabel}?`;
+      document.getElementById('modal-body').innerHTML = `<p class="text-xs text-[var(--muted-foreground)]">Restore all settings in <strong>${esc(secLabel)}</strong> back to Moonlight defaults?</p>`;
+      document.getElementById('modal-footer').innerHTML = `
+        <button type="button" id="btn-cancel-reset" class="glass-btn px-3 py-1.5 rounded-xl text-xs glass-sub">Cancel</button>
+        <button type="button" id="btn-confirm-reset" class="glass-btn px-3 py-1.5 rounded-xl text-xs font-medium bg-[var(--error)] text-[var(--primary-foreground)]">Reset section</button>
+      `;
+      document.getElementById('modal-backdrop').classList.remove('hidden');
+    }
+
+    function resetActiveSection() {
+      if (state.activeSection === 'keybinds') {
+        state.bindings = JSON.parse(JSON.stringify(DEFAULTS.bindings));
+      } else {
+        getSectionItems(state.activeSection).forEach((it) => {
+          if (it.store === 'launch') state.launch[it.key] = DEFAULTS.launch[it.key];
+          if (it.store === 'ini') state.ini[it.key] = DEFAULTS.ini[it.key];
+          if (it.store === 'paths') state.paths[it.key] = DEFAULTS.paths[it.key];
+          if (it.store === 'root') state[it.key] = DEFAULTS[it.key];
+        });
+      }
+      addLog('Launcher', 'info', `Reset section "${state.activeSection}" to Moonlight defaults.`);
+    }
+
+    function updateFooter() {
+      const dot = document.getElementById('status-dot');
+      const title = document.getElementById('footer-status-title');
+      const playBtn = document.getElementById('btn-play-primary');
+      dot.className = `inline-block w-2.5 h-2.5 rounded-full shrink-0 ${state.running ? 'bg-[var(--primary)] animate-pulse' : 'bg-[var(--success)]'}`;
+      title.textContent = state.running
+        ? `Moonlight Running (Sim) · ${state.launch.console} · ${state.ini.upscaler}`
+        : `Moonlight Ready · ${state.launch.console} · Upscaler: ${state.ini.upscaler} · FG: ${state.ini.frame_generation}`;
+      playBtn.textContent = state.running ? 'Stop Moonlight' : 'Launch Moonlight';
+    }
+
+    function updateCatArrows() {
+      const strip = document.getElementById('settings-cat-strip');
+      const leftBtn = document.getElementById('btn-cat-left');
+      const rightBtn = document.getElementById('btn-cat-right');
+      if (!strip || !leftBtn || !rightBtn) return;
+      const maxScroll = Math.max(0, strip.scrollWidth - strip.clientWidth);
+      leftBtn.disabled = strip.scrollLeft <= 2;
+      rightBtn.disabled = strip.scrollLeft >= maxScroll - 2;
+    }
+
+    const catDrag = { isDown: false, startX: 0, startScroll: 0, moved: false };
+
+    window.addEventListener('mousemove', (e) => {
+      if (!catDrag.isDown) return;
+      const strip = document.getElementById('settings-cat-strip');
+      if (!strip) { catDrag.isDown = false; return; }
+      const dx = e.pageX - catDrag.startX;
+      if (Math.abs(dx) > 5) catDrag.moved = true;
+      if (catDrag.moved) {
+        strip.scrollLeft = catDrag.startScroll - dx;
+        state.catStripScrollLeft = strip.scrollLeft;
+        updateCatArrows();
+      }
+    });
+
+    window.addEventListener('mouseup', () => {
+      const strip = document.getElementById('settings-cat-strip');
+      if (catDrag.isDown && catDrag.moved && strip) {
+        strip.dataset.justDragged = '1';
+        setTimeout(() => { delete strip.dataset.justDragged; }, 60);
+      }
+      catDrag.isDown = false;
+    });
+
+    window.addEventListener('resize', updateCatArrows);
+    window.addEventListener('load', updateCatArrows);
+    document.fonts?.ready?.then(updateCatArrows);
+    const catResizeObserver = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(updateCatArrows) : null;
+    if (typeof MutationObserver !== 'undefined' && document.head) {
+      new MutationObserver(() => requestAnimationFrame(updateCatArrows)).observe(document.head, { childList: true });
+    }
+
+    function wireCatStrip() {
+      const strip = document.getElementById('settings-cat-strip');
+      if (!strip) return;
+      strip.scrollLeft = state.catStripScrollLeft || 0;
+      updateCatArrows();
+      requestAnimationFrame(updateCatArrows);
+      setTimeout(updateCatArrows, 120);
+      if (catResizeObserver) {
+        catResizeObserver.disconnect();
+        catResizeObserver.observe(strip);
+      }
+
+      strip.addEventListener('scroll', () => {
+        state.catStripScrollLeft = strip.scrollLeft;
+        updateCatArrows();
+      }, { passive: true });
+
+      strip.addEventListener('wheel', (e) => {
+        if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+          e.preventDefault();
+          strip.scrollLeft += e.deltaY;
+          state.catStripScrollLeft = strip.scrollLeft;
+          updateCatArrows();
+        }
+      }, { passive: false });
+
+      strip.addEventListener('mousedown', (e) => {
+        if (e.button !== 0) return;
+        catDrag.isDown = true;
+        catDrag.moved = false;
+        catDrag.startX = e.pageX;
+        catDrag.startScroll = strip.scrollLeft;
+      });
+    }
+
+    function render() {
+      const prevStrip = document.getElementById('settings-cat-strip');
+      if (prevStrip) state.catStripScrollLeft = prevStrip.scrollLeft;
+
+      applyThemeTokens();
+      renderPrimaryNav();
+      const ws = document.getElementById('workspace');
+
+      const scrollFocusId = document.activeElement?.id;
+      const selStart = document.activeElement?.selectionStart;
+
+      if (state.activePage === 'play') ws.innerHTML = renderPlayPage();
+      else if (state.activePage === 'settings') ws.innerHTML = renderSettingsPage();
+      else if (state.activePage === 'saves') ws.innerHTML = renderSavesPage();
+      else if (state.activePage === 'mods') ws.innerHTML = renderModsPage();
+      else if (state.activePage === 'system') ws.innerHTML = renderSystemPage();
+      else if (state.activePage === 'logs') ws.innerHTML = renderLogsPage();
+
+      if (state.activePage === 'settings') wireCatStrip();
+
+      if (state.paletteOpen) {
+        document.getElementById('palette-drawer').classList.remove('hidden');
+        renderPaletteDrawer();
+      } else {
+        document.getElementById('palette-drawer').classList.add('hidden');
+      }
+
+      updateFooter();
+      savePersistedState();
+
+      if (scrollFocusId && (scrollFocusId === 'settings-search' || scrollFocusId === 'log-search')) {
+        const el = document.getElementById(scrollFocusId);
+        if (el) {
+          el.focus();
+          if (typeof selStart === 'number') el.setSelectionRange(selStart, selStart);
+        }
+      }
+    }
+
+    // =========================================================================
+    // Event Wiring
+    // =========================================================================
+
+    document.addEventListener('click', (e) => {
+      const t = e.target;
+
+      const pageBtn = t.closest('[data-page]');
+      if (pageBtn) { state.activePage = pageBtn.dataset.page; render(); return; }
+
+      const jumpSettings = t.closest('[data-jump-settings]');
+      if (jumpSettings) { state.activePage = 'settings'; state.activeSection = jumpSettings.dataset.jumpSettings; render(); return; }
+
+      const catLeft = t.closest('#btn-cat-left');
+      if (catLeft) {
+        const strip = document.getElementById('settings-cat-strip');
+        if (strip) strip.scrollBy({ left: -240, behavior: 'smooth' });
+        return;
+      }
+
+      const catRight = t.closest('#btn-cat-right');
+      if (catRight) {
+        const strip = document.getElementById('settings-cat-strip');
+        if (strip) strip.scrollBy({ left: 240, behavior: 'smooth' });
+        return;
+      }
+
+      const secBtn = t.closest('[data-section]');
+      if (secBtn) {
+        const strip = document.getElementById('settings-cat-strip');
+        if (strip && strip.dataset.justDragged) return;
+        state.searchQuery = '';
+        state.activeSection = secBtn.dataset.section;
+        render();
+        return;
+      }
+
+      const presetBtn = t.closest('[data-preset]');
+      if (presetBtn) { applyPreset(presetBtn.dataset.preset); return; }
+
+      const quickLaunch = t.closest('[data-quick-launch]');
+      if (quickLaunch) { state.launch[quickLaunch.dataset.quickLaunch] = quickLaunch.dataset.val; state.presetActive = null; render(); return; }
+
+      const ctrlBtn = t.closest('[data-ctrl]');
+      if (ctrlBtn && !ctrlBtn.disabled) {
+        const { ctrl, store, key, val } = ctrlBtn.dataset;
+        const targetObj = store === 'launch' ? state.launch : store === 'ini' ? state.ini : store === 'bindings' ? state.bindings : state;
+        if (ctrl === 'segmented') targetObj[key] = val;
+        else if (ctrl === 'toggle') targetObj[key] = !targetObj[key];
+        else if (ctrl === 'toggle-ini') targetObj[key] = targetObj[key] === 'on' ? 'off' : 'on';
+        state.presetActive = null;
+        render();
+        return;
+      }
+
+      const themeChip = t.closest('[data-theme-chip]');
+      if (themeChip) { state.selectedTheme = themeChip.dataset.themeChip; render(); return; }
+
+      const clearPath = t.closest('[data-clear-path]');
+      if (clearPath) {
+        const [store, key] = clearPath.dataset.clearPath.split(':');
+        if (store === 'paths') state.paths[key] = '';
+        if (store === 'launch') state.launch[key] = '';
+        render();
+        return;
+      }
+
+      const browsePath = t.closest('[data-browse-path]');
+      if (browsePath) {
+        pendingPathPick = browsePath.dataset.browsePath.split(':');
+        const picker = document.getElementById('ml-file-picker');
+        if (picker) { picker.value = ''; picker.click(); }
+        return;
+      }
+
+      const customAction = t.closest('[data-custom-action]');
+      if (customAction) {
+        const k = customAction.dataset.customAction;
+        if (k === 'palette') { state.paletteOpen = true; render(); }
+        else if (k === 'importSaves') { state.activePage = 'saves'; render(); }
+        else if (k === 'driverProfile') { addLog('Launcher', 'info', 'Simulated NVIDIA driver shader cache profile applied.'); render(); }
+        else if (k === 'version') { addLog('Launcher', 'info', 'Moonlight build v0.7.5 (up to date).'); render(); }
+        return;
+      }
+
+      const rmKey = t.closest('[data-remove-key]');
+      if (rmKey) {
+        const [bk, idx] = rmKey.dataset.removeKey.split(':');
+        state.bindings.keys[bk].splice(Number(idx), 1);
+        render();
+        return;
+      }
+
+      const capKey = t.closest('[data-capture-key]');
+      if (capKey) {
+        state.capturingBind = state.capturingBind === capKey.dataset.captureKey ? null : capKey.dataset.captureKey;
+        render();
+        return;
+      }
+
+      const modMaster = t.closest('[data-mod-master]');
+      if (modMaster) {
+        if (modMaster.dataset.modMaster === 'native') state.mods.nativeEnabled = !state.mods.nativeEnabled;
+        else state.mods.viseEnabled = !state.mods.viseEnabled;
+        render();
+        return;
+      }
+
+      const modToggle = t.closest('[data-mod-toggle]');
+      if (modToggle) {
+        const [kind, idx] = modToggle.dataset.modToggle.split(':');
+        const arr = kind === 'native' ? state.mods.nativeFiles : state.mods.viseFiles;
+        arr[Number(idx)].enabled = !arr[Number(idx)].enabled;
+        render();
+        return;
+      }
+
+      const gpuBtn = t.closest('[data-gpu]');
+      if (gpuBtn) {
+        state.gpuVendor = gpuBtn.dataset.gpu;
+        if (state.gpuVendor !== 'nvidia' && state.ini.upscaler === 'dlss') state.ini.upscaler = 'default';
+        if (state.gpuVendor !== 'nvidia' && state.ini.frame_generator === 'dlss') state.ini.frame_generator = 'default';
+        addLog('Launcher', 'info', `Switched simulated GPU to ${state.gpuVendor.toUpperCase()}.`);
+        render();
+        return;
+      }
+
+      const fixCheck = t.closest('[data-fix-check]');
+      if (fixCheck) { state.system.checksFixed[fixCheck.dataset.fixCheck] = true; render(); return; }
+
+      const installRt = t.closest('[data-install-rt]');
+      if (installRt) {
+        state.system.runtimes[installRt.dataset.installRt] = 'Verified';
+        addLog('Launcher', 'info', `Verified runtime package: ${installRt.dataset.installRt}.`);
+        render();
+        return;
+      }
+
+      const logFilter = t.closest('[data-log-filter]');
+      if (logFilter) { state.logFilter = logFilter.dataset.logFilter; render(); return; }
+
+      const toastBtn = t.closest('[data-toast]');
+      if (toastBtn) {
+        const msg = toastBtn.dataset.toast;
+        addLog('Launcher', 'info', msg);
+        if (msg.toLowerCase().includes('backup')) {
+          downloadTextFile('moonlight-save-backup.json', JSON.stringify({ createdAt: new Date().toISOString(), dataDir: state.paths.dataDir, slots: ['Slot 01', 'Slot 02'] }, null, 2), 'application/json');
+        } else {
+          showToast(msg);
+        }
+        if (state.activePage === 'logs') render();
+        return;
+      }
+
+      const launchAction = t.closest('[data-launch-action]');
+      if (launchAction) {
+        document.getElementById('launch-menu-popover').classList.add('hidden');
+        const act = launchAction.dataset.launchAction;
+        if (act === 'prepare') {
+          state.prepProgress = 35; state.prepStatus = 'Compiling shaders…'; showToast('Simulating shader preparation…'); render();
+          setTimeout(() => { state.prepProgress = 100; state.prepStatus = 'Ready (2,140 cached · 184 pipelines)'; showToast('Shader preparation complete'); render(); }, 500);
+        } else if (act === 'skip-prep') {
+          state.running = true; addLog('Game', 'info', 'Simulated Moonlight launch (skipped shader prep).'); showToast('Simulated launch started (for real Windows execution use compiled EXE)'); render();
+        } else if (act === 'export') { openConfigModal(); }
+        else if (act === 'reset-all') { try { localStorage.removeItem(STORAGE_KEY); } catch {} state = createDefaultState(); showToast('All Moonlight settings reset to defaults'); render(); }
+        return;
+      }
+
+      if (t.id === 'btn-view-config') { openConfigModal(); return; }
+      if (t.id === 'btn-dl-ini') { downloadTextFile('settings.ini', generateConfigSnapshot().settingsIni); return; }
+      if (t.id === 'btn-dl-json') { downloadTextFile('launcher-config.json', generateConfigSnapshot().launcherJson, 'application/json'); return; }
+      if (t.id === 'btn-dl-binds') { downloadTextFile('bindings.ini', generateConfigSnapshot().bindingsIni); return; }
+      if (t.id === 'btn-open-palette') { state.paletteOpen = true; render(); return; }
+      if (t.id === 'btn-close-palette') { state.paletteOpen = false; render(); return; }
+      if (t.id === 'btn-close-modal' || t.id === 'btn-cancel-reset') { document.getElementById('modal-backdrop').classList.add('hidden'); return; }
+      if (t.id === 'btn-confirm-reset') { resetActiveSection(); document.getElementById('modal-backdrop').classList.add('hidden'); render(); return; }
+      if (t.id === 'btn-clear-search') { state.searchQuery = ''; render(); return; }
+      if (t.id === 'btn-toggle-changed') { state.onlyChanged = !state.onlyChanged; render(); return; }
+      if (t.id === 'btn-reset-section') { openConfirmResetSection(); return; }
+      if (t.id === 'btn-sim-prep') {
+        state.prepProgress = 20; render();
+        setTimeout(() => { state.prepProgress = 100; addLog('Shaders', 'info', 'Simulated Moonlight shader compilation finished.'); render(); }, 450);
+        return;
+      }
+      if (t.id === 'btn-apply-pc-all') { Object.keys(state.system.checksFixed).forEach((k) => { state.system.checksFixed[k] = true; }); render(); return; }
+      if (t.id === 'btn-install-rec-rt' || t.id === 'btn-verify-rt') { Object.keys(state.system.runtimes).forEach((k) => { state.system.runtimes[k] = 'Verified'; }); render(); return; }
+      if (t.id === 'btn-play-primary') {
+        state.running = !state.running;
+        addLog('Game', 'info', state.running ? 'Started simulated Moonlight session.' : 'Stopped simulated Moonlight session.');
+        render(); return;
+      }
+      if (t.id === 'btn-launch-menu') { document.getElementById('launch-menu-popover').classList.toggle('hidden'); return; }
+      if (t.id === 'btn-copy-ini-modal') { navigator.clipboard?.writeText(generateConfigSnapshot().settingsIni); t.textContent = 'Copied!'; return; }
+      if (t.id === 'btn-copy-logs' || t.id === 'btn-copy-diag') {
+        navigator.clipboard?.writeText(state.logs.map((l) => `[${l.time}] [${l.cat}] ${l.msg}`).join('\n'));
+        document.getElementById('footer-status-sub').textContent = 'Copied Moonlight logs to clipboard.';
+        return;
+      }
+      if (t.id === 'btn-clear-logs') { state.logs = []; render(); return; }
+      if (t.id === 'btn-reset-palette') { state.selectedTheme = 'host'; state.customAccent = ''; render(); return; }
+      if (t.id === 'btn-copy-css-tokens') {
+        const preset = MOONLIGHT_THEMES[state.selectedTheme] || MOONLIGHT_THEMES.aurora;
+        navigator.clipboard?.writeText(JSON.stringify(preset.tokens || {}, null, 2));
+        t.textContent = 'Copied Tokens!';
+        return;
+      }
+    });
+
+    document.addEventListener('input', (e) => {
+      const t = e.target;
+      if (t.id === 'settings-search') { state.searchQuery = t.value; render(); return; }
+      if (t.id === 'log-search') { state.logQuery = t.value; render(); return; }
+      if (t.id === 'palette-accent-picker') { state.customAccent = t.value; applyThemeTokens(); return; }
+      if (t.dataset.bindSens) {
+        state.bindings[t.dataset.bindSens] = Number(t.value);
+        document.querySelectorAll(`[data-bind-sens="${t.dataset.bindSens}"]`).forEach((el) => { if (el !== t) el.value = t.value; });
+        return;
+      }
+      if (t.dataset.ctrl === 'slider') {
+        const { store, key } = t.dataset;
+        const val = Number(t.value);
+        if (store === 'ini') state.ini[key] = val;
+        if (store === 'launch') state.launch[key] = val;
+        const readout = t.parentElement?.querySelector('span');
+        if (readout) {
+          if (key === 'gamma') readout.textContent = formatGamma(val);
+          else if (key === 'panel_scale') readout.textContent = PANEL_SCALE_CHOICES[val];
+          else if (key === 'upscaler_sharpening') readout.textContent = val === 2 ? 'Auto (0.2)' : SHARPEN_CHOICES[val];
+          else if (key === 'draw_scale') readout.textContent = val === 8 ? 'Auto (100%)' : DRAW_SCALE_CHOICES[val];
+          else if (key === 'crowd_density' || key === 'traffic_density') readout.textContent = val === 8 ? 'Auto (100%)' : DENSITY_CHOICES[val];
+          else if (key === 'first_person_fov') readout.textContent = val === 0 ? 'Default' : `${69 + val}°`;
+        }
+        return;
+      }
+      if (t.dataset.ctrl === 'number' || t.dataset.ctrl === 'path') {
+        const { store, key } = t.dataset;
+        if (store === 'launch') state.launch[key] = t.value;
+        if (store === 'paths') state.paths[key] = t.value;
+        return;
+      }
+    });
+
+    document.addEventListener('change', (e) => {
+      const t = e.target;
+      if (t.id === 'ml-file-picker') {
+        const f = t.files?.[0];
+        if (f && pendingPathPick) {
+          const [store, key] = pendingPathPick;
+          if (store === 'paths') state.paths[key] = f.name;
+          if (store === 'launch') state.launch[key] = f.name;
+          showToast(`Selected file: ${f.name}`);
+          render();
+        }
+        pendingPathPick = null;
+        return;
+      }
+      if (t.id === 'chk-play-when-done') { state.playWhenDone = t.checked; return; }
+      if (t.id === 'chk-autoscroll') { state.autoScrollLogs = t.checked; return; }
+
+      if (t.dataset.quickSelectLaunch) { state.launch[t.dataset.quickSelectLaunch] = t.value; state.presetActive = null; render(); return; }
+      if (t.dataset.quickSelectIni) { state.ini[t.dataset.quickSelectIni] = t.value; state.presetActive = null; render(); return; }
+      if (t.dataset.ctrl === 'select') {
+        const { store, key } = t.dataset;
+        if (store === 'launch') state.launch[key] = t.value;
+        else if (store === 'ini') state.ini[key] = t.value;
+        else if (store === 'root') state[key] = t.value;
+        render(); return;
+      }
+      if (t.dataset.ctrl === 'slider') render();
+    });
+
+    document.addEventListener('keydown', (e) => {
+      if (state.capturingBind) {
+        e.preventDefault();
+        if (e.key === 'Escape') {
+          state.capturingBind = null;
+        } else {
+          const label = e.key === ' ' ? 'Space' : e.key.length === 1 ? e.key.toUpperCase() : e.key;
+          const arr = state.bindings.keys[state.capturingBind];
+          if (!arr.includes(label)) arr.push(label);
+          state.capturingBind = null;
+        }
+        render();
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        state.activePage = 'settings';
+        render();
+        document.getElementById('settings-search')?.focus();
+      }
+    });
+
+    render();
+  </script>
+</body>
+</html>
