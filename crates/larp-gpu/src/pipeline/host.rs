@@ -917,6 +917,63 @@ fn nvidia_lean_compute_guard(shaders: &[Arc<Shader>], host_nvidia: bool) -> bool
     host_nvidia && matches!(shaders, [cs] if cs.stage == "compute" && SUN_TILE_HASHES.contains(&cs.hash.as_str()))
 }
 
+/// `LARP_LEAN_SHADERS`: more programs that run their unpromoted translation,
+/// as a comma list of shader hashes (the 16 hex digits the log prints, any
+/// stage, any GPU), and `off` among them to drop the built-in NVIDIA
+/// sun-tile guard. A program the list names is translated again in memory
+/// on its first pipeline; nothing on disk is rebuilt. This lets a user who
+/// still sees blocks with promoted bindings work around one program and
+/// report its hash, and lets a guarded program be checked without it.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct LeanShaders {
+    /// `off` was given: [`nvidia_lean_compute_guard`] no longer applies.
+    builtin_off: bool,
+    /// Lowercase hashes, as `shared_shader` stores them.
+    hashes: Vec<String>,
+}
+
+impl LeanShaders {
+    fn parse(value: &str) -> Self {
+        let mut lean = Self::default();
+        for word in value.split(',').map(str::trim).filter(|w| !w.is_empty()) {
+            let hex = word.trim_start_matches("0x").trim_start_matches("0X");
+            if word.eq_ignore_ascii_case("off") {
+                lean.builtin_off = true;
+            } else if hex.len() == 16 && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+                let hash = hex.to_ascii_lowercase();
+                if !lean.hashes.contains(&hash) {
+                    lean.hashes.push(hash);
+                }
+            } else {
+                tracing::warn!(word, "LARP_LEAN_SHADERS: not a 16-digit shader hash or `off`, ignored");
+            }
+        }
+        lean
+    }
+
+    fn get() -> &'static Self {
+        static LEAN: OnceLock<LeanShaders> = OnceLock::new();
+        LEAN.get_or_init(|| {
+            let lean = std::env::var("LARP_LEAN_SHADERS").map(|v| Self::parse(&v)).unwrap_or_default();
+            if lean != Self::default() {
+                tracing::info!(
+                    builtin_guard = !lean.builtin_off,
+                    hashes = ?lean.hashes,
+                    "LARP_LEAN_SHADERS: these programs run unpromoted"
+                );
+            }
+            lean
+        })
+    }
+
+    /// Whether `shaders` run their unpromoted translation: the built-in
+    /// guard unless `off`, or any stage the list names.
+    fn applies(&self, shaders: &[Arc<Shader>], host_nvidia: bool) -> bool {
+        (!self.builtin_off && nvidia_lean_compute_guard(shaders, host_nvidia))
+            || shaders.iter().any(|s| self.hashes.iter().any(|h| *h == s.hash))
+    }
+}
+
 /// Retry only an invalid layout that still has promotions to remove.
 /// A lean build cannot take this path again.
 fn retry_lean(can_reduce: bool, error: &windows::core::Error) -> bool {
@@ -939,12 +996,17 @@ impl HostPipeline {
     /// state `g`, or for one compute shader. With `quad`, the quad mask
     /// variant of the graphics one (`super::quad_pipeline`).
     pub(crate) fn new(shaders: &[Arc<Shader>], g: Option<&GraphicsState>, quad: bool) -> Option<HostPipeline> {
-        let lean = nvidia_lean_compute_guard(shaders, larp_shader::emit::host_nvidia());
+        let lean = LeanShaders::get().applies(shaders, larp_shader::emit::host_nvidia());
         if lean {
-            static LOGGED: std::sync::Once = std::sync::Once::new();
-            LOGGED.call_once(|| {
-                tracing::info!(?shaders, "v0.7.3 NVIDIA sun-tile guard active: using unpromoted bindings");
-            });
+            // Once per program set, a few at most: each guarded or listed
+            // program shows up once.
+            static LOGGED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+            let names = format!("{shaders:?}");
+            let mut logged = LOGGED.lock().unwrap_or_else(|e| e.into_inner());
+            if logged.len() < 16 && !logged.contains(&names) {
+                tracing::info!(shaders = names.as_str(), "unpromoted bindings (sun-tile guard or LARP_LEAN_SHADERS)");
+                logged.push(names);
+            }
         }
         Self::build(shaders, g, quad, false, lean)
     }
@@ -2357,6 +2419,31 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn lean_shaders_parse_hashes_and_off() {
+        assert_eq!(LeanShaders::parse(""), LeanShaders::default());
+        let lean = LeanShaders::parse(" 0xABCDEF0123456789, off ,abcdef0123456789,bad,12345 ");
+        assert!(lean.builtin_off);
+        assert_eq!(lean.hashes, ["abcdef0123456789"]);
+        assert!(!LeanShaders::parse("OFFX").builtin_off);
+    }
+
+    #[test]
+    fn lean_shaders_extend_and_can_drop_the_builtin_guard() {
+        let sun = [guard_shader("compute", "2f03a2df10503cef")];
+        let listed = [guard_shader("vertex", "0123456789abcdef"), guard_shader("pixel", "fedcba9876543210")];
+        let none = LeanShaders::default();
+        assert!(none.applies(&sun, true));
+        assert!(!none.applies(&listed, true));
+        let list = LeanShaders::parse("fedcba9876543210");
+        assert!(list.applies(&sun, true));
+        assert!(list.applies(&listed, false));
+        let off = LeanShaders::parse("off");
+        assert!(!off.applies(&sun, true));
+        let off_and_list = LeanShaders::parse("off,2f03a2df10503cef");
+        assert!(off_and_list.applies(&sun, false));
     }
 
     #[test]
