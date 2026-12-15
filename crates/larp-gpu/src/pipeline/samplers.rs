@@ -1,4 +1,4 @@
-//! Static samplers given to NVIDIA's Windows driver in one order in every run.
+//! Static samplers given to NVIDIA's driver in one order in every run.
 //!
 //! The driver gives each distinct static sampler a place in a table of the
 //! device's when a root signature with it is made, first come first served,
@@ -14,8 +14,9 @@
 //! a blob's name ([`places`]): blobs written before this are not read.
 //! Only VODKA's own blob names change: the serialized root signatures stay
 //! byte for byte the same, so the driver's own shader cache still serves
-//! what it holds, and pipelines without static samplers, AMD, Intel and Wine
-//! are as before.
+//! what it holds, and pipelines without static samplers and AMD and Intel
+//! hosts are as before. The order is made on an NVIDIA host under Wine and
+//! Proton as well as on native Windows.
 
 use std::sync::{Mutex, OnceLock};
 
@@ -78,13 +79,16 @@ struct Made {
 // SAFETY: D3D12 objects are free-threaded; these are only held.
 unsafe impl Send for Made {}
 
-/// Set by [`prime`] where the order matters (NVIDIA, native Windows).
+/// Set by [`prime`] where the order matters (NVIDIA, on native Windows and
+/// under Wine/Proton).
 static MADE: OnceLock<Mutex<Made>> = OnceLock::new();
 
 /// Makes the title's samplers in their order. Called right after the device
 /// is made, before anything else has a static sampler.
 pub(crate) fn prime(device: &ID3D12Device) {
-    if crate::host::on_wine() || !nvidia(device) {
+    // Under Wine/Proton the NVIDIA driver also places static samplers first come first served,
+    // so the fixed order is needed there too (larpcity/larp #1008).
+    if !nvidia(device) {
         return;
     }
     let mut roots = Vec::with_capacity(TITLE.len());
