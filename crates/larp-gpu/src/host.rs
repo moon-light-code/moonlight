@@ -7180,7 +7180,16 @@ fn relay_wait(why: usize, done: impl Fn(&Line) -> bool) {
     let zone = crate::submitzones::within(crate::submitzones::Kind::Landings);
     let waiting = std::time::Instant::now();
     let noted = crate::stall::doing(crate::stall::Doing::LineWait, why as u64);
+    // What a long wait was behind (#1411): the flight in front on the wake
+    // where `done` turned true, i.e. the one whose landing ended the wait
+    // (flights land in order). Scalars only, no locks or allocations.
+    let mut front = None;
     while !done(&line) {
+        front = cardwait::front(line.line.iter().filter_map(|item| match item {
+            Late::Run(f) => Some((f.queue, f.number, f.fence, f.lists.len())),
+            _ => None,
+        }))
+        .or(front);
         line = LINE_LANDED.wait(line).unwrap_or_else(|e| e.into_inner());
     }
     drop(noted);
@@ -7189,6 +7198,26 @@ fn relay_wait(why: usize, done: impl Fn(&Line) -> bool) {
     stood(waiting);
     working(was_working);
     let us = waiting.elapsed().as_micros() as u64;
+    if us / 1000 >= cardwait::LONG_WAIT_MS
+        && let Some((queue, flight, awaited, lists)) = front
+    {
+        let why = match why {
+            WHY_SYNC => "a synchronous settle",
+            WHY_VALUE => "a value wait",
+            WHY_STALE => "a stale settle",
+            WHY_READ => "a read back",
+            WHY_RUN => "a run",
+            WHY_MOST => "room in the line",
+            WHY_FENCE => "a title fence",
+            _ => "flights to land",
+        };
+        // SAFETY: a plain query.
+        let completed = host().map_or(0, |host| unsafe { host.fences[queue].GetCompletedValue() });
+        cardwait::long_wait(
+            us / 1000,
+            &cardwait::LongWait { why, queue: crate::queues::name(queue), flight, awaited, completed, lists },
+        );
+    }
     LATE_STATS[12].fetch_add(us, Ordering::Relaxed);
     LATE_WAITED[why.min(10)].fetch_add(us, Ordering::Relaxed);
     SUBMISSION_US[1].fetch_add(us, Ordering::Relaxed);
