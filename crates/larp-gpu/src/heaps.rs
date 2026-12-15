@@ -738,6 +738,37 @@ pub(crate) fn trim_idle_card_spare() {
     }
 }
 
+/// Free bytes inside partially occupied buffer heaps cannot be returned
+/// to the driver while even one piece is live. Count empty spares apart,
+/// including warm ones the sweep still keeps.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct CardHeapSpace {
+    pub(crate) free_in_live: u64,
+    pub(crate) empty: u64,
+}
+
+impl CardHeapSpace {
+    fn observe(&mut self, size: u64, free: u64) {
+        if free == size {
+            self.empty += size;
+        } else {
+            self.free_in_live += free;
+        }
+    }
+}
+
+/// Only for the periodic summary. Skip the breakdown on contention.
+pub(crate) fn card_heap_space() -> Option<CardHeapSpace> {
+    let mut space = CardHeapSpace::default();
+    for kind in CARD_KINDS {
+        let pool = POOLS[kind as usize].try_lock().ok()?;
+        for heap in pool.heaps.iter().flatten() {
+            space.observe(heap.size, heap.free_bytes);
+        }
+    }
+    Some(space)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -907,6 +938,23 @@ mod tests {
         assert_eq!(upload_spares(false, None, Some([0, 0, 100, 76]), 1), 0);
         assert_eq!(upload_spares(false, None, Some([0, 0, 100, 75]), 1), UPLOAD_LIMIT);
         assert_eq!(upload_spares(false, None, Some([0, 0, 0, 76]), 1), UPLOAD_LIMIT);
+    }
+
+    #[test]
+    fn card_heap_summary_separates_spares_from_space_in_live_heaps() {
+        for kind in [Kind::Card, Kind::Upload, Kind::ReadBack, Kind::Shared, Kind::CardTilesFixed] {
+            assert_eq!(CARD_KINDS.contains(&kind), kind.on_card());
+        }
+        let mut space = CardHeapSpace::default();
+        space.observe(HEAP, 0);
+        space.observe(SMALL_CARD_HEAP, SMALL_CARD_HEAP - STEP);
+        space.observe(FIXED_TILE_HEAP, FIXED_TILE_HEAP - STEP);
+        assert_eq!(space.empty, 0);
+        assert_eq!(space.free_in_live, SMALL_CARD_HEAP + FIXED_TILE_HEAP - 2 * STEP);
+        space.observe(SMALL_CARD_HEAP, SMALL_CARD_HEAP);
+        space.observe(FIXED_TILE_HEAP, FIXED_TILE_HEAP);
+        assert_eq!(space.empty, SMALL_CARD_HEAP + FIXED_TILE_HEAP);
+        assert_eq!(space.free_in_live, SMALL_CARD_HEAP + FIXED_TILE_HEAP - 2 * STEP);
     }
 
     #[test]
