@@ -160,6 +160,45 @@ fn child_env<'a>(child: &'a Command, name: &str) -> Option<&'a std::ffi::OsStr> 
 }
 
 #[test]
+fn shader_workers_set_offline_jobs_and_only_a_safe_limit_for_play() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let mut config = shader_config(root);
+    let game = config.paths.game_dir.clone();
+    let pipeline_env = |child: &Command| {
+        child
+            .get_envs()
+            .find(|(key, _)| key.eq_ignore_ascii_case("LARP_PIPELINE_WORKERS"))
+            .map(|(_, value)| value.map(|v| v.to_owned()))
+    };
+    for workers in [None, Some(1), Some(8)] {
+        config.launch.shader_workers = workers;
+        let play = prepare_command(&config, root, Kind::Play).unwrap();
+        // None means no assignment or removal, preserving inherited settings.
+        assert_eq!(pipeline_env(&play), workers.map(|n| Some(format!("limit:{n}").into())));
+        let profile = prepare_command(&config, root, Kind::Profile).unwrap();
+        assert_eq!(pipeline_env(&profile), None);
+        for mode in ["full", "balanced", "fast"] {
+            config.launch.prepare_mode = mode.into();
+            for action in ["prepare-shaders", "translate"] {
+                if mode == "balanced" && action == "translate" {
+                    continue; // Only the new subcommand supports Balanced.
+                }
+                let mut child = prepare_command(&config, root, Kind::Shaders).unwrap();
+                super::plan::append_action_args(&mut child, &config, Kind::Shaders, action == "translate");
+                assert_eq!(pipeline_env(&child), None);
+                let mut expected = vec![std::ffi::OsString::from(action), game.clone().into_os_string()];
+                expected.extend(prepare_args(mode).iter().map(std::ffi::OsString::from));
+                if let Some(n) = workers {
+                    expected.extend(["--jobs".into(), n.to_string().into()]);
+                }
+                assert!(child.get_args().eq(expected), "{action} {mode} {workers:?}");
+            }
+        }
+    }
+}
+
+#[test]
 fn shader_preparation_forwards_the_profile_without_creating_it() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
@@ -514,7 +553,7 @@ fn every_key_prepare_command_sets_is_managed() {
         );
     }
     for key in &literals {
-        if OPTIONAL_OVERRIDES.contains(&key.as_str()) {
+        if key == "LARP_PIPELINE_WORKERS" || OPTIONAL_OVERRIDES.contains(&key.as_str()) {
             assert!(
                 !is_managed_larp_env(key),
                 "{key} must pass through by default"
@@ -554,6 +593,7 @@ fn every_key_prepare_command_sets_is_managed() {
         ..Default::default()
     };
     let launch = &mut config.launch;
+    launch.shader_workers = Some(4);
     launch.resolution = "1920x1080".into();
     launch.dlss_preset = "k".into();
     launch.dlss_int8 = "m-int8".into();
@@ -576,6 +616,7 @@ fn every_key_prepare_command_sets_is_managed() {
         .filter(|key| key.starts_with("LARP_"))
         .collect();
     for key in [
+        "LARP_PIPELINE_WORKERS",
         "LARP_RESOLUTION",
         "LARP_NO_TEARING",
         "LARP_MIP_BIAS",
@@ -591,7 +632,7 @@ fn every_key_prepare_command_sets_is_managed() {
         );
     }
     for key in &set {
-        if OPTIONAL_OVERRIDES.contains(&key.as_str()) {
+        if key == "LARP_PIPELINE_WORKERS" || OPTIONAL_OVERRIDES.contains(&key.as_str()) {
             continue;
         }
         assert!(

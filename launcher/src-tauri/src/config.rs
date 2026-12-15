@@ -94,6 +94,7 @@ pub struct LaunchOptions {
     pub subrender_workers: u8,
     pub lazy_pipelines: bool,
     pub prepare_mode: String,
+    pub shader_workers: Option<u8>,
     pub perf_overlay: bool,
     pub hide_pipeline_banner: bool,
     pub auto_minimize: bool,
@@ -136,6 +137,7 @@ impl Default for LaunchOptions {
             subrender_workers: 0,
             lazy_pipelines: false,
             prepare_mode: "full".into(),
+            shader_workers: None,
             perf_overlay: false,
             hide_pipeline_banner: false,
             auto_minimize: true,
@@ -347,6 +349,10 @@ impl Config {
         ensure!(
             matches!(options.prepare_mode.as_str(), "full" | "balanced" | "fast"),
             "Choose a supported shader preparation mode"
+        );
+        ensure!(
+            options.shader_workers.is_none_or(|n| (1..=8).contains(&n)),
+            "Choose 1 to 8 shader threads or leave blank for Auto."
         );
         ensure!(
             matches!(options.subrender_workers, 0 | 5..=8),
@@ -593,6 +599,25 @@ mod tests {
         }
         config.launch.prepare_mode = "unsupported".into();
         assert!(config.validate().is_err());
+    }
+
+    #[test]
+    fn shader_workers_default_to_auto_and_only_allow_one_to_eight() {
+        let mut config: Config = serde_json::from_str(r#"{"launch":{"subrenderWorkers":6}}"#).unwrap();
+        assert_eq!(config.launch.shader_workers, None);
+        for workers in [Some(1), Some(5), Some(8), None] {
+            config.launch.shader_workers = workers;
+            config.validate().unwrap();
+            let saved = serde_json::to_value(&config).unwrap();
+            assert_eq!(saved["launch"]["shaderWorkers"], serde_json::json!(workers));
+            let restored = serde_json::from_value::<Config>(saved).unwrap();
+            assert_eq!(restored.launch.shader_workers, workers);
+            assert_eq!(restored.launch.subrender_workers, 6);
+        }
+        for n in [0, 9, 255] {
+            config.launch.shader_workers = Some(n);
+            assert!(config.validate().is_err());
+        }
     }
 
     #[test]

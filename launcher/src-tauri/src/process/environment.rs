@@ -341,6 +341,10 @@ pub(super) fn build(
             _ => {}
         }
     }
+    if kind == Kind::Play && let Some(workers) = launch.shader_workers {
+        // Preserve the RAM and driver limits that a bare number bypasses.
+        child.env("LARP_PIPELINE_WORKERS", format!("limit:{workers}"));
+    }
     if launch.resolution != DEFAULT {
         let resolution = SETTINGS.iter().find(|def| def.key == "resolution").unwrap();
         child.env(resolution.env.unwrap(), &launch.resolution);

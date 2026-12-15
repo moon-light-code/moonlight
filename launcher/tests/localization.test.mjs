@@ -306,6 +306,34 @@ test('shader preparation modes are available in Advanced and use translated labe
   }
 })
 
+test('shader threads use a localized optional number, independent of rendering threads', async () => {
+  const field = launchFields.find(f => f.key === 'shaderWorkers')
+  assert.equal(advancedEngineFields.filter(key => key === field.key).length, 1)
+  const names = ['renderLaunchFieldRow', 'getFieldDimState', 'isLaunchModified', 'handleLaunchInput']
+  const functions = statements.filter(node => ts.isFunctionDeclaration(node) && names.includes(node.name?.text))
+  const config = { launch: { shaderWorkers: null, subrenderWorkers: 6 } }
+  const state = {
+    config, boot: { defaultLaunch: { ...config.launch } }, launchFields,
+    t, esc, tx: (...args) => esc(t(...args)), icons: {},
+    HTMLInputElement: class {}, isNvidiaGpu: () => false, settingValue: () => 'default',
+    setLaunchOptionValue(key, value) { config.launch[key] = value },
+  }
+  runInNewContext(launcherScript(functions.map(node => node.getText()).join('\n')), state)
+  const input = Object.assign(new state.HTMLInputElement(), { type: 'number', reportValidity: () => true })
+  for (const code of ['en', ...languages]) {
+    await setLanguage(code, null)
+    const html = state.renderLaunchFieldRow(field)
+    assert.match(html, /type="number" data-option="shaderWorkers"\s+value=""\s+min="1"\s+max="8"\s+step="1"/)
+    assert.ok(html.includes('placeholder="' + esc(t('Auto')) + '"'), code)
+    for (const n of [1, 8, null]) {
+      input.value = n == null ? '' : String(n)
+      input.valueAsNumber = n ?? NaN
+      state.handleLaunchInput(input, field.key)
+      assert.deepEqual(config.launch, { shaderWorkers: n, subrenderWorkers: 6 })
+    }
+  }
+})
+
 test('segmented controls translate visible labels without changing stored values', async () => {
   const groups = [
     ...Object.entries(segmentedTitleControls).map(([key, options]) => ['setting', key, options]),
@@ -393,6 +421,9 @@ function requiredMessages() {
   }
   for (const match of settings.matchAll(/(?:label: |untested\("[^"]+", )"([^"]+)"/g)) required.add(match[1])
   for (const match of read('../src-tauri/src/runtimes.rs').matchAll(/detail: "([^"]+)"/g)) required.add(match[1])
+  const workerValidation = "Choose 1 to 8 shader threads or leave blank for Auto."
+  assert.ok(read('../src-tauri/src/config.rs').includes(JSON.stringify(workerValidation)))
+  required.add(workerValidation)
   // Native diagnostics and status messages that reach the UI without a frontend literal.
   const rules = read('../src-tauri/src/process/crash.rs').split('#[cfg(test)]')[0]
   for (const [, message] of rules.matchAll(/"([A-Z][^"\n]+\.)"/g)) required.add(message)

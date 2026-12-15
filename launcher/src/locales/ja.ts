@@ -2,6 +2,7 @@
 // English source text is the fallback and the lookup key. Keep numbered placeholders ({0}, {1}, ...) intact.
 export default {
   "Apply FSR preset": "FSR プリセットを適用",
+  "Choose 1 to 8 shader threads or leave blank for Auto.": "シェーダースレッド数を 1～8 に設定するか、空欄にして自動設定にしてください。",
   "Check setup again after changing the runner or paths.": "互換レイヤーやパスを変更したら、セットアップをもう一度確認してください。",
   "Check the runner in System before playing.": "プレイする前に「システム」で互換レイヤーを確認してください。",
   "Downloading and installing shader compiler…": "シェーダーコンパイラーをダウンロードしてインストールしています…",
@@ -60,6 +61,7 @@ export default {
   "Import your previous settings? The original file stays unchanged.": "以前の設定をインポートしますか？元のファイルは変更されません。",
   "Inherit": "継承",
   "Install shader compiler…": "シェーダーコンパイラーをインストール…",
+  "Limit CPU threads for shader preparation and game startup to 1–8. Leave blank for Auto. Low memory may reduce the count.": "シェーダーの準備とゲーム起動時の CPU スレッド数を 1～8 に制限します。空欄で自動設定になります。メモリ不足時にはスレッド数が減る場合があります。",
   "Launch overrides": "起動時の上書き設定",
   "Linux setup": "Linux のセットアップ",
   "Memory is low. Worker limit reduced to {0}.": "メモリが不足しています。ワーカー数の上限を {0} に下げました。",
@@ -75,6 +77,7 @@ export default {
   "Review the Microsoft Windows SDK license before continuing.": "続行する前に Microsoft Windows SDK のライセンスを確認してください。",
   "Runner": "互換レイヤー",
   "Runner paths": "互換レイヤーのパス",
+  "Shader and pipeline threads": "シェーダーとパイプラインのスレッド数",
   "Select an absolute installation path": "インストール先の絶対パスを選択してください",
   "Select the Wine executable": "Wine の実行ファイルを選択",
   "Shader compiler installed.": "シェーダーコンパイラーをインストールしました。",

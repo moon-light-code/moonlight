@@ -237,6 +237,15 @@ export const launchFields: LaunchFieldMeta[] = [
     choices: [['full', 'Full'], ['balanced', 'Balanced'], ['fast', 'Fast']],
   },
   {
+    key: 'shaderWorkers',
+    label: 'Shader and pipeline threads',
+    description: 'Limit CPU threads for shader preparation and game startup to 1–8. Leave blank for Auto. Low memory may reduce the count.',
+    control: 'integer',
+    min: 1,
+    max: 8,
+    placeholder: 'Auto',
+  },
+  {
     key: 'gpuCrashDiagnostics',
     label: 'GPU crash details',
     description: 'Save extra details in launcher.log after a GPU crash. May reduce performance.',
@@ -527,6 +536,7 @@ export const advancedEngineFields: string[] = [
   'upscaler_sharpener',
   'asyncCompute',
   'prepareMode',
+  'shaderWorkers',
   'lazyPipelines',
   'gpuCrashDiagnostics',
   'subrenderWorkers',

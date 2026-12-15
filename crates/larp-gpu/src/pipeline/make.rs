@@ -2374,6 +2374,9 @@ struct Queue {
     /// Shaders whose first pipeline is still being made, and by which
     /// worker, until that worker pops again ([`Queue::done`]).
     compiling: Vec<(usize, usize)>,
+    /// One reusable slot per worker. Unlike `compiling`, this also covers
+    /// pipelines whose stages all saw earlier use.
+    active: Vec<Option<Arc<Pending>>>,
     bulk_limit: BulkLimit,
     // Only opt-in reserves can grow the fitted pool. The first phase to
     // finish closes admission permanently, even during worker creation.
@@ -2386,6 +2389,28 @@ struct Queue {
     preload_deadline: Option<Instant>,
 }
 
+/// Format only at the low-memory warning (#1079). The scheduler's stage
+/// keys are process addresses; use the stable pipeline and shader hashes.
+struct ActivePipelines<'a>(&'a [Option<Arc<Pending>>]);
+
+impl std::fmt::Debug for ActivePipelines<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut pipelines = f.debug_map();
+        for (i, slot) in self.0.iter().enumerate() {
+            // A warmup can release a pipeline and another worker reclaim
+            // it before the original worker gets back to Queue::done.
+            if let Some(p) = slot
+                && p.queue_state.load(Ordering::Relaxed) == MAKING
+                && p.made.get().is_none()
+                && !self.0[..i].iter().flatten().any(|other| Arc::ptr_eq(p, other))
+            {
+                pipelines.entry(&p.key(), &p.shaders);
+            }
+        }
+        pipelines.finish()
+    }
+}
+
 impl Queue {
     const fn new() -> Self {
         Self {
@@ -2396,6 +2421,7 @@ impl Queue {
             queued: VecDeque::new(),
             requested: VecDeque::new(),
             compiling: Vec::new(),
+            active: Vec::new(),
             bulk_limit: BulkLimit::Full,
             recovery: None,
             reserves_retired: false,
@@ -2407,6 +2433,9 @@ impl Queue {
     /// Worker `worker` made what it popped last.
     fn done(&mut self, worker: usize) {
         self.compiling.retain(|&(w, _)| w != worker);
+        if let Some(slot) = self.active.get_mut(worker) {
+            *slot = None;
+        }
     }
 
     fn has_jobs(&self) -> bool {
@@ -2473,6 +2502,7 @@ impl Queue {
                         avail_commit_mb = commit >> 20,
                         avail_phys_mb = phys >> 20,
                         workers = next.slots(usize::MAX),
+                        compiling = ?ActivePipelines(&self.active),
                         "host pipeline workers: low Windows memory headroom, throttling bulk compile"
                     );
                 }
@@ -2556,7 +2586,11 @@ impl Queue {
         Some(prev == NOT_QUEUED)
     }
 
-    fn begin(&mut self, worker: usize, p: &Pending) {
+    fn begin(&mut self, worker: usize, p: &Arc<Pending>) {
+        if self.active.len() <= worker {
+            self.active.resize_with(worker + 1, || None);
+        }
+        self.active[worker] = Some(p.clone());
         for (key, started) in p.stage_keys() {
             // The queue lock serializes first use. Only a quad pixel
             // program has the low bit set in its stage key.
@@ -2979,6 +3013,37 @@ fn worker_plan(
     }
 }
 
+/// A launcher ceiling can only lower the automatically fitted plan.
+/// Keep the cap on recovery threads too, even with an explicit in-world override.
+fn configured_workers(
+    setting: Option<&str>,
+    logical: usize,
+    ram_gib: Option<u64>,
+    amd: bool,
+    avail_phys: Option<u64>,
+    in_world: Option<usize>,
+    recover: bool,
+) -> WorkerPlan {
+    let value = setting.map(|s| s.trim().to_ascii_lowercase());
+    let asked = match value.as_deref() {
+        Some("low") => Some((logical / 4).max(1)),
+        Some("medium" | "med") => Some((logical / 2).max(2)),
+        Some("high") => Some((logical * 3 / 4).clamp(2, 24)),
+        Some("max" | "full") => Some(logical.clamp(2, 32)),
+        Some(n) => n.parse::<usize>().ok().map(|v| v.clamp(1, 32)),
+        None => None,
+    };
+    let mut plan = worker_plan(logical, ram_gib, asked, amd, avail_phys, in_world, recover);
+    if let Some(limit) = value.as_deref().and_then(|v| v.strip_prefix("limit:"))
+        .and_then(|n| n.trim().parse::<usize>().ok()).filter(|&n| n > 0)
+    {
+        plan.steady = plan.steady.min(limit);
+        plan.initial = plan.initial.min(limit);
+        plan.spawn = plan.spawn.min(limit);
+    }
+    plan
+}
+
 /// `LARP_PIPELINE_WORKERS` (or `LARP_PRELOAD_THREADS` / `LARP_PRELOAD_CPU`:
 /// `low`, `medium`, `high`, `max`, or a number) overrides both counts.
 fn worker_count() -> WorkerPlan {
@@ -2988,21 +3053,15 @@ fn worker_count() -> WorkerPlan {
         .or_else(|_| std::env::var("LARP_PRELOAD_THREADS"))
         .or_else(|_| std::env::var("LARP_PRELOAD_CPU"))
         .ok();
-    let asked = match env_val.as_deref().map(|s| s.trim().to_ascii_lowercase()).as_deref() {
-        Some("low") => Some((logical / 4).max(1)),
-        Some("medium" | "med") => Some((logical / 2).max(2)),
-        Some("high") => Some((logical * 3 / 4).clamp(2, 24)),
-        Some("max" | "full") => Some(logical.clamp(2, 32)),
-        Some(n) => n.parse::<usize>().ok().map(|v| v.clamp(1, 32)),
-        None => None,
-    };
     let avail_phys = memory_status().map(|m| m.ull_avail_phys);
     let in_world = std::env::var("LARP_IN_WORLD_PIPELINE_WORKERS")
         .ok().and_then(|n| n.trim().parse::<usize>().ok());
     let recover = startup_active()
         && std::env::var_os("LARP_PIPELINE_RECOVERY").is_some_and(|v| v == "1")
         && !QUEUE.lock().unwrap_or_else(|e| e.into_inner()).reserves_retired;
-    let plan = worker_plan(logical, ram_gib, asked, larp_shader::emit::host_is_amd(), avail_phys, in_world, recover);
+    let plan = configured_workers(
+        env_val.as_deref(), logical, ram_gib, larp_shader::emit::host_is_amd(), avail_phys, in_world, recover,
+    );
     tracing::info!(
         workers = plan.steady, while_held = plan.initial, logical,
         ram_gib = ?ram_gib, avail_phys_mb = ?avail_phys.map(|b| b >> 20),
@@ -3516,6 +3575,48 @@ mod tests {
         assert!(pending.dropped.lock().unwrap().is_some());
         pending.make_with(|_| panic!("test interrupted publication"));
         assert!(pending.dropped.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn launcher_worker_limit_only_reduces_the_fitted_counts() {
+        const GIB: u64 = 1 << 30;
+        for logical in [1, 4, 8, 16, 32, 64] {
+            for ram in [None, Some(16), Some(32), Some(128)] {
+                for amd in [false, true] {
+                    for free in [None, Some(GIB), Some(6 * GIB), Some(64 * GIB)] {
+                        let counts = |s: Option<&str>| {
+                            let plan = configured_workers(s, logical, ram, amd, free, None, false);
+                            (plan.steady, plan.initial)
+                        };
+                        let (steady, held) = fit_to_free_ram(worker_limits(logical, ram, None, amd), free);
+                        assert_eq!(counts(None), (steady, held));
+                        for n in 1..=8 {
+                            let setting = format!("limit:{n}");
+                            assert_eq!(counts(Some(&setting)), (steady.min(n), held.min(n)));
+                        }
+                        for invalid in ["limit:", "limit:-1", "limit:0", "limit:max"] {
+                            assert_eq!(counts(Some(invalid)), (steady, held));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn launcher_ceiling_is_distinct_from_legacy_worker_overrides() {
+        let plan = configured_workers(Some("limit:1"), 32, Some(64), false, Some(PHYS_PER_WORKER), Some(8), true);
+        assert_eq!(plan, WorkerPlan { steady: 1, initial: 1, spawn: 1 });
+        let counts = |s| {
+            let plan = configured_workers(Some(s), 32, Some(16), true, Some(PHYS_PER_WORKER), None, false);
+            (plan.steady, plan.initial)
+        };
+        assert_eq!(counts(" LIMIT:8 "), (2, 2));
+        assert_eq!(counts("limit:1"), (1, 1));
+        assert_eq!(counts("12"), (12, 12));
+        assert_eq!(counts("medium"), (16, 16));
+        assert_eq!(counts("MAX"), (32, 32));
+        assert_eq!(counts("0"), (1, 1));
     }
 
     #[test]
@@ -4084,6 +4185,12 @@ mod tests {
         queue.done(1);
         assert!(Arc::ptr_eq(&queue.pop(0).unwrap(), &shared));
         assert!(queue.compiling.is_empty());
+        // Even with no first-use stages, the warning names the pipeline
+        // by its stable key and both stage hashes, never their addresses.
+        assert_eq!(
+            format!("{:?}", ActivePipelines(&queue.active)),
+            format!("{{\"{}\": [vertex vertex, pixel pixel]}}", shared.key()),
+        );
 
         queue.push(&quad, QUEUED);
         assert!(Arc::ptr_eq(&queue.pop(1).unwrap(), &quad));
@@ -4096,6 +4203,36 @@ mod tests {
         queue.push(&normal, QUEUED);
         assert!(Arc::ptr_eq(&queue.pop(0).unwrap(), &normal));
         assert!(queue.compiling.is_empty());
+    }
+
+    #[test]
+    fn memory_warning_omits_waiting_released_finished_and_duplicate_jobs() {
+        let mut queue = Queue::new();
+        let p = Arc::new(Pending::new(Vec::new(), None));
+        let other = Arc::new(Pending::quad_of(&p));
+        let snapshot = |q: &Queue| format!("{:?}", ActivePipelines(&q.active));
+        let one = format!("{{\"{}\": []}}", p.key());
+        queue.push(&p, QUEUED);
+        queue.push(&other, QUEUED);
+        assert_eq!(snapshot(&queue), "{}");
+        assert!(Arc::ptr_eq(&queue.pop(2).unwrap(), &p));
+        assert_eq!(snapshot(&queue), one);
+        assert!(p.release_if_unasked());
+        assert_eq!(snapshot(&queue), "{}");
+        // Before worker 2 retires its slot, worker 0 takes the first draw.
+        queue.push(&p, REQUESTED);
+        assert!(Arc::ptr_eq(&queue.pop_requested(0).unwrap(), &p));
+        assert_eq!(snapshot(&queue), one);
+        queue.done(2);
+        assert_eq!(snapshot(&queue), one);
+        assert!(Arc::ptr_eq(&queue.pop(1).unwrap(), &other));
+        assert_eq!(snapshot(&queue), format!("{{\"{}\": [], \"{}\": []}}", p.key(), other.key()));
+        let _ = other.made.set(None);
+        assert_eq!(snapshot(&queue), one);
+        queue.done(0);
+        assert_eq!(snapshot(&queue), "{}");
+        assert!(queue.pop(1).is_none());
+        assert!(queue.active.iter().all(Option::is_none));
     }
 
 
