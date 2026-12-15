@@ -185,7 +185,7 @@ async function refreshBindings(notify = false): Promise<void> {
   } finally {
     if (revision === state.bindingsRevision) {
       state.bindingsLoading = false
-      if (state.tab === 'Settings' && (state.settingsTab === 'keybinds' || state.search || state.changedOnly)) {
+      if (state.tab === 'Settings' && (state.settingsTab === 'keybinds' || state.settingsTab === 'graphics' || state.search || state.changedOnly)) {
         views.drawSettingsTabContent()
       } else if (state.tab === 'Settings') views.syncSettingsCounts()
     }
@@ -299,6 +299,22 @@ function renderBindingSwitch(key: keyof Bindings, label: string, description = '
       </div>
       <div class="setting-control-cell">${renderSwitch('kb-bool', key, label, Boolean(state.bindingsState?.[key]))}</div>
     </div>`
+}
+
+export function renderDisplayPrompts(): string {
+  const b = state.bindingsState
+  if (!b && !state.bindingsError) return ''
+  return `<div class="setting-row" data-row-key="prompts">
+    <div class="setting-info">
+      <div class="setting-label-row">
+        <span class="setting-label">${tx('On-Screen Button Prompts')}</span>
+        <span class="setting-match">${tx('Next launch')}</span>
+      </div>
+      ${b ? '' : `<p class="setting-desc">${esc(backendText(state.bindingsError!))}</p>`}
+    </div>
+    ${b ? `<div class="setting-control-cell">${renderChoices('kb-prompts', 'prompts', 'On-Screen Button Prompts', b.prompts, promptStyleOptions)}</div>`
+      : `<button type="button" class="btn sm" data-action="reload-bindings">${icons.refresh}<span>${tx('Retry')}</span></button>`}
+  </div>`
 }
 
 function renderKeybindsTab(): string {
@@ -450,15 +466,6 @@ function renderKeybindsTab(): string {
 
         ${renderBindingSwitch('menuMouse', 'Menu & Map Mouse Cursor',
           'Enables hover selection, left/right click, wheel scroll, and map dragging with the mouse.')}
-
-        <div class="setting-row" data-row-key="prompts">
-          <div class="setting-info">
-            <div class="setting-label-row"><span class="setting-label">${tx('On-Screen Button Prompts')}</span></div>
-          </div>
-          <div class="setting-control-cell">
-            ${renderChoices('kb-prompts', 'prompts', 'On-Screen Button Prompts', b.prompts, promptStyleOptions)}
-          </div>
-        </div>
 
         ${renderBindingSwitch('nativeActions', 'Native PC Actions',
           'Use the game’s keyboard controls for driving and other actions.')}

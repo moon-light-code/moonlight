@@ -1,6 +1,18 @@
 // Traduction française du lanceur VODKA.
 // La clé est le texte anglais source ; utilisez les mêmes arguments numérotés ({0}, {1}…) dans la traduction.
 export default {
+  "Native requested \u00b7 Quality predicted": "Natif demandé · Qualité prévue",
+  "Choose how the image is reconstructed.": "Choisissez la méthode de reconstruction.",
+  "Rendered FPS cap": "Limite des IPS rendues",
+  "Before frame generation.": "Avant la génération d’images.",
+  "Renderer reset": "Réinitialisation du rendu",
+  "Unverified": "Non vérifié",
+  "Live request": "Demande en jeu",
+  "Native effects and live safety are unverified.": "Les effets natifs et la sécurité des changements en jeu restent à vérifier.",
+  "Estimated input size. Check F9 during play.": "Entrée estimée. Vérifiez avec F9 en jeu.",
+  "Reduces detail on streamed textures only.": "Réduit uniquement le détail des textures chargées en continu.",
+  "Streamed texture detail": "Détail des textures en flux",
+  "DLSS / FSR": "DLSS / FSR",
   "Apply FSR preset": "Appliquer le préréglage FSR",
   "Check setup again after changing the runner or paths.": "Vérifiez de nouveau la configuration après avoir changé la couche de compatibilité ou les chemins.",
   "Check the runner in System before playing.": "Vérifiez la couche de compatibilité dans Système avant de jouer.",

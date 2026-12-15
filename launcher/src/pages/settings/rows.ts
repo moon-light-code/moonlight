@@ -1,6 +1,6 @@
 import { renderPins } from '../../runner-settings'
 import {
-  advancedEngineFields, advancedGroup, advancedGroups, advancedOverrideFields,
+  advancedEngineFields, advancedOverrideFields,
   gameTabLaunchFields, gameTabPathKeys, icons,
 } from '../../controls'
 import { LAUNCHER_LANGUAGES, t } from '../../i18n'
@@ -11,7 +11,7 @@ import { isNvidiaGpu, renderFieldByKey, renderPathSettingRow, tx } from '../../r
 import { renderUiScaleControl } from '../../scale'
 import { state } from '../../state'
 import { esc } from '../../ui'
-import { renderKeybindsTab } from '../keybinds'
+import { renderDisplayPrompts, renderKeybindsTab } from '../keybinds'
 import { renderLauncherRows } from '../settings-launcher-rows'
 import { renderDlssRuntimeCallouts, renderUpscalingPreset } from './presets'
 import type { Section } from './sections'
@@ -142,7 +142,7 @@ function folderRows(): string {
 }
 
 function fields(keys: string[]): string {
-  return `<div class="flat-rows">${keys.map(renderFieldByKey).join('')}</div>`
+  return `<div class="flat-rows">${keys.map(key => key === 'prompts' ? renderDisplayPrompts() : renderFieldByKey(key)).join('')}</div>`
 }
 
 function group(label: string, contents: string): string {
@@ -164,14 +164,20 @@ export function renderSection(section: Section, filtering: boolean): string {
           title="${tx('Reload settings.ini from disk')}">${icons.refresh}<span>${tx('Reload INI')}</span></button>`}
         ${group('DLSS and performance', fields(advancedEngineFields))}
         ${group('Overrides & Entitlements', fields(advancedOverrideFields) + renderPathSettingRow('shaderReplace'))}`
-    case 'experimental':
+    case 'experimental': {
+      const defs = section.keys.map(key => state.definitions.get(key)!).sort((a, b) => a.order - b.order)
+      const groups = new Set(defs.map(def => def.group))
       return `<div class="experimental-warning" role="note">
           <strong>${tx('Untested engine settings')}</strong>
-          ${tx('Untested on PC. May cause rendering errors.')}
-        </div>` + advancedGroups.map(label => {
-          const keys = section.keys.filter(key => advancedGroup(state.definitions.get(key)!) === label)
-          return keys.length ? group(label, fields(keys)) : ''
+          ${tx('Native effects and live safety are unverified.')}
+        </div>` + [...groups].map(label => {
+          const keys = defs.filter(def => def.group === label).map(def => def.key)
+          return `<details class="adv-disclosure" data-group="${esc(label)}">
+            <summary><span class="card-title">${tx(label)}</span><span class="chevron">${icons.chevron}</span></summary>
+            ${fields(keys)}
+          </details>`
         }).join('')
+    }
     default:
       return fields(section.keys)
   }

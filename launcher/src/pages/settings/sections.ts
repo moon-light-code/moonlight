@@ -9,11 +9,11 @@ export type Section = { id: SettingsTab; label: string; keys: string[] }
 
 export function settingsSections(definitions: Iterable<Definition>, overrides: readonly string[] = []): Section[] {
   const sections: Record<SettingsTab, string[]> = {
-    graphics: graphicsTabFields,
+    graphics: [...graphicsTabFields, 'prompts'],
     upscaling: upscalingTabFields,
     quality: worldFields,
     effects: postfxFields,
-    keybinds: [...Object.keys(bindingDefaults), ...keybindGroups.flatMap(group => group.actions.map(action => action.key))],
+    keybinds: [...Object.keys(bindingDefaults).filter(key => key !== 'prompts'), ...keybindGroups.flatMap(group => group.actions.map(action => action.key))],
     controller: dualsenseFields,
     game: ['language', 'uiScale', 'theme', 'palette', 'version', 'rememberWindowState', 'desktopShortcut', ...overrides.map(id => 'runner-' + id), ...gameTabLaunchFields],
     folders: [...gameTabPathKeys, 'importSaves', 'driverProfile'],

@@ -130,6 +130,12 @@ export interface Definition {
   defaultDetail: string | null
   advanced: boolean
   launchOnly: boolean
+  group: string
+  order: number
+  owner: 'Title' | 'VODKA' | 'Composite'
+  evidence: 'Documented' | 'Experimental' | 'Unverified'
+  timing: 'live' | 'reset' | 'start'
+  xessStartup: boolean
 }
 
 export interface Bootstrap {

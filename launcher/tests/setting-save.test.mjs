@@ -9,7 +9,7 @@ import { vendor } from '../src/runtimePlan.ts'
 // Evaluate the real launcher handlers without booting Tauri (same pattern as rollback.test.mjs).
 const names = [
   'saveTitleSetting', 'formatChoiceLabel', 'settingValue', 'frameGenerationOptions', 'isNvidiaGpu', 'isIntelGpu', 'neuralRenderingGpu',
-  'generatorSelect', 'detectHardware', 'compactGpuName', 'getFieldDimState', 'presetOverrides', 'renderQuickGraphicsInner', 'renderTitleSettingRow', 'refreshSettings',
+  'generatorSelect', 'detectHardware', 'compactGpuName', 'getFieldDimState', 'presetOverrides', 'renderQuickGraphicsInner', 'renderTitleSettingRow', 'timingLabel', 'refreshSettings',
 ]
 const variables = ['TITLE_CASE']
 const launcherState = statements.find(node => ts.isClassDeclaration(node) && node.name.text === 'LauncherState')

@@ -1,6 +1,18 @@
 // Full Japanese (ja) launcher translations for VODKA.
 // English source text is the fallback and the lookup key. Keep numbered placeholders ({0}, {1}, ...) intact.
 export default {
+  "Native requested · Quality predicted": "ネイティブを指定 · 品質モードを予測",
+  "Choose how the image is reconstructed.": "画像の再構成方法を選択します。",
+  "Rendered FPS cap": "レンダリング FPS 上限",
+  "Before frame generation.": "フレーム生成前の値です。",
+  "Renderer reset": "レンダラーのリセット",
+  "Unverified": "未検証",
+  "Live request": "即時適用を要求",
+  "Native effects and live safety are unverified.": "ゲーム内設定の効果とプレイ中の変更の安全性は未検証です。",
+  "Estimated input size. Check F9 during play.": "推定入力解像度です。プレイ中に F9 で確認してください。",
+  "Reduces detail on streamed textures only.": "ストリーミングされるテクスチャのみ精細度を下げます。",
+  "Streamed texture detail": "ストリーミングテクスチャの精細度",
+  "DLSS / FSR": "DLSS / FSR",
   "Apply FSR preset": "FSR プリセットを適用",
   "Check setup again after changing the runner or paths.": "互換レイヤーやパスを変更したら、セットアップをもう一度確認してください。",
   "Check the runner in System before playing.": "プレイする前に「システム」で互換レイヤーを確認してください。",

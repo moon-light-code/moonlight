@@ -92,6 +92,7 @@ impl Opt {
                 "Game Default (TAAU)".to_owned()
             }
             Some(i) => self.def.choices[i].text.to_owned(),
+            None if matches!(self.def.target, Target::Upscaler | Target::FrameGenerator) => "Auto".to_owned(),
             None if let Some(ours) = self.def.target.layer_default() => format!("default ({ours})"),
             None => match self.title {
                 Some(v) => format!("title ({})", self.number(v)),
@@ -1374,12 +1375,15 @@ mod tests {
             assert!(input(action, true));
             input(0, false);
         };
-        let row = SETTINGS.iter()
+        let mut visible: Vec<_> = SETTINGS.iter()
             .filter(|s| s.page == larp_game::settings::Page::Picture && !s.at_launch() && !s.ini_only())
+            .collect();
+        visible.sort_by_key(|s| s.group().0);
+        let row = visible.iter()
             .position(|s| s.target == Target::PanelScale)
             .unwrap();
         press(TOGGLE);
-        for _ in 0..row {
+        for _ in 0..=row { // Display also includes the bindings.ini prompt row.
             press(DOWN);
         }
         if case == "50" {

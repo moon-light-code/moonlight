@@ -195,11 +195,11 @@ function renderPresetRow(): { hint: string; control: string } {
 }
 
 function generatorSelect(disabled: boolean): string {
-  const options = segmentedTitleControls.frame_generator.filter(option => option.value !== 'dlss' || isNvidiaGpu())
   const current = settingValue('frame_generator')
+  const options = segmentedTitleControls.frame_generator.filter(option => option.value !== 'dlss' || isNvidiaGpu() || current === option.value)
   return `<div class="select-wrap generator-select">
     <select class="select-native" id="quick-generator" aria-label="${tx('Frame generator')}" data-setting="frame_generator"${disabled ? ' disabled' : ''}>
-      ${options.map(option => `<option value="${esc(option.value)}"${current === option.value ? ' selected' : ''}>${tx(option.label)}</option>`).join('')}
+      ${options.map(option => `<option value="${esc(option.value)}"${current === option.value ? ' selected' : ''}${option.value === 'dlss' && !isNvidiaGpu() ? ' disabled' : ''}>${tx(option.label)}</option>`).join('')}
     </select><span class="select-chevron">${icons.chevron}</span>
   </div>`
 }
@@ -234,14 +234,14 @@ function renderQuickGraphicsInner(): string {
       ]))}
     ${row(t('Resolution'), '', renderResolutionSelectHtml('quick-resolution'))}
     ${row(t('Upscaler'), pins?.upscaler || pins?.upscaler_mode ? pinned : displayChoice('upscaler_mode') !== settingValue('upscaler_mode') && up !== 'off'
-      ? t('DLAA is unavailable with these settings. Using Quality.') : '',
+      ? t('Native requested · Quality predicted') : '',
       renderSegmentedHtml('setting', 'upscaler', up, segmentedTitleControls.upscaler) +
         renderUpscalerModeSelectHtml('quick-upscaler-mode', up === 'off'),
       up === 'xess' && !wantsXessFg ? runtimeNote('xess') : '')}
     ${row(t('Frame generation'), pins?.frame_generation ? pinned : '',
       renderSegmentedHtml('setting', 'frame_generation', fg, frameGenerationOptions()) + generatorSelect(generatorDisabled),
       wantsXessFg ? runtimeNote('xess') : runtimeNote('dlss'))}
-    ${row(t('FPS cap'), pins?.frame_rate ? pinned : '', renderSegmentedHtml('setting', 'frame_rate', settingValue('frame_rate'), segmentedTitleControls.frame_rate))}
+    ${row(t('Rendered FPS cap'), pins?.frame_rate ? pinned : t('Before frame generation.'), renderSegmentedHtml('setting', 'frame_rate', settingValue('frame_rate'), segmentedTitleControls.frame_rate))}
   </div>`
 }
 

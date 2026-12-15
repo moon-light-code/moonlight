@@ -374,7 +374,7 @@ export const sprintModeOptions: SegmentedOption[] = [
 ]
 
 export const promptStyleOptions: SegmentedOption[] = [
-  { value: 'auto', label: 'Auto (PC)' },
+  { value: 'auto', label: 'Auto' },
   { value: 'keys', label: 'PC Keys' },
   { value: 'xbox', label: 'Xbox' },
   { value: 'playstation', label: 'PlayStation' },
@@ -550,9 +550,9 @@ export const friendlyDescriptions: Record<string, string> = {
   display_mode: 'Press Alt+Enter to switch between windowed and borderless.',
   hdr: 'Turn on HDR in your display settings first.',
   resolution: '',
-  frame_rate: '',
-  upscaler: '',
-  upscaler_mode: '',
+  frame_rate: 'Before frame generation.',
+  upscaler: 'Choose how the image is reconstructed.',
+  upscaler_mode: 'Estimated input size. Check F9 during play.',
   ray_reconstruction: 'Uses DLSS to reduce noise in reflections and lighting.',
   neural_rendering: 'Experimental DLSS 5 lighting and detail, off by default. Requires native Windows, a current driver and an active upscaler. Get Runtimes under System. RTX 50 uses NVIDIA-signed dlss/nvngx_dlssnr.dll. RTX 20/30/40 uses unsigned openNR dlss-nr-compat/nvngx_dlssnr.dll, verified by SHA-256. Reduces FPS and uses more VRAM.',
   neural_rendering_scale: 'At 25%, the model processes fewer pixels, but lighting and fine detail may look softer. Display resolution stays the same.',
@@ -563,7 +563,7 @@ export const friendlyDescriptions: Record<string, string> = {
   reflex: 'Reduces the delay between input and what you see.',
   frame_warp: 'Experimental. Adjusts the camera just before display without moving the HUD. Requires an NVIDIA RTX GPU, nvngx_latewarp.dll (install via Get Runtimes under System) and an active upscaler. Works without Frame Generation or with DLSS Frame Generation. FSR and XeSS Frame Generation are unsupported. Off by default.',
   frame_warp_reach: 'Limits how far Frame Warp can rotate each frame. The default of 1.9° matches the NGX single-pass gather kernel. Higher values may cause artifacts at the edges of the screen.',
-  texture_detail: 'Lower this if you run out of video memory.',
+  texture_detail: 'Reduces detail on streamed textures only.',
   motion_blur: '',
   depth_of_field: 'Blurs objects outside the focus area.',
   vignette: 'Darkens the corners of the screen.',
@@ -670,28 +670,6 @@ export const segmentedTitleControls: Record<string, SegmentedOption[]> = {
 export function isBinarySwitchDef(def: Definition): boolean {
   return def.choices.length === 2 && def.choices[0] === 'off' && def.choices[1] === 'on'
 }
-
-export function advancedGroup({ key }: Definition): string {
-  if (key.includes('shadow') || key.startsWith('rt_') || key === 'bvh_quality') return 'Shadows & Ray Tracing'
-  if (
-    /(lighting|illumination|transmission|subsurface|volumetrics|lens_flares|timecycle)/.test(key) &&
-    !key.startsWith('water_')
-  ) {
-    return 'Lighting & Global Illumination'
-  }
-  if (/(water|mirror|reflection|ssro)/.test(key)) return 'Water & Reflections'
-  if (key.startsWith('vehicle_') || key.startsWith('ped_')) return 'World, Vehicles & Peds'
-  if (/(lod|texture|tex_|mip|cull|imposter)/.test(key) && !key.startsWith('weapon_')) return 'LOD & Streaming'
-  return 'World, Vehicles & Peds'
-}
-
-export const advancedGroups = [
-  'Shadows & Ray Tracing',
-  'Lighting & Global Illumination',
-  'Water & Reflections',
-  'LOD & Streaming',
-  'World, Vehicles & Peds',
-]
 
 export const runtimeHighlights: Record<string, string> = {
   agility: 'Core D3D12',

@@ -848,6 +848,10 @@ pub fn edit(path: &Path, expected: &Source, bindings: Option<Bindings>) -> Resul
     } else {
         // Reset keeps the on-disk switch even if other settings do not parse.
         let mut defaults = Bindings::default();
+        // The prompt preference lives in Display, outside the keyboard section.
+        if let Ok(saved) = parse(original) {
+            defaults.prompts = saved.prompts;
+        }
         if let Some(enabled) = scan_enabled(original) {
             defaults.enabled = enabled;
         }
@@ -975,6 +979,14 @@ mod tests {
             assert!(!parse(&format!("{custom}\nAutoPadLayout = 0")).unwrap().auto_pad_layout);
             assert!(parse(&format!("{custom}\nauto_pad_layout = 1")).unwrap().auto_pad_layout);
         }
+    }
+
+    #[test]
+    fn keyboard_reset_preserves_display_prompts() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("bindings.ini");
+        fs::write(&path, "Prompts = playstation\nA = Enter\n").unwrap();
+        assert_eq!(reset(&path).unwrap().bindings.unwrap().prompts, "playstation");
     }
 
     #[test]

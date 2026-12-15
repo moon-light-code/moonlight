@@ -1,6 +1,18 @@
 // Full Korean (ko) launcher translations for VODKA.
 // English source text is the fallback and the lookup key. Keep numbered placeholders ({0}, {1}, ...) intact.
 export default {
+  "Native requested \u00b7 Quality predicted": "네이티브 요청 · 품질 예상",
+  "Choose how the image is reconstructed.": "이미지 재구성 방식을 선택합니다.",
+  "Rendered FPS cap": "렌더링 FPS 제한",
+  "Before frame generation.": "프레임 생성 전 기준입니다.",
+  "Renderer reset": "렌더러 재설정",
+  "Unverified": "미검증",
+  "Live request": "실시간 요청",
+  "Native effects and live safety are unverified.": "기본 효과와 게임 중 변경의 안전성을 검증하지 않았습니다.",
+  "Estimated input size. Check F9 during play.": "예상 입력 크기입니다. 게임 중 F9로 확인하세요.",
+  "Reduces detail on streamed textures only.": "스트리밍 텍스처의 세부 묘사만 낮춥니다.",
+  "Streamed texture detail": "스트리밍 텍스처 세부 묘사",
+  "DLSS / FSR": "DLSS / FSR",
   "Apply FSR preset": "FSR 프리셋 적용",
   "Check setup again after changing the runner or paths.": "호환성 계층이나 경로를 변경한 후 설정을 다시 확인하세요.",
   "Check the runner in System before playing.": "플레이하기 전에 시스템에서 호환성 계층을 확인하세요.",

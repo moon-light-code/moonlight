@@ -8,7 +8,7 @@ import { launcherScript, modules, statements } from './launcher-source.mjs'
 import {
   upscalingTabFields, titleSwitchOff,
   launchFields, dualsenseFields, advancedEngineFields, graphicsTabFields, friendlyDescriptions, allowsNative, renderDimensions, segmentedTitleControls,
-  advancedGroups, runtimeHighlights, keybindGroups, sprintModeOptions, promptStyleOptions, autoCenterOptions, autoPadLayoutControl, pathsReady,
+  runtimeHighlights, keybindGroups, sprintModeOptions, promptStyleOptions, autoCenterOptions, autoPadLayoutControl, pathsReady,
 } from '../src/controls.ts'
 import { getLanguage, LAUNCHER_LANGUAGES, setLanguage, systemLocale, t } from '../src/i18n.ts'
 import { PALETTE_PRESETS } from '../src/palette.ts'
@@ -186,7 +186,7 @@ test('Frame Warp and reach show localized requirements and preserve degree choic
   const warp = { key: 'frame_warp', label: 'Reflex 2 Frame Warp' }
   const reach = { key: 'frame_warp_reach', label: 'Frame Warp reach', defaultDetail: '1.9', choices: ['1.0', '1.5', '1.9', '2.5', '3.0', '4.0'] }
   assert.equal(upscalingTabFields[upscalingTabFields.indexOf(warp.key) + 1], reach.key)
-  const names = ['renderTitleSettingRow', 'getFieldDimState', 'formatChoiceLabel']
+  const names = ['renderTitleSettingRow', 'timingLabel', 'getFieldDimState', 'formatChoiceLabel']
   const functions = statements.filter(node => ts.isFunctionDeclaration(node) && names.includes(node.name?.text))
   const values = { upscaler: 'fsr', frame_generation: '2x' }
   const value = key => values[key] ?? 'default'
@@ -353,7 +353,7 @@ function titleChoiceLabels(settings) {
 }
 
 function requiredMessages() {
-  const required = new Set([...advancedGroups, ...Object.values(runtimeHighlights)])
+  const required = new Set(Object.values(runtimeHighlights))
   const stats = new ShaderStats()
   required.add(stats.label)
   stats.compatibility = true
@@ -367,6 +367,7 @@ function requiredMessages() {
     }
   }
   const settings = read('../../crates/larp-game/src/settings.rs')
+  for (const [, group] of settings.matchAll(/=> \(\d+, "([^"]+)"\)/g)) required.add(group)
   for (const label of titleChoiceLabels(settings)) required.add(label)
   for (const root of modules) {
     function scan(node) {

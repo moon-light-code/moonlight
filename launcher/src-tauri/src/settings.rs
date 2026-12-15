@@ -25,6 +25,12 @@ pub struct Definition {
     default_detail: Option<&'static str>,
     advanced: bool,
     launch_only: bool,
+    group: &'static str,
+    order: u8,
+    owner: &'static str,
+    evidence: &'static str,
+    timing: &'static str,
+    xess_startup: bool,
 }
 
 fn launcher_settings() -> impl Iterator<Item = &'static title::Setting> {
@@ -41,6 +47,16 @@ pub fn definitions() -> Vec<Definition> {
             default_detail: def.target.layer_default(),
             advanced: def.page == Page::Untested,
             launch_only: def.at_launch(),
+            group: def.group().1,
+            order: def.group().0,
+            owner: def.owner(),
+            evidence: def.evidence(),
+            timing: match def.when {
+                title::When::Now => "live",
+                title::When::Reset => "reset",
+                title::When::Start(_) => "start",
+            },
+            xess_startup: def.xess_startup(),
         })
         .collect()
 }
@@ -298,6 +314,28 @@ pub fn save(data_dir: &Path, changes: &Values) -> Result<Values> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn presentation_preserves_every_serialized_choice() {
+        let exported = definitions();
+        for setting in SETTINGS.iter().filter(|s| !s.ini_only()) {
+            let def = exported.iter().find(|d| d.key == setting.key).unwrap();
+            assert_eq!(def.advanced, def.evidence == "Unverified");
+            assert_eq!(def.choices.len(), setting.choices.len());
+            if def.launch_only {
+                continue;
+            }
+            for choice in setting.choices {
+                let change = Values::from([(def.key.into(), choice.text.into())]);
+                let saved = rewrite("", &change).unwrap();
+                assert_eq!(parse(&saved)[def.key], choice.text, "{}", def.key);
+                assert_eq!(parse_value(setting, &choice.value.to_string()), Some(choice.text), "{}", def.key);
+            }
+        }
+        let reflection = exported.iter().find(|d| d.key == "reflection_quality").unwrap();
+        assert_eq!(reflection.timing, "start");
+        assert_eq!(reflection.group, "Water & Reflections");
+    }
 
     #[test]
     fn persist_retries_only_permission_denied_and_keeps_the_staged_file() {

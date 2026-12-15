@@ -79,6 +79,20 @@ test('a changed target blocks save and reset until a fresh load, without pinning
   }
 })
 
+test('a stale Display prompt save invalidates the displayed choices until reload', async () => {
+  const { state } = fixture()
+  state.settingsTab = 'graphics'
+  await state.refreshBindings()
+  state.bindingsState.prompts = 'xbox'
+  let redrawn = false
+  state.drawSettingsTabContent = () => { redrawn = true }
+  state.invoke = () => Promise.reject('bindings-changed')
+  await state.persistBindings()
+  assert.equal(state.bindingsState, undefined)
+  assert.match(state.bindingsError, /Bindings changed on disk/)
+  assert.equal(redrawn, true)
+})
+
 test('Play ending reloads the F10 mapping before an unrelated edit', async () => {
   const { state } = fixture()
   await state.refreshBindings()

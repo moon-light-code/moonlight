@@ -297,6 +297,73 @@ pub struct Setting {
 }
 
 impl Setting {
+    /// Presentation only. Keep the serialized page and choice order independent.
+    /// Within a group the declaration order is the stable tie breaker.
+    pub fn group(&self) -> (u8, &'static str) {
+        match self.key {
+            "resolution" | "display_mode" | "hdr" | "frame_rate" | "gamma" => (0, "Display"),
+            "upscaler" | "upscaler_mode" | "upscaler_sharpening" | "ray_reconstruction"
+            | "neural_rendering" | "neural_rendering_scale"
+            | "frame_generation" | "frame_generator" | "reflex" => (1, "Upscaling & Frame Gen"),
+            "texture_detail" | "first_person" | "first_person_fov" | "panel_scale" => (2, "Graphics"),
+            "motion_blur" | "depth_of_field" | "vignette" | "aim_vignette" | "dark_edges"
+            | "heat_haze" => (3, "Post-Processing & Screen Effects"),
+            "draw_scale" | "crowd_density" | "traffic_density" => (4, "World & Performance"),
+            "frame_warp" | "frame_warp_reach" | "rain_fix" | "upscaler_sharpener" | "scaling_mode" | "taa" | "motion_blur_limit"
+            | "motion_blur_scale" | "sync_interval" => (5, "Advanced"),
+            "directional_shadow_quality" | "local_shadow_quality" | "bvh_quality"
+            | "directional_screen_space_shadow_quality" | "rt_directional_shadows"
+            | "rt_local_shadows" | "rt_lod_light_shadows" | "rt_dynamic_shadows"
+            | "shadow_alpha_shadow_quality" | "shadow_alpha_tinted_shadows" | "shadow_grass_shadows"
+            | "shadow_long_shadows" | "shadow_particle_shadows" | "shadow_soft_shadows"
+            | "world_height_shadow_quality" => (6, "Shadows & Ray Tracing"),
+            "global_illumination_quality" | "lighting_quality" | "subsurface_scatter_quality"
+            | "volumetrics_quality" | "alpha_transmission" | "lens_flares_screen_res_div_exponent"
+            | "volumetrics_lighting_quality" | "volumetrics_raymarch_resolution_unclamped"
+            | "timecycle_quality" => (7, "Lighting & Global Illumination"),
+            "mirror_quality" | "reflection_quality" | "water_quality" | "ssro_sample_count"
+            | "water_lighting_quality" | "water_reflection_res_x" | "water_reflection_res_y"
+            | "water_reflection_ssr" | "water_simulation_quality" | "water_surface_wave_sim_quality"
+            | "water_tessellation_quality" => (8, "Water & Reflections"),
+            "texture_quality" | "decoration_resolution_shift" | "grass_lod" | "lod_scale"
+            | "small_cull_threshold" | "max_tex_upgrades_per_frame" | "texture_streaming_quality"
+            | "imposter_quality" | "manual_mip_bias" => (9, "LOD & Streaming"),
+            key if key.starts_with("tex_lod_scale_") => (9, "LOD & Streaming"),
+            "particle_quality" | "damage_models_enabled" | "decal_quality" | "deepsurface_quality"
+            | "fur_display_quality" | "hair_gpu_memory_budget" | "hair_simulation_quality"
+            | "ped_max_texture_quality" | "ped_prop_max_texture_quality" | "tree_quality"
+            | "tree_tessellation_enabled" | "vehicle_lod_bias" | "vehicle_max_texture_quality"
+            | "vehicle_hd_count" | "weapon_max_texture_quality" => (10, "World, Vehicles & Peds"),
+            "desired_fps" | "graphics_quality_preset" | "tessellation" | "async_compute_enabled"
+            | "pom_quality" | "sharpen_intensity" | "transfer_queues_enabled" | "map_msaa"
+            | "vrs_enabled" => (11, "Engine & Performance Tuning"),
+            _ => (u8::MAX, "Advanced"),
+        }
+    }
+
+    pub fn owner(&self) -> &'static str {
+        match self.target {
+            Target::DrawScale => "Composite",
+            Target::Field { .. } | Target::OutputSize { .. } => "Title",
+            _ => "VODKA",
+        }
+    }
+
+    pub fn evidence(&self) -> &'static str {
+        match (self.page, self.target) {
+            (Page::Untested, _) => "Unverified",
+            (_, Target::ScreenEffect(_) | Target::FrameWarp | Target::FrameWarpReach | Target::NeuralRendering
+                | Target::NeuralRenderingScale) => "Experimental",
+            _ => "Documented",
+        }
+    }
+
+    /// The common request is live, but XeSS FG is selected once at startup.
+    pub fn xess_startup(&self) -> bool {
+        matches!(self.target, Target::FrameGenerator | Target::FrameGeneration)
+    }
+
+
     /// Omitted from F10 and its generated settings.ini template. The launcher can opt in.
     /// None is now: Reflex 2 Frame Warp is listed in F10 with its reach.
     pub const fn ini_only(&self) -> bool {
@@ -449,8 +516,8 @@ pub const SETTINGS: &[Setting] = &[
     Setting {
         key: "frame_rate",
         page: Page::Picture,
-        label: "Frame-rate cap",
-        about: "Frames a second the title aims for: the frame interval it asks for and the least step of its game clock.",
+        label: "Rendered FPS cap",
+        about: "Target rate for rendered frames before frame generation. Also sets the minimum game clock step.",
         // video.frameRateLimit: frame_settings_apply_display_q makes the
         // target interval and the game timer's least step from it at
         // every apply.
@@ -601,8 +668,8 @@ pub const SETTINGS: &[Setting] = &[
     Setting {
         key: "texture_detail",
         page: Page::Picture,
-        label: "Texture detail",
-        about: "Streamed textures one or two levels coarser than the title asks for, at every distance: each level down takes about three quarters off the nearest textures' memory on the card. For a card whose memory fills (the VRAM row of the panel, F9).",
+        label: "Streamed texture detail",
+        about: "Drops streamed textures by up to two mip levels. Textures loaded whole keep all levels.",
         target: Target::TextureDetail,
         choices: &[c("full", 0.0), c("1 level down", 1.0), c("2 levels down", 2.0)],
         when: When::Now,
@@ -839,7 +906,7 @@ pub const SETTINGS: &[Setting] = &[
     untested("local_shadow_quality", "Local shadow quality", "Quality of the shadows of local lights.", 0x4b8, Kind::I32, QUALITY, When::Reset),
     untested("mirror_quality", "Mirror quality", "Quality of mirror reflections.", 0x4bc, Kind::I32, QUALITY, When::Reset),
     untested("particle_quality", "Particle quality", "Quality of particles.", 0x4c0, Kind::I32, QUALITY, When::Now),
-    untested("reflection_quality", "Reflection quality", "Quality of reflections.", 0x4c4, Kind::I32, QUALITY, When::Start("a crash was reported after changing reflections during play")),
+    untested("reflection_quality", "Reflection quality", "Native reflection setting. Separate from DLSS Ray Reconstruction. Restart after changes.", 0x4c4, Kind::I32, QUALITY, When::Start("a crash was reported after changing reflections during play")),
     untested("subsurface_scatter_quality", "Subsurface scattering", "Quality of subsurface scattering (skin and the like).", 0x4c8, Kind::I32, QUALITY, When::Reset),
     untested("tessellation", "Tessellation", "Tessellation level.", 0x4d0, Kind::I32, QUALITY, When::Now),
     untested("texture_quality", "Texture quality", "Texture quality; no reader of it was found.", 0x4d4, Kind::I32, QUALITY, When::Now),
@@ -1023,6 +1090,15 @@ mod tests {
         for (choice, percent) in def.choices.iter().zip([75, 100, 125, 150, 200]) {
             assert_eq!(choice.text, format!("{percent}%"));
             assert_eq!(choice.value, f64::from(percent) / 100.0);
+        }
+    }
+
+    #[test]
+    fn presentation_covers_every_setting() {
+        for def in SETTINGS {
+            assert_ne!(def.group().0, u8::MAX, "{}", def.key);
+            assert_eq!(def.page == Page::Untested, def.evidence() == "Unverified");
+            assert_eq!(def.group().0 >= 6, def.page == Page::Untested, "{}", def.key);
         }
     }
 

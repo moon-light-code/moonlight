@@ -15,7 +15,7 @@ export function changedSettings(sections: Section[]): Set<string> {
   const changed = new Set<string>()
   for (const section of sections) {
     for (const key of section.keys) {
-      if (section.id === 'keybinds') {
+      if (section.id === 'keybinds' || key === 'prompts') {
         if (state.bindingsState && bindingChanged(state.bindingsState, key)) changed.add(key)
       } else if (key.startsWith('runner-') && state.config.linux) {
         const id = key.slice(7) as Pin

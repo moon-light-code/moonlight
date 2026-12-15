@@ -223,9 +223,15 @@ function drawSettingsTabContent(): void {
     empty.textContent = terms.length ? t('No settings match “{0}”.', state.search.trim()) : t('All settings are at default.')
     fragment.append(empty)
   }
+  const wasFiltering = host.getAttribute('role') === 'region'
   host.setAttribute('role', filtering ? 'region' : 'tabpanel')
   host.setAttribute('aria-labelledby', filtering ? 'setting-search' : 'category-' + state.settingsTab)
   // Reopen disclosures before replaceContent restores the focused select.
+  if (!filtering && !wasFiltering) {
+    for (const details of fragment.querySelectorAll<HTMLDetailsElement>('details[data-group]')) {
+      details.open = !!host.querySelector(`details[data-group="${CSS.escape(details.dataset.group!)}"][open]`)
+    }
+  }
   if (host.querySelector('.runner-pins[open]')) {
     const pins = fragment.querySelector<HTMLDetailsElement>('.runner-pins')
     if (pins) pins.open = true
