@@ -3145,6 +3145,60 @@ pub(super) fn sync_worker_priority(bulk: bool, current_bulk: &mut Option<bool>) 
     crate::host::background_thread(!bulk);
 }
 
+/// `LARP_PIPELINE_PLAY_PRIORITY`: the Windows priority of the pipeline
+/// workers (`larp-pipelines-*`) in the world, when a title thread may be
+/// waiting on the one making its pipeline ([`ready`] waits however long once
+/// the title's watchdog is fed). `below` (default, as before), `normal`,
+/// `above` or `highest`. The title's job threads run at HIGHEST, so a worker
+/// below normal waits behind them while a draw waits on it. Loading builds
+/// (`bulk`) stay at least normal.
+fn parse_play_priority(value: Option<&str>) -> i32 {
+    match value.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
+        None | Some("" | "below" | "below_normal" | "-1") => -1,
+        Some("normal" | "0") => 0,
+        Some("above" | "above_normal" | "1") => 1,
+        Some("highest" | "2") => 2,
+        Some(other) => {
+            tracing::warn!("LARP_PIPELINE_PLAY_PRIORITY: {other:?} is none of below, normal, above, highest; below");
+            -1
+        }
+    }
+}
+
+fn play_priority() -> i32 {
+    static PRIORITY: OnceLock<i32> = OnceLock::new();
+    *PRIORITY.get_or_init(|| {
+        let priority = parse_play_priority(std::env::var("LARP_PIPELINE_PLAY_PRIORITY").ok().as_deref());
+        tracing::info!(
+            target: "larp_gpu::host::pipelines",
+            priority,
+            "pipeline workers: Windows thread priority in the world (LARP_PIPELINE_PLAY_PRIORITY; -1 below normal, 0 normal, 1 above, 2 highest)"
+        );
+        priority
+    })
+}
+
+/// The priority a pipeline worker runs at: loading builds at least normal.
+fn worker_priority(bulk: bool, play: i32) -> i32 {
+    if bulk { play.max(0) } else { play }
+}
+
+/// [`sync_worker_priority`] for the pipeline workers, with
+/// [`play_priority`] in the world.
+fn sync_pipeline_worker_priority(bulk: bool, current_bulk: &mut Option<bool>) {
+    if *current_bulk == Some(bulk) {
+        return;
+    }
+    *current_bulk = Some(bulk);
+    let priority = worker_priority(bulk, play_priority());
+    // SAFETY: a plain call on our own thread.
+    unsafe {
+        use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY};
+        let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY(priority));
+    }
+    crate::host::background_thread(!bulk);
+}
+
 /// Opt-in driver shader compiler thread throttling (`LARP_THROTTLE_NV_COMPILER=1`).
 /// Disabled by default: lowering `"D3D Background Thread 0..N"` below `NORMAL`
 /// causes multi-second priority-inversion stalls whenever `larp-list-*` waits
@@ -3381,7 +3435,7 @@ fn workers() -> bool {
                     // title thread's do not (`super::blobs::queue`).
                     super::blobs::waits_for_room();
                     let mut current_bulk = None;
-                    sync_worker_priority(bulk_building(), &mut current_bulk);
+                    sync_pipeline_worker_priority(bulk_building(), &mut current_bulk);
                     loop {
                         if leaves(i, plan.steady, startup_active()) {
                             QUEUE.lock().unwrap_or_else(|e| e.into_inner()).done(i);
@@ -3389,7 +3443,7 @@ fn workers() -> bool {
                             return;
                         }
                         let bulk = bulk_building();
-                        sync_worker_priority(bulk, &mut current_bulk);
+                        sync_pipeline_worker_priority(bulk, &mut current_bulk);
                         if !bulk {
                             sync_driver_compiler_priority(false);
                         }
@@ -3479,6 +3533,22 @@ fn say_drained() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn play_priority_defaults_to_below_normal_and_loading_stays_normal() {
+        assert_eq!(parse_play_priority(None), -1);
+        assert_eq!(parse_play_priority(Some("")), -1);
+        assert_eq!(parse_play_priority(Some("below")), -1);
+        assert_eq!(parse_play_priority(Some(" Normal ")), 0);
+        assert_eq!(parse_play_priority(Some("above")), 1);
+        assert_eq!(parse_play_priority(Some("1")), 1);
+        assert_eq!(parse_play_priority(Some("HIGHEST")), 2);
+        assert_eq!(parse_play_priority(Some("realtime")), -1);
+        assert_eq!(worker_priority(true, -1), 0);
+        assert_eq!(worker_priority(false, -1), -1);
+        assert_eq!(worker_priority(true, 1), 1);
+        assert_eq!(worker_priority(false, 2), 2);
+    }
+
     use super::*;
 
     #[cfg(feature = "diagnostics")]
