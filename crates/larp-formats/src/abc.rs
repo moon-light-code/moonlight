@@ -236,7 +236,16 @@ impl Abc {
     /// when it has no package.
     pub fn class_name(&mut self, full: &[u8]) -> Option<u32> {
         let dot = full.iter().rposition(|&byte| byte == b'.')?;
-        Some(self.qname(full.get(..dot)?, full.get(dot + 1..)?))
+        let package = full.get(..dot)?;
+        let name = full.get(dot + 1..)?;
+        if name.is_empty()
+            || package
+                .split(|&byte| byte == b'.')
+                .any(|part| part.is_empty())
+        {
+            return None;
+        }
+        Some(self.qname(package, name))
     }
 
     fn method(&mut self, body: Body, init_scope: u32) -> u32 {
@@ -514,6 +523,23 @@ mod tests {
         assert_eq!(abc.class_name(b"a.b.C"), Some(name));
         assert_eq!(abc.qname(b"a.b", b"D"), name + 1);
         assert_eq!(abc.class_name(b"C"), None);
+        for malformed in [b".C".as_slice(), b"p.", b"p..C", b"p...C"] {
+            let pools = (
+                abc.strings.len(),
+                abc.namespaces.len(),
+                abc.multinames.len(),
+            );
+            assert_eq!(abc.class_name(malformed), None, "{malformed:?}");
+            assert_eq!(
+                (
+                    abc.strings.len(),
+                    abc.namespaces.len(),
+                    abc.multinames.len()
+                ),
+                pools,
+                "invalid names must not mutate the pools"
+            );
+        }
         // No ancestry, no base to extend.
         let body = || Body {
             parameters: 0,
