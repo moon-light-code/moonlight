@@ -1,5 +1,16 @@
 // English keys are also the fallback strings used by the launcher.
 export default {
+  "Aircraft Tenkeyless": "Управление полётом без цифрового блока",
+  "While piloting, use keyboard look keys for pitch and roll (I/K and J/L by default).": "При пилотировании клавиши обзора управляют тангажом и креном (по умолчанию I/K и J/L).",
+  "Aircraft Bumper Yaw": "Рыскание бамперами",
+  "Xbox-compatible pads while piloting. LB/RB control yaw. Hold X to open the weapon wheel. A fires and confirms. B cancels. Requires Native PC Actions.": "При пилотировании с Xbox-совместимого геймпада LB/RB управляют рысканием. Удерживайте X, чтобы открыть колесо оружия. A стреляет и подтверждает. B отменяет. Требуются нативные действия ПК.",
+  "Aircraft Roll Left": "Крен влево",
+  "Aircraft Roll Right": "Крен вправо",
+  "Aircraft Fire Override": "Отдельная стрельба в полёте",
+  "Pilot-only bank left. Bind both roll directions to replace the shared movement axis in flight.": "Крен влево только при пилотировании. Назначьте оба направления крена, чтобы заменить общую ось движения в полёте.",
+  "Pilot-only bank right. Unbound keeps the shared movement axis; walking and driving never change.": "Крен вправо только при пилотировании. Без назначения сохраняется общая ось движения; ходьба и вождение не меняются.",
+  "Pilot-only weapon fire (RB), independent of yaw keys. None keeps the original fire mapping.": "Стрельба (RB) только при пилотировании, независимо от клавиш рыскания. Без назначения сохраняется исходное управление стрельбой.",
+  "Air RB": "Полёт RB",
   "Apply FSR preset": "Применить профиль FSR",
   "Check setup again after changing the runner or paths.": "Проверьте конфигурацию снова после смены слоя совместимости или путей.",
   "Check the runner in System before playing.": "Проверьте слой совместимости в разделе «Система» перед игрой.",

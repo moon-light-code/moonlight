@@ -1,6 +1,17 @@
 // Traduction française du lanceur VODKA.
 // La clé est le texte anglais source ; utilisez les mêmes arguments numérotés ({0}, {1}…) dans la traduction.
 export default {
+  "Aircraft Tenkeyless": "Pilotage sans pavé numérique",
+  "While piloting, use keyboard look keys for pitch and roll (I/K and J/L by default).": "En pilotant, utilisez les touches de caméra pour le tangage et le roulis (I/K et J/L par défaut).",
+  "Aircraft Bumper Yaw": "Lacet avec les gâchettes supérieures",
+  "Xbox-compatible pads while piloting. LB/RB control yaw. Hold X to open the weapon wheel. A fires and confirms. B cancels. Requires Native PC Actions.": "En pilotant avec une manette compatible Xbox, LB/RB contrôlent le lacet. Maintenez X pour ouvrir la roue des armes. A tire et confirme. B annule. Nécessite les actions PC natives.",
+  "Aircraft Roll Left": "Roulis à gauche",
+  "Aircraft Roll Right": "Roulis à droite",
+  "Aircraft Fire Override": "Tir aérien indépendant",
+  "Pilot-only bank left. Bind both roll directions to replace the shared movement axis in flight.": "Incline à gauche uniquement en pilotant. Assignez les deux directions de roulis pour remplacer l’axe de déplacement commun en vol.",
+  "Pilot-only bank right. Unbound keeps the shared movement axis; walking and driving never change.": "Incline à droite uniquement en pilotant. Sans affectation, l’axe de déplacement commun est conservé ; la marche et la conduite restent inchangées.",
+  "Pilot-only weapon fire (RB), independent of yaw keys. None keeps the original fire mapping.": "Tir (RB) uniquement en pilotant, indépendant des touches de lacet. Sans affectation, le tir conserve sa commande d’origine.",
+  "Air RB": "Air : RB",
   "Apply FSR preset": "Appliquer le préréglage FSR",
   "Check setup again after changing the runner or paths.": "Vérifiez de nouveau la configuration après avoir changé la couche de compatibilité ou les chemins.",
   "Check the runner in System before playing.": "Vérifiez la couche de compatibilité dans Système avant de jouer.",

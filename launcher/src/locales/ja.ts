@@ -1,6 +1,17 @@
 // Full Japanese (ja) launcher translations for VODKA.
 // English source text is the fallback and the lookup key. Keep numbered placeholders ({0}, {1}, ...) intact.
 export default {
+  "Aircraft Tenkeyless": "テンキーなしの航空機操作",
+  "While piloting, use keyboard look keys for pitch and roll (I/K and J/L by default).": "操縦中はキーボードの視点操作キーでピッチとロールを操作します（既定では I/K と J/L）。",
+  "Aircraft Bumper Yaw": "航空機のバンパーヨー操作",
+  "Xbox-compatible pads while piloting. LB/RB control yaw. Hold X to open the weapon wheel. A fires and confirms. B cancels. Requires Native PC Actions.": "Xbox 対応コントローラーでの操縦中は LB/RB でヨーを操作します。X を長押しすると武器ホイールが開きます。A は発射と決定、B はキャンセルです。ネイティブ PC アクションが必要です。",
+  "Aircraft Roll Left": "航空機の左ロール",
+  "Aircraft Roll Right": "航空機の右ロール",
+  "Aircraft Fire Override": "航空機の発射キーを個別に設定",
+  "Air RB": "飛行中の RB",
+  "Pilot-only bank left. Bind both roll directions to replace the shared movement axis in flight.": "操縦中に機体を左に傾けます。両方向のロールにキーを割り当てると、飛行中は共通の移動軸の代わりに使われます。",
+  "Pilot-only bank right. Unbound keeps the shared movement axis; walking and driving never change.": "操縦中に機体を右に傾けます。未割り当ての場合は共通の移動軸を使います。徒歩や地上車両の操作は変わりません。",
+  "Pilot-only weapon fire (RB), independent of yaw keys. None keeps the original fire mapping.": "操縦中にヨー操作とは別のキーで武器を発射します（RB）。未割り当ての場合は従来の発射キーを使います。",
   "Apply FSR preset": "FSR プリセットを適用",
   "Check setup again after changing the runner or paths.": "互換レイヤーやパスを変更したら、セットアップをもう一度確認してください。",
   "Check the runner in System before playing.": "プレイする前に「システム」で互換レイヤーを確認してください。",

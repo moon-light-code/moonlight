@@ -1,6 +1,17 @@
 // Full Korean (ko) launcher translations for VODKA.
 // English source text is the fallback and the lookup key. Keep numbered placeholders ({0}, {1}, ...) intact.
 export default {
+  "Aircraft Tenkeyless": "항공기 텐키리스",
+  "While piloting, use keyboard look keys for pitch and roll (I/K and J/L by default).": "항공기 조종 중 키보드 시점 키로 피치와 롤을 조작합니다. 기본값은 I/K와 J/L입니다.",
+  "Aircraft Bumper Yaw": "항공기 범퍼 요 조작",
+  "Xbox-compatible pads while piloting. LB/RB control yaw. Hold X to open the weapon wheel. A fires and confirms. B cancels. Requires Native PC Actions.": "Xbox 호환 패드로 조종할 때 LB/RB로 기수를 좌우로 돌립니다. X를 길게 누르면 무기 선택창이 열립니다. A는 발사와 수락, B는 취소입니다. 네이티브 PC 동작이 필요합니다.",
+  "Aircraft Roll Left": "항공기 왼쪽 롤",
+  "Aircraft Roll Right": "항공기 오른쪽 롤",
+  "Aircraft Fire Override": "항공기 발사 별도 지정",
+  "Pilot-only bank left. Bind both roll directions to replace the shared movement axis in flight.": "조종 중에만 왼쪽으로 기울입니다. 양쪽 롤 키를 모두 지정하면 비행 중 공용 이동 축을 대체합니다.",
+  "Pilot-only bank right. Unbound keeps the shared movement axis; walking and driving never change.": "조종 중에만 오른쪽으로 기울입니다. 미지정 시 공용 이동 축을 유지하며 도보와 운전 조작은 바뀌지 않습니다.",
+  "Pilot-only weapon fire (RB), independent of yaw keys. None keeps the original fire mapping.": "요 키와 별개로 조종 중에만 무기를 발사합니다(RB). 미지정 시 기존 발사 키를 유지합니다.",
+  "Air RB": "항공 RB",
   "Apply FSR preset": "FSR 프리셋 적용",
   "Check setup again after changing the runner or paths.": "호환성 계층이나 경로를 변경한 후 설정을 다시 확인하세요.",
   "Check the runner in System before playing.": "플레이하기 전에 시스템에서 호환성 계층을 확인하세요.",

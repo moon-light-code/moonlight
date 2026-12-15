@@ -136,7 +136,34 @@ Use the top row of number keys. Release the number to keep that pressure, then r
 
 **Aircraft** — With keyboard driving enabled, pilots use **W/S** for throttle, **Shift/Ctrl** for pitch, **Q/E** for yaw and **G** for landing gear. Throttle follows the forward and back bindings. Choose two non-conflicting pitch keys under **Vehicles & Aircraft** to keep those keys on throttle. If either direction has no usable key, forward and back control pitch instead.
 
+For an optional GTA V PC-style keyboard layout, edit the active `bindings.ini`, use **F10 → Controls**, or open **Settings → Keybinds → Vehicles & Aircraft** in the launcher:
+
+```ini
+AircraftYawLeft = A
+AircraftYawRight = D
+AircraftPitchForward = Num8
+AircraftPitchBack = Num5
+AircraftRollLeft = Num4
+AircraftRollRight = Num6
+AircraftFire = Space
+AircraftGear = G
+```
+
+These are editable file values, not a fixed preset. Save the file to reload valid changes during play. `Num4` means the numeric keypad, while `4` means the top number row; enable Num Lock for the keypad. Throttle continues to follow `MoveUp` / `MoveDown` (W/S by default), so changing those shared bindings also changes movement and ground-vehicle controls.
+
+**Tenkeyless aircraft controls.** Enable **Aircraft tenkeyless** in **F10 → Controls** or **Settings → Keybinds → Vehicles & Aircraft** in the launcher. The option defaults to off and is saved as `AircraftTenkeyless = 1`. It uses the keyboard look bindings for pitch and roll in the pilot seat. With the default look bindings, **I/K** lower and raise the nose, and **J/L** bank left and right. W/S still controls throttle, and yaw follows the configured aircraft yaw keys (A/D in the example above). Mouse look and the physical right stick remain available. The keyboard look keys return to their usual role outside the pilot seat and in the weapon wheel and Quick Navigation. If the look bindings cannot supply all four usable directions, the aircraft uses its regular pitch and roll bindings.
+
+`AircraftRollLeft`, `AircraftRollRight`, and `AircraftFire` are unbound by default in the launcher. Roll directions accept multiple keys; `AircraftFire` accepts one key. Clear the bindings to keep the original shared roll axis and fire mapping.
+
+Set both roll directions to usable, non-conflicting keys to replace the shared left/right movement axis **only while piloting**. A/D can then supply yaw without also banking. `AircraftFire` sends aircraft weapon fire independently of the yaw keys. On foot, in ground vehicles, as a passenger and in menus, the ordinary bindings remain active. Quick Navigation keeps its menu buttons, and manual right-stick / forced on-foot modes keep their existing behavior.
+
+With **NativeActions** enabled on supported retail build 1.0.2.1, yaw uses dedicated native flight inputs once both directions are connected. Holding the yaw key then no longer sends the virtual X/B buttons shared with phone actions; the explicit cancel binding still works. Until those routes are available, or with native actions disabled, yaw keeps the virtual-pad fallback and can still overlap phone actions.
+
+Leaving the optional roll/fire bindings unassigned preserves the shared roll axis and fire fallback. An incomplete or conflicting roll pair falls back to the shared movement axis. Existing files and the default layout are not rewritten. Keyboard driving must be enabled; some aircraft do not have weapons or retractable landing gear.
+
 - **Live hotkeys:** `F5` Force On-Foot toggle · `F6` cursor lock/unlock · `F7` First-Person View · `F8` cycle vehicle camera auto-center (`auto` 1.5 s / `off` / `on`) · `[` / `]` live AimSensitivity · `F9` performance HUD · `F10` settings & live Controls · `Alt+Enter` borderless fullscreen toggle.
+
+**Xbox-compatible aircraft yaw** — Enable **Aircraft bumper yaw** in **F10 → Controls** or **Settings → Keybinds → Vehicles & Aircraft** in the launcher. It defaults to off. The launcher writes `AircraftBumperYaw = 1` when enabled and omits the option when disabled. With **Native PC Actions** enabled and both native yaw routes available on supported build 1.0.2.1, **LB** and **RB** turn the nose left and right while piloting. Hold **X** in the pilot seat to open and hold the game's weapon wheel, using the same pad input as the default keyboard **Tab** binding. Release **X** to release the wheel. Physical **LB** continues to yaw during flight and does not keep the wheel open. **A** fires when the native flight fire action is available. The game still sees **A** and **B** for confirmation and cancellation, including any other stock actions on those buttons. If the game enables aircraft fire and confirmation together, both can respond to A. LB/RB continue to yaw while firing. Quick Navigation and menus retain their normal controls.
 
 ### Post-Processing & Screen Effects
 

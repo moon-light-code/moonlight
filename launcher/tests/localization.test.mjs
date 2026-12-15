@@ -766,6 +766,9 @@ test('aircraft bindings match F10 defaults and have translated controls', async 
     ['AircraftPitchForward', 'LS Up', 'Shift'],
     ['AircraftPitchBack', 'LS Down', 'Ctrl'],
     ['AircraftGear', 'LS', 'G'],
+    ['AircraftRollLeft', 'LS Left', 'none'],
+    ['AircraftRollRight', 'LS Right', 'none'],
+    ['AircraftFire', 'Air RB', 'none'],
   ]) {
     const rows = aircraft.filter(action => action.key === key)
     assert.equal(rows.length, 1, key)
@@ -774,7 +777,7 @@ test('aircraft bindings match F10 defaults and have translated controls', async 
     const control = runtime.split('\n').find(line => line.includes('ControlMeta { key: "' + key + '"'))
     assert.ok(control?.includes('default_text: "' + binding + '"'), key)
     assert.ok(control.includes(row.description), key)
-    assert.ok(runtime.includes('\n' + key + ' = ' + binding + '\n'), key)
+    if (binding !== 'none') assert.ok(runtime.includes('\n' + key + ' = ' + binding + '\n'), key)
     for (const code of languages) {
       const catalog = (await import('../src/locales/' + code + '.ts')).default
       for (const text of [row.label, row.description]) {

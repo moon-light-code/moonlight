@@ -1,6 +1,17 @@
 // Traditional Chinese launcher translations.
 // Adapted from the Simplified Chinese catalog with OpenCC and Taiwan-specific wording.
 export default {
+  "Aircraft Tenkeyless": "無數字鍵盤飛行操控",
+  "While piloting, use keyboard look keys for pitch and roll (I/K and J/L by default).": "駕駛飛行器時，使用鍵盤視角鍵控制俯仰和橫滾（預設為 I/K 和 J/L）。",
+  "Aircraft Bumper Yaw": "肩鍵控制飛行器偏航",
+  "Xbox-compatible pads while piloting. LB/RB control yaw. Hold X to open the weapon wheel. A fires and confirms. B cancels. Requires Native PC Actions.": "使用相容 Xbox 的控制器駕駛飛行器時，LB/RB 控制偏航。按住 X 開啟武器輪盤。A 開火並確認，B 取消。需要啟用原生 PC 動作。",
+  "Aircraft Roll Left": "飛行器向左滾轉",
+  "Aircraft Roll Right": "飛行器向右滾轉",
+  "Aircraft Fire Override": "飛行器獨立開火",
+  "Pilot-only bank left. Bind both roll directions to replace the shared movement axis in flight.": "僅在駕駛飛行器時向左傾斜。綁定兩個滾轉方向後，飛行中將取代共用移動軸。",
+  "Pilot-only bank right. Unbound keeps the shared movement axis; walking and driving never change.": "僅在駕駛飛行器時向右傾斜。未綁定時保留共用移動軸；步行和駕車操作不變。",
+  "Pilot-only weapon fire (RB), independent of yaw keys. None keeps the original fire mapping.": "僅在駕駛飛行器時開火（RB），獨立於偏航按鍵。未綁定時保留原有開火對應。",
+  "Air RB": "飛行 RB",
   "Apply FSR preset": "套用 FSR 預設",
   "Check setup again after changing the runner or paths.": "變更相容層或路徑後請重新檢查設定。",
   "Check the runner in System before playing.": "開始遊戲前請在「系統」中檢查相容層。",
