@@ -25,6 +25,7 @@ use crate::hostmem::Pool;
 
 mod cardwait;
 mod sweepfree;
+mod pass_context;
 pub(crate) mod sendprep;
 
 /// Resource states without the console's own bits (compression hints from
@@ -2554,6 +2555,7 @@ fn mark_fields(dirty: &std::sync::atomic::AtomicU16, bits: u16) {
 /// A host command list, recorded from allocators of the threads that open
 /// it (`crate::allocators`).
 pub(crate) struct HostList {
+    pass_context: Option<Box<Mutex<Option<pass_context::Context>>>>,
     pub(crate) list: ID3D12GraphicsCommandList,
     /// The same list as `ID3D12GraphicsCommandList7`, for its `Barrier`
     /// (`crate::barriers`): cast once when the list is made.
@@ -8075,6 +8077,7 @@ impl Host {
             crate::passes::watch(&list);
             let list7 = list.cast::<ID3D12GraphicsCommandList7>()?;
             Ok(HostList {
+                pass_context: dred_on().then(|| Box::new(Mutex::new(None))),
                 list,
                 list7,
                 compute: is_compute,
@@ -11928,6 +11931,22 @@ impl Host {
                 sent_at: crate::cardzones::sent_at(),
             };
             sendprep::sent(&sent, runs.len());
+            if dred_on() {
+                let peer = crate::queues::other(queue);
+                let context = pass_context::Context {
+                    submission: sent.number,
+                    queue: crate::queues::name(queue),
+                    fence: sent.fence,
+                    peer: crate::queues::name(peer),
+                    title_after: after[peer],
+                    waited_through: self.waited.lock().unwrap_or_else(|e| e.into_inner())[queue],
+                };
+                for list in runs {
+                    if let Some(slot) = &list.pass_context {
+                        *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(context);
+                    }
+                }
+            }
             working(was_working);
             return Some((submitted, sent));
         }
@@ -12263,6 +12282,13 @@ impl Host {
                             .collect()
                     });
                     if done > 0 {
+                        if let Some(current) = run
+                            && let Some(slot) = &current.pass_context
+                            && let Some(context) = *slot.lock().unwrap_or_else(|e| e.into_inner())
+                        {
+                            let marker = markers.iter().rev().find(|(at, _)| *at < done);
+                            text.push_str(&context.describe(marker.map_or("", |(_, note)| note.as_str())));
+                        }
                         text.push_str(&in_flight(history, &markers, done as usize));
                     } else if let Some(r) = run {
                         let pipelines = r.pipelines.lock().unwrap_or_else(|e| e.into_inner());
@@ -12744,6 +12770,9 @@ impl HostList {
             return_card_constants(&self.card_constants);
         }
         if dirty & DIRTY_NOTES != 0 {
+            if let Some(slot) = &self.pass_context {
+                *slot.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            }
             self.notes.lock().unwrap_or_else(|e| e.into_inner()).clear();
         }
         if dirty & DIRTY_SCRATCH != 0 {
