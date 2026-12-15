@@ -102,6 +102,16 @@ pub(crate) fn prime(device: &ID3D12Device) {
     let _ = MADE.set(Mutex::new(Made { samplers: TITLE.to_vec(), _roots: roots }));
 }
 
+/// Offline checks only benefit the next process if its sampler places are stable.
+/// Don't assign new slots or consume the per-thread flag used by live pipelines.
+pub(super) fn reusable(samplers: &[StaticSampler]) -> bool {
+    let Some(made) = MADE.get().filter(|_| !samplers.is_empty()) else {
+        return true;
+    };
+    let made = made.lock().unwrap_or_else(|e| e.into_inner());
+    made.samplers.starts_with(&TITLE) && samplers.iter().all(|s| TITLE.contains(&words(s)))
+}
+
 /// What the name of a blob takes besides its root signature: the places of
 /// its samplers. Empty without samplers and where the order does not matter.
 /// For a sampler not in [`TITLE`] the place is this run's own, and so is the

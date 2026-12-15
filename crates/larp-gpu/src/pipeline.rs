@@ -218,11 +218,16 @@ pub(crate) struct Translated {
 }
 
 impl Translated {
-    /// Moves `host.dxil` into the sheddable slot and records its bytes in `KEPT`.
-    fn store_dxil(&mut self) {
+    fn move_dxil(&mut self) -> u64 {
         let bytes: Arc<[u8]> = Arc::from(std::mem::take(&mut self.host.dxil));
         let len = bytes.len() as u64;
         *self.dxil.lock().unwrap_or_else(|e| e.into_inner()) = Some(bytes);
+        len
+    }
+
+    /// Moves `host.dxil` into the sheddable slot and records its bytes in `KEPT`.
+    fn store_dxil(&mut self) {
+        let len = self.move_dxil();
         KEPT[2].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         KEPT[3].fetch_add(len, std::sync::atomic::Ordering::Relaxed);
     }
@@ -781,6 +786,15 @@ fn untranslated(
     Some(native_half(host, programs))
 }
 
+fn native_programs(container: &[u8]) -> Result<Vec<larp_shader::NativeProgram>, String> {
+    use larp_shader::{Container, FourCC};
+    let c = Container::parse(container).map_err(|e| e.to_string())?;
+    match c.part(FourCC::DXIL) {
+        Some(part) => larp_shader::native_programs(part.data).map_err(|e| e.to_string()),
+        None => Ok(Vec::new()),
+    }
+}
+
 /// The translation of `container`, or with `quad_masked` its quad mask variant
 /// (`larp_shader::emit::translate_quad_masked`).
 fn translate(
@@ -789,14 +803,9 @@ fn translate(
     unpromoted: bool,
     builder_spilled: Option<&OnceLock<bool>>,
 ) -> Result<Translated, String> {
-    use larp_shader::{Container, FourCC};
     // The translation depends on it (a view index past a capped heap).
     crate::descriptor::host::probe_view_limit();
-    let c = Container::parse(container).map_err(|e| e.to_string())?;
-    let programs = match c.part(FourCC::DXIL) {
-        Some(part) => larp_shader::native_programs(part.data).map_err(|e| e.to_string())?,
-        None => Vec::new(),
-    };
+    let programs = native_programs(container)?;
     if let Some(cell) = builder_spilled {
         let _ = cell.set(programs.iter().any(larp_shader::spill::is_spilled));
     }
@@ -1420,6 +1429,57 @@ fn offline_limit_only_reports_reduced_parallelism() {
     assert_eq!(budget_for(8, None), (8, None));
 }
 
+// A preparation worker already owns the translation. Keep this shader local
+// to the check, out of the game's SHADERS map and retained DXIL counters.
+fn preparation_shader(container: &[u8], hash: String, mut t: Translated) -> Shader {
+    t.move_dxil();
+    Shader {
+        stage: "compute",
+        hash,
+        cull: false,
+        container: container.to_vec(),
+        builder_spilled: OnceLock::new(),
+        translated: Some(t).into(),
+        compile_started: Default::default(),
+        unreplaced: OnceLock::new(),
+        quad: OnceLock::new(),
+    }
+}
+
+/// Check a compute shader through the same root signature, sampler placement,
+/// blob validation and driver fallback as a dispatch. Unlike graphics, a CS
+/// needs no companion stages or title render state. Return None to use the
+/// standalone validator when its device or shader can differ from gameplay.
+pub fn prepare_compute_pipeline(
+    host: &larp_shader::emit::host::Host,
+    container: &[u8],
+    hash: &str,
+    shader: &larp_shader::emit::HostShader,
+) -> Option<bool> {
+    if shader.stage != larp_shader::HwStage::Cs
+        || crate::shader_cache::offline_warp()
+        || blobs::dir().is_none()
+        || crate::host::offline_host().ok()?.device != host.device
+        || crate::shader_replace::has(hash, "compute")
+        || !samplers::reusable(&shader.static_samplers)
+    {
+        return None;
+    }
+    let programs = native_programs(container).ok()?;
+    if programs.iter().any(larp_shader::spill::is_spilled) {
+        return None;
+    }
+    let t = native_half(shader.clone(), programs);
+    let cs = Arc::new(preparation_shader(container, hash.to_owned(), t));
+    blobs::waits_for_room();
+    Some(host::HostPipeline::new(&[cs], None, false).is_some())
+}
+
+/// Return the number of incomplete offline writes without saving title history.
+pub fn finish_pipeline_preparation() -> u64 {
+    blobs::finish_preparation()
+}
+
 /// Graphics shader hashes worth a host pipeline check in balanced offline
 /// preparation. No history is normal on the first run. Shader translation
 /// and the actual in-game pipeline cache are independent of this hint.
@@ -1580,6 +1640,19 @@ mod shed_tests {
     // Each fixture changes the same process-wide retained blob and byte counts.
     // Keep the store/shed/cleanup sequences from overlapping the counter assertions.
     static DXIL_FIXTURES: Mutex<()> = Mutex::new(());
+
+    #[test]
+    fn prepared_compute_uses_the_supplied_translation_without_retaining_its_bytes() {
+        let _guard = DXIL_FIXTURES.lock().unwrap_or_else(|e| e.into_inner());
+        let before = [2, 3].map(|i| KEPT[i].load(Ordering::Relaxed));
+        let mut host = host_shader(vec![3, 5, 8]);
+        host.stage = larp_shader::HwStage::Cs;
+        let cs = preparation_shader(&[], "test".into(), native_half(host, Vec::new()));
+        assert_eq!(cs.stage, "compute");
+        let bytes = cs.dxil_bytes_with(false, false, &|_, _| panic!("reloaded"));
+        assert_eq!(bytes.as_deref(), Some(&[3, 5, 8][..]));
+        assert_eq!(before, [2, 3].map(|i| KEPT[i].load(Ordering::Relaxed)));
+    }
 
     // Ported from DarlingLucia 03ad2d8 (LARP_SHED_DXIL).
     fn host_shader(dxil: Vec<u8>) -> larp_shader::emit::HostShader {

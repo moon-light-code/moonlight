@@ -480,7 +480,7 @@ pub fn prepare_shaders(paths: Vec<PathBuf>, mode: PrepareMode, jobs: Option<usiz
     };
     let history = start.elapsed();
     let mut blocked = Duration::ZERO;
-    let ((total, hashing), discovery) = std::thread::scope(|scope| -> Result<_> {
+    let preparation = std::thread::scope(|scope| -> Result<_> {
         let _producer = Close(&queue);
         std::thread::Builder::new().name("larp-prepare-limits".into()).spawn_scoped(scope, || {
             queue.report_status(PROGRESS_INTERVAL, print_status, || lock(&stats).report(print_status));
@@ -508,6 +508,9 @@ pub fn prepare_shaders(paths: Vec<PathBuf>, mode: PrepareMode, jobs: Option<usiz
                         shader = larp_gpu::pipeline::shader_for_preparation(&bytes, name, shader);
                         if let Ok(s) = &shader {
                             check = mode.check_resolved(s.stage, used, mesh_support, || {
+                                if let Some(ok) = larp_gpu::pipeline::prepare_compute_pipeline(&device.0, &bytes, name, s) {
+                                    return ok;
+                                }
                                 let result = check_pipeline(device, name, s, &mut stubs);
                                 #[cfg(feature = "diagnostics")]
                                 if let Err(error) = &result
@@ -545,7 +548,16 @@ pub fn prepare_shaders(paths: Vec<PathBuf>, mode: PrepareMode, jobs: Option<usiz
         s.total = Some(counts.0);
         s.report(print_status);
         Ok((counts, start.elapsed().saturating_sub(blocked + history)))
-    })?;
+    });
+    if pipelines {
+        let incomplete = larp_gpu::pipeline::finish_pipeline_preparation();
+        if incomplete != 0 {
+            eprintln!(
+                "Shader preparation: {incomplete} pipeline cache writes incomplete. These pipelines may need to compile during play."
+            );
+        }
+    }
+    let ((total, hashing), discovery) = preparation?;
 
     if total == 0 {
         println!("prepared     0/0 shaders (no shader containers found)");

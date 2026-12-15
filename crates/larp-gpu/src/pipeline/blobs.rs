@@ -1030,6 +1030,7 @@ fn queue(name: &str, blob: Arc<[u8]>, replace: bool) {
     });
     drop(queued);
     if !sent {
+        COUNTS.write_failed.fetch_add(1, Relaxed);
         forget(name, &blob);
     }
 }
@@ -1258,15 +1259,29 @@ fn request_save() {
 /// At the end (`end_title`): waits up to 2 s for the
 /// writer's queue to be written, then says the counts.
 pub(crate) fn end() {
+    drain_writes(Duration::from_secs(2));
+    say("the end");
+}
+
+/// Offline preparation owns its process and stops all producers first.
+/// Give slow disks more time without changing the title shutdown deadline.
+pub(super) fn finish_preparation() -> u64 {
+    drain_writes(Duration::from_secs(30));
+    COUNTS.queue.load(Acquire)
+        + COUNTS.write_failed.load(Relaxed)
+        + COUNTS.no_room.load(Relaxed)
+        + COUNTS.blob_failed.load(Relaxed)
+}
+
+fn drain_writes(timeout: Duration) {
     let (lock, done) = &FLUSH;
     let held = lock.lock().unwrap_or_else(|e| e.into_inner());
     drop(
-        done.wait_timeout_while(held, Duration::from_secs(2), |_| {
+        done.wait_timeout_while(held, timeout, |_| {
             COUNTS.queue.load(Acquire) > 0
         })
         .unwrap_or_else(|e| e.into_inner()),
     );
-    say("the end");
 }
 
 /// The counts' line, said `at` a save of the list, the end, or the
