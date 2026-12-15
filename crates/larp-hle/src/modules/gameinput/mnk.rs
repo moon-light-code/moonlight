@@ -287,6 +287,32 @@ pub(crate) fn wheel_scroll(hwnd: HWND, delta: i32) {
     }
 }
 
+/// Window messages carry the *logical* button (with the primary and secondary
+/// buttons swapped, the physical right button sends `WM_LBUTTONDOWN`), while
+/// `GetAsyncKeyState(VK_LBUTTON)` always reports the *physical* left button
+/// regardless of that setting. Every latch here is fed by messages, so a
+/// sampled mask is converted once, here, before it meets any of them. Only the
+/// Mouse1/Mouse2 bits trade places; the rest are untouched.
+fn logical_buttons(physical: u32, swapped: bool) -> u32 {
+    if !swapped {
+        return physical;
+    }
+    (physical & !0b110) | ((physical & 0b010) << 1) | ((physical & 0b100) >> 1)
+}
+
+/// Whether the user swapped the primary and secondary mouse buttons.
+fn buttons_swapped() -> bool {
+    // SAFETY: plain Win32 query with no arguments to validate.
+    unsafe { wm::GetSystemMetrics(wm::SM_SWAPBUTTON) != 0 }
+}
+
+/// Whether the OS reports logical button `vk` (`1..=6`) down right now.
+pub(crate) fn os_button_down(vk: u8) -> bool {
+    let physical = logical_buttons(1 << vk, buttons_swapped()).trailing_zeros();
+    // SAFETY: plain Win32 query.
+    (unsafe { GetAsyncKeyState(physical as i32) }) < 0
+}
+
 /// True while mouse button `vk` (`1..=6`) is held in-world (combining `WM_*BUTTONDOWN`
 /// latching with live `GetAsyncKeyState` while respecting `SWALLOWED`, a click
 /// that brought the window to the front (`FOCUS_CLICK`) and UI focus).
@@ -297,8 +323,7 @@ pub(crate) fn mouse_button_held(vk: u8, presses: u32) -> bool {
     if larp_gpu::pipeline::holding_input() || ignored_buttons() & (1 << vk) != 0 {
         return false;
     }
-    // SAFETY: plain Win32 query.
-    (presses | LATCHED.bits.load(Relaxed)) & (1 << vk) != 0 || unsafe { GetAsyncKeyState(i32::from(vk)) } < 0
+    (presses | LATCHED.bits.load(Relaxed)) & (1 << vk) != 0 || os_button_down(vk)
 }
 
 pub(crate) fn force_on_foot_mode() -> bool {
@@ -2435,12 +2460,17 @@ pub(super) fn sample(keys: &[KeyState], taps: &mut Taps) -> Option<Sample> {
         return Some(Sample { pad: PadState::default(), retain_taps: false });
     }
     m.sync_window(hwnd as usize, &LATCHED, taps);
-    // The mouse buttons held now, a bit per virtual key.
+    // The mouse buttons held now, a bit per virtual key, as the window's
+    // messages name them (logical): see `logical_buttons`.
+    let swapped = buttons_swapped();
     // SAFETY: plain Win32 queries.
-    let physical = [1u8, 2, 4, 5, 6]
-        .into_iter()
-        .filter(|vk| unsafe { GetAsyncKeyState((*vk).into()) } < 0)
-        .fold(0u32, |v, vk| v | 1 << vk);
+    let physical = logical_buttons(
+        [1u8, 2, 4, 5, 6]
+            .into_iter()
+            .filter(|vk| unsafe { GetAsyncKeyState((*vk).into()) } < 0)
+            .fold(0u32, |v, vk| v | 1 << vk),
+        swapped,
+    );
     // On the title's menus and map the mouse is theirs (`menumouse`): its
     // buttons and wheel are not the bindings'. Back in the world, a button
     // still held from a menu's click does nothing until let go.
@@ -2963,6 +2993,36 @@ pub(crate) fn window_message(hwnd: *mut std::ffi::c_void, message: u32, wparam: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // GetAsyncKeyState is physical, window messages are logical: with the
+    // buttons swapped, only the Mouse1/Mouse2 bits trade places.
+    #[test]
+    fn swapped_buttons_trade_only_mouse1_and_mouse2() {
+        assert_eq!(logical_buttons(1 << 1, true), 1 << 2);
+        assert_eq!(logical_buttons(1 << 2, true), 1 << 1);
+        assert_eq!(logical_buttons((1 << 1) | (1 << 2), true), (1 << 1) | (1 << 2));
+        assert_eq!(logical_buttons((1 << 1) | (1 << 4) | (1 << 5) | (1 << 6), true), (1 << 2) | (1 << 4) | (1 << 5) | (1 << 6));
+        assert_eq!(logical_buttons(0, true), 0);
+        for mask in [0, 1 << 1, 1 << 2, 0b1111110] {
+            assert_eq!(logical_buttons(mask, false), mask);
+            assert_eq!(logical_buttons(logical_buttons(mask, true), true), mask);
+        }
+    }
+
+    // A held Mouse2 (a logical message) must survive the poll's reconcile when
+    // the physical left button is the one down, and be dropped once it is up.
+    #[test]
+    fn swapped_hold_survives_poll_pad_with_converted_mask() {
+        let buttons = MouseButtons::default();
+        let past_the_tap_window = TAP_KEEP_US + 1;
+        buttons.note(2, true, 0);
+        let physical_left_down = 1 << 1;
+        assert_eq!(
+            buttons.poll_pad(logical_buttons(physical_left_down, true), past_the_tap_window),
+            1 << 2
+        );
+        assert_eq!(buttons.poll_pad(0, past_the_tap_window + 1), 0);
+    }
 
     #[test]
     fn old_single_key_lists_keep_the_rest_of_the_map_active() {
