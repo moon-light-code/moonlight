@@ -167,6 +167,43 @@ pub(super) fn env_flag(name: &str) -> bool {
     parse_flag(std::env::var(name).ok().as_deref())
 }
 
+#[derive(Clone, Copy)]
+struct MotorOptions {
+    gain: u16,
+    mirror: bool,
+}
+
+impl MotorOptions {
+    fn parse(gain: Option<&str>, mirror: Option<&str>) -> Self {
+        let gain = gain.and_then(|v| v.trim().parse::<u16>().ok()).unwrap_or(1);
+        Self {
+            gain: gain.clamp(1, 8),
+            mirror: parse_flag(mirror),
+        }
+    }
+
+    fn apply(self, (low, high): (u16, u16)) -> (u16, u16) {
+        let low = if self.mirror { low.max(high) } else { low };
+        (low.saturating_mul(self.gain), high.saturating_mul(self.gain))
+    }
+}
+
+#[cfg(windows)]
+fn motor_options() -> &'static MotorOptions {
+    static OPTIONS: std::sync::OnceLock<MotorOptions> = std::sync::OnceLock::new();
+    OPTIONS.get_or_init(|| {
+        MotorOptions::parse(
+            std::env::var("LARP_DS_RUMBLE_GAIN").ok().as_deref(),
+            std::env::var("LARP_DS_MIRROR_MOTORS").ok().as_deref(),
+        )
+    })
+}
+
+#[cfg(windows)]
+pub(super) fn dualsense_speeds(speeds: (u16, u16)) -> (u16, u16) {
+    motor_options().apply(speeds)
+}
+
 /// Whether a PlayStation pad is currently connected (initialized from
 /// [`present`] at startup and updated dynamically by the HID scan/reader
 /// threads when pads connect or disconnect after launch).
@@ -223,7 +260,7 @@ pub(super) fn enabled() -> bool {
 fn sync_active_hooks() {
     let active = enabled();
     larp_loader::vehicle_notch::set_active(active);
-    larp_loader::ps5_rumble::set_active(active);
+    larp_loader::ps5_rumble::set_active(active && !motor_options().mirror);
 }
 
 pub(super) fn clear_triggers() {
@@ -653,7 +690,10 @@ pub(super) fn install_hook() {
     // code is not running yet.
     unsafe {
         larp_loader::vehicle_notch::install(base, size, log, active);
-        larp_loader::ps5_rumble::install(base, size, active);
+        // Mirroring uses the original curve, including its quiet light-only effects.
+        if !motor_options().mirror {
+            larp_loader::ps5_rumble::install(base, size, active);
+        }
     }
 }
 
@@ -1756,7 +1796,10 @@ mod host {
             if event.is_null() {
                 break 'pad "no event";
             }
-            let wanted = request.speeds();
+            let wanted = match kind {
+                Sony::DualSense => super::dualsense_speeds(request.speeds()),
+                Sony::DualShock4 => request.speeds(),
+            };
             let wanted_triggers = triggers();
             let lightbar = lightbar();
             let need_lightbar = lightbar.is_some() && lightbar != sent_lightbar;
@@ -2071,6 +2114,23 @@ mod host {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn dualsense_motor_options_preserve_stops_and_never_wrap() {
+        use super::MotorOptions;
+        let grass = (0, 2559);
+        assert_eq!(MotorOptions::parse(None, None).apply(grass), grass);
+        let boosted = MotorOptions::parse(Some("5"), Some("1"));
+        assert_eq!(boosted.apply(grass), (12795, 12795));
+        assert_eq!(boosted.apply((0, 0)), (0, 0));
+        assert_eq!(boosted.apply((20000, 50)), (65535, 250));
+        assert_eq!(boosted.apply((0, 65535)), (65535, 65535));
+        let split = MotorOptions::parse(Some("9"), Some("0"));
+        assert_eq!(split.apply((10, 20)), (80, 160));
+        for value in ["0", "bad"] {
+            assert_eq!(MotorOptions::parse(Some(value), None).apply(grass), grass);
+        }
+    }
+
     /// An effect the title keeps on one trigger leaves the other trigger
     /// to `SetRumble`'s level; a trigger with an effect of its own keeps it.
     #[test]

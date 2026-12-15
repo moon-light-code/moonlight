@@ -34,6 +34,8 @@ With multiple controllers connected, Auto checks for duplicate input from remapp
 
 If a PlayStation controller does not respond, install **SDL3** under **Runtimes** and choose **SDL** under **Settings → Controls → DualSense Controller → PlayStation input**. Restart the game. **Native** gives the controller priority and pauses other controllers while it reports input. **Auto** respects your existing environment overrides. Switching input modes keeps your saved trigger and vibration preferences.
 
+For stronger DualSense or DualSense Edge rumble over native HID or SDL, set `LARP_DS_MIRROR_MOTORS=1` before launch. This keeps the original Xbox rumble curve for the session and lets light effects such as grass also drive the heavy motor. The curve selection is global. Motor mixing only applies to recognized DualSense devices. Optionally set `LARP_DS_RUMBLE_GAIN=5` for fivefold strength (1–8, capped at full output). Defaults are mirroring off and gain 1. Restart after changing either setting.
+
 If the mouse pointer stays visible while you use a controller, try setting `LARP_HIDE_PAD_CURSOR=1`. You can also edit `bindings.ini` during play. The game reloads saved changes automatically.
 
 ### GUI launcher

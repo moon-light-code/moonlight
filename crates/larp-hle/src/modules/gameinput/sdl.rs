@@ -166,6 +166,8 @@ api! {
     open_gamepad: c"SDL_OpenGamepad" => unsafe extern "C" fn(u32) -> Gamepad,
     close_gamepad: c"SDL_CloseGamepad" => unsafe extern "C" fn(Gamepad),
     gamepad_connected: c"SDL_GamepadConnected" => unsafe extern "C" fn(Gamepad) -> bool,
+    get_gamepad_vendor: c"SDL_GetGamepadVendor" => unsafe extern "C" fn(Gamepad) -> u16,
+    get_gamepad_product: c"SDL_GetGamepadProduct" => unsafe extern "C" fn(Gamepad) -> u16,
     get_gamepad_name: c"SDL_GetGamepadName" => unsafe extern "C" fn(Gamepad) -> *const c_char,
     get_gamepad_button: c"SDL_GetGamepadButton" => unsafe extern "C" fn(Gamepad, c_int) -> bool,
     get_gamepad_axis: c"SDL_GetGamepadAxis" => unsafe extern "C" fn(Gamepad, c_int) -> i16,
@@ -376,6 +378,7 @@ struct Pad {
     id: u32,
     gamepad: Gamepad,
     name: String,
+    dualsense: bool,
     raw: Raw,
     /// The speeds being held, and when they were last sent.
     rumble: Option<(Motors, Instant)>,
@@ -533,6 +536,14 @@ impl Thread<'_> {
             }
             // SAFETY: an open gamepad; its name or null.
             let name = unsafe { text((self.api.get_gamepad_name)(gamepad)) };
+            use super::playstation::Sony;
+            // SAFETY: this gamepad stays open until the slot is removed.
+            let sony = unsafe {
+                Sony::of(
+                    (self.api.get_gamepad_vendor)(gamepad),
+                    (self.api.get_gamepad_product)(gamepad),
+                )
+            };
             let is_playstation = is_playstation_name(&name);
             tracing::info!(slot, is_playstation, "host pads: connected: {name}");
             let raw = Raw::read(&self.api, gamepad);
@@ -540,6 +551,7 @@ impl Thread<'_> {
                 id,
                 gamepad,
                 name,
+                dualsense: sony == Some(Sony::DualSense),
                 raw,
                 rumble: None,
             });
@@ -601,7 +613,12 @@ impl Thread<'_> {
             let Some(request) = asked[slot].or(held) else {
                 continue;
             };
-            let speeds @ (low, high) = request.speeds();
+            // Keep the unscaled request for resends and mute checks.
+            let speeds @ (low, high) = if pad.dualsense {
+                super::playstation::dualsense_speeds(request.speeds())
+            } else {
+                request.speeds()
+            };
             let stop = speeds == (0, 0);
             // SAFETY: an open gamepad.
             let sent = unsafe {
