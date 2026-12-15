@@ -78,7 +78,16 @@ pub(super) fn diagnose_exit(
     let code = guest_code(&tail).or_else(|| report.exit.code());
     let diagnostics = &report.diagnostics;
     // Keep the original diagnosis in launcher.log even when the UI offers recovery.
-    let message = diagnose_run(kind, code, diagnostics.panic.as_deref(), &tail);
+    let message = if kind == Kind::Shaders
+        && code == Some(0xc000_0409_u32 as i32)
+        && diagnostics.terminal_compiler_error
+        && diagnostics.panic.is_none()
+        && tail.is_empty()
+    {
+        "Prepare Shaders stopped after an internal compiler error (0xC0000409). Check launcher.log for details.".into()
+    } else {
+        diagnose_run(kind, code, diagnostics.panic.as_deref(), &tail)
+    };
     let startup = diagnostics.startup_error(kind, code, &tail);
     let crash = (kind == Kind::Play && !report.exit.success())
         .then(|| crash::classify(code, diagnostics, &tail, startup, vendor));

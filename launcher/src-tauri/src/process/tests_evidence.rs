@@ -861,3 +861,70 @@ fn panics_are_not_reported_as_vram_problems() {
     assert!(text.contains("opt.rs:4211"));
     assert!(!text.contains("VRAM"));
 }
+
+#[test]
+fn prepare_compiler_marker_tracks_the_last_nonempty_stderr_line() {
+    let marker = "2026-12-12T10:41:33.655710Z  Internal compiler error, abnormal program termination";
+    let detected = |lines: &[&str]| diagnostics_for(Kind::Shaders, lines).terminal_compiler_error;
+    assert!(detected(&[marker, "  ", "\t"]));
+    assert!(!detected(&[marker, "continued"]));
+    assert!(!detected(&[&format!("title said: {marker}")]));
+    assert!(!detected(&[&format!("{marker} (quoted)")]));
+}
+
+#[cfg(windows)]
+#[test]
+fn prepare_fast_fail_requires_a_terminal_compiler_diagnostic() {
+    use std::os::windows::process::ExitStatusExt;
+
+    let marker = "internal compiler error, abnormal program termination";
+    let check = |code, lines: &[(&'static str, &str)]| {
+        let mut report = RunReport {
+            exit: ExitStatus::from_raw(code),
+            pid: 0,
+            started: 0,
+            unknown_prepare: false,
+            compatibility_mode: false,
+            diagnostics: Diagnostics::default(),
+        };
+        for &(source, text) in lines {
+            let line = Line {
+                source,
+                text: text.into(),
+            };
+            report
+                .diagnostics
+                .observe(Kind::Shaders, &line, &text.to_ascii_lowercase());
+        }
+        let (message, _, _) =
+            diagnose_exit(Kind::Shaders, &report, Path::new(""), Path::new(""), None);
+        message.contains("internal compiler error")
+    };
+    let fail = 0xc000_0409;
+    let error = ("stderr", marker);
+    assert!(check(
+        fail,
+        &[error, ("stdout", "PROGRESS 39616/40893"), ("stderr", "")]
+    ));
+    assert!(!check(1, &[error]));
+    assert!(!check(fail, &[("stdout", marker)]));
+    assert!(!check(fail, &[error, ("stderr", "continued")]));
+    assert!(!check(
+        fail,
+        &[("stderr", &format!("title said: {marker}"))]
+    ));
+    assert!(!check(
+        fail,
+        &[("stderr", "thread panicked at src/lib.rs"), error]
+    ));
+    assert!(!check(
+        fail,
+        &[
+            (
+                "stderr",
+                "larp: unhandled exception 0xc0000409 at game.exe+0x100"
+            ),
+            error
+        ]
+    ));
+}

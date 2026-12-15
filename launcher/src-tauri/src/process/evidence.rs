@@ -104,6 +104,7 @@ pub(super) struct Diagnostics {
     /// The latest runtime fault header and any following title output.
     pub(super) fault: Vec<String>,
     pub(super) terminal: Option<StartupError>,
+    pub(super) terminal_compiler_error: bool,
     pub(super) image_error: Option<crash::ImageError>,
     pub(super) terminal_backtrace: bool,
     pub(super) sdk: Option<SdkFailure>,
@@ -213,6 +214,8 @@ impl Diagnostics {
                 stamp.ends_with('z') && stamp.starts_with(|c: char| c.is_ascii_digit())
             })
             .map_or(trimmed, |(_, rest)| rest.trim_start());
+        // The compiler can abort without writing a crash record.
+        self.terminal_compiler_error = trace == "internal compiler error, abnormal program termination";
         if self.fault.is_empty() {
             self.observe_storage(trace);
         }
