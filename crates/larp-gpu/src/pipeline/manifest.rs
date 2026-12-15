@@ -170,6 +170,7 @@ const RUNTIME_ONLY: &[&str] = &[
     "LARP_DS_LIGHTBAR",
     "LARP_DS_TOUCHPAD",
     "LARP_DS_SDL",
+    "LARP_DUALSENSE",
     // Store entitlements, the DirectStorage cap and queue/thread layout.
     "LARP_OWNED",
     "LARP_DSTORAGE_CACHE_GB",
@@ -200,6 +201,8 @@ const RUNTIME_ONLY: &[&str] = &[
     "LARP_ALIAS_SHARE_MIN",
     // SDK discovery paths do not change the title's pipeline descriptions.
     "LARP_DLSS_PATH",
+    "LARP_DLSS_INT8_DIR",
+    "LARP_STREAMLINE_DIR",
     "LARP_FSR_PATH",
     "LARP_XESS_PATH",
     "LARP_LATEWARP_PATH",
@@ -958,6 +961,7 @@ mod tests {
             "LARP_FRAME_RATE", "LARP_MEM_LOG", "LARP_LOG_FILE",
             "LARP_TRANSITION_RUNS", "LARP_COALESCE_LIST_BARRIERS",
             "LARP_DLSS_PATH", "LARP_FSR_PATH", "LARP_XESS_PATH",
+            "LARP_DLSS_INT8_DIR", "LARP_STREAMLINE_DIR", "LARP_DUALSENSE",
             "LARP_STRIPED_SWEEP", "LARP_UPLOAD_TAILS",
             "LARP_DISABLE_ECOQOS", "LARP_PROMOTED_STAGE_CACHE",
             "LARP_TEXEVENT_THREADS", "LARP_XMA_SIMD",
@@ -976,7 +980,7 @@ mod tests {
             "LARP_MODS_DIR", "LARP_NO_MODS", "LARP_MNK",
             "LARP_CAPTURE_UNKNOWN", "LARP_CAPTURE_WORLD_UNKNOWN", "LARP_CAPTUREX",
             "LARP_REPLAY_UNKNOWN", "LARP_TABLE_REPLAY_UNKNOWN",
-            "LARP_FSR_PATH_EXTRA",
+            "LARP_FSR_PATH_EXTRA", "LARP_STREAMLINE_DIR_EXTRA", "LARP_DUALSENSE_UNKNOWN",
             "LARP_MIXER_CADENCE_UNKNOWN", "LARP_PIPELINE_RECOVERY_UNKNOWN",
             "LARP_FRAME_RATE_UNKNOWN", "LARP_MEM_LOG_UNKNOWN",
             "LARP_MFG_UNLOCKER", "LARP_RT", "LARP_AMD_GLASS_PREPASS", "VKD3D_CONFIG",
