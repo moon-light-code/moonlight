@@ -61,6 +61,29 @@ export WINEPREFIX="$HOME/.local/share/vodka/wine"
 
 Then use the same setup and run commands above. The wrapper requests native D3D12 and DXGI for Wine and the native shader compiler for either runner. No prefix DLLs are overwritten by the wrapper.
 
+## NTSYNC (optional)
+
+If your Linux kernel and Proton/Wine support NTSYNC, enabling it is recommended. NTSYNC provides a kernel-level synchronization mechanism that can reduce CPU overhead and improve performance in some cases.
+
+1. Check whether your kernel provides the NTSYNC module:
+   ```bash
+   modinfo ntsync
+   ```
+2. If available, load the module:
+   ```bash
+   sudo modprobe ntsync
+   ```
+3. Confirm that the device exists:
+   ```bash
+   ls -l /dev/ntsync
+   ```
+
+Make sure your user has permission to access `/dev/ntsync`. Configure persistent module loading through your distribution if necessary.
+
+Use a recent Proton/Wine build with NTSYNC support. Supported versions should detect and use the kernel interface automatically when available.
+
+NTSYNC is optional. If your kernel, runner or distribution does not support it, Proton/Wine will use another available synchronization mechanism. VODKA does not require NTSYNC to run.
+
 ## Graphics and optional libraries
 
 Neither portable archive includes the optional GPU runtimes. Auto uses DLSS where available, then FSR, then the game's own upscaler. For FSR, use a trusted matching pair of Windows x64 files named `amd_fidelityfx_loader_dx12.dll` and `amd_fidelityfx_upscaler_dx12.dll`. Point to their folder before starting the wrapper.
