@@ -9,6 +9,7 @@
 //! [`start`] reads (or creates) `uw-options.ini` in the given folder and
 //! starts the in-memory patcher, which waits for the title image to be mapped.
 #![allow(unsafe_code, clippy::all)]
+mod loading_layers;
 mod options;
 mod patches;
 mod sys;
@@ -70,7 +71,11 @@ pub fn start_at(dir: PathBuf, game_dir: Option<PathBuf>, custom: Option<(u32, u3
         set_env("VICTORY_GAME_DIR", &game.to_string_lossy());
     }
     patches::restore_exe();
-    let o = resolve_options(custom, options::options);
+    let mut o = resolve_options(custom, options::options);
+    // The explicit Resolution preset intentionally bypasses the INI.
+    if let Ok(mode) = std::env::var("LARP_LOADING_ART") {
+        (o.loading_fill, o.loading_layered) = options::loading_mode(Some(&mode));
+    }
     let ui = patches::ui_size(&o);
     if o.disable_upscaling != options::DisableUpscaling::Off {
         set_env("VICTORY_RENDER_SCALE", "1");

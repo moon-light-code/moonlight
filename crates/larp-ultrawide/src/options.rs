@@ -44,8 +44,9 @@ fov_scale =
 hud_scale =
 "),
     ("loading_art", "
-// Loading screen artwork on screens that are not 16:9. fit = the whole picture with black bars at the sides,
-// fill = the game's own way (zoomed to fill the screen, top and bottom cut off). Empty = fit.
+// Loading screen artwork: fit = original whole-stage fit with side bars; fill = original zoomed cover.
+// layered = height-fit characters/companions, full-width cropped backgrounds; layered_stretch = stretch matched backgrounds.
+// Empty = fit. Layered modes are experimental and require a supported game image.
 loading_art = fit
 "),
     ("disable_upscaling", "
@@ -154,6 +155,8 @@ pub struct Options {
     pub borderless: Borderless,
     /// Loading screen art zoomed to fill the screen (the game's own way) instead of fitted with bars.
     pub loading_fill: bool,
+    /// Some(false) = layered cover; Some(true) = layered stretch; None = original modes.
+    pub loading_layered: Option<bool>,
     /// VODKA sizes the back-buffer block, render-target heaps and page pool at stock-byte-checked sites.
     /// Leave those sites alone for its Resolution option and for ini settings its pools cover.
     pub hosted: bool,
@@ -228,6 +231,20 @@ fn screen_size() -> Option<(u32, u32)> {
     ((640..=7680).contains(&w) && (360..=4320).contains(&h)).then_some((w as u32, h as u32))
 }
 
+/// Preserve the legacy fit path as fallback for layered mode.
+pub(crate) fn loading_mode(raw: Option<&str>) -> (bool, Option<bool>) {
+    match raw.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
+        None | Some("" | "fit") => (false, None),
+        Some("fill") => (true, None),
+        Some("layered") => (false, Some(false)),
+        Some("layered_stretch") => (false, Some(true)),
+        Some(v) => {
+            eprintln!("uw: loading_art = {v} is not fit, fill, layered or layered_stretch; fit used");
+            (false, None)
+        }
+    }
+}
+
 fn parse(text: &str) -> Options {
     let res = match (number(text, "res_x", 640.0, 7680.0), number(text, "res_y", 360.0, 4320.0)) {
         (Some(x), Some(y)) => Some((x as u32, y as u32)),
@@ -260,16 +277,8 @@ fn parse(text: &str) -> Options {
         Some("game") => DisableUpscaling::Game,
         _ => DisableUpscaling::Off,
     };
-    let loading_fill = match value(text, "loading_art").map(|v| v.to_ascii_lowercase()) {
-        None => false,
-        Some(v) if v == "fit" => false,
-        Some(v) if v == "fill" => true,
-        Some(v) => {
-            eprintln!("uw: loading_art = {v} is not fit or fill; fit used");
-            false
-        }
-    };
-    Options { res, auto_res, fov, hud_scale, disable_upscaling, ignore_gamever, borderless, loading_fill, hosted: false }
+    let (loading_fill, loading_layered) = loading_mode(value(text, "loading_art").as_deref());
+    Options { res, auto_res, fov, hud_scale, disable_upscaling, ignore_gamever, borderless, loading_fill, loading_layered, hosted: false }
 }
 
 #[cfg(test)]
@@ -354,4 +363,16 @@ mod tests {
         assert!(parse("fov_scale = 1\n").fov.is_none(), "1 is no change");
         assert!(parse("fov_scale = 9\n").fov.is_none(), "out of range");
     }
+}
+
+#[cfg(test)]
+#[test]
+fn layered_art_modes_preserve_legacy_options() {
+    for (text, expected) in [("fit", (false, None)), ("fill", (true, None)),
+        ("layered", (false, Some(false))), ("layered_stretch", (false, Some(true)))] {
+        let o = parse(&format!("loading_art = {text}\n"));
+        assert_eq!((o.loading_fill, o.loading_layered), expected);
+    }
+    assert_eq!(loading_mode(None), (false, None));
+    assert_eq!(loading_mode(Some("unknown")), (false, None));
 }

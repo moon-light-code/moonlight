@@ -8,3 +8,10 @@ is VI-Ultrawide v0.1.9 by outcome, built into vodka.exe from its source
 Project: https://github.com/outcome/VI-Ultrawide
 
 Thanks to outcome for the mod.
+
+Layered loading artwork port
+============================
+Darner Ultrawide 1.0.5 / Build 139, adapted for VODKA by Crazy Potato /
+Elza Walker + Ai; artwork composition tested with Piper. Based on
+VI-Ultrawide by outcome. GPL version 3; retain the upstream license.
+Source: https://github.com/iCrazy-Potato/ChatgptShare/tree/darner-ultrawide-release

@@ -1020,7 +1020,7 @@ unsafe extern "system" {
 }
 /// Copies n bytes, or None if any page is unreadable. Unlike a plain read it cannot fault: the host
 /// (Dar***) maps and reprotects memory on other threads, so a page checked readable can be gone a moment later.
-fn peek(addr: usize, n: usize) -> Option<Vec<u8>> {
+pub(crate) fn peek(addr: usize, n: usize) -> Option<Vec<u8>> {
     let mut v = vec![0u8; n];
     let mut got = 0usize;
     let ok = unsafe { ReadProcessMemory(-1isize as *mut c_void, addr as *const c_void, v.as_mut_ptr().cast(), n, &mut got) };
@@ -1085,6 +1085,30 @@ impl Gate {
 /// The gate of this process's patcher.
 pub(crate) static GATE: Gate = Gate::new();
 
+// Build a candidate without touching the original plan. Keep shared menu
+// fit, remove only the old whole-stage ShowAll/scissor implementation.
+fn layered_plan(list: &[Patch], at: usize, (w, h): (u32, u32), stretch: bool) -> Option<Vec<Patch>> {
+    use crate::loading_layers as layers;
+    let dims = layers::startup_view_dimensions(w, h)?;
+    let legacy = [SHOWALL_CAVE, VIEW_UPDATE, SCALE_MODE_READ];
+    if legacy.iter().any(|site| list.iter().filter(|p| p.0 == *site).count() != 1) {
+        return None;
+    }
+    for site in [SETVP, HUD_UPDATE] {
+        if list.iter().filter(|p| p.0 == site).count() > 1 { return None; }
+    }
+    let mut candidate: Vec<_> = list.iter().filter(|p| !legacy.contains(&p.0)).cloned().collect();
+    layers::loading_release_patches(&mut candidate, at, dims, stretch)?;
+    let mut ranges = Vec::with_capacity(candidate.len());
+    for (site, old, new) in &candidate {
+        if old.is_empty() || old.len() != new.len() { return None; }
+        ranges.push((*site, site.checked_add(new.len())?));
+    }
+    ranges.sort_unstable();
+    if ranges.windows(2).any(|pair| pair[0].1 > pair[1].0) { return None; }
+    Some(candidate)
+}
+
 pub fn memory_patcher(o: Options) {
     let start = std::time::Instant::now();
     // VODKA: built into vodka.exe, whose own image is large enough to look like a candidate; skip it.
@@ -1139,25 +1163,68 @@ pub fn memory_patcher(o: Options) {
                     l
                 });
                 if let Err(b) = &list && !b.is_empty() { bad = b.clone() }
-                if let Ok(list) = list {
+                if let Ok(mut list) = list {
+                    // Use VODKA's effective scaled UI target, not raw monitor pixels.
+                    let mut loading_ptr = None;
+                    if let Some(stretch) = o.loading_layered
+                        && let Some(size) = ui_size(&o)
+                        && crate::loading_layers::startup_view_dimensions(size.0, size.1).is_some()
+                    {
+                        // Strict image fingerprint even if ignore_gamever is set.
+                        let supported = id == crate::loading_layers::SUPPORTED_IMAGE;
+                        let ready = extra_bad.is_empty() && (hud_k(&o).is_none() || hud_at.is_some());
+                        if supported && ready {
+                            if let Some(ptr) = alloc_near(base, &read, crate::loading_layers::LOADING_MEM) {
+                                let candidate = ptr.checked_sub(base)
+                                    .and_then(|at| layered_plan(&list, at, size, stretch));
+                                if let Some(candidate) = candidate.filter(|p| differing(p, &read).is_empty()) {
+                                    list = candidate;
+                                    loading_ptr = Some(ptr);
+                                } else {
+                                    crate::loading_layers::free_uninstalled(ptr);
+                                }
+                            }
+                        }
+                        if loading_ptr.is_none() {
+                            eprintln!("uw: layered loading not installed (image, dimensions, allocation or byte check); keeping original patch plan");
+                        }
+                    }
                     if o.disable_upscaling == DisableUpscaling::Full && list.iter().any(|(at, _, _)| *at == 0x007e_9421 || *at == 0x028e_f69a) {
                         eprintln!("uw: disable_upscaling = full: disabled active FSR_4K/upscaler patch in memory");
                     }
                     // VODKA: nothing between begin and finish but the writes (a host settling waits for finish).
                     if !GATE.begin() {
+                        if let Some(ptr) = loading_ptr { crate::loading_layers::free_uninstalled(ptr); }
                         eprintln!("uw: the host went on without the patches; none made");
                         return;
                     }
                     tiles::GAME.store(base, std::sync::atomic::Ordering::Relaxed);
-                    for (at, _, new) in &list {
-                        let mut old = 0u32;
-                        unsafe {
-                            VirtualProtect((base + at) as *mut c_void, new.len(), 0x40, &mut old);
-                            std::ptr::copy_nonoverlapping(new.as_ptr(), (base + at) as *mut u8, new.len());
-                            VirtualProtect((base + at) as *mut c_void, new.len(), old, &mut old);
+                    if loading_ptr.is_some() {
+                        // Stop startup rather than release the gate with partial patches.
+                        if let Err(error) = crate::loading_layers::write_verified(base, &list) {
+                            eprintln!("uw: layered patch write failed: {error}; aborting startup");
+                            std::process::abort();
+                        }
+                    } else {
+                        // Legacy path unchanged.
+                        for (at, _, new) in &list {
+                            let mut old = 0u32;
+                            unsafe {
+                                VirtualProtect((base + at) as *mut c_void, new.len(), 0x40, &mut old);
+                                std::ptr::copy_nonoverlapping(new.as_ptr(), (base + at) as *mut u8, new.len());
+                                VirtualProtect((base + at) as *mut c_void, new.len(), old, &mut old);
+                            }
                         }
                     }
                     GATE.finish();
+                    if let Some(ptr) = loading_ptr {
+                        let spawned = std::thread::Builder::new().name("loading-art-identity".into())
+                            .spawn(move || unsafe { crate::loading_layers::loading_identity_worker(ptr, base, id.1 as usize) });
+                        match spawned {
+                            Ok(_) => eprintln!("uw: layered loading installed; background stretch={}", o.loading_layered == Some(true)),
+                            Err(error) => eprintln!("uw: layered hooks installed but identity worker failed: {error}; artwork correction inactive"),
+                        }
+                    }
                     eprintln!("uw: patched the game in memory at {base:#x} ({} patches)", list.len());
                     return;
                 }
@@ -1462,3 +1529,38 @@ mod pool_tests {
     }
 }
 
+
+#[cfg(test)]
+#[test]
+fn vodka_layered_plan_replaces_only_showall_and_chains_hud() {
+    use crate::loading_layers as layers;
+    let o = crate::options::Options { res: Some((3840, 1080)), loading_layered: Some(false), ..Default::default() };
+    let ui = ui_size(&o).unwrap();
+    assert_eq!(ui, (7680, 2160));
+    let original = memory_only(&o, Some(0xB100000), None);
+    for stretch in [false, true] {
+        let plan = layered_plan(&original, 0xB300000, ui, stretch).expect("layered plan");
+        for site in [SHOWALL_CAVE, VIEW_UPDATE, SCALE_MODE_READ] {
+            assert!(!plan.iter().any(|p| p.0 == site));
+        }
+        for site in [SETVP, HUD_UPDATE, layers::ART_COLOR_SITE] {
+            assert_eq!(plan.iter().filter(|p| p.0 == site).count(), 1);
+        }
+        for p in original.iter().filter(|p| ![SHOWALL_CAVE, VIEW_UPDATE, SCALE_MODE_READ, SETVP, HUD_UPDATE].contains(&p.0)) {
+            assert!(plan.contains(p), "other ultrawide patch changed at {:#x}", p.0);
+        }
+        for site in [SETVP, HUD_UPDATE] {
+            let previous = original.iter().find(|p| p.0 == site).unwrap();
+            let disp = i32::from_le_bytes(previous.2[1..5].try_into().unwrap());
+            let old_target = (site + 5).wrapping_add_signed(disp as isize);
+            let cave = &plan[0];
+            let has_chain = cave.2.windows(5).enumerate().any(|(i, b)| b[0] == 0xe9 &&
+                (cave.0 + i + 5).wrapping_add_signed(i32::from_le_bytes(b[1..5].try_into().unwrap()) as isize) == old_target);
+            assert!(has_chain, "missing original detour chain at {site:#x}");
+        }
+    }
+    assert!(layered_plan(&original, 0xB300000, (3840, 2160), false).is_none());
+    let mut duplicate = original.clone();
+    duplicate.push(original.iter().find(|p| p.0 == SETVP).unwrap().clone());
+    assert!(layered_plan(&duplicate, 0xB300000, ui, false).is_none());
+}
