@@ -103,6 +103,21 @@ pub fn restore_title_fps(fps: Option<u32>) {
     clock().apply(None, fps, current());
 }
 
+// LARP_MAX_FPS=28 caps rendered frames before frame generation. A slower
+// title interval still wins. Read once, including when the option is absent.
+fn capped_interval(requested: Duration) -> Duration {
+    static MIN_INTERVAL: std::sync::OnceLock<Duration> = std::sync::OnceLock::new();
+    requested.max(*MIN_INTERVAL.get_or_init(|| {
+        let value = std::env::var("LARP_MAX_FPS").unwrap_or_default();
+        fps_interval(&value).unwrap_or_default()
+    }))
+}
+
+fn fps_interval(value: &str) -> Option<Duration> {
+    let fps = value.trim().parse::<u32>().ok()?;
+    (1..=1000).contains(&fps).then(|| Duration::from_nanos(1_000_000_000u64.div_ceil(u64::from(fps))))
+}
+
 impl FrameClock {
     fn apply(&mut self, configured: Option<u32>, title: Option<u32>, frame: u64) {
         self.configured_fps = configured;
@@ -111,7 +126,7 @@ impl FrameClock {
             return;
         };
         let us = (1_000_000u64 + u64::from(fps) / 2) / u64::from(fps);
-        let interval = Duration::from_micros(us);
+        let interval = capped_interval(Duration::from_micros(us));
         // The title reads the previous value just before committing the
         // changed settings block. Absorb stale requests for four frames (#219).
         self.live = Some((interval, frame.saturating_add(4)));
@@ -155,7 +170,7 @@ pub(crate) extern "system" fn set_interval(
 ) -> HRESULT {
     let interval = {
         let mut clock = clock();
-        let interval = clock.effective_interval_us(length, current());
+        let interval = capped_interval(clock.effective_interval_us(length, current()));
         clock.restart(interval);
         interval
     };
@@ -165,7 +180,7 @@ pub(crate) extern "system" fn set_interval(
 
 /// The clock's interval now (a sixtieth before the title set one).
 fn clock_interval() -> Duration {
-    clock().timer.as_ref().map_or(SIXTIETH, |c| c.interval)
+    clock().timer.as_ref().map_or_else(|| capped_interval(SIXTIETH), |c| c.interval)
 }
 
 // The title can request 16,667 us even with a higher frame_rate override.
@@ -220,7 +235,7 @@ fn next_tick(kind: u32) -> (u64, Duration) {
     let mut clock = clock();
     let c = clock.timer.get_or_insert_with(|| Clock {
         start: Instant::now(),
-        interval: SIXTIETH,
+        interval: capped_interval(SIXTIETH),
         first: 0,
     });
     let elapsed = c.start.elapsed().as_nanos();
@@ -336,6 +351,16 @@ pub(crate) extern "system" fn statistics(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn custom_fps_is_a_ceiling() {
+        let cap = fps_interval(" 28 ").unwrap();
+        assert_eq!(SIXTIETH.max(cap), Duration::from_nanos(35_714_286));
+        assert_eq!(Duration::from_millis(50).max(cap), Duration::from_millis(50));
+        for value in ["", "0", "-1", "abc", "1001"] {
+            assert_eq!(fps_interval(value), None);
+        }
+    }
 
     #[cfg(feature = "replay")]
     #[test]
