@@ -111,6 +111,7 @@ pub mod resource;
 pub mod root;
 pub mod rootsize;
 mod renderopt;
+mod resetleak;
 mod rt;
 mod sampler;
 pub mod shader_cache;

@@ -338,6 +338,27 @@ pub(crate) fn unmake_shown(handle: u64, texture: &windows::Win32::Graphics::Dire
     }
 }
 
+/// For `crate::resetleak`: the host resources the slots of every
+/// shader-visible view heap's host heap hold now
+/// (`host::HostHeap::kept_resources`): by resource, a share of it and the
+/// number of slots holding it. A slot keeps what it shows until the title
+/// writes it again, the title's own release of the resource
+/// notwithstanding: a texture only slots hold is card memory the title has
+/// given up.
+pub(crate) fn kept_resources()
+-> std::collections::HashMap<usize, (windows::Win32::Graphics::Direct3D12::ID3D12Resource, u32)> {
+    let mut all = std::collections::HashMap::new();
+    let heaps = SHADER_HEAPS.read().unwrap_or_else(|e| e.into_inner());
+    for &(_, _, heap) in heaps.iter() {
+        // SAFETY: registered heaps are live (removed when dropped), and the
+        // registry's lock is held.
+        if let Some(Some(host)) = unsafe { &*(heap as *const Heap) }.host.get() {
+            host.kept_resources(&mut all);
+        }
+    }
+    all
+}
+
 /// Gives back dynamic slots of the host heap behind the title heap at
 /// `heap`, if that heap still exists.
 pub(crate) fn release_dynamic(heap: usize, first: u32, n: u32) {

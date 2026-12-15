@@ -170,6 +170,58 @@ static HEAPS: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 static IN_HEAPS: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 /// Objects that took no private data, so are not counted (said once).
 static UNTAGGED: AtomicU64 = AtomicU64::new(0);
+/// Since the start, by pool: the objects counted ([`tag`]: committed
+/// resources and heaps used whole) and those the host destroyed since, how
+/// many and their bytes. What a frame reset made and what it freed is the
+/// difference of two reads ([`turnover`], `crate::resetleak`).
+static MADE: [[AtomicU64; 2]; N] = [const { [const { AtomicU64::new(0) }; 2] }; N];
+static FREED: [[AtomicU64; 2]; N] = [const { [const { AtomicU64::new(0) }; 2] }; N];
+
+/// [`MADE`] and [`FREED`] as they stand: by pool, how many and their bytes.
+pub(crate) fn turnover() -> ([[u64; 2]; N], [[u64; 2]; N]) {
+    let read = |c: &[[AtomicU64; 2]; N]| -> [[u64; 2]; N] {
+        std::array::from_fn(|i| [c[i][0].load(Ordering::Relaxed), c[i][1].load(Ordering::Relaxed)])
+    };
+    (read(&MADE), read(&FREED))
+}
+
+/// The lines [`say`] has said since the start or the last frame reset.
+static SAID: AtomicU64 = AtomicU64::new(0);
+
+/// The title's frame reset begins (`crate::resetleak`): [`say`] says the
+/// next 256 again.
+pub(crate) fn say_anew() {
+    SAID.store(0, Ordering::Relaxed);
+}
+
+/// In every build: a line for each object made in the pools of few and
+/// large objects (frame generation's textures, the sharpening target, Ray
+/// Reconstruction's guides), with its bytes, size and format and what the
+/// pool holds after it. The first 256, then every power of two: a pool that
+/// makes its textures again every frame says so without filling the log.
+/// The count starts anew at each frame reset ([`say_anew`]), so every
+/// reset's are said. Those destroyed are only counted ([`FREED`]): that is
+/// known inside the host's last release, on any thread, no place to log.
+fn say(pool: Pool, place: Place, bytes: u64, (width, height, format): (u64, u32, i32)) {
+    if !matches!(pool, Pool::FrameGen | Pool::Sharpen | Pool::RayReconstruction) {
+        return;
+    }
+    let n = SAID.fetch_add(1, Ordering::Relaxed) + 1;
+    if n > 256 && !n.is_power_of_two() {
+        return;
+    }
+    let mb = |b: u64| b as f64 / (1u64 << 20) as f64;
+    tracing::info!(
+        pool = pool.name(),
+        size = format_args!("{width}x{height}"),
+        format,
+        mb = format_args!("{:.1}", mb(bytes)),
+        pool_now_mb = format_args!("{:.1}", mb(BYTES[pool as usize][place as usize].load(Ordering::Relaxed))),
+        frame = crate::frame::current(),
+        n,
+        "card memory: an object of the pool was made"
+    );
+}
 
 fn add(pool: Pool, place: Place, bytes: u64) {
     BYTES[pool as usize][place as usize].fetch_add(bytes, Ordering::Relaxed);
@@ -192,6 +244,7 @@ pub(crate) fn committed(pool: Pool, heap: &D3D12_HEAP_PROPERTIES, resource: &ID3
         unsafe { host.device.GetResourceAllocationInfo(0, &[desc]).SizeInBytes }
     };
     tag(resource, pool, place_of(heap), bytes);
+    say(pool, place_of(heap), bytes, (desc.Width, desc.Height, desc.Format.0));
 }
 
 /// `heap`, made for `pool` and used whole by it, is counted into it until
@@ -234,6 +287,8 @@ fn tag(object: &ID3D12Object, pool: Pool, place: Place, bytes: u64) {
     let unknown = unsafe { IUnknown::from_raw(tag.cast()) };
     // Counted first: the host may release the tag at once on a refusal.
     add(pool, place, bytes);
+    MADE[pool as usize][0].fetch_add(1, Ordering::Relaxed);
+    MADE[pool as usize][1].fetch_add(bytes, Ordering::Relaxed);
     // SAFETY: a plain call on a live object; the host takes a reference of
     // its own and releases it when it destroys the object.
     if let Err(e) = unsafe { object.SetPrivateDataInterface(&KEY, &unknown) } {
@@ -297,6 +352,8 @@ impl Tag {
             // SAFETY: the last reference: made by `Box::into_raw` in `tag`.
             let tag = unsafe { Box::from_raw(this.cast::<Tag>()) };
             sub(tag.pool as usize, tag.place as usize, tag.bytes);
+            FREED[tag.pool as usize][0].fetch_add(1, Ordering::Relaxed);
+            FREED[tag.pool as usize][1].fetch_add(tag.bytes, Ordering::Relaxed);
         }
         left
     }

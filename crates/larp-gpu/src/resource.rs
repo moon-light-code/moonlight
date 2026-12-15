@@ -1860,6 +1860,44 @@ pub(crate) fn census() -> Census {
     c
 }
 
+/// In every build, for `crate::resetleak`: the title textures alive, those
+/// of them with a host copy and those copies' bytes (their twins' with
+/// them), and of these the ones whose object lies in the alias pool's
+/// reservation and their bytes, and the ones made for views placed in
+/// memory ([`texture_at`]: never released, [`PLACED_TEXTURES`] is keyed by
+/// address, so those of an alias pool the title has given back stay) and
+/// their bytes. Against [`HOST_TEXTURES`], which counts
+/// every host texture alive: what that has more is host copies no title
+/// texture owns any longer (retired, and held by a list, a staged view or
+/// a submission still running) and the layer's own.
+pub(crate) fn owned_now() -> [u64; 7] {
+    // Asked before the table is locked: no lock of the reservations' is
+    // held with it.
+    let pool = crate::regions::pool_ranges();
+    let mut n = [0u64; 7];
+    let all = textures();
+    for &at in all.iter() {
+        // SAFETY: a texture leaves the table before it is freed, under the
+        // lock held here (`Drop for Resource`).
+        let r = unsafe { &*(at as *const Resource) };
+        n[0] += 1;
+        let Some((host, twin)) = r.host.made.get() else { continue };
+        let bytes = host.bytes + twin.as_ref().map_or(0, |t| t.colour.bytes + t.plane.as_ref().map_or(0, |p| p.bytes));
+        n[1] += 1;
+        n[2] += bytes;
+        let start = r.data() as usize;
+        if matches!(r.backing, Backing::Address(_)) && pool.iter().any(|&(s, e)| s <= start && start < e) {
+            n[3] += 1;
+            n[4] += bytes;
+        }
+        if r.host.placed.load(std::sync::atomic::Ordering::Relaxed) {
+            n[5] += 1;
+            n[6] += bytes;
+        }
+    }
+    n
+}
+
 /// Host textures alive (the title's and the twins) and the bytes the host
 /// gives them, for the memory line.
 pub(crate) static HOST_TEXTURES: [std::sync::atomic::AtomicU64; 2] =

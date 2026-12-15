@@ -1770,6 +1770,23 @@ impl HostHeap {
         self.kept.get(index as usize).is_some_and(|k| k.lock().unwrap_or_else(|e| e.into_inner()).is_some())
     }
 
+    /// For `crate::resetleak`: adds to `into` the host resources this
+    /// heap's slots hold ([`HostHeap::kept`]), by resource, each with a
+    /// share of its own and the number of slots that hold it. A slot whose
+    /// lock is taken just now is passed over: nothing waits here.
+    pub(crate) fn kept_resources(&self, into: &mut std::collections::HashMap<usize, (ID3D12Resource, u32)>) {
+        if self.sampler {
+            return;
+        }
+        for slot in &self.kept {
+            let Ok(kept) = slot.try_lock() else { continue };
+            if let Some(resource) = kept.as_ref() {
+                let key = windows::core::Interface::as_raw(resource) as usize;
+                into.entry(key).or_insert_with(|| (resource.clone(), 0)).1 += 1;
+            }
+        }
+    }
+
     /// Runs `f`, a write of a slot's record, under the lock every making
     /// holds over its read of the record and its judgement
     /// (`super::event_record`).

@@ -84,6 +84,15 @@ pub(super) fn sweep() {
     HAS_PENDING.store(true, Release);
 }
 
+/// The objects kept behind the lag now (`crate::resetleak`).
+pub(super) fn waiting() -> u64 {
+    if !HAS_PENDING.load(Acquire) {
+        return 0;
+    }
+    let pending = PENDING.lock().unwrap_or_else(|e| e.into_inner());
+    pending.iter().map(|batch| batch.objects.len() as u64).sum()
+}
+
 /// Take fence-complete batches under the lock and release them outside it.
 pub(super) fn bury(finished: u64) {
     if !HAS_PENDING.load(Acquire) {

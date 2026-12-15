@@ -339,6 +339,7 @@ fn dlss_mip_scale(selected: u64, measured: Option<f32>) -> Option<f32> {
 pub fn resetting() {
     SIZES.store(0, Relaxed);
     crate::slotfree::frame_reset();
+    crate::resetleak::reset_begins();
     crate::rr::reset_guides(None);
     let asked = asked_for();
     let active = wanted() && NOT_USED.get().is_none() && upscaler_of(asked) != OWN;
@@ -960,7 +961,9 @@ struct Feature {
 impl Drop for Feature {
     fn drop(&mut self) {
         let Some(ngx) = NGX.get() else { return };
-        let _held = lock();
+        // The system's count is asked outside the lock NGX's calls go under.
+        let before = card_used();
+        let held = lock();
         // SAFETY: a handle and a map from the core, used by nothing that is
         // still to run (every list that evaluated it held a share).
         unsafe {
@@ -970,8 +973,34 @@ impl Drop for Feature {
             }
             (ngx.destroy)(self.params as *mut Params);
         }
-        RELEASED.fetch_add(1, Relaxed);
+        drop(held);
+        let released = RELEASED.fetch_add(1, Relaxed) + 1;
+        // (What a feature holds of the card is in no pool of the account:
+        // the system's count around its release says what came back.)
+        let after = card_used();
+        tracing::info!(
+            render = format_args!("{}x{}", self.render[0], self.render[1]),
+            output = format_args!("{}x{}", self.output[0], self.output[1]),
+            ray_reconstruction = self.packed.is_some(),
+            card_mb = format_args!("{} -> {}", before.unwrap_or(0) >> 20, after.unwrap_or(0) >> 20),
+            freed_mb = (before.unwrap_or(0) as i64 - after.unwrap_or(0) as i64) / (1 << 20),
+            features_alive = CREATED.load(Relaxed).saturating_sub(released),
+            frame = crate::frame::current(),
+            "DLSS: feature released"
+        );
+        crate::resetleak::ask();
     }
+}
+
+/// The card's memory in use as the system counts it, around a feature's
+/// making and release.
+fn card_used() -> Option<u64> {
+    crate::host::host().and_then(|h| h.video_memory_groups()).map(|[own, _]| own[1])
+}
+
+/// Features made and released since the start (`crate::resetleak`).
+pub(crate) fn features() -> [u64; 2] {
+    [CREATED.load(Relaxed), RELEASED.load(Relaxed)]
 }
 
 /// A context the title made.
@@ -1147,6 +1176,7 @@ pub extern "system" fn create_context(context: *mut *mut c_void, desc: *const u8
         max_upscale = format_args!("{}x{}", ctx.max_upscale[0], ctx.max_upscale[1]),
         "upscaler: the title made its FidelityFX context"
     );
+    crate::resetleak::snapshot("the title made its upscaler context");
     // SAFETY: the title's slot for the context.
     unsafe { context.write(Box::into_raw(Box::new(ctx)).cast()) };
     code
@@ -1167,6 +1197,7 @@ pub extern "system" fn destroy_context(context: *mut *mut c_void, _alloc: *const
     // SAFETY: the title's slot.
     unsafe { context.write(std::ptr::null_mut()) };
     tracing::debug!("upscaler: the title destroyed its FidelityFX context");
+    crate::resetleak::snapshot("the title destroyed its upscaler context");
     FFX_OK
 }
 
@@ -1382,8 +1413,10 @@ fn make_feature(
     } else {
         "right before the DLSS feature is made"
     });
+    let (before, began) = (card_used(), std::time::Instant::now());
     // SAFETY: an open host list, a map of the core's and its out pointer.
     let result = unsafe { (ngx.create)(list, feature_id, params, &mut handle) };
+    let (after, took) = (card_used(), began.elapsed());
     memory(if packed.is_some() {
         "right after the DLSS Ray Reconstruction feature is made"
     } else {
@@ -1395,7 +1428,7 @@ fn make_feature(
         once_failed(if packed.is_some() { "creating Ray Reconstruction feature" } else { "creating the feature" }, result);
         return None;
     }
-    CREATED.fetch_add(1, Relaxed);
+    let alive_before = CREATED.fetch_add(1, Relaxed).saturating_sub(RELEASED.load(Relaxed));
     tracing::info!(
         render = format_args!("{}x{}", render[0], render[1]),
         output = format_args!("{}x{}", output[0], output[1]),
@@ -1404,8 +1437,17 @@ fn make_feature(
         flags = format_args!("{flags:#x}"),
         ray_reconstruction = packed.is_some(),
         packed_roughness = packed,
+        // (In no pool of the account: the system's count around the call.
+        // More than one alive before it, or one without Ray
+        // Reconstruction, is an old feature not released yet.)
+        card_mb = format_args!("{} -> {}", before.unwrap_or(0) >> 20, after.unwrap_or(0) >> 20),
+        took_mb = (after.unwrap_or(0) as i64 - before.unwrap_or(0) as i64) / (1 << 20),
+        features_alive_before = alive_before,
+        made_ms = took.as_millis() as u64,
+        frame = crate::frame::current(),
         "DLSS: feature made"
     );
+    crate::resetleak::ask();
     Some(Feature {
         handle: handle as usize,
         params: params as usize,

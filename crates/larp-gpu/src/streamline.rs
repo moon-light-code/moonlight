@@ -1189,6 +1189,17 @@ pub(crate) fn dlssg_vsync_supported() -> Option<bool> {
     }
 }
 
+/// What DLSS-G said it takes of the card at the last [`dlssg_state`]
+/// (`estimatedVRAMUsageInBytes`; 0: not asked yet): in no pool of
+/// `crate::hostmem`, said with the card's memory at a frame reset
+/// (`crate::resetleak`).
+static DLSSG_VRAM: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// [`DLSSG_VRAM`].
+pub(crate) fn dlssg_estimated_vram() -> u64 {
+    DLSSG_VRAM.load(Relaxed)
+}
+
 /// DLSS-G's state: its status bits (`DLSSGStatus`, 0 fine), the frames it
 /// presented to each of the title's since the last ask, and the most it
 /// can generate to one.
@@ -1211,6 +1222,7 @@ pub(crate) fn dlssg_state() -> Option<(u32, u32, u32)> {
     // SAFETY: a state of the SDK's layout for it to write; no options.
     let result = unsafe { (api.dlssg_get_state)(&viewport, &mut state, std::ptr::null()) };
     if dlssg_result_ok(result) {
+        DLSSG_VRAM.store(state.estimated_vram_usage_in_bytes, Relaxed);
         if result == RESULT_WARN_OUT_OF_VRAM {
             static WARNED_VRAM: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
             if !WARNED_VRAM.swap(true, Relaxed) {

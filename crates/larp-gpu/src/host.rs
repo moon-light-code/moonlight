@@ -800,6 +800,20 @@ pub(crate) fn started() -> u64 {
     STARTED.load(Ordering::Acquire)
 }
 
+/// For `crate::resetleak`: the objects [`retire`] keeps now for a
+/// submission still running, those the sweep keeps behind its lag
+/// (`sweepfree`), and since the start those dropped at once and those kept
+/// for a submission ([`RETIREMENTS`]).
+pub(crate) fn retired_now() -> [u64; 4] {
+    let waiting = RETIRED.lock().unwrap_or_else(|e| e.into_inner()).len() as u64;
+    [
+        waiting,
+        sweepfree::waiting(),
+        RETIREMENTS[0].load(Ordering::Relaxed),
+        RETIREMENTS[1].load(Ordering::Relaxed),
+    ]
+}
+
 /// `LARP_NOTE_BUFFERS=1`: whether host objects of 1 MiB or more are
 /// logged as they are made and as they go ([`note_buffer`], [`note_texture`]).
 fn notes_on() -> bool {
