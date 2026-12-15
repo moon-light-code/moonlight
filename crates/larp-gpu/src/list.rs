@@ -2643,6 +2643,9 @@ fn execute_indirect_with(
     };
     let source = buffer(arguments, offset);
     let counter = buffer(count, count_offset);
+    // Signature descriptors are not live GPU counts (#1462). Only format
+    // their types on failure, as trailing union words can be unused.
+    let signature_types = || args.iter().map(|arg| arg[0]).collect::<smallvec::SmallVec<[u32; 4]>>();
     let mut ran = false;
     if let [[kind, ..]] = args {
         const DISPATCH: u32 = 2;
@@ -2678,7 +2681,7 @@ fn execute_indirect_with(
     }
     #[cfg(feature = "diagnostics")]
     if !matches!(args, [[_, ..]]) {
-        crate::pipeline::note_why(format!("unsupported indirect signature {args:?}"));
+        crate::pipeline::note_why(format!("unsupported indirect signature types {:?}", signature_types()));
     }
     INDIRECT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     thread_local! {
@@ -2697,7 +2700,7 @@ fn execute_indirect_with(
     if first {
         tracing::warn!(
             stride,
-            ?args,
+            signature_types = ?signature_types(),
             max,
             address = ?source.and_then(|b| b.base.checked_add(b.offset)).map(|a| format!("{a:#x}")),
             width = ?source.map(|b| b.width),

@@ -723,7 +723,7 @@ const BOUNDED: &[(&str, Bound)] = &[
     ("764ca63daec9c616", Bound::Cpu), // BatchCullMeshlets_ParaboloidShadows
     ("776d835da5ffa646", Bound::Writer), // Gather_Classified_18
     ("782e8e19cfa21ce1", Bound::Writer), // GatherRaymarchedLocalLightsClassified12
-    ("7a071f906f98311b", Bound::Writer), // GatherRaymarchedLocalLightsClassified20
+    (LOCAL_LIGHTS_20, Bound::Writer),
     ("7c1419b5888b6d38", Bound::Writer), // Gather_Classified_4
     ("7cd148448c6f5f5e", Bound::Screen), // ClearTileSingleRender
     ("84eafa50504bc9ef", Bound::Writer), // Gather_Classified_16
@@ -774,6 +774,10 @@ const BOUNDED: &[(&str, Bound)] = &[
     ("ff6fdf23ce0b9048", Bound::Screen), // SpatialFilter
 ];
 
+/// GatherRaymarchedLocalLightsClassified20. The breadcrumb in #1462
+/// identifies the command, not the contents of its argument buffer.
+pub(crate) const LOCAL_LIGHTS_20: &str = "7a071f906f98311b";
+
 /// RT lighting dispatches that normally bypass the clamp. Adapted from
 /// shadow9owo's iceboerg00/larp-amd#873 (82e580c). Keep sorted by hash.
 const GUARDED: &[&str] = &[
@@ -789,6 +793,7 @@ const GUARDED: &[&str] = &[
     "3d121c93c7f9a057", // GatherAlphaVBuffer
     "41d9434155880e8a", // RaytraceVBuffer_RayBinning_ShaderBinning_Mixed
     "6d7fe7745ab9c6d8", // RaytraceVBuffer_RayBinning_ShaderBinning_Mixed_WithFar
+    LOCAL_LIGHTS_20,
     "8e5d070d8d4793ea", // RaytraceVBuffer_RayBinning_ShaderBinning_Shared_WithFar
     "9ac4b1d124bf5473", // ScreenProbes_TraceRays_RayBinning_BVH_Mixed_ShaderBinning
     "a74a0746279f960d", // IrradianceCache_GatherVBuffer
@@ -1020,6 +1025,9 @@ mod guarded_tests {
 
     #[test]
     fn every_guarded_program_is_found() {
+        assert_eq!(bounded("7a071f906f98311b"), Some(Bound::Writer));
+        assert!(guarded("7a071f906f98311b"));
+        assert!(!guarded("7a071f906f98311c"));
         assert!(guarded("3592426e3e9142d8"));
         assert!(guarded("b58eb3ca6ee46427"));
         for h in GUARDED {
@@ -1346,6 +1354,10 @@ mod tests {
     }
 
     fn split_on_card_for(hash: &str, given: [u32; 3]) -> [[u32; 3]; SPLIT as usize] {
+        clamp_on_card::<{ SPLIT as usize }>(hash, given)
+    }
+
+    fn clamp_on_card<const N: usize>(hash: &str, given: [u32; 3]) -> [[u32; 3]; N] {
         use crate::hostmem::Pool;
 
         let host = host().expect("D3D12 host");
@@ -1353,14 +1365,20 @@ mod tests {
         // SAFETY: the mapped upload buffer holds one dispatch record.
         unsafe { data.cast::<[u32; 3]>().write_unaligned(given) };
         let clamp = host.new_list().unwrap();
-        let (dst, at) = bound_split(&clamp, (&src, 0), hash).unwrap();
+        let (dst, at) = if N == 1 {
+            bound_guarded(&clamp, (&src, 0), PART_BYTES as u32, 1, None)
+        } else {
+            assert_eq!(N, SPLIT as usize);
+            bound_split(&clamp, (&src, 0), hash)
+        }.unwrap();
         clamp.close();
         host.execute(&[&clamp]);
 
-        let back = host.read_back_buffer(Pool::ReadBack, SPLIT_BYTES).unwrap();
+        let bytes = PART_BYTES * N as u64;
+        let back = host.read_back_buffer(Pool::ReadBack, bytes).unwrap();
         let copy = host.new_list().unwrap();
-        // SAFETY: the clamp has completed and both ranges cover SPLIT records.
-        unsafe { copy.list.CopyBufferRegion(&back, 0, &dst, at, SPLIT_BYTES) };
+        // SAFETY: the clamp has completed and both ranges cover N records.
+        unsafe { copy.list.CopyBufferRegion(&back, 0, &dst, at, bytes) };
         copy.note_gpu_work();
         copy.close();
         host.execute(&[&copy]);
@@ -1368,13 +1386,27 @@ mod tests {
         let records = unsafe {
             let mut mapped = std::ptr::null_mut();
             back.Map(0, None, Some(&mut mapped)).unwrap();
-            let records = mapped.cast::<[[u32; 3]; SPLIT as usize]>().read_unaligned();
+            let records = mapped.cast::<[[u32; 3]; N]>().read_unaligned();
             back.Unmap(0, Some(&D3D12_RANGE::default()));
             records
         };
         clamp.release();
         copy.release();
         records
+    }
+
+    #[test]
+    #[ignore = "requires D3D12 to read back guarded records without executing the indirect work"]
+    fn guarded_dispatch_keeps_valid_counts_and_limits_excess_work() {
+        for (request, expected) in [
+            ([9180, 1, 1], [9180, 1, 1]),
+            ([0, 1, 1], [0, 1, 1]),
+            ([u32::MAX, 1, 1], [PART, 1, 1]),
+            ([1, u32::MAX, 1], [1, PART, 1]),
+            ([PART, PART, PART], [0, 0, 0]),
+        ] {
+            assert_eq!(clamp_on_card::<1>(LOCAL_LIGHTS_20, request), [expected], "{request:?}");
+        }
     }
 
     #[test]
