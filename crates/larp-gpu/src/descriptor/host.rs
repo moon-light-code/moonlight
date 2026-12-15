@@ -676,10 +676,11 @@ impl HostHeap {
         };
         // A slot never written is undefined: shaders reading one (a slot
         // the title wrote in a way we do not know, or a table entry no
-        // used-resource entry names) read a wild address. Every slot starts
-        // null instead.
+        // used-resource entry names) read a wild address. Every title slot
+        // starts null instead (for sampler heaps, leave the linear fallback
+        // slots in `count..size` intact).
         let started = std::time::Instant::now();
-        if let Err(e) = h.fill_null(kind, size) {
+        if let Err(e) = h.fill_null(kind, null_fill_count(sampler, count, size)) {
             tracing::warn!(error = %e, "host descriptor heap: its slots not made null");
         }
         tracing::debug!(ms = started.elapsed().as_millis(), "host descriptor heap: its slots made null");
@@ -697,14 +698,17 @@ impl HostHeap {
     /// Makes the first `total` slots null: one null slot in a CPU-side heap,
     /// doubled by copies to a block, the block copied over the heap.
     fn fill_null(&self, kind: D3D12_DESCRIPTOR_HEAP_TYPE, total: u32) -> windows::core::Result<()> {
-        const BLOCK: u32 = 1 << 16;
+        let block_size = null_fill_block_size(total);
+        if block_size == 0 {
+            return Ok(());
+        }
         let Some(host) = host() else { return Ok(()) };
         // SAFETY: plain heap creation and copies inside live heaps.
         unsafe {
             let block: ID3D12DescriptorHeap =
                 host.device.CreateDescriptorHeap(&D3D12_DESCRIPTOR_HEAP_DESC {
                     Type: kind,
-                    NumDescriptors: BLOCK,
+                    NumDescriptors: block_size,
                     ..Default::default()
                 })?;
             let start = block.GetCPUDescriptorHandleForHeapStart();
@@ -717,14 +721,14 @@ impl HostHeap {
                 null_view(start);
             }
             let mut filled = 1;
-            while filled < BLOCK {
-                let n = filled.min(BLOCK - filled);
+            while filled < block_size {
+                let n = filled.min(block_size - filled);
                 host.device.CopyDescriptorsSimple(n, at(filled), start, kind);
                 filled += n;
             }
             let mut done = 0;
             while done < total {
-                let n = BLOCK.min(total - done);
+                let n = block_size.min(total - done);
                 host.device.CopyDescriptorsSimple(n, self.cpu(done), start, kind);
                 if let Some(shadow) = &self.shadow {
                     host.device.CopyDescriptorsSimple(n, shadow.at(done), start, kind);
@@ -740,6 +744,22 @@ impl HostHeap {
     fn null_sampler(&self, index: u32) {
         null_sampler(self.cpu(index));
     }
+}
+
+/// Number of initial slots `fill_null` makes null: a view heap's every slot;
+/// a sampler heap's title slots only, as `count..size` already holds the
+/// linear fallback samplers written when the heap is made.
+#[inline]
+fn null_fill_count(sampler: bool, count: u32, size: u32) -> u32 {
+    if sampler { count } else { size }
+}
+
+/// Staging block size for `fill_null`: at most 64K descriptors, and no more
+/// than the slots filled (a 2,048-slot sampler heap gets a 2,048-slot block,
+/// not a 64K one).
+#[inline]
+fn null_fill_block_size(total: u32) -> u32 {
+    total.min(1 << 16)
 }
 
 /// A plain point sampler at `at`.
@@ -3748,7 +3768,25 @@ fn buffer_srv_on(
         let mut start = offset;
         if element == 0 || offset % element != 0 {
             let grid = (element > 0).then(|| shadow.on_element(address, element)).flatten();
-            let Some((grid, at, bytes)) = grid else {
+
+            // Off-grid view: null faults under vkd3d (#53).
+            // Round down to an element, e.g. 30640 -> 30636.
+            let round_down = element > 0 && grid.is_none() && crate::host::on_wine();
+            if round_down {
+                once!(offset, element, "buffer view: not on an element, rounded down (Wine)");
+                start = offset - offset % element;
+            }
+
+            if let Some((grid, at, bytes)) = grid {
+                #[cfg(feature = "diagnostics")]
+                {
+                    use crate::nullviews::{BUFFER_MADE, MADE_ON_GRID, MADE_ON_GRID_12};
+                    BUFFER_MADE[MADE_ON_GRID].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    BUFFER_MADE[MADE_ON_GRID_12].fetch_add(u64::from(element == 12), std::sync::atomic::Ordering::Relaxed);
+                }
+                start = at;
+                on_grid = Some((grid, bytes));
+            } else if !round_down {
                 once!(
                     offset,
                     element,
@@ -3762,15 +3800,7 @@ fn buffer_srv_on(
                 left_null(why, false, address, len, element, buffer.FirstElement);
                 null_buffer(why);
                 return None;
-            };
-            #[cfg(feature = "diagnostics")]
-            {
-                use crate::nullviews::{BUFFER_MADE, MADE_ON_GRID, MADE_ON_GRID_12};
-                BUFFER_MADE[MADE_ON_GRID].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                BUFFER_MADE[MADE_ON_GRID_12].fetch_add(u64::from(element == 12), std::sync::atomic::Ordering::Relaxed);
             }
-            start = at;
-            on_grid = Some((grid, bytes));
         }
         buffer.FirstElement += start / element;
     }
@@ -3903,6 +3933,14 @@ fn buffer_uav_inner(
         buffer.NumElements = with_slack(buffer.NumElements, unit);
     }
     buffer.NumElements = elements_inside(buffer.FirstElement, buffer.NumElements, unit, width);
+
+    // Empty view: null faults under vkd3d (#53).
+    // Keep one element, so reads stay in bounds.
+    let inside = buffer.FirstElement < width / unit.max(1);
+    if buffer.NumElements == 0 && inside && crate::host::on_wine() {
+        buffer.NumElements = 1;
+    }
+
     let (first, count, stride) = (buffer.FirstElement, buffer.NumElements, buffer.StructureByteStride);
     let raw = buffer.Flags.0 & D3D12_BUFFER_UAV_FLAG_RAW.0 != 0;
     if window.is_some() {
@@ -5369,6 +5407,18 @@ mod tests {
         assert_eq!(s.take(10), Some(60));
         assert_eq!(s.next, 70);
         assert_eq!(s.take(1), None);
+    }
+
+    #[test]
+    fn null_fill_bounds_preserve_sampler_fallbacks_and_cap_block() {
+        assert_eq!(null_fill_count(true, 128, 2048), 128);
+        assert_eq!(null_fill_count(true, 0, 2048), 0);
+        assert_eq!(null_fill_count(false, 1024, 131_072), 131_072);
+
+        assert_eq!(null_fill_block_size(0), 0);
+        assert_eq!(null_fill_block_size(128), 128);
+        assert_eq!(null_fill_block_size(2048), 2048);
+        assert_eq!(null_fill_block_size(1_000_000), 1 << 16);
     }
 
     #[test]

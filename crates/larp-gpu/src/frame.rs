@@ -200,6 +200,11 @@ pub(crate) extern "system" fn schedule(
     S_OK
 }
 
+/// The interval the title runs at, in microseconds (0 before it set one).
+pub(crate) fn interval_us() -> u64 {
+    clock().timer.as_ref().map_or(0, |c| c.interval.as_micros() as u64)
+}
+
 /// Frames begun so far (frame waits that ended).
 pub fn current() -> u64 {
     FRAME.load(Ordering::Relaxed)
@@ -296,6 +301,7 @@ pub(crate) extern "system" fn wait(
         larp_tracy::frame_mark_named!("title frame (origin event)");
         crate::host::tick();
         crate::cardmem::pressure_tick(frame);
+        crate::texjobs::frame();
         mip_limits::frame();
         crate::stall::start();
         crate::reflex::submit_begin();

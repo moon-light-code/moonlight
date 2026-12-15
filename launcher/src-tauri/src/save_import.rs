@@ -1006,6 +1006,34 @@ mod tests {
         assert_unchanged(&title);
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn importing_readonly_backup_creates_writable_saves() {
+        let temp = tempfile::tempdir().unwrap();
+        let source = temp.path().join("source");
+        let slot = source.join(TITLE).join(LEGACY);
+        write(&slot, b"valid");
+        let mut perms = fs::metadata(&slot).unwrap().permissions();
+        perms.set_readonly(true);
+        fs::set_permissions(&slot, perms).unwrap();
+
+        let current = temp.path().join("current");
+        let title = current.join(TITLE);
+        write(&title.join(LEGACY), b"original");
+
+        import_saves(&source, &current).unwrap();
+        let imported = title.join(LEGACY);
+        assert_eq!(fs::read(&imported).unwrap(), b"valid");
+        assert!(
+            !fs::metadata(&imported).unwrap().permissions().readonly(),
+            "imported save files must be writable so in-game deletion/pruning succeeds"
+        );
+        // Clear read-only on source so TempDir cleanup removes it cleanly.
+        let mut perms = fs::metadata(&slot).unwrap().permissions();
+        perms.set_readonly(false);
+        fs::set_permissions(&slot, perms).unwrap();
+    }
+
     #[cfg(unix)]
     #[test]
     fn linked_source_entry_is_rejected_without_following_it() {

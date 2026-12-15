@@ -17,6 +17,7 @@ use windows::Win32::Graphics::Dxgi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::{CreateEventW, INFINITE, WaitForSingleObject};
 
+use windows::Win32::UI::Input::Ime::{HIMC, ImmAssociateContext};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{Interface, PCWSTR, w};
 
@@ -1687,6 +1688,20 @@ pub fn set_frame_threads(count: usize) {
     FRAME_THREADS.store(count, Ordering::Relaxed);
 }
 
+static SPARE_CORES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Records the processors outside the title's that are of the same core class
+/// (the other cache domain of a symmetric multi-CCD CPU): the deferred-list
+/// translators run there, off the title's cores. `0`: none.
+pub fn set_spare_cores(mask: usize) {
+    SPARE_CORES.store(mask, Ordering::Relaxed);
+}
+
+/// See [`set_spare_cores`].
+pub(crate) fn spare_cores() -> usize {
+    SPARE_CORES.load(Ordering::Relaxed)
+}
+
 /// Effective logical processor count for title/frame threads (`<=12T` guards use
 /// this so 6P+8E hybrid CPUs pinned to 12 P-core threads get 6-core protections).
 pub(crate) fn effective_frame_threads() -> usize {
@@ -1986,6 +2001,49 @@ mod device_startup_tests {
         let probe = initialize_once(&slot, || Ok(42)).unwrap();
         let required = initialize_once(&slot, || panic!("created a second device")).unwrap();
         assert!(std::ptr::eq(probe, required));
+    }
+}
+
+/// Turns the translator's ray-query stubs on (`larp_shader::emit::set_ray_query_stub`) when
+/// `device` cannot run inline ray queries (ray-tracing tier below 1.1: GTX 16 cards, DXR in
+/// the driver's software path). Without them every program of the sites table would make a
+/// pipeline the driver refuses, and its dispatches would be dropped, leaving its outputs
+/// stale (see-through walls, light floods, colour speckles). `LARP_RT_STUB=off` keeps the
+/// old behaviour; `LARP_RT_STUB=on` forces the stubs on any device (for comparison).
+fn set_ray_query_stub_for(device: &ID3D12Device) {
+    let mut options = D3D12_FEATURE_DATA_D3D12_OPTIONS5::default();
+    // SAFETY: a plain query into a struct of its size.
+    let asked = unsafe {
+        device.CheckFeatureSupport(
+            D3D12_FEATURE_D3D12_OPTIONS5,
+            (&raw mut options).cast(),
+            size_of_val(&options) as u32,
+        )
+    };
+    let tier = if asked.is_ok() { options.RaytracingTier.0 } else { 0 };
+    let below = tier < D3D12_RAYTRACING_TIER_1_1.0;
+    let asked = std::env::var("LARP_RT_STUB").unwrap_or_default().trim().to_ascii_lowercase();
+    let on = match asked.as_str() {
+        "off" | "0" | "false" => false,
+        "on" | "1" | "true" => true,
+        _ => below,
+    };
+    larp_shader::emit::set_ray_query_stub(on);
+    if on {
+        let hits = larp_shader::emit::ray_query_stub_hit_list();
+        let hits = if hits.first() == Some(&u64::MAX) {
+            "all".to_owned()
+        } else if hits.is_empty() {
+            "none".to_owned()
+        } else {
+            hits.iter().map(|h| format!("{h:016x}")).collect::<Vec<_>>().join(",")
+        };
+        tracing::info!(
+            tier = format_args!("{}.{}", tier / 10, tier % 10),
+            hits = %hits,
+            "host ray tracing: inline ray queries stubbed (LARP_RT_STUB): the traced programs run, \
+             every query misses except in the programs LARP_RT_STUB_HIT lists"
+        );
     }
 }
 
@@ -2296,6 +2354,7 @@ fn create(usage: HostUse) -> Result<Host, DeviceFailure> {
         larp_shader::emit::set_host_nvidia(nvidia);
         larp_shader::emit::set_host_amd(amd);
         larp_shader::emit::set_host_rdna2(rdna2);
+        set_ray_query_stub_for(&device);
         let rx_9000 = larp_shader::emit::set_host_rx_9000(desc.VendorId, desc.DeviceId);
         if amd {
             crate::pipeline::set_glass_safe_device(desc.DeviceId);
@@ -2516,8 +2575,8 @@ fn mark_fields(dirty: &std::sync::atomic::AtomicU16, bits: u16) {
 /// it (`crate::allocators`).
 pub(crate) struct HostList {
     pub(crate) list: ID3D12GraphicsCommandList,
-    /// The same list as `ID3D12GraphicsCommandList7`, for its `Barrier`
-    /// (`crate::barriers`): cast once when the list is made.
+    /// Queried once at construction. Use this for Barrier and inherited
+    /// recording methods instead of querying earlier list versions again.
     pub(crate) list7: ID3D12GraphicsCommandList7,
     /// True when this host list is backed by a `D3D12_COMMAND_LIST_TYPE_COMPUTE`
     /// allocator (`LARP_ASYNC_COMPUTE=1`).
@@ -13962,7 +14021,6 @@ impl HostList {
     /// atomics, at least two in a row for every clamp; in mapped memory on
     /// a card of its own each of them crosses the bus.
     fn make_card_budget(&self) -> Option<ID3D12Resource> {
-        self.list.cast::<ID3D12GraphicsCommandList2>().ok()?;
         let buffer = host()?.uav_buffer(Pool::Bind, 256)?;
         name(&buffer, || "indirect budget".to_owned());
         Some(buffer)
@@ -13973,9 +14031,6 @@ impl HostList {
     /// unordered access until the list closes ([`HostList::card_budget_out`]).
     fn zero_card_budget(&self, card: &ID3D12Resource) {
         self.flush_pending_barriers();
-        let Ok(list2) = self.list.cast::<ID3D12GraphicsCommandList2>() else {
-            return;
-        };
         // SAFETY: a live buffer.
         let at = unsafe { card.GetGPUVirtualAddress() };
         let zeros = [0u64, 4, 8, 12, 16, 20, 24, 28, 32, 36].map(|offset| D3D12_WRITEBUFFERIMMEDIATE_PARAMETER {
@@ -13990,7 +14045,7 @@ impl HostList {
                 D3D12_RESOURCE_STATE_COMMON,
                 D3D12_RESOURCE_STATE_COPY_DEST,
             )]);
-            list2.WriteBufferImmediate(zeros.len() as u32, zeros.as_ptr(), None);
+            self.list7.WriteBufferImmediate(zeros.len() as u32, zeros.as_ptr(), None);
             self.list.ResourceBarrier(&[transition(
                 card,
                 D3D12_RESOURCE_STATE_COPY_DEST,
@@ -15118,6 +15173,48 @@ unsafe extern "system" {
     ) -> i32;
 }
 
+/// The line of what the buffers made whole in place of reserved ones hold (`crate::sparse`,
+/// `LARP_WINE_NO_SPARSE`): the positions' pool, the title's structure memory and streamed
+/// geometry's large buffers. Nothing where they are reserved ones.
+fn whole_use_line() {
+    if crate::sparse::reserves(crate::sparse::Class::Positions)
+        && crate::sparse::reserves(crate::sparse::Class::Geometry)
+    {
+        return;
+    }
+    let mb = |b: u64| b >> 20;
+    let rt = crate::rt::whole_use();
+    let pieces = crate::pieces::whole_use();
+    if rt.is_none() && pieces.is_none() {
+        return;
+    }
+    let rt = rt.map_or_else(
+        || "no host ray tracing".to_owned(),
+        |[size, used, most, top, blocks]| {
+            format!(
+                "positions' pool {} MB, {} MB in use, most {} MB, highest end {} MB; structure memory {} MB",
+                mb(size),
+                mb(used),
+                mb(most),
+                mb(top),
+                mb(blocks)
+            )
+        },
+    );
+    let pieces = pieces.map_or_else(
+        || "no pieces".to_owned(),
+        |[large, bytes, in_large, own, made, ended]| {
+            format!(
+                "{large} large buffers {} MB holding {} MB of pieces ({made} made, {ended} gone empty), own buffers {} MB",
+                mb(bytes),
+                mb(in_large),
+                mb(own)
+            )
+        },
+    );
+    tracing::info!("whole buffers: {rt}; streamed geometry: {pieces}");
+}
+
 /// Whether we run under Wine (ntdll exports `wine_get_version`).
 pub(crate) fn on_wine() -> bool {
     static WINE: OnceLock<bool> = OnceLock::new();
@@ -15907,6 +16004,7 @@ impl Meter {
             self.intervals_line();
             crate::submitahead::line(frames);
             crate::reflex::line();
+            whole_use_line();
             #[cfg(feature = "diagnostics")]
             crate::descriptor::makings_line();
             #[cfg(feature = "diagnostics")]
@@ -17497,6 +17595,14 @@ pub fn window_input(hwnd: *mut std::ffi::c_void, message: u32, wparam: usize, lp
     WINDOW_INPUT.get().and_then(|f| f(hwnd, message, wparam, lparam))
 }
 
+/// Turns the input method off for a game window, on the thread that made it.
+/// The title reads keys and no typed text, and an IME (Chinese, Japanese,
+/// Korean) otherwise takes Shift and the letters typed while it is held.
+pub fn disable_ime(hwnd: *mut std::ffi::c_void) {
+    // SAFETY: a null context detaches the input method from this window only.
+    let _ = unsafe { ImmAssociateContext(HWND(hwnd), HIMC::default()) };
+}
+
 /// A window of the given client size, owned by its own message thread.
 fn window(width: u32, height: u32) -> windows::core::Result<HWND> {
     let (sender, receiver) = std::sync::mpsc::channel();
@@ -18141,7 +18247,7 @@ fn make_window(width: u32, height: u32) -> windows::core::Result<HWND> {
             bottom: height as i32,
         };
         AdjustWindowRect(&mut rect, WS_OVERLAPPEDWINDOW, false)?;
-        CreateWindowExW(
+        let hwnd = CreateWindowExW(
             WINDOW_EX_STYLE(0),
             CLASS,
             w!("larp"),
@@ -18154,7 +18260,9 @@ fn make_window(width: u32, height: u32) -> windows::core::Result<HWND> {
             None,
             Some(instance.into()),
             None,
-        )
+        )?;
+        disable_ime(hwnd.0);
+        Ok(hwnd)
     }
 }
 
@@ -19458,5 +19566,41 @@ mod removal_report_tests {
         assert_eq!(plane_range(partial, shape), Some(partial));
         assert_eq!(plane_range(crate::barriers::WHOLE, shape), Some([0, 4, 0, 3, 0, 2]));
         assert_eq!(plane_range([3, 2, 0, 1, 0, 1], shape), None);
+    }
+}
+
+#[cfg(test)]
+mod ime_tests {
+    use super::*;
+    use windows::Win32::UI::Input::Ime::{ImmGetContext, ImmReleaseContext};
+
+    fn has_input_method(hwnd: HWND) -> bool {
+        // SAFETY: a live window of this thread; the context is released.
+        unsafe {
+            let context = ImmGetContext(hwnd);
+            let present = !context.is_invalid();
+            if present {
+                let _ = ImmReleaseContext(hwnd, context);
+            }
+            present
+        }
+    }
+
+    #[test]
+    fn a_game_window_has_no_input_method() {
+        // SAFETY: a hidden window of a system class, destroyed on this thread.
+        let hwnd = unsafe {
+            CreateWindowExW(
+                WINDOW_EX_STYLE(0), w!("STATIC"), w!(""), WS_POPUP, 0, 0, 1, 1,
+                None, None, None, None,
+            )
+        }
+        .unwrap();
+        // Windows gives every new window the thread's default context.
+        assert!(has_input_method(hwnd));
+        disable_ime(hwnd.0);
+        assert!(!has_input_method(hwnd));
+        // SAFETY: as above.
+        unsafe { DestroyWindow(hwnd) }.unwrap();
     }
 }

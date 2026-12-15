@@ -73,24 +73,131 @@ pub(crate) fn dir() -> Option<&'static PathBuf> {
 
 /// The entries' folder: one of its own with the GPU capture library in
 /// the process, which the host takes no other run's pipelines with
-/// (`crate::pix`), and under vkd3d-proton one for each host the blobs are
-/// made for ([`vkd3d_host`]).
+/// (`crate::pix`), under vkd3d-proton one for each host the blobs are
+/// made for ([`vkd3d_host`]), and on Windows one scoped by adapter and
+/// driver version (reusing a legacy `blobs/` folder only when its
+/// explicit `.driver` marker matches the current host).
 fn entries() -> Option<&'static Path> {
     static ENTRIES: OnceLock<PathBuf> = OnceLock::new();
+    if let Some(dir) = ENTRIES.get() {
+        return Some(dir.as_path());
+    }
     let dir = DIR.get()?;
-    Some(
-        ENTRIES
-            .get_or_init(|| {
-                if crate::pix::capturing() {
-                    dir.join("blobs-pix")
-                } else if let Some(host) = vkd3d_host() {
-                    dir.join(format!("blobs-{host}"))
-                } else {
-                    dir.join("blobs")
-                }
-            })
-            .as_path(),
-    )
+    if crate::pix::capturing() {
+        return Some(ENTRIES.get_or_init(|| dir.join("blobs-pix")).as_path());
+    }
+    if crate::host::on_wine() {
+        return Some(
+            ENTRIES
+                .get_or_init(|| match vkd3d_host() {
+                    Some(host) => dir.join(format!("blobs-{host}")),
+                    None => dir.join("blobs"),
+                })
+                .as_path(),
+        );
+    }
+    let Some(win) = windows_host() else {
+        return Some(ENTRIES.get_or_init(|| dir.join("blobs")).as_path());
+    };
+    Some(ENTRIES.get_or_init(|| resolve_windows_entries(dir, &win)).as_path())
+}
+
+const DRIVER_MARKER: &str = ".driver";
+
+struct WindowsHost {
+    vendor: u32,
+    device: u32,
+    driver: String,
+}
+
+impl WindowsHost {
+    fn tag(&self) -> String {
+        format!("{:04x}-{:04x}-{}", self.vendor, self.device, self.driver)
+    }
+}
+
+fn windows_host() -> Option<WindowsHost> {
+    use windows::Win32::Graphics::Dxgi::{
+        CreateDXGIFactory2, DXGI_CREATE_FACTORY_FLAGS, IDXGIAdapter3, IDXGIDevice, IDXGIFactory4,
+    };
+    use windows::core::Interface as _;
+    if crate::host::on_wine() {
+        return None;
+    }
+    let host = crate::host::host()?;
+    // SAFETY: `host.device` is a live D3D12 device.
+    let luid = unsafe { host.device.GetAdapterLuid() };
+    let adapter = unsafe { CreateDXGIFactory2::<IDXGIFactory4>(DXGI_CREATE_FACTORY_FLAGS(0)) }
+        .and_then(|factory| unsafe { factory.EnumAdapterByLuid::<IDXGIAdapter3>(luid) })
+        .ok()?;
+    // SAFETY: plain DXGI queries on the adapter just enumerated, which is live.
+    let desc = unsafe { adapter.GetDesc1() }.ok()?;
+    let Ok(umd_ver) = (unsafe { adapter.CheckInterfaceSupport(&IDXGIDevice::IID) }) else {
+        return None;
+    };
+    if umd_ver == 0 {
+        return None;
+    }
+    let v = umd_ver as u64;
+    let driver = format!(
+        "{}.{}.{}.{}",
+        (v >> 48) & 0xFFFF,
+        (v >> 32) & 0xFFFF,
+        (v >> 16) & 0xFFFF,
+        v & 0xFFFF
+    );
+    Some(WindowsHost {
+        vendor: desc.VendorId,
+        device: desc.DeviceId,
+        driver,
+    })
+}
+
+/// Resolves the Windows PSO blob directory for `host`.
+///
+/// Legacy `blobs/` directories are reused only when an explicit `.driver`
+/// marker matches `host.tag()`. Unmarked legacy directories are left
+/// untouched rather than inspected via driver-specific offsets, and new
+/// entries go into `blobs-<vendor>-<device>-<driver>`.
+fn resolve_windows_entries(dir: &Path, host: &WindowsHost) -> PathBuf {
+    let tag = host.tag();
+    let legacy = dir.join("blobs");
+    let marker = legacy.join(DRIVER_MARKER);
+    let scoped = dir.join(format!("blobs-{tag}"));
+
+    if legacy.is_dir() {
+        if let Ok(text) = std::fs::read_to_string(&marker) {
+            let recorded = text.trim();
+            if recorded == tag {
+                tracing::info!(
+                    folder = "blobs",
+                    driver = %tag,
+                    "pipeline blobs: using legacy cache matching current driver/adapter"
+                );
+                return legacy;
+            }
+            tracing::info!(
+                folder = %format!("blobs-{tag}"),
+                current = %tag,
+                legacy_driver = %recorded,
+                "pipeline blobs: isolating entries from marked legacy `blobs` for a different driver/adapter"
+            );
+            return scoped;
+        }
+        tracing::info!(
+            folder = %format!("blobs-{tag}"),
+            current = %tag,
+            "pipeline blobs: leaving unmarked legacy `blobs` untouched and using driver-scoped cache directory"
+        );
+        return scoped;
+    }
+
+    tracing::info!(
+        folder = %format!("blobs-{tag}"),
+        driver = %tag,
+        "pipeline blobs: using driver-scoped cache directory"
+    );
+    scoped
 }
 
 /// Under vkd3d-proton, what it takes a cached blob by, as 16 hex digits:
@@ -527,10 +634,31 @@ pub(crate) fn on_disk(name: &str) -> bool {
     std::fs::metadata(path_of(dir, name)).is_ok_and(|m| m.is_file() && m.len() > HEADER as u64)
 }
 
+/// Keep the original allocation alive until the driver's creation call returns.
+/// Only disk entries include the cache header.
+enum CachedBlob {
+    Disk(Vec<u8>),
+    Pending(Arc<[u8]>),
+}
+
+impl CachedBlob {
+    fn from_disk(entry: Vec<u8>) -> Option<Self> {
+        validated_payload(&entry)?;
+        Some(Self::Disk(entry))
+    }
+
+    fn payload(&self) -> &[u8] {
+        match self {
+            Self::Disk(entry) => &entry[HEADER..],
+            Self::Pending(blob) => blob,
+        }
+    }
+}
+
 /// What [`read`] found for a pipeline.
 enum Found {
     /// The host's blob.
-    Blob(Arc<[u8]>),
+    Blob(CachedBlob),
     /// No entry.
     Absent,
     /// An entry that is short, of another tag or whose hash does not match.
@@ -540,7 +668,7 @@ enum Found {
 /// The entry named `name`: still in the writer's queue, or on disk.
 fn read(name: &str) -> Found {
     if let Some(blob) = QUEUED.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|q| q.get(name)) {
-        return Found::Blob(blob.clone());
+        return Found::Blob(CachedBlob::Pending(blob.clone()));
     }
     let Some(dir) = entries() else { return Found::Absent };
     let _zone = larp_tracy::zone!("pipeline blob: read");
@@ -549,8 +677,7 @@ fn read(name: &str) -> Found {
     let found = match bytes {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Found::Absent,
         Err(_) => Found::Damaged,
-        Ok(bytes) => validated_payload(&bytes)
-            .map_or(Found::Damaged, |payload| Found::Blob(Arc::from(payload))),
+        Ok(bytes) => CachedBlob::from_disk(bytes).map_or(Found::Damaged, Found::Blob),
     };
     COUNTS.read.add(began.elapsed());
     found
@@ -734,15 +861,16 @@ pub(super) fn pipeline(
     let began = Instant::now();
     let (found, replace) = match read(name) {
         Found::Blob(blob) => {
+            let payload = blob.payload();
             let created = Instant::now();
             let made = {
                 let _call = call("load", name);
-                create(Attempt { name, cached: Some(&blob) })
+                create(Attempt { name, cached: Some(payload) })
             };
             match made {
                 Ok(pso) => {
                     COUNTS.with_blob[kind].add(created.elapsed());
-                    COUNTS.blob_bytes[kind].fetch_add(blob.len() as u64, Relaxed);
+                    COUNTS.blob_bytes[kind].fetch_add(payload.len() as u64, Relaxed);
                     LOADED.fetch_add(1, Relaxed);
                     crate::host::trail(|| {
                         format!(
@@ -1255,6 +1383,19 @@ fn request_save() {
     send(Job::Created);
 }
 
+/// Driver fallback reasons are counts of attempts since process launch.
+pub(super) fn report_startup_cache() {
+    let refused: u64 = REFUSED.lock().unwrap_or_else(|e| e.into_inner()).values().sum();
+    tracing::info!(
+        loaded_with_blob = LOADED.load(Relaxed),
+        created_without_blob = MADE.load(Relaxed),
+        missing_blob = COUNTS.absent.load(Relaxed),
+        damaged_blob = COUNTS.damaged.load(Relaxed),
+        refused_blob = refused,
+        "pipeline blobs: startup cache results"
+    );
+}
+
 /// At the end (`end_title`): waits up to 2 s for the
 /// writer's queue to be written, then says the counts.
 pub(crate) fn end() {
@@ -1328,6 +1469,40 @@ pub(crate) fn report() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cached_payload_borrows_the_original_storage() {
+        let data = b"driver bytes";
+        let mut entry = header(data).to_vec();
+        entry.extend_from_slice(data);
+        let original = entry[HEADER..].as_ptr();
+        let disk = CachedBlob::from_disk(entry).unwrap();
+        assert_eq!(disk.payload(), data);
+        assert_eq!(disk.payload().as_ptr(), original);
+
+        let queued = Arc::<[u8]>::from(data.as_slice());
+        let pending = CachedBlob::Pending(queued.clone());
+        assert_eq!(pending.payload().as_ptr(), queued.as_ptr());
+        drop(queued);
+        assert_eq!(pending.payload(), data);
+    }
+
+    #[test]
+    fn disk_blob_rejects_invalid_entries_before_exposing_bytes() {
+        let mut entry = header(b"x").to_vec();
+        entry.push(b'x');
+        for len in 0..entry.len() {
+            assert!(CachedBlob::from_disk(entry[..len].to_vec()).is_none());
+        }
+        assert!(CachedBlob::from_disk(header(b"").to_vec()).is_none());
+        for offset in [0, 8, 16, HEADER] {
+            let mut damaged = entry.clone();
+            damaged[offset] ^= 1;
+            assert!(CachedBlob::from_disk(damaged).is_none());
+        }
+        entry.push(0);
+        assert!(CachedBlob::from_disk(entry).is_none());
+    }
 
     #[test]
     fn cache_summary_reads_cumulative_counters_without_resetting() {
@@ -1628,5 +1803,109 @@ mod tests {
         assert!(stopped, "the writer stops once its senders are gone");
         assert_eq!(gate.queued(), 0);
         assert!(peak.load(Relaxed) <= 8 * 1024, "never more queued than the cap");
+    }
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(label: &str) -> Self {
+            static SEQ: AtomicU64 = AtomicU64::new(0);
+            let n = SEQ.fetch_add(1, Relaxed);
+            let path = std::env::temp_dir().join(format!(
+                "larp-blobs-test-{label}-{}-{n}",
+                std::process::id()
+            ));
+            let _ = std::fs::remove_dir_all(&path);
+            std::fs::create_dir_all(&path).expect("create temp test dir");
+            Self(path)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn write_dummy_blob(blobs_dir: &Path, name: &str) {
+        let payload = b"opaque-driver-blob";
+        let path = path_of(blobs_dir, name);
+        std::fs::create_dir_all(path.parent().unwrap()).expect("create shard dir");
+        let mut file_bytes = Vec::with_capacity(HEADER + payload.len());
+        file_bytes.extend_from_slice(&header(payload));
+        file_bytes.extend_from_slice(payload);
+        std::fs::write(&path, file_bytes).expect("write test blob");
+    }
+
+    fn on_disk_in(dir: &Path, name: &str) -> bool {
+        std::fs::metadata(path_of(dir, name)).is_ok_and(|m| m.len() > HEADER as u64)
+    }
+
+    fn test_host(vendor: u32, device: u32, driver: &str) -> WindowsHost {
+        WindowsHost {
+            vendor,
+            device,
+            driver: driver.to_owned(),
+        }
+    }
+
+    #[test]
+    fn marked_legacy_cache_is_reused_for_matching_host() {
+        let root = TempDir::new("marked-match");
+        let legacy = root.0.join("blobs");
+        let key = "ab000000000000000000000000000001";
+        write_dummy_blob(&legacy, key);
+        std::fs::write(legacy.join(DRIVER_MARKER), "10de-2705-32.0.16.2140\n").unwrap();
+
+        let host = test_host(0x10de, 0x2705, "32.0.16.2140");
+        let resolved = resolve_windows_entries(&root.0, &host);
+        assert_eq!(resolved, legacy);
+        assert!(on_disk_in(&resolved, key));
+    }
+
+    #[test]
+    fn marked_legacy_cache_isolates_on_driver_or_adapter_change() {
+        let root = TempDir::new("marked-mismatch");
+        let legacy = root.0.join("blobs");
+        let key = "cd000000000000000000000000000002";
+        write_dummy_blob(&legacy, key);
+        std::fs::write(legacy.join(DRIVER_MARKER), "8086-e20b-32.0.101.9175\n").unwrap();
+
+        let upgraded = resolve_windows_entries(&root.0, &test_host(0x8086, 0xe20b, "32.0.101.9261"));
+        assert_eq!(upgraded, root.0.join("blobs-8086-e20b-32.0.101.9261"));
+        assert!(!on_disk_in(&upgraded, key));
+
+        let other_gpu = resolve_windows_entries(&root.0, &test_host(0x1002, 0x7550, "32.0.101.9175"));
+        assert_eq!(other_gpu, root.0.join("blobs-1002-7550-32.0.101.9175"));
+        assert!(!on_disk_in(&other_gpu, key));
+
+        let rollback = resolve_windows_entries(&root.0, &test_host(0x8086, 0xe20b, "32.0.101.9175"));
+        assert_eq!(rollback, legacy);
+        assert!(on_disk_in(&rollback, key));
+    }
+
+    #[test]
+    fn unmarked_legacy_cache_is_left_untouched_and_isolated() {
+        let root = TempDir::new("unmarked-legacy");
+        let legacy = root.0.join("blobs");
+        let key = "ef000000000000000000000000000003";
+        write_dummy_blob(&legacy, key);
+
+        let host = test_host(0x8086, 0xe20b, "32.0.101.9261");
+        let resolved = resolve_windows_entries(&root.0, &host);
+        assert_eq!(resolved, root.0.join("blobs-8086-e20b-32.0.101.9261"));
+        assert!(!on_disk_in(&resolved, key));
+        assert!(
+            !legacy.join(DRIVER_MARKER).exists(),
+            "must not stamp a driver marker onto an unmarked legacy cache"
+        );
+        assert!(on_disk_in(&legacy, key), "legacy blobs must remain untouched");
+    }
+
+    #[test]
+    fn fresh_cache_uses_driver_scoped_dir() {
+        let root = TempDir::new("fresh");
+        let resolved = resolve_windows_entries(&root.0, &test_host(0x10de, 0x2705, "32.0.16.2140"));
+        assert_eq!(resolved, root.0.join("blobs-10de-2705-32.0.16.2140"));
     }
 }

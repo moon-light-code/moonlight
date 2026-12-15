@@ -54,13 +54,19 @@ test('Game Default labels only the upscaler and preserves the saved off value', 
   assert.equal(renderDimensions('series-s', 'default', 'native', button('upscaler').value, true), '')
 })
 
-test('Series S native mode matches supported DLSS output sizes', () => {
-  for (const mode of ['dlss', 'default']) {
+test('Series S native mode matches supported DLSS and FSR output sizes', () => {
+  for (const mode of ['dlss', 'default', 'fsr']) {
     for (const size of ['default', '1280x720', '1280x800', '1664x936', '1680x1050', '1920x1080', '1920x1200', '2560x1440']) assert.ok(allowsNative('series-s', size, mode, true))
     for (const size of ['2560x1600', '3440x1440', '3840x2160', '3840x2400', 'unknown']) assert.ok(!allowsNative('series-s', size, mode, true))
   }
-  for (const mode of ['fsr', 'xess', 'off']) assert.ok(!allowsNative('series-s', '1280x720', mode, true))
-  assert.ok(!allowsNative('series-s', '1280x720', 'default', false))
+  for (const mode of ['xess', 'off']) assert.ok(!allowsNative('series-s', '1280x720', mode, true))
+  for (const mode of ['fsr', 'default']) {
+    assert.ok(allowsNative('series-s', '1280x720', mode, false))
+    assert.equal(renderDimensions('series-s', 'default', 'native', mode, false), '1920×1080')
+    assert.equal(renderDimensions('series-x', '1920x1080', 'native', mode, false), '1920×1080')
+    assert.equal(renderDimensions('series-s', '3840x2160', 'native', mode, false), '2560×1440')
+  }
+  assert.ok(!allowsNative('series-s', '1280x720', 'dlss', false))
   assert.ok(allowsNative('series-x', '3840x2160', 'dlss', true))
 })
 
@@ -661,8 +667,13 @@ test('aircraft bindings match F10 defaults and have translated controls', async 
   const runtime = read('../../crates/larp-hle/src/modules/gameinput/mnk.rs').replaceAll('\r\n', '\n')
   const aircraft = keybindGroups.find(group => group.title === 'Vehicles & Aircraft').actions
   for (const [key, pad, binding] of [
-    ['AircraftPitchForward', 'LS Up', 'Shift'],
-    ['AircraftPitchBack', 'LS Down', 'Ctrl'],
+    ['AircraftPitchForward', 'LS Up', 'W'],
+    ['AircraftPitchBack', 'LS Down', 'S'],
+    ['AircraftRollLeft', 'LS Left', 'A'],
+    ['AircraftRollRight', 'LS Right', 'D'],
+    ['AircraftThrottleUp', 'RT', 'Shift'],
+    ['AircraftThrottleDown', 'LT', 'Ctrl'],
+    ['AircraftFire', 'RB', 'Space, Mouse1'],
     ['AircraftGear', 'LS', 'G'],
   ]) {
     const rows = aircraft.filter(action => action.key === key)

@@ -198,9 +198,50 @@ const RUNTIME_ONLY: &[&str] = &[
     "LARP_ALIAS_WHOLE",
     "LARP_ALIAS_SHARE_MIN",
     "LARP_LATEWARP_PATH",
+    // Skips draws while a new pipeline is made; never changes one.
+    "LARP_PIPELINE_SKIP_NEW_MS",
+    // Frame generation's depth without wire meshes (fgwires), our own compute passes.
+    "LARP_FG_WIRES",
+    // The DLSS road speckle filter, also our own compute pass (asphalt).
+    "LARP_DLSS_ROAD_FILTER",
+    // Card memory figures, piece sizes and render target placement: where
+    // resources go, not what a pipeline is.
+    "LARP_CARD_BUDGET_MB",
+    "LARP_CARD_RESERVE_MB",
+    "LARP_PIECES_WHOLE_MB",
+    "LARP_PLACED_RT",
+    // Streaming: storage thread priority and texture request limits.
+    "LARP_DSTORAGE_PRIORITY",
+    "LARP_TEX_JOB_LIMITS",
+    "LARP_TEX_SPEED_DEMOTE",
+    // Input and rumble.
+    "LARP_MAP_CLICK",
+    "LARP_DS_GENTLE_RUMBLE",
 ];
 /// Nor do those with these prefixes.
 const RUNTIME_ONLY_PREFIXES: [&str; 3] = ["LARP_PRELOAD_", "LARP_LOG_", "LARP_FRAME_WARP"];
+/// Nor do these folders and files, which say where larp keeps or finds
+/// things outside the title's pipelines: its data, its cache (the blobs'
+/// folder is in the identity as the folder itself), captures, the input
+/// script, the mouse and keyboard bindings, and the upscaler, frame
+/// generation and pad libraries. The launcher sets most of them to folders
+/// of its install, so a change to one of them threw the manifest away. Not
+/// `LARP_SHADER_REPLACE`, whose replacements a description is made from,
+/// nor `LARP_GAME_DIR`, the title itself, nor `LARP_MFG_UNLOCKER`, a DLL
+/// loaded into the process. From larp #3899.
+const PLACES: [&str; 11] = [
+    "LARP_DATA_DIR",
+    "LARP_CACHE_DIR",
+    "LARP_CAPTURE",
+    "LARP_INPUT_SCRIPT",
+    "LARP_MNK_BINDINGS",
+    "LARP_DLSS_PATH",
+    "LARP_FSR_PATH",
+    "LARP_XESS_PATH",
+    "LARP_STREAMLINE_DIR",
+    "LARP_SDL_PATH",
+    "LARP_DLSS_INT8_DIR",
+];
 
 /// `LARP_WARM_MANIFEST`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -778,6 +819,7 @@ fn affects_blobs(key: &OsStr) -> bool {
         // For example, RX 9070 auto and an explicit "on" emit the same DXIL.
         && key != "LARP_AMD_FAST_FP"
         && !RUNTIME_ONLY.contains(&key.as_str())
+        && !PLACES.contains(&key.as_str())
         && !RUNTIME_ONLY_PREFIXES.iter().any(|prefix| key.starts_with(prefix))
 }
 
@@ -896,6 +938,9 @@ mod tests {
             "LARP_REPLAY_CAPTURE", "LARP_REPLAY_AFTER", "LARP_REPLAY_LIVE", "LARP_REPLAY_UNPACED",
             "LARP_TABLE_REPLAY_CAPTURE", "LARP_TABLE_REPLAY_AFTER",
             "LARP_RR_FRESH_FRAMES", "LARP_PSO_BIND_TRACE_US", "LARP_PSO_PREBIND",
+            "LARP_DLSS_ROAD_FILTER", "LARP_CARD_BUDGET_MB", "LARP_CARD_RESERVE_MB", "LARP_PIECES_WHOLE_MB",
+            "LARP_PLACED_RT", "LARP_DSTORAGE_PRIORITY", "LARP_TEX_JOB_LIMITS", "LARP_TEX_SPEED_DEMOTE",
+            "LARP_MAP_CLICK", "LARP_DS_GENTLE_RUMBLE",
             "LARP_FRAME_RATE", "LARP_MEM_LOG", "LARP_LOG_FILE",
             "LARP_TRANSITION_RUNS", "LARP_COALESCE_LIST_BARRIERS",
             "LARP_STRIPED_SWEEP", "LARP_UPLOAD_TAILS",
@@ -905,6 +950,8 @@ mod tests {
         }
         for key in [
             "LARP_INPUT_SCRIPT_2", "LARP_DS_UNKNOWN", "LARP_MIP_BIAS", "LARP_SHADER_REPLACE", "LARP_DLSS_INT8",
+            // Translation switches and the unlocker DLL stay in the identity.
+            "LARP_FMA_SPLIT", "LARP_RT_STUB", "LARP_RT_STUB_HIT", "LARP_MFG_UNLOCKER_NATIVE",
             "LARP_MODS_DIR", "LARP_NO_MODS", "LARP_MNK",
             "LARP_CAPTURE_UNKNOWN", "LARP_CAPTURE_WORLD_UNKNOWN", "LARP_CAPTUREX",
             "LARP_REPLAY_UNKNOWN", "LARP_TABLE_REPLAY_UNKNOWN",
@@ -925,6 +972,106 @@ mod tests {
         }
         for knob in RUNTIME_ONLY {
             assert!(!affects_blobs(OsStr::new(knob)), "{knob}");
+        }
+        for place in PLACES {
+            assert!(!affects_blobs(OsStr::new(place)), "{place}");
+            assert!(
+                !larp_shader::SWITCHES.contains(&place),
+                "{place} is a translation switch"
+            );
+        }
+    }
+
+    /// The identity of [`parts`] with `vars` beside its own variable, taken
+    /// through [`blob_env`] as a run's environment is.
+    fn identity_with(vars: &[(&str, &str)]) -> [u8; IDENTITY] {
+        let mut p = parts();
+        p.env = blob_env(
+            [("LARP_X", "1")]
+                .iter()
+                .chain(vars)
+                .map(|(k, v)| (OsString::from(k), OsString::from(v))),
+        );
+        p.identity()
+    }
+
+    /// The launcher's toggles that only change presenting, the overlay,
+    /// input or the store keep the manifest: "Allow tearing" off once
+    /// described every pipeline again.
+    #[test]
+    fn launcher_toggles_keep_the_warm_manifest() {
+        let base = identity_with(&[]);
+        let bytes = encode(&base, vec![(name(1), name(2))]);
+        let toggles = [
+            ("LARP_NO_TEARING", "1"),
+            ("LARP_PERF_OVERLAY", "mini"),
+            ("LARP_OVERLAY_THEME", "accent=#ff0000"),
+            ("LARP_DS_TRIGGERS", "0"),
+            ("LARP_DS_TRIGGER_STRENGTH", "weak"),
+            ("LARP_DS_HAPTICS", "0"),
+            ("LARP_DS_LIGHTBAR", "255,0,0"),
+            ("LARP_DSTORAGE_CACHE_GB", "64"),
+            ("LARP_DLSS_PRESET", "J"),
+            ("LARP_OWNED", "9NBLGGH4R315"),
+        ];
+        let changed: Vec<&str> = toggles
+            .iter()
+            .filter(|&&(key, value)| {
+                let entries = decode(&bytes, &identity_with(&[(key, value)]));
+                entries.and_then(|e| e.get(&name(1)).copied()) != Some(name(2))
+            })
+            .map(|&(key, _)| key)
+            .collect();
+        assert!(
+            changed.is_empty(),
+            "these changed the identity: {changed:?}"
+        );
+        assert_eq!(identity_with(&toggles), base, "all of them at once");
+    }
+
+    /// Where larp keeps its data, captures and input files, and where it
+    /// finds the upscaler, frame generation and pad libraries, change no
+    /// description (after larp #3899).
+    #[test]
+    fn moving_larps_own_folders_keeps_the_warm_manifest() {
+        let base = identity_with(&[]);
+        let moved = identity_with(&[
+            ("LARP_DATA_DIR", "D:\\runs\\a\\data"),
+            ("LARP_CACHE_DIR", "D:\\runs\\a\\cache"),
+            ("LARP_CAPTURE", "\"D:\\runs\\a\\cap\""),
+            ("LARP_INPUT_SCRIPT", "D:\\runs\\a\\pad.txt"),
+            ("LARP_MNK_BINDINGS", "D:\\runs\\a\\bindings.ini"),
+            ("LARP_DLSS_PATH", "D:\\dlss"),
+            ("LARP_FSR_PATH", "D:\\fsr"),
+            ("LARP_XESS_PATH", "D:\\xess"),
+            ("LARP_STREAMLINE_DIR", "D:\\sl"),
+            ("LARP_SDL_PATH", "D:\\sdl"),
+            ("LARP_DLSS_INT8_DIR", "D:\\int8"),
+        ]);
+        assert_eq!(moved, base);
+    }
+
+    /// What does change a description still changes the identity, and only
+    /// whole names are left out.
+    #[test]
+    fn description_inputs_still_change_the_identity() {
+        let base = identity_with(&[]);
+        for (key, value) in [
+            ("LARP_RESOLUTION", "2560x1600"),
+            ("LARP_ULTRAWIDE", "1"),
+            ("LARP_SHADER_REPLACE", "D:\\r"),
+            ("LARP_GAME_DIR", "D:\\title"),
+            ("LARP_MIP_BIAS", "auto"),
+            ("LARP_MFG_UNLOCKER", "D:\\mfg.dll"),
+            ("LARP_NO_TEARINGX", "1"),
+            ("LARP_CAPTURE_WORLDX", "1"),
+            ("LARP_MODS_DIR", "D:\\mods"),
+        ] {
+            assert_ne!(
+                identity_with(&[(key, value)]),
+                base,
+                "{key} left the identity"
+            );
         }
     }
 

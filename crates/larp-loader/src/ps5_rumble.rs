@@ -17,6 +17,7 @@
 //! the PS5 does and hands the result to the title's two-motor emitter
 //! (`0x140c16170`), as the Xbox emitter does with its own split.
 
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 /// The single-strength emitter's table entry and the emitter in it.
@@ -33,6 +34,23 @@ static BASE: AtomicUsize = AtomicUsize::new(0);
 /// Whether the PS5 split curve is currently active. When false, [`single`]
 /// delegates to the original Xbox emitter unchanged.
 static ACTIVE: AtomicBool = AtomicBool::new(false);
+/// Opt-in gentle rumble curve (`LARP_DS_GENTLE_RUMBLE`): removes the ~42%
+/// small-motor floor below 0.1 strength when set. Defaults to `false`.
+static GENTLE_RUMBLE: OnceLock<bool> = OnceLock::new();
+
+fn gentle_rumble_enabled() -> bool {
+    *GENTLE_RUMBLE.get_or_init(|| {
+        std::env::var_os("LARP_DS_GENTLE_RUMBLE")
+            .and_then(|v| v.into_string().ok())
+            .is_some_and(|v| {
+                let v = v.trim();
+                v == "1"
+                    || v.eq_ignore_ascii_case("on")
+                    || v.eq_ignore_ascii_case("true")
+                    || v.eq_ignore_ascii_case("yes")
+            })
+    })
+}
 
 /// Enables or disables the PS5 rumble curve at runtime (e.g. when a
 /// PlayStation pad connects or disconnects after startup).
@@ -40,9 +58,7 @@ pub fn set_active(on: bool) {
     ACTIVE.store(on, Ordering::Relaxed);
 }
 
-/// The PS5's split of strength `x`: (large motor, target 0; small motor,
-/// target 1). Levels above 1 are full.
-pub(crate) fn split(x: f32) -> (f32, f32) {
+fn split_with(x: f32, gentle: bool) -> (f32, f32) {
     let v = if x.is_nan() || x < 0.0 {
         0.0
     } else {
@@ -51,12 +67,22 @@ pub(crate) fn split(x: f32) -> (f32, f32) {
     if v == 0.0 {
         (0.0, 0.0)
     } else if v < 0.1 {
-        (0.0, v * 5.833_333_5 + 0.416_666_7)
+        if gentle {
+            (0.0, v)
+        } else {
+            (0.0, v * 5.833_333_5 + 0.416_666_7)
+        }
     } else if v < 0.9 {
         (v * 0.925 + 0.075, 0.0)
     } else {
         (v * 0.925 + 0.075, 1.0)
     }
+}
+
+/// The PS5's split of strength `x`: (large motor, target 0; small motor,
+/// target 1). Levels above 1 are full.
+pub(crate) fn split(x: f32) -> (f32, f32) {
+    split_with(x, gentle_rumble_enabled())
 }
 
 extern "system" fn single(this: *const u8, arg: usize, sink: usize) {
@@ -126,7 +152,7 @@ pub unsafe fn install(base: usize, size: usize, active: bool) {
 
 #[cfg(test)]
 mod tests {
-    use super::split;
+    use super::{split, split_with};
 
     #[test]
     fn ps5_split() {
@@ -141,5 +167,24 @@ mod tests {
         let (l, s) = split(2.0);
         assert!((l - 1.0).abs() < 1e-6);
         assert_eq!(s, 1.0);
+    }
+
+    #[test]
+    fn ps5_split_gentle_and_default_curves() {
+        // Default curve keeps the ~42% small-motor floor below 0.1.
+        let (l_def, s_def) = split_with(0.05, false);
+        assert_eq!(l_def, 0.0);
+        assert!((s_def - 0.708_333).abs() < 1e-4);
+
+        // Gentle curve scales linearly below 0.1 without the ~42% floor.
+        assert_eq!(split_with(0.0, true), (0.0, 0.0));
+        assert_eq!(split_with(-1.0, true), (0.0, 0.0));
+        let (l_gen, s_gen) = split_with(0.05, true);
+        assert_eq!(l_gen, 0.0);
+        assert!((s_gen - 0.05).abs() < 1e-6);
+
+        // Above 0.1 both curves are identical.
+        assert_eq!(split_with(0.5, true), split_with(0.5, false));
+        assert_eq!(split_with(2.0, true), split_with(2.0, false));
     }
 }

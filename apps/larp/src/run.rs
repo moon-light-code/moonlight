@@ -250,6 +250,10 @@ pub fn run(
     // USB haptics (ported from larpcity/larp #1525/#1380/#1672): hooks into
     // the title before it runs, and their release when `run` returns.
     larp_hle::modules::gameinput::install_dualsense_triggers();
+    // Address space below 4 GiB held back for the title's own 32-bit
+    // allocations, before the host D3D12 device (AMD's driver can use up the
+    // low 4 GiB when it is created) exists.
+    larp_hle::modules::xmem::reserve_low4g_cushion();
     struct PadReleaseGuard;
     impl Drop for PadReleaseGuard {
         fn drop(&mut self) {
@@ -268,6 +272,13 @@ pub fn run(
         } else {
             tracing::warn!("parachute mission guard unavailable for this title image");
         }
+    }
+    // A take that finds the frame batch pool empty waits for a context
+    // instead of stopping at the take's own int3.
+    if larp_loader::enable_frame_batch_take(&hash, image.base()) {
+        tracing::info!("frame batch take recovery enabled");
+    } else {
+        tracing::warn!("frame batch take recovery unavailable for this title image");
     }
     larp_loader::log_crashes_to(temp.with_file_name("crashes.log"));
     larp_hle::modules::kernel::report_host_aborts();
@@ -317,6 +328,7 @@ pub fn run(
     crate::hooks::rain_height_range(&hash, image.base());
     crate::weather::install(&hash, image.base());
     crate::copyback::install(&hash, image.base()).map_err(anyhow::Error::msg)?;
+    crate::hooks::tex_jobs(&hash, image.base());
     crate::hooks::mip_counts(&hash, image.base());
     #[cfg(feature = "diagnostics")]
     crate::hooks::speech(&hash, image.base());

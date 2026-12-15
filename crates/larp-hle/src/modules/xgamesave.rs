@@ -599,6 +599,44 @@ mod legacy_tests {
     }
 
     #[test]
+    fn blob_sizes_cannot_wrap_at_four_gib() {
+        let max = u64::from(u32::MAX);
+        assert_eq!(blob_size(0), Ok(0));
+        assert_eq!(blob_size(max), Ok(u32::MAX));
+        for len in [max + 1, max + 2, u64::MAX] {
+            assert_eq!(blob_size(len), Err(NO_ACCESS));
+        }
+    }
+
+    #[test]
+    fn read_requires_the_size_seen_during_discovery() {
+        let fixture = Fixture::new();
+        let path = fixture.0.join("payload");
+        fs::write(&path, b"abc").unwrap();
+        assert_eq!(read_payload(&path, 3).unwrap(), b"abc");
+        assert_eq!(read_payload(&path, 2), Err(NO_ACCESS));
+        assert_eq!(read_payload(&path, 4), Err(NO_ACCESS));
+        fs::write(&path, b"").unwrap();
+        assert_eq!(read_payload(&path, 0).unwrap(), b"");
+        assert_eq!(read_payload(&path, 1 << 32), Err(NO_ACCESS));
+    }
+
+    #[test]
+    fn read_layout_keeps_relative_and_absolute_pointers() {
+        let blobs = [("a".to_owned(), vec![1, 2, 3]), ("b".to_owned(), vec![])];
+        for base in [0usize, 0x1000] {
+            let bytes = layout(&blobs, base).unwrap();
+            assert_eq!(&bytes[48..], b"a\0\x01\x02\x03b\0");
+            for (i, name, len, data) in [(0, 48, 3u32, 50), (1, 53, 0, 55)] {
+                let record = &bytes[i * BLOB..][..BLOB];
+                assert_eq!(record[..8], (base + name).to_le_bytes());
+                assert_eq!(record[8..12], len.to_le_bytes());
+                assert_eq!(record[16..], (base + data).to_le_bytes());
+            }
+        }
+    }
+
+    #[test]
     fn quota_uses_only_complete_versions_and_refreshes_between_operations() {
         let fixture = Fixture::new();
         let root = &fixture.0;

@@ -13,6 +13,11 @@ export function vendor(gpu?: Hardware): 'nvidia' | 'amd' | 'intel' | 'unknown' {
   return 'unknown'
 }
 
+/** RTX 50 cards do Multi Frame Generation without the unlocker. */
+export function nativeMfg(gpu?: Hardware): boolean {
+  return vendor(gpu) === 'nvidia' && /\bRTX\s*50[5-9]0\b/i.test(gpu?.gpu ?? '')
+}
+
 interface Selection {
   upscaler: string
   generator: string
@@ -41,7 +46,7 @@ export function runtimePlan(packages: Package[], gpu: Hardware | undefined, sele
     wanted.add(fg)
     if (fg === 'dlss') {
       wanted.add('streamline')
-      if (selected.unlocker) wanted.add('mfg')
+      if (selected.unlocker && !nativeMfg(gpu)) wanted.add('mfg')
     }
   }
   const recommended = packages.filter(pkg => wanted.has(pkg.id))

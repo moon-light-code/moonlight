@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
 import test from 'node:test'
 import { LAUNCHER_LANGUAGES, setLanguage, t } from '../src/i18n.ts'
-import { runtimePlan, vendor } from '../src/runtimePlan.ts'
+import { nativeMfg, runtimePlan, vendor } from '../src/runtimePlan.ts'
 
 registerHooks({
   resolve(specifier, context, next) {
@@ -71,6 +71,17 @@ test('only recommend packages needed by the selected GPU and features', () => {
   assert.equal(vendor({ vendorId: 0x1002, gpu: 'NVIDIA' }), 'amd')
   assert.equal(vendor({ gpu: 'Intel Arc' }), 'intel')
   assert.equal(vendor(), 'unknown')
+})
+test('an RTX 50 card is never asked for the MFG unlocker', () => {
+  const dlssFg = { ...settings, generator: 'dlss', generation: '2x', unlocker: true }
+  const ids = gpu => runtimePlan(packages, { vendorId: 0x10de, gpu }, dlssFg).recommended.map(p => p.id)
+  for (const gpu of ['NVIDIA GeForce RTX 5070 Ti', 'NVIDIA GeForce RTX 5090 Laptop GPU']) {
+    assert.ok(nativeMfg({ vendorId: 0x10de, gpu }))
+    assert.ok(!ids(gpu).includes('mfg'), gpu)
+  }
+  for (const gpu of ['NVIDIA GeForce RTX 3050', 'NVIDIA GeForce RTX 4090', 'NVIDIA RTX 5000 Ada Generation']) {
+    assert.ok(ids(gpu).includes('mfg'), gpu)
+  }
 })
 test('an installed package with a mismatched hash still needs repair', () => {
   const altered = packages.map(p => ({ ...p, status: p.id === 'fsr' ? 'Installed' : p.id === 'mfg' ? 'Missing' : p.status }))

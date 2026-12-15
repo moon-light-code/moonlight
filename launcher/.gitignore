@@ -3,3 +3,6 @@
 /.pnpm-store/
 /src-tauri/target/
 /src-tauri/gen/
+
+# The launcher uses pnpm (pnpm-lock.yaml); npm's lock file is not kept.
+package-lock.json

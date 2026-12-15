@@ -1,5 +1,6 @@
 //! The title scales its own effects. At zero it can still submit nonzero
-//! GameInput levels, trigger effects and PadHaptics audio. Mute all three,
+//! GameInput levels, trigger rumble and PadHaptics audio. Mute those, but leave
+//! the adaptive trigger resistance to the launcher's trigger setting (#1691),
 //! without applying a second gain curve at any other slider position.
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -50,7 +51,7 @@ pub(crate) fn set_feedback_strength(strength: u32) {
     if previous != next {
         GENERATION.store(next.0, Ordering::Release);
         if !next.enabled() {
-            playstation::clear_triggers();
+            playstation::clear_trigger_rumble();
             haptics::clear_pending();
         }
         tracing::info!(

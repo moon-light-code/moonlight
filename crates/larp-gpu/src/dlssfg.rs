@@ -87,7 +87,7 @@ use windows::Win32::Graphics::Direct3D12::{
     D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATES, ID3D12CommandAllocator, ID3D12Fence,
     ID3D12GraphicsCommandList, ID3D12Resource,
 };
-use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT, DXGI_SAMPLE_DESC};
+use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT, DXGI_FORMAT_R8_UNORM, DXGI_SAMPLE_DESC};
 use windows::Win32::Graphics::Dxgi::IDXGISwapChain3;
 use windows::core::Interface;
 
@@ -350,6 +350,11 @@ fn fsr_version() -> String {
 /// What was asked for.
 fn asked() -> u32 {
     ASKED.load(Relaxed)
+}
+
+/// Startup buffer sizing precedes device capability probing.
+pub fn requested() -> bool {
+    asked() != 0 || crate::xefg::on()
 }
 
 /// The generator asked for, and the count asked for within what it offers.
@@ -1167,7 +1172,10 @@ struct Presenting {
     sent: u64,
     lists: Vec<OwnList>,
     pictures: Option<Arc<Pictures>>,
+    ui_alpha: Option<([u32; 2], ID3D12Resource)>,
     feature: Option<Arc<Feature>>,
+    /// The wire meshes' passes (`crate::fgwires`), once a frame of Streamline's wanted them.
+    wires: Option<Arc<crate::fgwires::Context>>,
     /// What a feature that could not be made was asked for: not asked again.
     refused: Option<Made>,
     warp_field: Option<crate::framewarp::field::Field>,
@@ -1209,7 +1217,9 @@ impl Presenting {
             sent: 0,
             lists: Vec::new(),
             pictures: None,
+            ui_alpha: None,
             feature: None,
+            wires: None,
             refused: None,
             warp_field: None,
             field_refused: false,
@@ -1289,6 +1299,32 @@ impl Presenting {
     /// Keeps `thing` until the list of ours run last has finished.
     fn retire(&mut self, thing: Box<dyn std::any::Any + Send>) {
         self.retiring.push((self.sent, thing));
+    }
+
+    /// The wire meshes' passes (`crate::fgwires`) for a depth texture like `depth`; none where they are switched
+    /// off or could not be made (said once, and not tried again).
+    fn wires_for(&mut self, host: &Host, depth: &ID3D12Resource) -> Option<Arc<crate::fgwires::Context>> {
+        static REFUSED: AtomicBool = AtomicBool::new(false);
+        if !crate::fgwires::enabled() || REFUSED.load(Relaxed) {
+            return None;
+        }
+        if let Some(fits) = self.wires.as_ref().filter(|w| w.fits(depth)) {
+            return Some(fits.clone());
+        }
+        match crate::fgwires::Context::make(&host.device, depth) {
+            Ok(made) => {
+                let made = Arc::new(made);
+                if let Some(old) = self.wires.replace(made.clone()) {
+                    self.retire(Box::new(old));
+                }
+                Some(made)
+            }
+            Err(why) => {
+                REFUSED.store(true, Relaxed);
+                crate::fgwires::said_failed(&why);
+                None
+            }
+        }
     }
 
     /// Shows one of our pictures: put into the swap chain's buffer on a
@@ -1871,10 +1907,107 @@ fn dlss_status(asked: u32, most: u32, recent: Option<u64>) -> String {
     said
 }
 
+/// Presents DLSS-G stays off for after it went off for a frame (a menu, a
+/// frame without inputs): each switch costs presents (Streamline's present
+/// thread and the title's meet: "Couldn't lock the mutex on sync present",
+/// "Out of order frame", each "will skip the present"), so it is not switched
+/// back at the very next frame.
+const SL_OFF_HOLD: u32 = 8;
+/// Presents DLSS-G stays off for after the frame's sizes changed (the render
+/// size at a title's frame reset, the motion vectors', the window's): its
+/// frames in flight are of the sizes before.
+const SL_RESIZE_HOLD: u32 = 30;
+/// Without a present Streamline made for this long, the picture stands still.
+const SL_STALL_AFTER: Duration = Duration::from_secs(2);
+
+/// Presents DLSS-G is still held off for.
+static SL_HOLD: AtomicU32 = AtomicU32::new(0);
+/// Render, motion-vector and window size of the last frame given to DLSS-G.
+static SL_SIZES: Mutex<Option<[[u32; 2]; 3]>> = Mutex::new(None);
+/// DLSS-G was switched off for a picture that stood still, until frame
+/// generation is asked for anew (off and on in the menu).
+static SL_STALLED: AtomicBool = AtomicBool::new(false);
+/// When it was, and how often in this run: it is tried again
+/// [`SL_STALL_RETRY`] later, [`SL_STALL_TRIES`] times at most.
+static SL_STALLED_AT: Mutex<Option<Instant>> = Mutex::new(None);
+static SL_STALLS: AtomicU32 = AtomicU32::new(0);
+const SL_STALL_RETRY: Duration = Duration::from_secs(30);
+const SL_STALL_TRIES: u32 = 3;
+/// When the render or motion vector size last changed (a title with a
+/// dynamic render size changes it all the time).
+static SL_SIZED_AT: Mutex<Option<Instant>> = Mutex::new(None);
+/// Since when every present of the title's had one Streamline skipped, and
+/// since when DLSS-G said it presented nothing.
+static SL_SKIPPING: Mutex<Option<(Instant, u32)>> = Mutex::new(None);
+static SL_SHOWS_NONE: Mutex<Option<(Instant, u32)>> = Mutex::new(None);
+/// And for at least this many presents in a row: one hitch between two bad
+/// presents is not a picture that stands still.
+const SL_STALL_PRESENTS: u32 = 8;
+/// Streamline's count of skipped presents at the title's last present.
+static SL_SKIPPED_SEEN: AtomicU64 = AtomicU64::new(0);
+/// The Reflex frame of the last present given to Streamline, and presents
+/// whose frame was not above it.
+static SL_LAST_FRAME: AtomicU64 = AtomicU64::new(0);
+static SL_OUT_OF_ORDER: AtomicU64 = AtomicU64::new(0);
+
+/// How long `bad` has held at every present without a break, once that is
+/// [`SL_STALL_AFTER`] and [`SL_STALL_PRESENTS`] presents (the count starts
+/// anew then).
+fn sl_overdue(since: &Mutex<Option<(Instant, u32)>>, bad: bool) -> Option<Duration> {
+    let mut since = held(since);
+    if !bad {
+        *since = None;
+        return None;
+    }
+    let (from, presents) = since.get_or_insert_with(|| (Instant::now(), 0));
+    *presents += 1;
+    let lasted = from.elapsed();
+    if lasted < SL_STALL_AFTER || *presents < SL_STALL_PRESENTS {
+        return None;
+    }
+    *since = None;
+    Some(lasted)
+}
+
+/// The picture stood still for `lasted`: said (release builds too), and
+/// DLSS-G is off from here until frame generation is asked for anew.
+fn sl_stalled(lasted: Duration, why: &'static str, count: u32) {
+    if SL_STALLED.swap(true, Relaxed) {
+        // Already off, and still no picture: not DLSS-G's generation alone.
+        static AGAIN: AtomicU32 = AtomicU32::new(0);
+        if AGAIN.fetch_add(1, Relaxed) < 5 {
+            tracing::error!(
+                seconds = format_args!("{:.1}", lasted.as_secs_f64()),
+                why,
+                skipped_since_start = crate::streamline::presents_skipped(),
+                "DLSS frame generation: picture still stalled with DLSS-G off (said five times)"
+            );
+        }
+        return;
+    }
+    let _ = crate::streamline::dlssg(false, count, false);
+    *held(&SL_STALLED_AT) = Some(Instant::now());
+    let stalls = SL_STALLS.fetch_add(1, Relaxed) + 1;
+    tracing::error!(
+        seconds = format_args!("{:.1}", lasted.as_secs_f64()),
+        why,
+        stalls,
+        skipped_since_start = crate::streamline::presents_skipped(),
+        frames_out_of_order = SL_OUT_OF_ORDER.load(Relaxed),
+        "DLSS frame generation: picture stalled: Streamline showed no frame of the title's for that long; DLSS-G is \
+         switched off and the title's frames are presented as they are; tried again in 30 s, three times in a run \
+         (frame generation off and on again in the menu, F10, tries it at once)"
+    );
+}
+
 /// Streamline's frame generation off, its resources kept.
 fn streamline_off() {
-    crate::streamline::dlssg(false, 1);
+    crate::streamline::dlssg(false, 1, false);
     SL_PRESENTS.store(0, Relaxed);
+    SL_STALLED.store(false, Relaxed);
+    SL_STALLS.store(0, Relaxed);
+    SL_HOLD.store(0, Relaxed);
+    *held(&SL_SIZES) = None;
     SL_EACH.store(0, Relaxed);
     GENERATED_EACH.store(0, Relaxed);
     RUNNING.store(0, Relaxed);
@@ -1898,6 +2031,15 @@ fn sl_stretched(side: &mut Presenting, window: [u32; 2], format: DXGI_FORMAT) ->
     {
         return Some(t.clone());
     }
+    let t = sl_target(window, format)?;
+    // The one made before may still be read by lists in flight.
+    if let Some((old, _, _)) = made.replace((t.clone(), window, format.0)) {
+        side.retire(Box::new(old));
+    }
+    Some(t)
+}
+
+fn sl_target(window: [u32; 2], format: DXGI_FORMAT) -> Option<ID3D12Resource> {
     let desc = D3D12_RESOURCE_DESC {
         Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
         Width: u64::from(window[0]),
@@ -1909,12 +2051,7 @@ fn sl_stretched(side: &mut Presenting, window: [u32; 2], format: DXGI_FORMAT) ->
         Flags: windows::Win32::Graphics::Direct3D12::D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
         ..Default::default()
     };
-    let t = texture(&desc, PICTURE_REST)?;
-    // The one made before may still be read by lists in flight.
-    if let Some((old, _, _)) = made.replace((t.clone(), window, format.0)) {
-        side.retire(Box::new(old));
-    }
-    Some(t)
+    texture(&desc, PICTURE_REST)
 }
 
 // A field describes this frame's warp only. An unsuccessful warp can still
@@ -1939,7 +2076,7 @@ fn streamline_frame(
     host: &Host,
     swap_chain: &IDXGISwapChain3,
     shown: &crate::resource::HostTexture,
-    _over: &[Over],
+    over: &[Over],
     size: [u32; 2],
     window: [u32; 2],
     format: DXGI_FORMAT,
@@ -1955,6 +2092,7 @@ fn streamline_frame(
         }
         SL_PRESENTS.store(0, Relaxed);
         SL_EACH.store(count, Relaxed);
+        SL_STALLED.store(false, Relaxed);
         GENERATED_EACH.store(count, Relaxed);
         RUNNING.store(Generator::Dlss.index() as u32 + 1, Relaxed);
         tracing::info!(
@@ -1980,14 +2118,57 @@ fn streamline_frame(
         counter.fetch_add(1, Relaxed);
         SL_PRESENTS.store(0, Relaxed);
         *earlier = None;
+        *held(&SL_SHOWS_NONE) = None;
         if SL_WAS_ON.swap(false, Relaxed) {
-            tracing::info!(reason, "DLSS frame generation: paused for frame");
+            SL_HOLD.fetch_max(SL_OFF_HOLD, Relaxed);
+            tracing::info!(reason, frame, hold_presents = SL_HOLD.load(Relaxed), "DLSS frame generation: paused for frame");
         }
-        crate::streamline::dlssg(false, count);
+        crate::streamline::dlssg(false, count, false);
         false
     };
+    // The frames' numbers have to rise from present to present: Streamline
+    // skips the present of one that does not ("Out of order frame").
+    let in_order = frame == 0 || {
+        let last = SL_LAST_FRAME.fetch_max(frame, Relaxed);
+        (frame as u32) > (last as u32) || last == 0
+    };
+    if !in_order {
+        let n = SL_OUT_OF_ORDER.fetch_add(1, Relaxed);
+        if n < 8 || n % 256 == 0 {
+            tracing::warn!(
+                frame,
+                last = SL_LAST_FRAME.load(Relaxed),
+                count = n + 1,
+                "DLSS frame generation: a present whose Reflex frame is not above the last one's; presented without \
+                 generation (the first 8, then every 256th)"
+            );
+        }
+    }
+    // The picture stands still: every present of the title's for two seconds
+    // had one Streamline said it skipped (or that failed on its thread).
+    let skipped = crate::streamline::presents_skipped();
+    let skipped_now = skipped.wrapping_sub(SL_SKIPPED_SEEN.swap(skipped, Relaxed));
+    if let Some(lasted) = sl_overdue(&SL_SKIPPING, skipped_now != 0) {
+        sl_stalled(lasted, "Streamline skipped a present at every frame of the title's", count);
+    }
+    if SL_STALLED.load(Relaxed) {
+        let again = SL_STALLS.load(Relaxed) <= SL_STALL_TRIES
+            && held(&SL_STALLED_AT).is_some_and(|at| at.elapsed() >= SL_STALL_RETRY);
+        if !again {
+            return off(&mut earlier, &STEPPED_ASIDE, "stalled");
+        }
+        SL_STALLED.store(false, Relaxed);
+        SL_HOLD.fetch_max(SL_OFF_HOLD, Relaxed);
+        tracing::warn!(
+            stalls = SL_STALLS.load(Relaxed),
+            "DLSS frame generation: tried again after a stalled picture"
+        );
+    }
     if plain {
         return off(&mut earlier, &STEPPED_ASIDE, "plain");
+    }
+    if !in_order {
+        return off(&mut earlier, &FAILED[Generator::Dlss.index()], "frame_out_of_order");
     }
     let Some(inputs) = inputs else { return off(&mut earlier, &NO_INPUTS, "no_inputs") };
     let Some(view) = inputs.camera.as_ref().and_then(|camera| View::of(camera, &inputs)) else {
@@ -2012,11 +2193,48 @@ fn streamline_frame(
     };
     static WAS_FOCUSED: AtomicBool = AtomicBool::new(true);
     let focus_regained = focused && !WAS_FOCUSED.swap(true, Relaxed);
-    if !focused {
-        WAS_FOCUSED.store(false, Relaxed);
+    if !focused && WAS_FOCUSED.swap(false, Relaxed) {
+        tracing::info!(
+            frame,
+            "DLSS frame generation: the window is not the foreground one; while that lasts a DLSS-G that shows one \
+             frame a present is not switched off and on again"
+        );
     }
     if focus_regained {
         *earlier = None;
+    }
+    // Another render size, motion vector size or window (a title's frame
+    // reset after a change of the upscaler's mode, a resize): DLSS-G goes off
+    // for some presents, so that none of its frames in flight meets inputs of
+    // another size, and starts anew.
+    let sizes = [inputs.render, inputs.vectors_size, window];
+    let before = held(&SL_SIZES).replace(sizes);
+    // A render size that changes from frame to frame (the title's dynamic
+    // resolution) only starts the generation anew, as upstream's `slfg` does;
+    // one that changes after ten seconds of rest, or another window, also
+    // pauses DLSS-G.
+    let resized = before.is_some_and(|before| before != sizes);
+    let rested = resized
+        && held(&SL_SIZED_AT).replace(Instant::now()).is_none_or(|at| at.elapsed() >= Duration::from_secs(10));
+    if resized {
+        *earlier = None;
+    }
+    if resized && (rested || before.is_some_and(|before| before[2] != sizes[2])) {
+        SL_HOLD.fetch_max(SL_RESIZE_HOLD, Relaxed);
+        tracing::info!(
+            render = ?sizes[0],
+            motion_vectors = ?sizes[1],
+            window = ?sizes[2],
+            hold_presents = SL_RESIZE_HOLD,
+            "DLSS frame generation: the frame's sizes changed; DLSS-G off for that many presents, then on anew"
+        );
+    }
+    if SL_HOLD.load(Relaxed) != 0 {
+        let presented = off(&mut earlier, &STEPPED_ASIDE, "settling");
+        if SL_HOLD.fetch_update(Relaxed, Relaxed, |n| Some(n.saturating_sub(1))) == Ok(1) {
+            tracing::info!(frame, "DLSS frame generation: on again after its pause");
+        }
+        return presented;
     }
     let [right, up, forward, position] = view.axes();
     let scale = |v: f32| if v == 0.0 { 1.0 } else { v };
@@ -2061,6 +2279,25 @@ fn streamline_frame(
         sl_stretched(p, window, format)
     };
     let stretch = size != window;
+    // Only a single extra plane gives us an unambiguous opacity source.
+    // Size it independently of the scene, even after a resize with FG off.
+    let ui = if let [plane] = over && hudless.is_some() {
+        if p.ui_alpha.as_ref().is_some_and(|(size, _)| *size != window)
+            && let Some((_, old)) = p.ui_alpha.take()
+        {
+            p.retire(Box::new(old));
+        }
+        if p.ui_alpha.is_none() {
+            p.ui_alpha = sl_target(window, DXGI_FORMAT_R8_UNORM).map(|mask| (window, mask));
+        }
+        p.ui_alpha.as_ref().map(|(_, mask)| (plane, mask.clone()))
+    } else {
+        None
+    };
+    let mut masked = false;
+    // Streamline is given a depth without the wires of the frame's meshes (`crate::fgwires`), written on the list
+    // that tags it.
+    let wires = p.wires_for(host, &inputs.copies.depth);
     let mut tagged = false;
     let mut warped_for_present: Option<ID3D12Resource> = None;
     let path = crate::framewarp::generation_path(p.field_refused);
@@ -2135,12 +2372,35 @@ fn streamline_frame(
                 }
             }
         }
+        if let Some(((plane, viewed), mask)) = &ui {
+            let (read, unread) = crate::barriers::bracket(plane, crate::barriers::ACCESS_SHADER_RESOURCE);
+            // SAFETY: this list owns the mask transitions. Restore the title
+            // plane for host::present, which composites it after tagging.
+            unsafe {
+                crate::barriers::record_textures(list, &read);
+                list.ResourceBarrier(&[transition(mask, PICTURE_REST, D3D12_RESOURCE_STATE_RENDER_TARGET)]);
+                masked = crate::planes::record(
+                    host, list, mask, window, DXGI_FORMAT_R8_UNORM, &plane.texture, *viewed, false,
+                );
+                list.ResourceBarrier(&[transition(mask, D3D12_RESOURCE_STATE_RENDER_TARGET, PICTURE_REST)]);
+                crate::barriers::record_textures(list, &unread);
+            }
+        }
+        let guides = crate::fgwires::Guides {
+            depth: &inputs.copies.depth,
+            render: inputs.render,
+            planes: inputs.planes,
+            depth_inverted: inputs.depth_inverted,
+        };
+        let bare = wires.as_deref().filter(|w| {
+            w.prepare(&host.device, list, &guides).map_err(|why| crate::fgwires::said_failed(&why)).is_ok()
+        });
         let extent = |w: u32, h: u32| crate::streamline::Extent { top: 0, left: 0, width: w, height: h };
         tagged = crate::streamline::tag(
             frame,
             list,
             crate::streamline::Tag {
-                texture: &inputs.copies.depth,
+                texture: bare.map_or(&inputs.copies.depth, |w| w.depth()),
                 state: INPUT_REST.0 as u32,
                 extent: extent(inputs.render[0], inputs.render[1]),
             },
@@ -2154,6 +2414,11 @@ fn streamline_frame(
                 state: PICTURE_REST.0 as u32,
                 extent: extent(window[0], window[1]),
             }),
+            ui.as_ref().filter(|_| masked).map(|(_, mask)| crate::streamline::Tag {
+                texture: mask,
+                state: PICTURE_REST.0 as u32,
+                extent: extent(window[0], window[1]),
+            }),
             field.as_ref().filter(|_| field_recorded).map(|f| crate::streamline::Tag {
                 texture: &f.texture,
                 state: crate::framewarp::field::REST.0 as u32,
@@ -2162,7 +2427,7 @@ fn streamline_frame(
         );
     });
     let has_hudless = hudless.is_some();
-    p.retire(Box::new((hudless, inputs.copies.clone())));
+    p.retire(Box::new((hudless, inputs.copies.clone(), wires)));
     // NR can release its output on the very next present. Its own fence
     // covers evaluation, while this list has a later, independent fence.
     if shown.rest().is_some() {
@@ -2212,7 +2477,7 @@ fn streamline_frame(
         );
         rearmed
     } else {
-        let Some(active) = crate::streamline::dlssg(true, count) else {
+        let Some(active) = crate::streamline::dlssg(true, count, masked) else {
             return off(&mut earlier, &FAILED[Generator::Dlss.index()], "dlssg_on_failed");
         };
         active
@@ -2270,8 +2535,18 @@ fn streamline_frame(
                 presented_each = presented,
                 most_generated = most,
                 hudless = has_hudless,
+                focused,
+                render = ?inputs.render,
+                skipped_since_start = crate::streamline::presents_skipped(),
+                frames_out_of_order = SL_OUT_OF_ORDER.load(Relaxed),
+                dynamic_mfg_refused = crate::streamline::dynamic_mfg_refused(),
                 "DLSS frame generation: running"
             );
+        }
+        drop(last);
+        // DLSS-G says it presented nothing at all, for two seconds of presents.
+        if let Some(lasted) = sl_overdue(&SL_SHOWS_NONE, presented == 0) {
+            sl_stalled(lasted, "DLSS-G reports no frame presented", count);
         }
         (status, presented)
     } else {
@@ -2285,7 +2560,9 @@ fn streamline_frame(
     const SL_STUCK_AFTER: u32 = 90;
     const SL_STUCK_TRIES: u32 = 3;
     const SL_RETRY_COOLDOWN: Duration = Duration::from_secs(15);
+    static UNFOCUSED_RETRY: Mutex<Option<Instant>> = Mutex::new(None);
     if focus_regained || presented >= 2 {
+        *held(&UNFOCUSED_RETRY) = None;
         STUCK.store(0, Relaxed);
         TRIES.store(0, Relaxed);
         *held(&LAST_RETRY) = None;
@@ -2293,6 +2570,33 @@ fn streamline_frame(
         // While Alt-Tabbed / unfocused, DWM pauses DLSS-G frame pacing;
         // never burn retry attempts while unfocused.
         STUCK.store(0, Relaxed);
+        // Yet not left like that for good (a foreground window the system
+        // names wrongly, as it may under Wine): re-armed once a cooldown.
+        let due = {
+            let mut at = held(&UNFOCUSED_RETRY);
+            let since = *at.get_or_insert_with(Instant::now);
+            let due = since.elapsed() >= SL_RETRY_COOLDOWN;
+            if due {
+                *at = Some(Instant::now());
+            }
+            due
+        };
+        if due {
+            REARM_GRACE.store(POST_REARM_GRACE, Relaxed);
+            *earlier = None;
+            let rearmed = crate::streamline::dlssg_rearm(active_count);
+            static SAID: AtomicU32 = AtomicU32::new(0);
+            let n = SAID.fetch_add(1, Relaxed);
+            if n < 8 || n % 40 == 0 {
+                tracing::warn!(
+                    rearmed = rearmed.is_some(),
+                    status = format_args!("{status:#x}"),
+                    presented_each = presented,
+                    "DLSS frame generation: one frame shown a present while the window is not the foreground one; \
+                     re-armed DLSS-G (every 15 s while that lasts; the first 8 said, then every 40th)"
+                );
+            }
+        }
     } else if TRIES.load(Relaxed) < SL_STUCK_TRIES {
         let stuck = STUCK.fetch_add(1, Relaxed) + 1;
         if stuck >= SL_STUCK_AFTER {
@@ -2350,6 +2654,7 @@ pub(crate) fn before_resize() {
         // on); the next frame with inputs turns it on again.
         crate::streamline::resizing();
         SL_PRESENTS.store(0, Relaxed);
+        SL_HOLD.fetch_max(SL_RESIZE_HOLD, Relaxed);
         *held(&SL_EARLIER) = None;
     }
     if let Some(p) = held(&SL_SIDE).as_mut() {

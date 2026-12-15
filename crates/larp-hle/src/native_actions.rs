@@ -522,7 +522,9 @@ struct EngineState {
     /// Cached control indices populated once controls exist.
     controls_ptr: u64,
     layout_seat: Option<Seat>,
-    logged_layouts: [Option<PadLayout>; 3],
+    /// Last layout per seat slot (foot, car, boat): logged on change, and the
+    /// fallback for a control none of whose mappings is active in a scan.
+    last_layouts: [Option<PadLayout>; 3],
     minigame_ctls: Vec<u16>,
     camera_look_ctls: Vec<u16>,
     jump_ctl: Option<u16>,
@@ -752,16 +754,17 @@ unsafe extern "C" fn input_update(_regs: *mut Regs) {
                 if let Some((count, cptr)) = controls_header(base as u64) {
                     let candidates = collect_target_mappings(base as u64, count, cptr, &st);
                     if let Some(seat) = layout_seat {
-                        let layout = read_layout(base as u64, count, cptr, &st, &candidates);
-                        let packed = PadLayout::tag(seat) | layout.0;
-                        LAYOUT.store(packed, Ordering::Release);
                         let slot = match seat {
                             Seat::Driver => 1,
                             Seat::BoatDriver => 2,
                             _ => 0,
                         };
-                        if st.logged_layouts[slot] != Some(layout) {
-                            st.logged_layouts[slot] = Some(layout);
+                        let previous = st.last_layouts[slot].unwrap_or_default();
+                        let layout = read_layout(base as u64, count, cptr, &st, &candidates, previous);
+                        let packed = PadLayout::tag(seat) | layout.0;
+                        LAYOUT.store(packed, Ordering::Release);
+                        if st.last_layouts[slot] != Some(layout) {
+                            st.last_layouts[slot] = Some(layout);
                             tracing::info!(
                                 ?seat, sprint_or_handbrake = layout.source(6),
                                 jump = layout.source(7), crouch_or_horn = layout.source(10),
@@ -948,7 +951,7 @@ fn choose_pad_source(sources: u16, preferred: u8) -> Option<u8> {
     }
 }
 
-#[derive(Default)]
+#[derive(Default, Clone, Copy)]
 struct LayoutMasks {
     common: [u16; 14],
     specific: [u16; 14],
@@ -960,7 +963,18 @@ impl LayoutMasks {
         masks[usize::from(target.source)] |= mask;
     }
 
+    #[cfg(test)]
     fn resolve(&self, seat: Option<Seat>) -> PadLayout {
+        self.resolve_after(PadLayout::default(), seat)
+    }
+
+    /// Like [`Self::resolve`], but a control with no active mapping in this scan keeps
+    /// the route `previous` gave it. The title drops single mappings in and out of
+    /// activity from one scan to the next (an NPC prompt, aim or focus switching), and
+    /// falling back to the literal Classic button then sent two keys to one button on
+    /// another preset (issues 1304, 1403: sprint and crouch both on L3, Talk and Taunt
+    /// both prompting Space, B crouching instead of reloading on Standard).
+    fn resolve_after(&self, previous: PadLayout, seat: Option<Seat>) -> PadLayout {
         let foot = seat == Some(Seat::None);
         // Standard moves sprint A -> LS, crouch LS -> B and jump X -> A.
         // X is the only remaining destination for reload, even if the scene
@@ -971,9 +985,14 @@ impl LayoutMasks {
         let mut layout = PadLayout::default();
         for (from, (&common, &specific)) in self.common.iter().zip(&self.specific).enumerate() {
             let mask = if specific != 0 { specific } else { common };
-            if standard && from == 5 && (mask == 0 || mask & (1 << 7) != 0) {
-                layout.set(5, 7);
-            } else if let Some(to) = choose_pad_source(mask, from as u8) {
+            let to = if standard && from == 5 && (mask == 0 || mask & (1 << 7) != 0) {
+                Some(7)
+            } else if mask == 0 {
+                Some(previous.source(from as u8))
+            } else {
+                choose_pad_source(mask, from as u8)
+            };
+            if let Some(to) = to {
                 layout.set(from as u8, to);
             } else if foot && mask != 0 {
                 return PadLayout::default();
@@ -992,7 +1011,14 @@ impl LayoutMasks {
 }
 
 /// Read only. The game's save and physical controller mappings stay intact.
-unsafe fn read_layout(base: u64, count: usize, cptr: u64, st: &EngineState, candidates: &[u64]) -> PadLayout {
+unsafe fn read_layout(
+    base: u64,
+    count: usize,
+    cptr: u64,
+    st: &EngineState,
+    candidates: &[u64],
+    previous: PadLayout,
+) -> PadLayout {
     let mut masks = LayoutMasks::default();
     for &mapping in candidates {
         let ctl = unsafe { ((mapping + 0x18) as *const u16).read_unaligned() };
@@ -1002,7 +1028,7 @@ unsafe fn read_layout(base: u64, count: usize, cptr: u64, st: &EngineState, cand
             masks.include(target, mask);
         }
     }
-    masks.resolve(st.layout_seat)
+    masks.resolve_after(previous, st.layout_seat)
 }
 
 struct MinigameScan {
@@ -1898,7 +1924,7 @@ mod tests {
         }
         let scan = |controls: &[[u8; CONTROL_SIZE]; 4], mappings: &[[u64; 9]; 4]| {
             let candidates = mappings.each_ref().map(|mapping| mapping.as_ptr() as u64);
-            unsafe { read_layout(base, controls.len(), controls.as_ptr() as u64, &st, &candidates) }
+            unsafe { read_layout(base, controls.len(), controls.as_ptr() as u64, &st, &candidates, PadLayout::default()) }
         };
         let standard = PadLayout::with_routes(&[(6, 10), (10, 5), (7, 6), (5, 7)]);
         assert_eq!(scan(&controls, &mappings), standard, "active chord");
@@ -1984,6 +2010,33 @@ mod tests {
         assert_eq!(PadLayout::for_seat(packed, Seat::BoatDriver), PadLayout::default());
         masks.include(specific, 1 << 8);
         assert_eq!(masks.resolve(car).source(12), 12, "ambiguous assignments stay literal");
+    }
+
+    #[test]
+    fn a_control_without_an_active_mapping_keeps_its_last_route() {
+        // Standard on foot: sprint on L3, jump on A, crouch on B, reload on X.
+        let target = |name| layout_target(Some(Seat::None), joaat(name)).unwrap();
+        let mut full = LayoutMasks::default();
+        full.include(target("INPUT_SPRINT"), 1 << 10);
+        full.include(target("INPUT_JUMP"), 1 << 6);
+        full.include(target("INPUT_DUCK"), 1 << 5);
+        full.include(target("INPUT_RELOAD"), 1 << 7);
+        let standard = full.resolve(Some(Seat::None));
+        assert_eq!(
+            (standard.source(6), standard.source(7), standard.source(10), standard.source(5)),
+            (10, 6, 5, 7)
+        );
+        // The next scan sees only sprint and jump active (issue 1304's sprint=10 crouch=10).
+        let mut partial = LayoutMasks::default();
+        partial.include(target("INPUT_SPRINT"), 1 << 10);
+        partial.include(target("INPUT_JUMP"), 1 << 6);
+        assert_eq!(partial.resolve(Some(Seat::None)).source(10), 10, "without memory crouch falls back to L3");
+        let kept = partial.resolve_after(standard, Some(Seat::None));
+        assert_eq!(kept, standard, "crouch and reload keep their Standard buttons");
+        // An active mapping still wins over the remembered route.
+        let mut moved = partial;
+        moved.include(target("INPUT_DUCK"), 1 << 10);
+        assert_eq!(moved.resolve_after(standard, Some(Seat::None)).source(10), 10);
     }
 
     #[test]

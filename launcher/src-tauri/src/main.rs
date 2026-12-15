@@ -3,6 +3,7 @@
 mod bindings;
 mod config;
 mod cpu;
+mod dlss5;
 mod diagnostics;
 mod first_run;
 mod hardware;
@@ -406,6 +407,19 @@ async fn runtime_status(larp_exe: PathBuf) -> Reply<Vec<runtimes::Status>> {
     .map_err(|error| error.to_string())
 }
 
+#[tauri::command]
+fn dlss5_status(larp_exe: PathBuf) -> Reply<dlss5::Status> {
+    reply(process::runtime_dir(&larp_exe).map(|dir| dlss5::status(&dir)))
+}
+
+#[tauri::command]
+fn set_dlss5(state: State<'_, Launcher>, larp_exe: PathBuf, enabled: bool) -> Reply<dlss5::Status> {
+    if state.runner.busy() {
+        return Err("Stop the current operation before changing DLSS 5.".into());
+    }
+    reply(process::runtime_dir(&larp_exe).and_then(|dir| dlss5::set(&dir, enabled)))
+}
+
 fn runtime_operation(
     state: &Launcher,
     exe: &Path,
@@ -713,6 +727,8 @@ fn main() {
             stop_process,
             diagnostics::build_diagnostics,
             runtime_status,
+            dlss5_status,
+            set_dlss5,
             runtimes::open_runtime_folder,
             first_run::resolve_game_path,
             install_runtimes,

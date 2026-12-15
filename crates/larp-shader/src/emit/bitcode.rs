@@ -148,7 +148,6 @@ pub(crate) enum Bin {
     Or = 11,
     Xor = 12,
     /// Never fused or given `fast` flags.
-    #[allow(dead_code)]
     ExactAdd = 16,
     #[allow(dead_code)]
     ExactMul = 18,

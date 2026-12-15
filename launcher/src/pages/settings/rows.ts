@@ -13,7 +13,7 @@ import { state } from '../../state'
 import { esc } from '../../ui'
 import { renderKeybindsTab } from '../keybinds'
 import { renderLauncherRows } from '../settings-launcher-rows'
-import { renderDlssRuntimeCallouts, renderUpscalingPreset } from './presets'
+import { renderDlss5, renderDlssRuntimeCallouts, renderUpscalingPreset } from './presets'
 import type { Section } from './sections'
 
 function renderAppearanceSection(): string {
@@ -152,7 +152,8 @@ function group(label: string, contents: string): string {
 export function renderSection(section: Section, filtering: boolean): string {
   switch (section.id) {
     case 'upscaling':
-      return (filtering ? '' : renderUpscalingPreset() + renderDlssRuntimeCallouts()) + fields(section.keys)
+      return (filtering ? '' : renderUpscalingPreset() + renderDlssRuntimeCallouts()) + fields(section.keys) +
+        (filtering ? '' : renderDlss5())
     case 'keybinds':
       return renderKeybindsTab()
     case 'game':

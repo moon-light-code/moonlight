@@ -1,4 +1,6 @@
 //! Release guard for v0.7.2 (eeb86ae). Run after building larp with the release DXC.
+//! 0.8.0 changes the translator, pipeline keys and replacement shaders on purpose (one
+//! rebuild from 0.7.3); the source snapshots below are pinned to 0.8.0.
 //! Set VODKA_SHADER_REPLACE_DIR to check a staged package instead of the build tree.
 //! Before building, use `-- --skip shipped_replacements` to check just the source invariants.
 //! A new executable still changes the manifest identity. These checks guard the
@@ -99,7 +101,7 @@ fn translation_inputs() {
     pin(
         "translator",
         larp_shader::sources().iter().copied().chain([SHADER]),
-        "aba1603635fa847a1d9eab5da26648e0e869f393133aea6599a73d11b53b8bba",
+        "3cd34b10777f4584efad86f3ab3dc22de006a4c06d7e89348b1693e786150e6d",
     );
     // Per-program rules are deliberately excluded from sources().
     let src = repo().join("crates/larp-shader/src/emit");
@@ -115,7 +117,7 @@ fn translation_inputs() {
     pin(
         "per-program rules",
         rules,
-        "898772a691410a2ce5cb5b6f1a71c9db34112bf012cab12c413baccec665b071",
+        "e2b296e34beada2229280b1942b8869e1c8a5f004429cfa07d4a37ff37ba08e6",
     );
 }
 
@@ -156,7 +158,7 @@ fn pipeline_keys() {
             section(CREATED, "const FILE:", "const STAGES:").trim(),
             section(HOST, "pub(crate) fn describe(", "#[cfg(test)]"),
         ],
-        "3f88bd2a41c58cf2603f4537b4f6b412052103f0639891dc9adc1b25206f0fc0",
+        "aab4a2629811e899876da2ab1358c9549f8fd8f57dd0a85724ea9308f12346fa",
     );
     // Stage selection, shared SRVs and descriptor flags affect the serialized
     // root even before the first root parameter is pushed. Start at fn build(
@@ -171,7 +173,7 @@ fn pipeline_keys() {
             section(HOST, "fn build(", "let make = |desc:"),
             section(HOST, "fn code_bytes", "\n#[cfg(test)]"),
         ],
-        "2db24ab6b9c578f2bef43044a744bf9f8885f3d6af634f52947f96402f68a82c",
+        "1f738d86b71a3350dde3b07cf1be4e236fd82dbf61f7e9636f80901c381f5d50",
     );
     // Include the conversion both to and from sampler words, as well as
     // the ordered table and the places appended to the serialized root.
@@ -191,7 +193,7 @@ fn pipeline_keys() {
             ),
             section(BLOBS, "const TAG:", "fn hex_pair("),
         ],
-        "5fd62137430a8b0d9804e5d61106493350da9db0e39b9e329d18a59fd6d8c074",
+        "70ba02fbc8e058bf25ac20e5e981e98f02a18f2676a5e7ec110dadb38b14c0f7",
     );
 }
 
@@ -220,7 +222,7 @@ fn replacement_inputs() {
             section(build, "fn compile(", "fn stage_replacements(").to_owned(),
             section(build, "fn replacements()", "compile_pending(jobs,").to_owned(),
         ]),
-        "051bc2259ba6bf6cc606f3bbad8df2905b516d62534e83bbc5e7d14d047ce944",
+        "c192f1080396aeeadb499b3ce8245db29d2182a93d56cb74afb39c1ce3afd34f",
     );
 }
 
@@ -264,6 +266,7 @@ fn sha256(dir: &Path, names: &[String]) -> Vec<String> {
 }
 
 #[test]
+#[ignore = "pins v0.7.2's packaged DXIL; 0.8.0 changes the replacement shaders, so it rebuilds them once"]
 fn shipped_replacements() {
     let package = std::env::var_os("VODKA_SHADER_REPLACE_DIR");
     let dir = package

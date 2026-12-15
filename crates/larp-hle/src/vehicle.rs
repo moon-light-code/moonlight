@@ -230,6 +230,18 @@ pub fn set_keyboard_driving(on: bool) {
 /// and the image is build 1.0.2.1 (`blake3_hex`). Call before the title runs.
 pub fn install_for(blake3_hex: &str, base: usize) {
     let Some(cfg) = crate::modules::gameinput::mnk::vehicle_settings() else {
+        // Mouse and keyboard off: a non-default `VehicleAutoCenter` still applies to the
+        // controller's vehicle camera (#1751). `Auto` without a mouse is the title's own.
+        if let Some(mode) = crate::modules::gameinput::mnk::auto_center_without_mnk()
+            .filter(|mode| *mode != AutoCenterMode::Auto)
+            && blake3_hex.to_ascii_lowercase().starts_with(BUILD_1_0_2_1)
+        {
+            BASE.store(base, Ordering::Release);
+            AUTO_CENTER_MODE.store(mode as u8, Ordering::Release);
+            tracing::info!(mode = mode.as_str(), "vehicle camera: VehicleAutoCenter applies with mouse and keyboard off");
+            // SAFETY: image of build 1.0.2.1 before title threads start.
+            unsafe { install_auto_center(base, mode) };
+        }
         return;
     };
     if !blake3_hex.to_ascii_lowercase().starts_with(BUILD_1_0_2_1) {

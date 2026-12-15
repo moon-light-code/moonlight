@@ -21,7 +21,7 @@ pub(crate) mod shaders;
 mod sources;
 pub(crate) use crate::platform::checks::*;
 pub(crate) use shaders::{
-    audit_shader_replace, release_shader_name, resolve_shader_replace_dir,
+    audit_shader_replace, release_shader_name, resolve_shader_replace_dir, shipped_instead,
 };
 pub(crate) use sources::{SaveSource, find_saves};
 include!(concat!(env!("OUT_DIR"), "/shipped_shaders.rs"));
@@ -242,6 +242,9 @@ pub(crate) struct Facts {
     /// NVIDIA's driver version (e.g. 572.16), from the user-mode driver version.
     #[cfg(windows)]
     pub(crate) nvidia_driver: Option<(u32, u32)>,
+    /// AMD's user-mode driver version (e.g. 32.0.21045.29003), as Device Manager names it.
+    #[cfg(windows)]
+    pub(crate) amd_driver: Option<u64>,
     /// Hardware (non-software) adapters.
     #[cfg(windows)]
     pub(crate) adapters: usize,

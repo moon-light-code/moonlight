@@ -275,6 +275,17 @@ pub fn start() {
 }
 
 static BACKGROUND_MASK: AtomicU64 = AtomicU64::new(0);
+
+/// The processors the deferred-list translators are kept on: those the
+/// process may use outside the title's (`bound`), when every one of them is of
+/// the fastest class (a symmetric multi-CCD CPU's other cache domain, never a
+/// hybrid CPU's efficiency cores) and there are at least eight of them. `0`:
+/// the translators run anywhere, as before.
+fn translator_cores(allowed: u64, bound: u64, fast: u64) -> u64 {
+    let rest = allowed & !bound;
+    if rest & !fast == 0 && rest.count_ones() >= 8 { rest } else { 0 }
+}
+
 fn spare_cores(allowed: u64, fast: u64) -> u64 {
     let slow = allowed & !fast;
     if slow.count_ones() >= 4 && (allowed & fast).count_ones() >= 4 { slow } else { 0 }
@@ -365,6 +376,15 @@ fn chosen() -> Option<usize> {
         return None;
     }
     BACKGROUND_MASK.store(spare_cores(allowed as u64, fast), Relaxed);
+    let translators = translator_cores(allowed as u64, wanted, fast);
+    if translators != 0 {
+        larp_gpu::set_spare_cores(translators as usize);
+        tracing::info!(
+            translators = listed(translators),
+            "thread placement: deferred-list translators kept off the title's processors, on the other cache domain \
+             (LARP_THIN_CORES=all lets them run anywhere)"
+        );
+    }
     tracing::info!(
         bound = listed(wanted),
         free = listed(allowed as u64),
@@ -812,6 +832,17 @@ pub(crate) fn module() -> HleModule {
 #[cfg(test)]
 mod tests {
     use super::{CONSOLE_PROCESSORS, largest_cache_mask};
+
+    #[test]
+    fn translators_take_the_other_ccd_only_when_it_is_the_same_class() {
+        // 5950X: two CCDs of 16 logical processors, one class.
+        let all = 0xFFFF_FFFF;
+        assert_eq!(super::translator_cores(all, 0xFFFF, all), 0xFFFF_0000);
+        // Hybrid 8P+16E: the rest are efficiency cores; never used.
+        assert_eq!(super::translator_cores(0xFF_FFFF_FFFF, 0xFFFF, 0xFFFF), 0);
+        // Too few left over (an affinity-restricted process).
+        assert_eq!(super::translator_cores(0xF_FFFF, 0xFFFF, 0xF_FFFF), 0);
+    }
 
     #[test]
     fn recording_priority_requires_explicit_opt_in() {

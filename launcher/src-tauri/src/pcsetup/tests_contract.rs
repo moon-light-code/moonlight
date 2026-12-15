@@ -131,3 +131,51 @@ fn only_system_fix_ids_are_authorized_and_only_two_require_a_runner() {
         ));
     }
 }
+
+#[test]
+fn old_amd_drivers_are_flagged_on_rx_6000_only() {
+    let umd = |c: u64, d: u64| Some(32 << 48 | c << 16 | d);
+    let check = |gpu: &str, amd_driver| check_amd_driver(&Facts { gpu: gpu.into(), amd_driver, ..Facts::default() });
+    let old = check("AMD Radeon RX 6900 XT", umd(21045, 26001)).expect("old driver");
+    assert_eq!(old.status, Status::Warn);
+    assert!(old.detail.starts_with("Version 32.0.21045.26001. "), "{}", old.detail);
+    assert!(check("AMD Radeon RX 6600M", umd(21043, 99999 % 65536)).is_some());
+    assert!(check("AMD Radeon RX 6900 XT", umd(21045, 29003)).is_none());
+    assert!(check("AMD Radeon RX 6900 XT", umd(23002, 1)).is_none());
+    assert!(check("AMD Radeon RX 7900 XT", umd(21045, 26001)).is_none());
+    assert!(check("AMD Radeon RX 580 Series", umd(21045, 26001)).is_none());
+    assert!(check("AMD Radeon RX 6900 XT", None).is_none());
+}
+
+#[test]
+fn cards_without_dxr_1_1_are_recognised_by_name() {
+    for name in ["NVIDIA GeForce GTX 1660 SUPER", "NVIDIA GeForce GTX 1080 Ti", "NVIDIA GeForce GT 1030"] {
+        assert!(lacks_dxr11(0x10de, name), "{name}");
+    }
+    for name in ["AMD Radeon RX 5700 XT", "AMD Radeon RX 5500M", "Radeon RX 580 Series", "Radeon RX Vega 64"] {
+        assert!(lacks_dxr11(0x1002, name), "{name}");
+    }
+    for name in ["NVIDIA GeForce RTX 3060", "NVIDIA GeForce RTX 5070 Ti Laptop GPU", "NVIDIA RTX A4000"] {
+        assert!(!lacks_dxr11(0x10de, name), "{name}");
+    }
+    for name in ["AMD Radeon RX 6600", "AMD Radeon RX 7900 XTX", "AMD Radeon RX 9070 XT", "AMD Radeon(TM) Graphics", "AMD Radeon(TM) Vega 8 Graphics"] {
+        assert!(!lacks_dxr11(0x1002, name), "{name}");
+    }
+    let gtx = Facts { vendor: 0x10de, gpu: "NVIDIA GeForce GTX 1660 SUPER".into(), vram_gb: 6.0, ..Facts::default() };
+    assert_eq!(check_gpu(&gtx).status, Status::Bad);
+}
+
+#[test]
+fn a_configured_folder_with_no_shaders_gives_way_to_the_shipped_one() {
+    let temp = tempfile::tempdir().unwrap();
+    let shipped = temp.path().join("shader-replace");
+    fs::create_dir(&shipped).unwrap();
+    fs::write(shipped.join(SHIPPED_SHADERS[0]), b"x").unwrap();
+    // The install folder itself, picked by mistake.
+    assert_eq!(shipped_instead(temp.path(), temp.path()), Some(shipped.clone()));
+    assert_eq!(shipped_instead(&shipped, temp.path()), None);
+    let other = temp.path().join("other");
+    fs::create_dir(&other).unwrap();
+    fs::write(other.join("0123456789abcdef.compute.dxil"), b"x").unwrap();
+    assert_eq!(shipped_instead(&other, temp.path()), None, "another pack stays the user's choice");
+}

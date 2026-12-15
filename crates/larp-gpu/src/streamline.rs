@@ -38,7 +38,7 @@
 
 use std::ffi::{CStr, c_char, c_void};
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
 
 use windows::Win32::Graphics::Direct3D12::{ID3D12Device, ID3D12GraphicsCommandList, ID3D12Resource};
 use windows::Win32::Graphics::Dxgi::IDXGIFactory2;
@@ -75,6 +75,8 @@ const fn dlssg_result_ok(result: i32) -> bool {
 const BUFFER_DEPTH: u32 = 0;
 const BUFFER_MOTION_VECTORS: u32 = 1;
 const BUFFER_HUDLESS: u32 = 2;
+/// sl::kBufferTypeUIAlpha (Streamline 2.14.16), single-channel opacity.
+const BUFFER_UI_ALPHA: u32 = 69;
 /// Streamline 2.14.16 sl_core_types.h, kBufferTypeBidirectionalDistortionField.
 const BUFFER_DISTORTION: u32 = 50;
 
@@ -395,6 +397,15 @@ pub(crate) fn load_mfg_unlocker() {
             );
             return;
         }
+        if let Some(device_id) = native_mfg_card()
+            && !matches!(std::env::var("LARP_MFG_UNLOCKER_NATIVE").as_deref().map(str::trim), Ok("1"))
+        {
+            tracing::info!(
+                device_id = format_args!("{device_id:#06x}"),
+                "MFG Unlocker: not loaded; this card has multi frame generation of its own (RTX 50). LARP_MFG_UNLOCKER_NATIVE=1 loads it anyway"
+            );
+            return;
+        }
         let path = match std::path::absolute(&path) {
             Ok(path) => path,
             Err(error) => {
@@ -413,6 +424,24 @@ pub(crate) fn load_mfg_unlocker() {
             tracing::info!(path = %path.display(), "MFG Unlocker: DLL loaded");
         }
     });
+}
+
+/// The device ID of the default adapter (the one the host device is made on,
+/// `D3D12CreateDevice(None, ..)`) when it is an NVIDIA card with multi frame
+/// generation of its own: Blackwell (RTX 50) and later, device IDs from
+/// 0x2B00 (GB202 0x2B8x, GB203 0x2C0x, GB206/GB207 0x2D0x/0x2D8x, GB205
+/// 0x2F0x; Ada ends below 0x2900). Streamline already offers up to 4x there,
+/// so the MFG Unlocker adds nothing, and with it loaded re-enabling DLSS-G
+/// after a pause (the map, `no_inputs`) was seen to stall the present for
+/// 8.7 s on an RTX 5080; with it not loaded the stall was gone.
+fn native_mfg_card() -> Option<u32> {
+    use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIFactory1};
+    // SAFETY: DXGI calls on interfaces we own.
+    let desc = unsafe {
+        let factory: IDXGIFactory1 = CreateDXGIFactory1().ok()?;
+        factory.EnumAdapters1(0).ok()?.GetDesc1().ok()?
+    };
+    (desc.VendorId == 0x10de && desc.DeviceId >= 0x2B00).then_some(desc.DeviceId)
 }
 
 /// The MFG Unlocker's DLL is loaded ([`load_mfg_unlocker`]).
@@ -543,9 +572,56 @@ unsafe extern "C" fn log_message(kind: u32, message: *const c_char) {
     // SAFETY: Streamline's terminated message, for the call.
     let text = unsafe { CStr::from_ptr(message) }.to_string_lossy();
     let text = text.trim_end();
+    // A present Streamline says it does not make (`dlfgPresent.cpp`: "Couldn't
+    // lock the mutex on sync present - will skip the present", "Out of order
+    // frame - will skip the present", "... Skipping the present", "...
+    // Skipping present"): the one sign of a picture that stands still while
+    // every Present call still returns success ([`presents_skipped`]).
+    if text.contains("skip the present") || text.contains("Skipping the present") || text.contains("Skipping present") {
+        PRESENTS_SKIPPED.fetch_add(1, Relaxed);
+    }
+    // sl.dlss_g's pacer asks the driver for dynamic multi frame generation
+    // at every present, whatever the options (ours ask for a fixed count), and
+    // says so as an error each time where the driver has none: every card
+    // under Proton, where no NVIDIA kernel driver answers. Nothing of ours
+    // calls it and nothing depends on it: said once, then counted.
+    if text.contains("setDynamicMFGParams failed") {
+        if DYNAMIC_MFG_REFUSED.fetch_add(1, Relaxed) == 0 {
+            tracing::warn!(
+                "Streamline: {text} (said once; Streamline's own pacer asks for dynamic multi frame generation at \
+                 every present and this driver has none: harmless with a fixed count, counted from here on)"
+            );
+        }
+        return;
+    }
+    // Streamline's own call when DLSS-G comes on. Status -3 is NVAPI's "no
+    // implementation": dxvk-nvapi under Proton. Reflex's sleep and markers
+    // still go through; only the driver-side pacing of generated frames
+    // against Reflex is not there.
+    if text.contains("NvAPI_D3D_SetReflexSync") {
+        static SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if !SAID.swap(true, Relaxed) {
+            tracing::warn!(
+                "Streamline: {text} (said once; Streamline's own call, -3: this NVAPI has no Reflex Sync, as under \
+                 Proton; frame generation runs without it)"
+            );
+        }
+        return;
+    }
     match kind {
-        2 => tracing::error!("Streamline: {text}"),
-        1 => tracing::warn!("Streamline: {text}"),
+        1 | 2 => {
+            // A bound: Streamline repeats itself every frame when unhappy.
+            static SAID: AtomicU64 = AtomicU64::new(0);
+            let n = SAID.fetch_add(1, Relaxed);
+            if n >= 400 && n % 1000 != 0 {
+                return;
+            }
+            if kind == 2 {
+                tracing::error!("Streamline: {text}");
+            } else {
+                tracing::warn!("Streamline: {text}");
+            }
+        }
         _ => tracing::debug!("Streamline: {text}"),
     }
 }
@@ -572,6 +648,40 @@ fn check_ngx_path(
     Ok(())
 }
 
+/// Presents Streamline said it skipped, and presents of its own thread that
+/// failed ([`present_error`]), since the start.
+static PRESENTS_SKIPPED: AtomicU64 = AtomicU64::new(0);
+/// "setDynamicMFGParams failed" lines since the start (one a present).
+static DYNAMIC_MFG_REFUSED: AtomicU64 = AtomicU64::new(0);
+
+/// How many presents Streamline has said it did not make (or that failed on
+/// its presenting thread) since the start: `crate::dlssfg` watches it for a
+/// picture that stands still.
+pub(crate) fn presents_skipped() -> u64 {
+    PRESENTS_SKIPPED.load(Relaxed)
+}
+
+/// "setDynamicMFGParams failed" lines since the start, for the log.
+pub(crate) fn dynamic_mfg_refused() -> u64 {
+    DYNAMIC_MFG_REFUSED.load(Relaxed)
+}
+
+/// `DLSSGOptions::onErrorCallback` (the signature upstream larp's `slfg.rs`
+/// gives its `present_error`): a present DLSS-G made on its own thread
+/// failed; the title's Present call does not see it.
+unsafe extern "C" fn present_error(error: *const i32) {
+    // SAFETY: the error for the call, or null.
+    let code = unsafe { error.as_ref() }.copied().unwrap_or(0);
+    PRESENTS_SKIPPED.fetch_add(1, Relaxed);
+    static SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if !SAID.swap(true, Relaxed) {
+        tracing::error!(
+            hresult = format_args!("{:#010x}", code as u32),
+            "Streamline: a present DLSS-G made on its own thread failed (said once; counted as a skipped present)"
+        );
+    }
+}
+
 // Keep the exact SDK call and numeric result in the startup log. F10
 // abbreviates only this prefix so the applicable remedy fits on one row.
 pub(crate) const SUPPORT_RESULT: &str = "slIsFeatureSupported result ";
@@ -589,7 +699,6 @@ pub(crate) fn support_error(result: i32) -> String {
     };
     format!("{SUPPORT_RESULT}{result} - {advice}")
 }
-
 fn load(device: &ID3D12Device) -> Result<Api, String> {
     use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
     let dir = folder().ok_or("no folder for its files")?;
@@ -1004,10 +1113,18 @@ pub(crate) struct Tag<'a> {
     pub extent: Extent,
 }
 
-/// Tags frame `frame`'s depth, motion vectors and (if there is one) its
-/// HUD-less picture on `list`, which runs before its present: Streamline
-/// copies each there.
-pub(crate) fn tag(frame: u64, list: &ID3D12GraphicsCommandList, depth: Tag, vectors: Tag, hudless: Option<Tag>, distortion: Option<Tag>) -> bool {
+/// Tags frame `frame`'s depth, motion vectors and (if there are) its HUD-less
+/// picture, UI opacity and distortion field on `list`, which runs before its
+/// present: Streamline copies the inputs on this list before present.
+pub(crate) fn tag(
+    frame: u64,
+    list: &ID3D12GraphicsCommandList,
+    depth: Tag,
+    vectors: Tag,
+    hudless: Option<Tag>,
+    ui_alpha: Option<Tag>,
+    distortion: Option<Tag>,
+) -> bool {
     let Some(api) = api() else { return false };
     let Some(token) = token(api, frame) else { return false };
     let resource = |t: &Tag| {
@@ -1036,6 +1153,7 @@ pub(crate) fn tag(frame: u64, list: &ID3D12GraphicsCommandList, depth: Tag, vect
         Some((resource(&depth), BUFFER_DEPTH, depth.extent)),
         Some((resource(&vectors), BUFFER_MOTION_VECTORS, vectors.extent)),
         hudless.as_ref().map(|h| (resource(h), BUFFER_HUDLESS, h.extent)),
+        ui_alpha.as_ref().map(|ui| (resource(ui), BUFFER_UI_ALPHA, ui.extent)),
         distortion.as_ref().map(|d| (resource(d), BUFFER_DISTORTION, d.extent)),
     ];
     let mut tags = std::array::from_fn::<ResourceTag, 4, _>(|_| ResourceTag {
@@ -1064,9 +1182,13 @@ pub(crate) fn tag(frame: u64, list: &ID3D12GraphicsCommandList, depth: Tag, vect
     result == 0
 }
 
-/// The DLSS-G options last given: 0 for none yet, else 1 + mode * 8 +
-/// frames generated.
+/// Cache the complete mode, including changes in UI plane availability.
 static GIVEN: AtomicU32 = AtomicU32::new(0);
+
+fn options_key(on: bool, count: u32, recompose: bool) -> u32 {
+    1 + count + 8 * u32::from(on) + 16 * u32::from(recompose)
+}
+
 /// If Streamline rejected a higher requested `num_frames_to_generate` (e.g.
 /// 3x/4x on a card whose driver caps DLSS-G at 2x), remember the stepped-down
 /// maximum so we don't churn `slDLSSGSetOptions` on every present.
@@ -1084,7 +1206,7 @@ pub(crate) fn stepped_down_max() -> Option<u32> {
 /// are kept while it is off, so it comes back without a stall.
 /// Returns `Some(active_count)` on success (possibly stepped down to what the
 /// card supports), or `None` if Streamline refused even 1 generated frame.
-pub(crate) fn dlssg(on: bool, count: u32) -> Option<u32> {
+pub(crate) fn dlssg(on: bool, count: u32, recompose: bool) -> Option<u32> {
     let api = api()?;
     let requested = count.max(1);
     let effective = if on {
@@ -1093,7 +1215,7 @@ pub(crate) fn dlssg(on: bool, count: u32) -> Option<u32> {
     } else {
         requested
     };
-    let key = 1 + u32::from(on) * 8 + effective;
+    let key = options_key(on, effective, recompose);
     if GIVEN.load(Relaxed) == key {
         return Some(effective);
     }
@@ -1117,10 +1239,10 @@ pub(crate) fn dlssg(on: bool, count: u32) -> Option<u32> {
             depth_buffer_format: 0,
             hudless_buffer_format: 0,
             ui_buffer_format: 0,
-            on_error_callback: std::ptr::null(),
+            on_error_callback: present_error as unsafe extern "C" fn(*const i32) as *const c_void,
             reserved15: 2,
             queue_parallelism_mode: 0,
-            enable_user_interface_recomposition: 0,
+            enable_user_interface_recomposition: u8::from(recompose),
             dynamic_target_frame_rate: 0.0,
         };
         // SAFETY: options of the SDK's layout, alive for the call.
@@ -1134,7 +1256,7 @@ pub(crate) fn dlssg(on: bool, count: u32) -> Option<u32> {
                     "Streamline: stepped DLSS-G generated frame count down to what this card supports"
                 );
             }
-            GIVEN.store(1 + u32::from(on) * 8 + try_count, Relaxed);
+            GIVEN.store(options_key(on, try_count, recompose), Relaxed);
             tracing::debug!(on, count = try_count, result, "Streamline: DLSS-G options given");
             return Some(try_count);
         }
@@ -1152,14 +1274,14 @@ pub(crate) fn dlssg(on: bool, count: u32) -> Option<u32> {
 /// retries without calling `slDLSSGSetOptions` twice on the same frame (#227).
 ///
 /// This frame calls `slDLSSGSetOptions(Off)` once and leaves `GIVEN` in the off
-/// state; the next present's `dlssg(true, count)` call sees `GIVEN != on` and
+/// state; the next present's enable call sees `GIVEN != on` and
 /// re-enables DLSS-G cleanly on frame N+1. Returns the count for that next
 /// request, or `None` if Streamline is unavailable or refused the off call.
 pub(crate) fn dlssg_rearm(count: u32) -> Option<u32> {
     // A failed off call must also invalidate the cached on state so the
     // next present retries instead of reporting a cache hit.
     GIVEN.store(0, Relaxed);
-    dlssg(false, 1)?;
+    dlssg(false, 1, false)?;
     let requested = count.clamp(1, 3);
     let cap = STEPPED_DOWN_MAX.load(Relaxed);
     Some(if cap > 0 { requested.min(cap) } else { requested })
@@ -1172,7 +1294,7 @@ pub(crate) fn resizing() {
     if !active() {
         return;
     }
-    let _ = dlssg(false, 1);
+    let _ = dlssg(false, 1, false);
     GIVEN.store(0, Relaxed);
 }
 
@@ -1334,6 +1456,13 @@ mod tests {
     fn dlss_int8_ini_enables_the_package_frame_generation_when_asked() {
         let ini = dlss_int8_ini("Auto-INT8", "Mixed", true);
         assert!(ini.contains("[General]\nEnabled=1\n"), "{ini}");
+    }
+
+    #[test]
+    fn ui_recomposition_invalidates_cached_options() {
+        for count in 1..=5 {
+            assert_ne!(super::options_key(true, count, true), super::options_key(true, count, false));
+        }
     }
 
     #[test]

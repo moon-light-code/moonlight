@@ -8,7 +8,7 @@ const HEADER: &str = "// GTA VI ultrawide options for VIctory. Edit, save, then 
 ";
 
 /// (first key, text): one block per option, so an older file can be topped up with the ones it lacks.
-const BLOCKS: [(&str, &str); 10] = [
+const BLOCKS: [(&str, &str); 11] = [
     ("auto_res", "
 // Automatic resolution: true = while res_x and res_y below are empty, use the monitor's own resolution (the HUD
 // and menus scale to it). false or empty = off (the game keeps its own resolution).
@@ -47,6 +47,11 @@ hud_scale =
 // Loading screen artwork on screens that are not 16:9. fit = the whole picture with black bars at the sides,
 // fill = the game's own way (zoomed to fill the screen, top and bottom cut off). Empty = fit.
 loading_art = fit
+"),
+    ("fit_stretch", "
+// Stretch 16:9 confirmation bands to fit ultrawide screens. true or empty = on (default), false = off
+// (set to false if in-game laptop or console interfaces look compressed).
+fit_stretch = true
 "),
     ("disable_upscaling", "
 // Turn off upscaling so the game renders at full native resolution (sharper, heavier on the GPU):
@@ -143,7 +148,7 @@ pub enum DisableUpscaling {
     Full,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct Options {
     pub res: Option<(u32, u32)>,
     pub auto_res: bool,
@@ -154,9 +159,28 @@ pub struct Options {
     pub borderless: Borderless,
     /// Loading screen art zoomed to fill the screen (the game's own way) instead of fitted with bars.
     pub loading_fill: bool,
+    /// Stretch 16:9 confirmation bands via `fit_cave`. Set to `false` if in-game laptops/consoles look compressed.
+    pub fit_stretch: bool,
     /// VODKA sizes the back-buffer block, render-target heaps and page pool at stock-byte-checked sites.
     /// Leave those sites alone for its Resolution option and for ini settings its pools cover.
     pub hosted: bool,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            res: None,
+            auto_res: false,
+            fov: None,
+            hud_scale: None,
+            disable_upscaling: DisableUpscaling::Off,
+            ignore_gamever: false,
+            borderless: Borderless::Off,
+            loading_fill: false,
+            fit_stretch: true,
+            hosted: false,
+        }
+    }
 }
 
 /// `key = value` lines; `//`, `;` and `#` start a comment. Unknown keys are ignored.
@@ -269,7 +293,15 @@ fn parse(text: &str) -> Options {
             false
         }
     };
-    Options { res, auto_res, fov, hud_scale, disable_upscaling, ignore_gamever, borderless, loading_fill, hosted: false }
+    let fit_stretch = match value(text, "fit_stretch").map(|v| v.to_ascii_lowercase()).as_deref() {
+        Some("false" | "0" | "no" | "off") => false,
+        Some("true" | "1" | "yes" | "on") | None => true,
+        Some(v) => {
+            eprintln!("uw: fit_stretch = {v} is not true or false; true used");
+            true
+        }
+    };
+    Options { res, auto_res, fov, hud_scale, disable_upscaling, ignore_gamever, borderless, loading_fill, fit_stretch, hosted: false }
 }
 
 #[cfg(test)]
@@ -296,6 +328,9 @@ mod tests {
         assert_eq!(parse("disable_fsr =\n").disable_upscaling, DisableUpscaling::Off);
         assert!(!parse("auto_res =\n").auto_res && !parse("auto_res = false\n").auto_res);
         assert!(!o.ignore_gamever && parse("ignore_gamever = true\n").ignore_gamever);
+        assert!(o.fit_stretch && Options::default().fit_stretch);
+        assert!(parse("").fit_stretch && parse("fit_stretch =\n").fit_stretch);
+        assert!(parse("fit_stretch = true\n").fit_stretch && !parse("fit_stretch = false\n").fit_stretch);
     }
 
     #[test]

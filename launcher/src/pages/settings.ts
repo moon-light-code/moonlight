@@ -15,6 +15,7 @@ import { renderSection } from './settings/rows'
 import { settingsSections } from './settings/sections'
 import { filterRow, highlighted, searchTerms } from './settings/search'
 import { changedSettings } from './settings/defaults'
+import { refreshDlss5 } from './settings/presets'
 import './settings/settings.css'
 
 export { applyBestPreset } from './settings/presets'
@@ -248,6 +249,7 @@ export function selectSettingsSection(section: SettingsTab, selectTab: (tab: 'Se
   state.settingsTab = path ? 'folders' : section
   if (state.tab === 'Settings') drawSettingsTabContent()
   else selectTab('Settings')
+  if (state.settingsTab === 'upscaling') void refreshDlss5(drawSettingsTabContent)
   const canvas = el('canvas')
   if (canvas) canvas.scrollTop = 0
   if (path) focusPath(path)

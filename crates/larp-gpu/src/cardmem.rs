@@ -16,7 +16,16 @@
 //! a copy made on a title thread costs no call into the system. The launch
 //! may name a lower budget (`larp run --card-budget`, [`ask`]): for a
 //! card other programs share, and for a run on a large card that is to
-//! behave as a small one.
+//! behave as a small one. `LARP_CARD_BUDGET_MB` names the same from the
+//! environment, and a headroom is taken off the system's budget before
+//! either ([`headroom`], `LARP_CARD_RESERVE_MB`): none by default on
+//! Windows, where the system pages what goes past the budget; a twelfth
+//! of the budget under Wine, where the budget is the driver's count of
+//! what is free on the card (VK_EXT_memory_budget through DXVK's dxgi) and
+//! the use that reaches it is at a wall: vkd3d-proton then places what is
+//! made next in the PC's memory and no call fails (4K, a 16 GB card: use
+//! 13,393 MB of a budget of 13,395 MB, 15,993 of 16,376 MiB in use by the
+//! driver's count, frames of 150 ms on the card from then on).
 //!
 //! **The target** is the budget less a margin ([`Figures::target`]): the
 //! system's budget moves by hundreds of MB while a title runs, and what no
@@ -35,8 +44,9 @@
 //!   slowly, so nothing here moves it; the player can ask for coarser
 //!   streamed textures (the texture detail, [`ask_texture_drop`]), and the
 //!   streaming pressure ([`Pressure`]) thins far textures first while the
-//!   pool refuses or the card is past its target, which the title then
-//!   streams by its own level choice;
+//!   pool refuses or the card is past its target (one level further while
+//!   past the budget itself), which the title then streams by its own level
+//!   choice;
 //! - the rest is required and is never refused.
 //!
 //! What was given up is counted in every build and said with the account's
@@ -107,10 +117,66 @@ pub fn ask(budget: Option<u64>) {
     }
 }
 
+/// An amount in MB from the environment variable `name`, in bytes; `None`:
+/// not set, or no number.
+fn env_mb(name: &str) -> Option<u64> {
+    let value = std::env::var(name).ok()?;
+    match value.trim().parse::<u64>() {
+        Ok(mb) => Some(mb.saturating_mul(1 << 20)),
+        Err(_) => {
+            tracing::warn!("card memory: {name}={value:?} is no number of MB: not used");
+            None
+        }
+    }
+}
+
+/// `LARP_CARD_BUDGET_MB`: a budget as `--card-budget`'s, in bytes, for a
+/// launch that passes no arguments; 0: none. The lower of the two and the
+/// system's (less the headroom) holds.
+static ENV_BUDGET: std::sync::LazyLock<u64> =
+    std::sync::LazyLock::new(|| env_mb("LARP_CARD_BUDGET_MB").unwrap_or(0));
+
+/// `LARP_CARD_RESERVE_MB`: the headroom taken off the system's budget, in
+/// bytes ([`headroom`]); `None`: the default. `0` takes none.
+static ENV_RESERVE: std::sync::LazyLock<Option<u64>> = std::sync::LazyLock::new(|| env_mb("LARP_CARD_RESERVE_MB"));
+
+/// The bounds of the default headroom under Wine ([`headroom`]).
+const HEADROOM_LEAST: u64 = 384 << 20;
+const HEADROOM_MOST: u64 = 1 << 30;
+
+/// What is taken off the system's budget `system` before the layer goes
+/// by it: `asked` (`LARP_CARD_RESERVE_MB`) where it is set; else nothing
+/// on Windows and, under Wine, a twelfth of the budget between
+/// [`HEADROOM_LEAST`] and [`HEADROOM_MOST`]. Never more than half the
+/// budget.
+///
+/// Under Wine the headroom is for what the driver's figures leave out and
+/// for what a frame reset makes at once: the driver's count of the
+/// process was 463 MiB over the use the system reports (13,856 MiB
+/// against 13,393 MB), 383 MiB of the card were free when the use had
+/// reached the budget, and a reset of the title's targets took 1.0 GB
+/// (shadow quality) and 2.2 GB (a larger render size) of required memory
+/// within seconds, which nothing here may refuse.
+pub(crate) fn headroom(system: u64, asked: Option<u64>, wine: bool) -> u64 {
+    let headroom = match asked {
+        Some(bytes) => bytes,
+        None if wine => (system / 12).clamp(HEADROOM_LEAST, HEADROOM_MOST),
+        None => 0,
+    };
+    headroom.min(system / 2)
+}
+
+/// The budget the layer goes by: the system's less `headroom`, or the
+/// lowest of `asked` (each 0 for none) where that is lower.
+pub(crate) fn effective(system: u64, headroom: u64, asked: [u64; 2]) -> u64 {
+    asked.into_iter().filter(|&a| a != 0).fold(system.saturating_sub(headroom), u64::min)
+}
+
 /// The card's memory as the layer goes by it, in bytes.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Figures {
-    /// The budget: the system's, or the launch's where that is lower.
+    /// The budget: the system's less the headroom ([`headroom`]), or the
+    /// launch's where that is lower ([`effective`]).
     pub(crate) budget: u64,
     /// The system's own budget.
     pub(crate) system: u64,
@@ -151,7 +217,48 @@ impl Figures {
     pub(crate) fn reserve(&self) -> u64 {
         (self.budget / 16).clamp(RESERVE_LEAST, RESERVE_MOST)
     }
+
+    /// The use past which the card is about to be full: halfway between
+    /// the layer's budget and the system's (the system's itself where no
+    /// headroom is taken). Past it, under Wine, the streaming pressure
+    /// goes to its most ([`pressure_tick`], [`Pressure::step`]).
+    pub(crate) fn critical(&self) -> u64 {
+        self.budget + self.system.saturating_sub(self.budget) / 2
+    }
+
+    /// Where the use stands ([`UNDER`] to [`AT_SYSTEM`]).
+    fn state(&self) -> u8 {
+        if self.used.saturating_add(WALL) >= self.system {
+            AT_SYSTEM
+        } else if self.used > self.budget {
+            PAST_BUDGET
+        } else if self.used > self.target() {
+            PAST_TARGET_STATE
+        } else {
+            UNDER
+        }
+    }
 }
+
+/// [`Figures::state`]: under the target; past it; past the layer's budget
+/// (in the headroom); within [`WALL`] of the system's budget.
+const UNDER: u8 = 0;
+const PAST_TARGET_STATE: u8 = 1;
+const PAST_BUDGET: u8 = 2;
+const AT_SYSTEM: u8 = 3;
+const STATES: [&str; 4] = [
+    "under the target",
+    "past the target",
+    "past the layer's budget, in the headroom",
+    "at the system's budget: what is made now may be placed in the PC's memory and frames slow down",
+];
+/// How near the system's budget counts as at it.
+const WALL: u64 = 64 << 20;
+/// The move of the system's budget that is said, and of the PC's shared
+/// memory in use while the card is past the layer's budget.
+const SAY_MOVE: u64 = 256 << 20;
+/// The least time between two lines of a state that fell.
+const SAY_EVERY: Duration = Duration::from_secs(2);
 
 /// The least margin between the budget and the target. (A sixteenth of the
 /// budget, at least 256 MB, held a 6 GB card at 4.7-4.8 GB of a budget of
@@ -174,9 +281,33 @@ struct Look {
     figures: Option<Figures>,
     heaps: u64,
     placed: u64,
+    /// The PC's memory shared with the card in use, by the system's count.
+    shared: u64,
+    /// What the log was last told ([`say`]): the system's budget, the
+    /// state and when, and the shared memory in use when the card was
+    /// last at or under the layer's budget.
+    said_system: u64,
+    said_state: u8,
+    said_at: Option<Instant>,
+    said_shared: u64,
 }
 
-static LOOK: Mutex<Look> = Mutex::new(Look { frame: 0, at: None, figures: None, heaps: 0, placed: 0 });
+static LOOK: Mutex<Look> = Mutex::new(Look {
+    frame: 0,
+    at: None,
+    figures: None,
+    heaps: 0,
+    placed: 0,
+    shared: 0,
+    said_system: 0,
+    said_state: UNDER,
+    said_at: None,
+    said_shared: 0,
+});
+
+/// The PC's memory shared with the card in use at the last look, for the
+/// lines.
+static SHARED_USED: AtomicU64 = AtomicU64::new(0);
 
 /// The figures of this frame and the streamed textures' heaps' bytes at the
 /// look that gave them; the system is asked at the first call of a frame
@@ -192,7 +323,16 @@ fn refresh_look(l: &mut Look) {
     if l.at.is_some_and(|at| l.frame == frame && at.elapsed() < HELD) {
         return;
     }
-    l.figures = fresh_figures();
+    let asked = [ASKED.load(Relaxed), *ENV_BUDGET];
+    let video = crate::host::host().and_then(|h| h.video_memory());
+    l.figures = video.map(|[system, used, ..]| Figures {
+        budget: effective(system, headroom(system, *ENV_RESERVE, crate::host::on_wine()), asked),
+        system,
+        used,
+    });
+    l.shared = video.map_or(0, |v| v[3]);
+    SHARED_USED.store(l.shared, Relaxed);
+    say(l);
     l.heaps = crate::texheap::bytes().map_or(0, |[heaps, _]| heaps);
     l.placed = 0;
     (l.frame, l.at) = (frame, Some(Instant::now()));
@@ -204,12 +344,105 @@ fn refresh_look(l: &mut Look) {
 
 /// Sample after a large allocation without resetting this frame's placement accounting.
 pub(crate) fn fresh_figures() -> Option<Figures> {
-    let asked = ASKED.load(Relaxed);
+    let asked = [ASKED.load(Relaxed), *ENV_BUDGET];
     crate::host::host().and_then(|h| h.video_memory()).map(|[system, used, ..]| Figures {
-        budget: if asked == 0 { system } else { system.min(asked) },
+        budget: effective(system, headroom(system, *ENV_RESERVE, crate::host::on_wine()), asked),
         system,
         used,
     })
+}
+
+/// Says, in every build, where the budget comes from (at the first figures
+/// and when the system's moved by [`SAY_MOVE`]) and each change of the
+/// use's state ([`Figures::state`]): a rise at once, a fall
+/// [`SAY_EVERY`] after the last line at the earliest, so a use that
+/// crosses a line every frame says it once. Called with the look's lock
+/// held, once a frame at most.
+fn say(l: &mut Look) {
+    let Some(f) = l.figures else { return };
+    let mb = |b: u64| b >> 20;
+    let frame = crate::frame::current();
+    if l.said_system == 0 || l.said_system.abs_diff(f.system) >= SAY_MOVE {
+        let before = std::mem::replace(&mut l.said_system, f.system.max(1));
+        let wine = crate::host::on_wine();
+        let headroom = headroom(f.system, *ENV_RESERVE, wine);
+        let headroom_from = if ENV_RESERVE.is_some() {
+            "LARP_CARD_RESERVE_MB"
+        } else if wine {
+            "the default under Wine"
+        } else {
+            "none by default"
+        };
+        tracing::info!(
+            system_mb = mb(f.system),
+            system_before_mb = mb(before),
+            headroom_mb = mb(headroom),
+            headroom_from,
+            card_budget_mb = mb(ASKED.load(Relaxed)),
+            env_budget_mb = mb(*ENV_BUDGET),
+            budget_mb = mb(f.budget),
+            target_mb = mb(f.target()),
+            critical_mb = mb(f.critical()),
+            card_mb = mb(f.used),
+            shared_mb = mb(l.shared),
+            adapter_mb = mb(crate::host::host().map_or(0, |h| h.adapter_memory())),
+            wine,
+            frame,
+            "card memory: the budget's source is the system's figure for this process (DXGI QueryVideoMemoryInfo, the \
+             card's own segment; under Wine the driver's VK_EXT_memory_budget heap budget and use through DXVK's \
+             dxgi), less the headroom, or --card-budget or LARP_CARD_BUDGET_MB where lower (0: not given); said at \
+             the first figures and when the system's moves by 256 MB"
+        );
+    }
+    let state = f.state();
+    if state < PAST_BUDGET {
+        l.said_shared = l.shared;
+    } else if l.shared >= l.said_shared.saturating_add(SAY_MOVE) {
+        tracing::warn!(
+            shared_mb = mb(l.shared),
+            grown_mb = mb(l.shared - l.said_shared),
+            card_mb = mb(f.used),
+            budget_mb = mb(f.budget),
+            system_mb = mb(f.system),
+            frame,
+            "card memory: the PC's memory shared with the card grew while the card was past the layer's budget: the \
+             layer's own copies placed there, or what found no room on the card (under vkd3d-proton no call fails \
+             for it); the summary's pc_named_mb against shared_mb tells which"
+        );
+        l.said_shared = l.shared;
+    }
+    if state == l.said_state || (state < l.said_state && l.said_at.is_some_and(|at| at.elapsed() < SAY_EVERY)) {
+        return;
+    }
+    let before = std::mem::replace(&mut l.said_state, state);
+    l.said_at = Some(Instant::now());
+    let (now, was) = (STATES[state as usize], STATES[before as usize]);
+    let level = PRESSURE_LEVEL.load(Relaxed);
+    if state >= PAST_BUDGET {
+        tracing::warn!(
+            card_mb = mb(f.used),
+            target_mb = mb(f.target()),
+            budget_mb = mb(f.budget),
+            critical_mb = mb(f.critical()),
+            system_mb = mb(f.system),
+            shared_mb = mb(l.shared),
+            level,
+            frame,
+            "card memory: the use is {now} (was {was})"
+        );
+    } else {
+        tracing::info!(
+            card_mb = mb(f.used),
+            target_mb = mb(f.target()),
+            budget_mb = mb(f.budget),
+            critical_mb = mb(f.critical()),
+            system_mb = mb(f.system),
+            shared_mb = mb(l.shared),
+            level,
+            frame,
+            "card memory: the use is {now} (was {was})"
+        );
+    }
 }
 
 /// The card's memory as the layer goes by it this frame; `None`: the
@@ -300,7 +533,9 @@ pub(crate) fn adaptive_drop(level: u32, band: u32) -> u32 {
 ///
 /// Stepped once a frame: up one level after [`RAISE_FRAMES`] frames in a row
 /// with refusals the elastic budget cannot absorb or below the card's
-/// [pressure floor](Figures::pressure_floor). Down one after a calm of
+/// [pressure floor](Figures::pressure_floor); to the most, and
+/// [`CRITICAL_HEAT`] times as fast, while the card is about to be full
+/// ([`Figures::critical`], under Wine). Down one after a calm of
 /// [`LOWER_FRAMES`] frames (no refusals, the pool under nine tenths of its
 /// budget, pressure above the card's floor), the calm
 /// asked for doubling each time a lowering is undone soon after
@@ -329,12 +564,17 @@ pub(crate) struct Sample {
     pub(crate) pool_milli: u64,
     /// The level the card alone asks for, or zero without a usable budget.
     pub(crate) card_floor: u32,
+    /// The card is about to be full ([`Figures::critical`]).
+    pub(crate) card_critical: bool,
 }
 
 pub(crate) const MOST_PRESSURE: u32 = 4;
 /// The most the card past its target but within budget asks for (far and middle
 /// bands thinned, the nearest whole).
 const CARD_OVER_MOST: u32 = 2;
+/// What a frame with the card about to be full counts as, in frames under
+/// pressure: a level every two frames.
+const CRITICAL_HEAT: u32 = 4;
 const RAISE_FRAMES: u32 = 8;
 const LOWER_FRAMES: u32 = 450;
 const BOUNCE_FRAMES: u32 = 300;
@@ -355,10 +595,13 @@ impl Pressure {
         self.since_lower = self.since_lower.saturating_add(1);
         // Use the same floor for raising and recovery. A return to the
         // margin allows levels 4 and 3 to unwind while still holding 2.
-        let floor = if s.refused > 0 { MOST_PRESSURE } else { s.card_floor };
+        // Refusals raise to the top, and so does a card about to be full
+        // under Wine, where what is made past the system's budget lands in
+        // the PC's memory and every frame is slow from then on.
+        let floor = if s.refused > 0 || s.card_critical { MOST_PRESSURE } else { s.card_floor };
         if self.level < floor {
             self.calm = 0;
-            self.hot += 1;
+            self.hot = self.hot.saturating_add(if s.card_critical { CRITICAL_HEAT } else { 1 });
             if self.hot >= RAISE_FRAMES {
                 self.hot = 0;
                 if self.since_lower <= BOUNCE_FRAMES {
@@ -371,6 +614,7 @@ impl Pressure {
         }
         self.hot = 0;
         if s.pool_milli >= 900 || self.level == floor {
+            // Full but taking what it asks, or at the card's floor: hold.
             self.calm = 0;
             return None;
         }
@@ -468,9 +712,12 @@ pub(crate) fn pressure_tick(frame: u64) {
     let refused = delta.budget.saturating_add(delta.space);
     let next_budget = card.and_then(|f| crate::pager::elastic_tick(f.used, texture_heap_room(), f.target(), delta.budget));
     let card_floor = card.as_ref().map_or(0, Figures::pressure_floor);
+    // Under Wine only: there the budget is a wall (module comment); on
+    // Windows the card past its budget raises at the usual pace.
+    let card_critical = crate::host::on_wine() && card.is_some_and(|f| f.used > f.critical());
     let pool_milli = if budget == 0 { 0 } else { (u128::from(used) * 1000 / u128::from(budget)) as u64 };
     let shortage = shortage(refused, delta.space, budget, next_budget);
-    if let Some(level) = p.step(Sample { refused: shortage, pool_milli, card_floor }) {
+    if let Some(level) = p.step(Sample { refused: shortage, pool_milli, card_floor, card_critical }) {
         PRESSURE_LEVEL.store(u64::from(level), Relaxed);
         tracing::info!(
             level,
@@ -480,6 +727,12 @@ pub(crate) fn pressure_tick(frame: u64) {
             shortage,
             card_over = card_floor != 0,
             card_over_budget = card_floor == MOST_PRESSURE,
+            card_critical,
+            card_mb = card.map_or(0, |f| f.used >> 20),
+            card_target_mb = card.map_or(0, |f| f.target() >> 20),
+            card_budget_mb = card.map_or(0, |f| f.budget >> 20),
+            card_system_mb = card.map_or(0, |f| f.system >> 20),
+            frame,
             "streaming pressure: far streamed textures thinned to level {level} of {MOST_PRESSURE} (0: as the title \
              chooses); the nearest keep their detail longest"
         );
@@ -523,12 +776,24 @@ fn summary(level: u32, pool: u64, pool_budget: u64, refused: u64, f: Figures, in
         .collect::<Vec<_>>()
         .join(", ");
     let free = mb(a.free[crate::hostmem::Place::Card as usize]);
+    // What the system counts on the card that no pool of the layer's
+    // names: the runtime's and the driver's own, the upscaler's and frame
+    // generation's, the swap chain.
+    let named: u64 = a.largest(crate::hostmem::Place::Card).iter().map(|&(_, bytes)| bytes).sum::<u64>()
+        + a.free[crate::hostmem::Place::Card as usize];
     tracing::info!(
         pools = %pools,
         free_in_layer_heaps_mb = free,
+        unnamed_mb = mb(f.used.saturating_sub(named)),
         card_mb = mb(f.used),
         budget_mb = mb(f.budget),
         target_mb = mb(f.target()),
+        system_mb = mb(f.system),
+        shared_mb = mb(SHARED_USED.load(Relaxed)),
+        // What the layer itself placed in the PC's memory: the shared
+        // memory in use past it is the runtime's, or what found no room on
+        // the card.
+        pc_named_mb = mb(a.largest(crate::hostmem::Place::Pc).iter().map(|&(_, bytes)| bytes).sum::<u64>()),
         budget_samples = interval.samples,
         over_target_samples = interval.over_target,
         at_budget_samples = interval.at_budget,
@@ -629,16 +894,21 @@ fn upscaler_on() -> bool {
     crate::rr::ready() || crate::dlssfg::generated_each() > 0
 }
 
-/// Start checking for stranded texture memory once sampled use passes the
-/// copy placement cap, or sooner if the card is within 256 MiB of its target.
-/// A copy can still spill earlier because [`may_place`] also counts the
-/// request and placements since the sample. Adapted from Arkenoz's VODKA #1008.
+/// Margin below `target` at which streamed-texture heap compaction starts even
+/// on a very small budget where `target - COMPACTION_MARGIN` is lower than
+/// [`placement_cap`].
+const COMPACTION_MARGIN: u64 = 256 << 20;
+
+/// The use at which streamed-texture heap compaction starts checking for
+/// stranded space (`crate::mips`): the lower of `target - COMPACTION_MARGIN`
+/// and [`placement_cap`], so texture heaps compact before title-memory copies
+/// spill into PC memory.
 pub(crate) fn compaction_threshold(f: Figures) -> u64 {
     compaction_threshold_for(f, upscaler_on())
 }
 
 pub(crate) fn compaction_threshold_for(f: Figures, upscaler: bool) -> u64 {
-    f.target().saturating_sub(256 << 20).min(placement_cap(f.budget, upscaler))
+    f.target().saturating_sub(COMPACTION_MARGIN).min(placement_cap(f.budget, upscaler))
 }
 
 fn placement_room() -> u64 {
@@ -664,8 +934,16 @@ pub(crate) fn share_pool() -> bool {
     static BY_BUDGET: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     ASKED.unwrap_or_else(|| match BY_BUDGET.get() {
         Some(&share) => share,
-        None => figures().is_some_and(|f| *BY_BUDGET.get_or_init(|| f.budget < SHARE_UNDER)),
+        None => figures().is_some_and(|f| *BY_BUDGET.get_or_init(|| shares_at(f.budget))),
     })
+}
+
+/// [`share_pool`]'s answer for a card of `budget`. Not 12 GB cards: a pooled
+/// texture the title discards keeps another member's data while they share,
+/// which brought back the purple shoreline fringe of #322 there (marquezinii
+/// on PR #1265; larpcity/larp#6271 is the fix it waits for).
+fn shares_at(budget: u64) -> bool {
+    budget < SHARE_UNDER
 }
 
 /// Whether the card's budget is under [`SHARE_UNDER`] (e.g. 8 GB GPUs),
@@ -679,10 +957,10 @@ pub(crate) fn tight_budget() -> bool {
     }
 }
 
-/// The budget under which the alias pool's host copies share memory
-/// ([`share_pool`]): as a Series S, with a host copy each, the layer held
-/// 9.4 to 9.7 GB on the card. (The system's budget is under the card's
-/// size: a card of 10 GB has about 9.)
+/// The budget under which a card is short of room ([`tight_budget`],
+/// [`placement_cap`]): as a Series S, with a host copy for each resource of
+/// the alias pool, the layer held 9.4 to 9.7 GB on the card. (The system's
+/// budget is under the card's size: a card of 10 GB has about 9.)
 const SHARE_UNDER: u64 = 10 << 30;
 
 // What was given up and what went past the target, since the last line.
@@ -751,7 +1029,11 @@ pub(crate) fn line(a: &crate::hostmem::Account, kept: u64) -> String {
          placed {} on 4 KiB, {} MB less than at 64 KiB",
         mb(f.target()),
         mb(f.budget),
-        if f.budget < f.system { " (--card-budget)" } else { "" },
+        if f.budget < f.system {
+            format!(" (the system's {} less the headroom, or --card-budget or LARP_CARD_BUDGET_MB)", mb(f.system))
+        } else {
+            String::new()
+        },
         if f.used > f.target() { "over" } else { "under" },
         mb(f.used.abs_diff(f.target())),
         c[LOOKS_OVER],
@@ -771,6 +1053,7 @@ mod tests {
     use super::*;
 
     const GIB: u64 = 1 << 30;
+
     /// A Series S-like budget: what the system gives an 8 GB card.
     const EIGHT_GB_BUDGET: u64 = 71 * GIB / 10;
 
@@ -830,6 +1113,19 @@ mod tests {
     }
 
     #[test]
+    fn a_twelve_gb_card_keeps_a_copy_of_each_alias_pool_resource() {
+        const MIB: u64 = 1 << 20;
+        // An RTX 5070 at launch and in the world, an RTX 3060 12 GB: sharing there
+        // brought back the shoreline fringe (#322), so they keep a copy each.
+        for budget in [11175 * MIB, 10672 * MIB, 11347 * MIB, 15209 * MIB, 22 * GIB] {
+            assert!(!shares_at(budget), "budget {} MB", budget >> 20);
+        }
+        for budget in [5226 * MIB, EIGHT_GB_BUDGET, SHARE_UNDER - 1] {
+            assert!(shares_at(budget), "budget {} MB", budget >> 20);
+        }
+    }
+
+    #[test]
     fn the_target_is_unchanged_by_the_upscaler_room() {
         // (LarpCity PR #5691: the margin is a thirty-second now.)
         let f = Figures { budget: EIGHT_GB_BUDGET, system: EIGHT_GB_BUDGET, used: 0 };
@@ -838,24 +1134,28 @@ mod tests {
 
     #[test]
     fn compaction_threshold_aligns_with_placement_cap() {
-        let card = |budget| Figures { budget, system: budget, used: 0 };
-        let f = card(EIGHT_GB_BUDGET);
-        let plain = compaction_threshold_for(f, false);
-        assert_eq!(plain, placement_cap(f.budget, false));
-        assert!(plain < f.target() - (256 << 20));
-        assert_eq!(compaction_threshold_for(f, true), plain - UPSCALER_ROOM);
-        for budget in [SHARE_UNDER, 16 * GIB] {
-            assert_eq!(compaction_threshold_for(card(budget), true), placement_cap(budget, false));
-        }
-        // On a small budget the existing target margin can be tighter.
-        let tiny = card(2 * GIB);
-        assert_eq!(compaction_threshold_for(tiny, false), tiny.target() - (256 << 20));
-        assert_eq!(compaction_threshold_for(card(256 << 20), false), 0);
+        let eight_gb = Figures { budget: EIGHT_GB_BUDGET, system: EIGHT_GB_BUDGET, used: 0 };
+        let plain_cap = placement_cap(EIGHT_GB_BUDGET, false);
+        let upscaled_cap = placement_cap(EIGHT_GB_BUDGET, true);
+        assert_eq!(compaction_threshold_for(eight_gb, false), plain_cap);
+        assert_eq!(compaction_threshold_for(eight_gb, true), upscaled_cap);
+        assert!(plain_cap < eight_gb.target().saturating_sub(COMPACTION_MARGIN));
+        assert_eq!(plain_cap - upscaled_cap, UPSCALER_ROOM);
+
+        // A roomy 16 GiB card stays quiet at 8 GiB used.
+        let sixteen_gb = Figures { budget: 16 * GIB, system: 16 * GIB, used: 8 * GIB };
+        assert_eq!(compaction_threshold_for(sixteen_gb, false), placement_cap(16 * GIB, false));
+        assert!(sixteen_gb.used <= compaction_threshold_for(sixteen_gb, false));
+
+        // On a very small budget where `target - COMPACTION_MARGIN < placement_cap`,
+        // the tighter margin still wins.
+        let tiny = Figures { budget: 2 * GIB, system: 2 * GIB, used: 0 };
+        assert_eq!(compaction_threshold_for(tiny, false), tiny.target().saturating_sub(COMPACTION_MARGIN));
     }
 
     // LarpCity PR #5691: the streaming pressure.
-    const PRESSED: Sample = Sample { refused: 1000, pool_milli: 1000, card_floor: 0 };
-    const CALM: Sample = Sample { refused: 0, pool_milli: 700, card_floor: 0 };
+    const PRESSED: Sample = Sample { refused: 1000, pool_milli: 1000, card_floor: 0, card_critical: false };
+    const CALM: Sample = Sample { refused: 0, pool_milli: 700, card_floor: 0, card_critical: false };
     const OVER_TARGET: Sample = Sample { card_floor: CARD_OVER_MOST, ..CALM };
 
     fn run(p: &mut Pressure, s: Sample, frames: u32) -> Vec<u32> {
@@ -974,6 +1274,51 @@ mod tests {
         let levels = run(&mut p, OVER_TARGET, 1_000_000);
         assert_eq!(levels.last(), Some(&CARD_OVER_MOST));
         assert!(levels.iter().all(|&l| l >= CARD_OVER_MOST));
+    }
+
+    #[test]
+    fn a_card_about_to_be_full_thins_every_band_fast_and_falls_back_after() {
+        const FULL: Sample = Sample { card_floor: MOST_PRESSURE, card_critical: true, ..CALM };
+        const OVER: Sample = OVER_TARGET;
+        let mut p = Pressure::default();
+        // A level every RAISE_FRAMES / CRITICAL_HEAT frames, to the most.
+        assert_eq!(run(&mut p, FULL, RAISE_FRAMES / CRITICAL_HEAT * MOST_PRESSURE), [1, 2, 3, 4]);
+        assert!(run(&mut p, FULL, 10_000).is_empty());
+        // Back under that line but past the target: down to the card's
+        // most after a calm each, and held there.
+        let levels = run(&mut p, OVER, 1_000_000);
+        assert_eq!(levels, [3, CARD_OVER_MOST]);
+    }
+
+    #[test]
+    fn the_headroom_is_wines_by_default_and_the_knobs_lower_the_budget() {
+        const MIB: u64 = 1 << 20;
+        // A 16 GB card's budget under Wine with a desktop beside it.
+        let system = 13_395 * MIB;
+        assert_eq!(headroom(system, None, false), 0);
+        assert_eq!(headroom(system, None, true), HEADROOM_MOST);
+        assert_eq!(headroom(6_000 * MIB, None, true), 500 * MIB);
+        assert_eq!(headroom(3_000 * MIB, None, true), HEADROOM_LEAST);
+        assert_eq!(headroom(system, Some(0), true), 0);
+        assert_eq!(headroom(system, Some(2_048 * MIB), false), 2_048 * MIB);
+        // Never more than half.
+        assert_eq!(headroom(system, Some(u64::MAX), true), system / 2);
+        assert_eq!(effective(system, 0, [0, 0]), system);
+        assert_eq!(effective(system, HEADROOM_MOST, [0, 0]), system - HEADROOM_MOST);
+        assert_eq!(effective(system, HEADROOM_MOST, [0, 11_000 * MIB]), 11_000 * MIB);
+        assert_eq!(effective(system, HEADROOM_MOST, [10_500 * MIB, 11_000 * MIB]), 10_500 * MIB);
+        // A budget asked for above the system's less the headroom changes nothing.
+        assert_eq!(effective(system, HEADROOM_MOST, [16_000 * MIB, 0]), system - HEADROOM_MOST);
+        // The states: the second freeze's figures are at the system's budget.
+        let f = |used: u64| Figures { budget: system - HEADROOM_MOST, system, used: used * MIB };
+        assert_eq!(f(11_000).state(), UNDER);
+        assert_eq!(f(12_100).state(), PAST_TARGET_STATE);
+        assert_eq!(f(12_500).state(), PAST_BUDGET);
+        assert!(f(12_500).used <= f(0).critical() && f(12_900).used > f(0).critical());
+        assert_eq!(f(13_393).state(), AT_SYSTEM);
+        // With no headroom the line is the system's budget itself.
+        let plain = Figures { budget: system, system, used: 0 };
+        assert_eq!(plain.critical(), system);
     }
 
     #[test]

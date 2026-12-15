@@ -9,6 +9,7 @@ const formattedMessages: readonly [RegExp, string][] = [
   [/^Custom, up to (\d+) GB\.$/, 'Custom, up to {0} GB.'],
   [/^Custom and small \(up to (\d+) GB\)\. Shader preparation and the game can crash with 0xC0000005 \/ 0xC0000409 when it runs out\.$/, 'Custom and small (up to {0} GB). Shader preparation and the game can crash with 0xC0000005 / 0xC0000409 when it runs out.'],
   [/^Version ([\d.]+)\. Older than ([\d.]+): update for DLSS 4 \/ Frame Generation and fewer driver resets\.$/, 'Version {0}. Older than {1}: update for DLSS 4 / Frame Generation and fewer driver resets.'],
+  [/^Version ([\d.]+)\. Update to AMD Adrenalin 26\.11\.2 or newer: older drivers can hang while preparing shaders on RX 6000 cards\.$/, 'Version {0}. Update to AMD Adrenalin 26.11.2 or newer: older drivers can hang while preparing shaders on RX 6000 cards.'],
   [/^Version ([\d.]+)\.$/, 'Version {0}.'],
   [/^Matches the recommendation for (\d+) GB: (.+)\.$/, 'Matches the recommendation for {0} GB: {1}.'],
   [/^Recommended for (\d+) GB: (.+)\.$/, 'Recommended for {0} GB: {1}.'],
@@ -71,6 +72,8 @@ export function backendText(source: string): string {
   if (/^Could not read a valid header from .*\. Check the game folder and verify the executable\.$/.test(source)) {
     return t('Check the game folder and verify the executable.')
   }
+  const noDxr = 'No DXR 1.1 ray tracing: the world can render black or invisible.'
+  if (source.endsWith(` · ${noDxr}`)) return source.slice(0, -noDxr.length) + t(noDxr)
   if (source.endsWith(' · AMD Radeon (Experimental)')) {
     return source.replace(/AMD Radeon \(Experimental\)$/, () => t('AMD Radeon (Experimental)'))
   }

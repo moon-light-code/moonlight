@@ -60,6 +60,7 @@ pub mod framewarp;
 pub mod rr;
 pub(crate) mod mip_bias;
 pub mod ffx;
+mod fgwires;
 pub mod fsr;
 pub mod xess;
 pub mod xefg;
@@ -116,6 +117,7 @@ mod sampler;
 pub mod shader_cache;
 pub mod shader_replace;
 pub mod sharpen;
+mod asphalt;
 mod memory;
 mod shadow;
 mod safecopy;
@@ -126,6 +128,7 @@ mod nullviews;
 mod skinstat;
 pub mod signature;
 pub mod texevents;
+pub mod texjobs;
 #[cfg(feature = "diagnostics")]
 mod pickwatch;
 #[cfg(feature = "diagnostics")]
@@ -148,7 +151,7 @@ mod writers;
 pub use host::{
     alt_enter, ask_display_mode, closes_game_window, display_mode_status, mesh_shader_support, on_background_thread,
     on_every_report, on_failure, on_frame_thread, on_report, on_window_gone, on_window_input,
-    require_gameplay_device, set_frame_threads, window_input,
+    require_gameplay_device, set_frame_threads, set_spare_cores, window_input, disable_ime,
 };
 pub use hostmem::title_wc_heap;
 pub use titleviews::title_memory_view;

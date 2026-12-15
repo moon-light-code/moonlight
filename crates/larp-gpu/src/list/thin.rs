@@ -608,9 +608,24 @@ impl PriorityMode {
     }
 }
 
+/// The translators' priority mode for `LARP_THIN_PRIORITY` on a CPU with
+/// `logical_cpus`. Unset, CPUs with 8 or fewer logical processors stay
+/// `Normal`: any boost there starves the title's own simulation and
+/// DirectStorage threads during fast city driving (#1007). Larger CPUs get
+/// the demand boost.
+fn mode_for(asked: Option<&str>, logical_cpus: usize) -> PriorityMode {
+    match asked.map(str::trim) {
+        None | Some("") if logical_cpus <= 8 => PriorityMode::Normal,
+        other => PriorityMode::parse(other),
+    }
+}
+
 fn priority_mode() -> PriorityMode {
     static MODE: OnceLock<PriorityMode> = OnceLock::new();
-    *MODE.get_or_init(|| PriorityMode::parse(std::env::var("LARP_THIN_PRIORITY").ok().as_deref()))
+    *MODE.get_or_init(|| {
+        let cpus = std::thread::available_parallelism().map_or(8, |n| n.get());
+        mode_for(std::env::var("LARP_THIN_PRIORITY").ok().as_deref(), cpus)
+    })
 }
 
 #[inline]
@@ -1313,9 +1328,9 @@ fn threads() -> usize {
     // Empirical 6C/12T A/B benchmark (Ryzen 6C/12T city pure-CPU): 6 translators
     // hit 43.00 median FPS (23.30 ms, cpu_med 6.00 ms) vs 40.80 FPS with 10
     // (+2.20 FPS / +5.4%) because 10 translators oversubscribe 6 physical cores
-    // alongside the Xbox title threads. Half logical cores (6 on 12T, 8 on 16T+)
-    // keeps both title and translator threads off each other's cores.
-    (cpus / 2).clamp(2, 8)
+    // alongside the Xbox title threads. Half logical cores (6 on 12T, 8 on 16T,
+    // up to 12 on 24T+) keeps both title and translator threads off each other's cores.
+    (cpus / 2).clamp(2, 12)
 }
 
 #[cfg(test)]
@@ -1330,8 +1345,17 @@ pub(super) fn priority() -> i32 {
 fn start() {
     let n = threads();
     let prio_mode = priority_mode();
-    let fast_cores = fast_cores_enabled();
     let by_size = largest_first();
+    let cores_asked = std::env::var("LARP_THIN_CORES").ok().map(|v| v.trim().to_ascii_lowercase());
+    let fast_cores = fast_cores_enabled();
+    // Default on a symmetric multi-CCD CPU whose title runs on one cache domain:
+    // the translators on the other, so they never preempt the title's threads
+    // (which cannot move off theirs). `all`: anywhere, as before.
+    let spare = if fast_cores || matches!(cores_asked.as_deref(), Some("all" | "0" | "off" | "any")) {
+        0
+    } else {
+        crate::host::spare_cores()
+    };
     for i in 0..n {
         let worker = move || {
             TRANSLATOR.set(true);
@@ -1339,6 +1363,12 @@ fn start() {
             SHARD.set(slot);
             if fast_cores {
                 crate::host::frame_thread();
+            } else if spare != 0 {
+                // SAFETY: plain call on our own thread; a refusal leaves it unbound.
+                unsafe {
+                    use windows::Win32::System::Threading::{GetCurrentThread, SetThreadAffinityMask};
+                    let _ = SetThreadAffinityMask(GetCurrentThread(), spare);
+                }
             }
             if prio_mode != PriorityMode::Normal {
                 crate::host::disable_thread_power_throttling();
@@ -1399,7 +1429,13 @@ fn start() {
         early_priority = early_priority(),
         largest_first = by_size,
         priority = prio_mode.label(),
-        cores = if fast_cores { "fast" } else { "all" },
+        cores = if fast_cores {
+            "fast"
+        } else if spare != 0 {
+            "other cache domain"
+        } else {
+            "all"
+        },
         "deferred lists: list calls are written down and translated by threads of ours (LARP_DEFER_LISTS=1, or auto: as tried)"
     );
 }
@@ -3356,6 +3392,23 @@ mod upload_tests {
         // Leaving/dropping the recording must release the pinned ref and free `Dummy`.
         list.thin.leave();
         assert!(dropped.load(Ordering::SeqCst), "pinned COM object must be released when recording ends");
+    }
+
+    #[test]
+    fn thin_priority_defaults_to_normal_on_8_or_fewer_logical_cpus() {
+        use super::{PriorityMode, mode_for};
+        for cpus in [4, 6, 8] {
+            assert_eq!(mode_for(None, cpus), PriorityMode::Normal);
+            assert_eq!(mode_for(Some(""), cpus), PriorityMode::Normal);
+        }
+        assert_eq!(mode_for(None, 12), PriorityMode::Demand);
+        assert_eq!(mode_for(Some(" "), 16), PriorityMode::Demand);
+        for off in ["0", "normal", "NORMAL", "off", " off "] {
+            assert_eq!(mode_for(Some(off), 16), PriorityMode::Normal, "{off:?} should disable boost");
+        }
+        for on in ["1", "on", "above_normal", " ABOVE_NORMAL "] {
+            assert_eq!(mode_for(Some(on), 8), PriorityMode::AboveNormal, "{on:?} should force boost");
+        }
     }
 
     #[test]

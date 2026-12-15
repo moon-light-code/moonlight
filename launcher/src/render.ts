@@ -17,7 +17,7 @@ import {
   type SegmentedOption,
 } from './controls'
 import { getLanguage, t } from './i18n'
-import { runtimePlan, vendor } from './runtimePlan'
+import { nativeMfg, runtimePlan, vendor } from './runtimePlan'
 import { state } from './state'
 import { type Definition, type LaunchOptions, type Paths, type SetupCheck, type Values } from './types'
 import { esc, renderChoices, renderSwitch } from './ui'
@@ -175,7 +175,7 @@ function dlssFgStackState(): {
   }
   const dlssReady = ok('dlss')
   const streamlineReady = ok('streamline')
-  const mfgReady = ok('mfg')
+  const mfgReady = nativeMfg(state.hardware) || ok('mfg')
   const missingIds: string[] = []
   if (!dlssReady) missingIds.push('dlss')
   if (!streamlineReady) missingIds.push('streamline')
@@ -376,7 +376,8 @@ function renderUpscalerModeSelectHtml(id: string, disabled = false): string {
   const { console: profile, resolution } = state.config.launch
   const backend = settingValue('upscaler')
   const opts = ['default', ...choices].map(mode => {
-    const label = mode === 'default' ? t('Auto') : formatChoiceLabel(mode)
+    const fsr = backend === 'fsr' || (backend === 'default' && !isNvidiaGpu())
+    const label = mode === 'native' && fsr ? 'FSR Native AA' : mode === 'default' ? t('Auto') : formatChoiceLabel(mode)
     const size = renderDimensions(profile, resolution, mode, backend, isNvidiaGpu())
     return [mode, size ? `${label} · \u2066${size}\u2069` : label]
   })
@@ -397,7 +398,7 @@ function renderTitleSettingRow(def: Definition): string {
   const id = 'setting-' + def.key
   const desc = dim.disabled && dim.offHint ? dim.offHint
     : def.key === 'upscaler_mode' && isSeriesS() && !nativeAvailable()
-      ? 'Series S DLAA requires DLSS and a resolution up to 2560×1440.'
+      ? 'Series S Native AA requires DLSS / FSR and a resolution up to 2560×1440.'
       : friendlyDescriptions[def.key] ?? def.description
 
   let controlHtml = ''

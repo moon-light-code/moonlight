@@ -3053,8 +3053,17 @@ pub fn set_host_amd(on: bool) {
     HOST_IS_AMD.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static TEST_HOST_AMD: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
 /// Whether [`set_host_amd`] said the host GPU is AMD's.
 pub fn host_is_amd() -> bool {
+    #[cfg(test)]
+    if let Some(v) = TEST_HOST_AMD.get() {
+        return v;
+    }
     HOST_IS_AMD.load(std::sync::atomic::Ordering::Relaxed)
 }
 
@@ -3119,6 +3128,51 @@ pub fn set_host_nvidia(on: bool) {
 /// Whether the host GPU is NVIDIA's ([`set_host_nvidia`]).
 pub fn host_nvidia() -> bool {
     HOST_NVIDIA.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+static RAY_QUERY_STUB: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Tells the translator that the host cannot run inline ray queries (ray-tracing tier
+/// below 1.1, e.g. GTX 16 cards): the query sites of [`super::sites`] then give a fixed
+/// answer instead of tracing, so their programs make pipelines and run with defined
+/// results instead of being refused and dropped. Every site misses except those of the
+/// programs `LARP_RT_STUB_HIT` lists ([`ray_query_stub_hits`]).
+pub fn set_ray_query_stub(on: bool) {
+    RAY_QUERY_STUB.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether [`set_ray_query_stub`] turned the query stubs on.
+pub fn ray_query_stub() -> bool {
+    RAY_QUERY_STUB.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// `LARP_RT_STUB_HIT`: the programs (hashes as logs name them, comma separated, or `all`)
+/// whose stubbed query sites report a hit at t min instead of a miss. Sorted and deduplicated;
+/// `[u64::MAX]` stands for `all`.
+pub fn ray_query_stub_hit_list() -> &'static [u64] {
+    static LIST: std::sync::OnceLock<Vec<u64>> = std::sync::OnceLock::new();
+    LIST.get_or_init(|| {
+        let raw = std::env::var("LARP_RT_STUB_HIT").unwrap_or_default();
+        let mut out = Vec::new();
+        for part in raw.split([',', ';', ' ']).map(str::trim).filter(|p| !p.is_empty()) {
+            if part.eq_ignore_ascii_case("all") {
+                return vec![u64::MAX];
+            }
+            let hex = part.trim_start_matches("0x").replace('_', "");
+            if let Ok(h) = u64::from_str_radix(&hex, 16) {
+                out.push(h);
+            }
+        }
+        out.sort_unstable();
+        out.dedup();
+        out
+    })
+}
+
+/// Whether the stubbed query sites of the program `hash` report a hit.
+pub fn ray_query_stub_hits(hash: u64) -> bool {
+    let list = ray_query_stub_hit_list();
+    list.first() == Some(&u64::MAX) || list.binary_search(&hash).is_ok()
 }
 
 #[cfg(test)]
@@ -3630,6 +3684,12 @@ pub(super) fn early_depth(io: &StageIo, outputs: &[SigElement]) -> bool {
     db_shader_control & DEPTH_BEFORE_SHADER != 0
         && db_shader_control & EXPORTS == 0
         && !outputs.iter().any(|o| matches!(o.kind, 14 | 17 | 18 | 19 | 20))
+}
+
+/// `LARP_FMA_SPLIT` (on unless `=0`).
+fn fma_split() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("LARP_FMA_SPLIT").is_none_or(|v| v != "0"))
 }
 
 impl<'a> Lower<'a> {
@@ -6265,6 +6325,14 @@ impl<'a> Lower<'a> {
         let sign = self.s.m.bin(c, op, ia, ib);
         let signed = self.as_float(sign);
         self.s.m.select(c, zeros, signed, r)
+    }
+
+    fn fused(&mut self, a: V, b: V, c: V) -> V {
+        if !fma_split() {
+            return self.fmad(a, b, c);
+        }
+        let m = self.s.m.bin(self.cur, Bin::ExactMul, a, b);
+        self.s.m.bin(self.cur, Bin::ExactAdd, m, c)
     }
 
     fn fmad(&mut self, a: V, b: V, c: V) -> V {
@@ -13611,9 +13679,8 @@ impl<'a> Lower<'a> {
                 float(self, r)
             }
             "v_fma_f32" | "v_fmaak_f32" | "v_fmamk_f32" => {
-                // shortcut: DXIL has no fused f32 multiply-add; FMad lets the driver fuse.
                 let (a, bb, cc) = (f(self, 0)?, f(self, 1)?, f(self, 2)?);
-                let r = self.fmad(a, bb, cc);
+                let r = self.fused(a, bb, cc);
                 float(self, r)
             }
             "v_div_scale_f32" => {
@@ -13779,7 +13846,8 @@ impl<'a> Lower<'a> {
                     }
                 };
                 let r = match name {
-                    "v_fmac_f32" => self.fmad(a, bb, acc),
+                    "v_fmac_f32" => self.fused(a, bb, acc),
+                    "v_mac_f32" if fma_split() && super::by_hash::tiled_shadow() => self.fused(a, bb, acc),
                     // Keep `v_mac_f32` / `v_mac_legacy_f32` unfused (`fmul` + `fadd`),
                     // matching RDNA2 hardware semantics. Turning unfused MAC into DXIL
                     // `FMad` breaks 1-ULP `SV_Position` invariance between depth prepass
@@ -13799,6 +13867,10 @@ impl<'a> Lower<'a> {
             "v_mad_f32" | "v_madak_f32" | "v_madmk_f32" | "v_mad_legacy_f32" => {
                 let (a, bb, cc) = (f(self, 0)?, f(self, 1)?, f(self, 2)?);
                 let legacy = name == "v_mad_legacy_f32";
+                if !legacy && fma_split() && super::by_hash::tiled_shadow() {
+                    let r = self.fused(a, bb, cc);
+                    return float(self, r);
+                }
                 // Keep unfused RDNA2 `v_mad_*` as separate `fmul` + `fadd` to preserve
                 // bit-exact `SV_Position` invariance across depth prepass / G-buffer passes.
                 let m = if legacy {
@@ -16382,7 +16454,7 @@ impl<'a> Lower<'a> {
             let raw = (0..coord_regs)
                 .map(|j| addr_u32(self, coord_base + j))
                 .collect::<Result<Vec<_>, _>>()?;
-            let cs = make_coords(self, &raw);
+            let mut cs = make_coords(self, &raw);
             if op == 81 && shs.len() > 1 {
                 return Err("a level query with a sampler chosen by control flow");
             }
@@ -16446,6 +16518,76 @@ impl<'a> Lower<'a> {
                         let k26 = self.s.m.i32(26);
                         os[k] = self.s.m.bin(c, Bin::AShr, t, k26);
                     }
+                }
+            }
+            // A point sampler of the console with its truncation bit clear (word 0, bit 27) rounds
+            // the scaled coordinate to nearest-even on a grid of a texel, then drops the fraction
+            // (Mesa's RADV reads the bit so, commit 58f25098); the host's (D3D's) truncates. PC
+            // RDNA2 (gfx1036) point samples read back a grid of 1/256 of a texel, D3D's 8 subtexel
+            // bits: (5 - 1/128) / 32 reads texel 4 there, which a 1/64 grid would round to 5. On
+            // NVIDIA, u = n * (1 / w) a few ULPs above an edge reads the texel before it, where the
+            // console rounds to the one after.
+            //
+            // For the programs `by_hash::ROUNDED_POINT_SAMPLES` names (each entry says which of its
+            // samples read at edges and what the texel before breaks), the coordinates move up by
+            // 1/512 of a texel of the level the host reads, half that grid step. That moves only
+            // coordinates within 1/512 of a texel below an edge, which a rounding grid of 1/256 or
+            // coarser sends to the texel after it; a coordinate further below reads what it read
+            // before. Every other program truncates as the host does: the grid of the console's own
+            // part is not measured. Unnormalised coordinates, implicit levels, gathers, and
+            // samplers from the heap or chosen by control flow are left alone.
+            if op == 62
+                && super::by_hash::current_lowering().rounded_points
+                && !*unorm
+                && kind != 5
+                && let Source::Constant(w) = ss
+                && let [w0, w1, w2, w3, ..] = w[..]
+                && point_rounds(w0, w2)
+            {
+                let (i32t, f32t) = (self.s.t.i32, self.s.t.f32);
+                let dims = self.s.m.named_struct("dx.types.Dimensions", vec![i32t; 4]);
+                let zero = self.s.m.i32(0);
+                let sampler = super::StaticSampler::from_words([w0, w1, w2, w3]);
+                // The level the host's sampler reads: the named one (0 for `_lz`) plus the
+                // sampler's bias, within the sampler's levels, rounded half up (D3D's point mip
+                // filter), within the view's. It is level 0, with nothing to compute, when the
+                // sampler's levels are 0 to 0 (as without a mip filter) or for `_lz` with no
+                // bias up and no least level above 0.
+                let named_level = name == "image_sample_l";
+                let mip = if sampler.max_lod == 0.0 && sampler.min_lod == 0.0
+                    || !named_level && sampler.mip_lod_bias <= 0.0 && sampler.min_lod == 0.0
+                {
+                    zero
+                } else {
+                    let bias = self.s.m.f32(sampler.mip_lod_bias.to_bits());
+                    let biased = if named_level {
+                        let lod = addr_packed(self, coord_base, coords)?;
+                        let lod = to_float(self, lod);
+                        self.s.m.bin(c, Bin::Add, lod, bias)
+                    } else {
+                        bias
+                    };
+                    let hi = self.s.m.f32(sampler.max_lod.to_bits());
+                    let lo = self.s.m.f32(sampler.min_lod.to_bits());
+                    let lod = self.binary(36, biased, hi); // min
+                    let lod = self.binary(35, lod, lo); // max
+                    let half = self.s.m.f32(0.5f32.to_bits());
+                    let lod = self.s.m.bin(c, Bin::Add, lod, half);
+                    // The sampler's bounds are nonnegative, so conversion floors the level.
+                    let mip = self.s.m.cast(c, Cast::FpToUi, lod, i32t);
+                    let base = self.s.op(c, "getDimensions", Attr::ReadOnly, dims, 72, &[h, zero]);
+                    let levels = self.s.m.extract(c, base, 3);
+                    let one = self.s.m.i32(1);
+                    let last = self.s.m.bin(c, Bin::Sub, levels, one);
+                    self.s.op(c, "binary.i32", Attr::ReadNone, i32t, 40, &[mip, last]) // UMin
+                };
+                let d = self.s.op(c, "getDimensions", Attr::ReadOnly, dims, 72, &[h, mip]);
+                let step = self.s.m.f32((1.0f32 / 512.0).to_bits());
+                for (k, slot) in cs.iter_mut().enumerate().take(spatial) {
+                    let n = self.s.m.extract(c, d, k as u32);
+                    let n = self.s.m.cast(c, Cast::UiToFp, n, f32t);
+                    let by = self.s.m.bin(c, Bin::SDiv, step, n);
+                    *slot = self.s.m.bin(c, Bin::Add, *slot, by);
                 }
             }
             let mut args = vec![h, sh];
@@ -18687,6 +18829,15 @@ const RCP_QUANTIZERS: &[&str] = &[
     "v_cvt_rpi_i32_f32",
 ];
 
+/// Whether the console's immediate sampler with words 0 and 2 (`SQ_IMG_SAMP_WORD0-3`) takes a
+/// point sample by rounding its scaled coordinate, from one level: its truncation bit (word 0,
+/// bit 27) clear, point magnification and minification (word 2, bits 20-23), and a point mip
+/// filter or none (word 2, bits 26-27): a linear one blends two levels, and the move is sized
+/// for one.
+fn point_rounds(word0: u32, word2: u32) -> bool {
+    word0 & (1 << 27) == 0 && word2 >> 20 & 0xF == 0 && word2 >> 26 & 3 <= 1
+}
+
 /// The most [`RCP_CARRIERS`] a reciprocal may pass through to a rounding and be corrected.
 const RCP_QUANT_DEPTH: u32 = 1;
 
@@ -19031,6 +19182,35 @@ pub(super) mod int_image_load_tests {
 
     pub(super) fn emit_image_load_cs(body: &[u32]) -> Vec<u8> {
         emit_image_load_cs_with(image_load_2d(5, 1, 16, 1), body)
+    }
+
+    /// An `image_sample_lz` (2D) through an immediate sampler has its coordinates moved toward
+    /// the texel after an edge (its DXIL differs from the unlisted program's) only in a program
+    /// `by_hash::ROUNDED_POINT_SAMPLES` names and only when the sampler rounds its point
+    /// samples; on any host, without a GPU.
+    #[test]
+    fn only_rounding_point_samplers_move_the_coordinates() {
+        use super::super::by_hash::{Lowering, enter_lowering};
+
+        let dxil = |listed: bool, word0: u32, word2: u32| {
+            let _lowering = enter_lowering(Lowering { rounded_points: listed, ..Lowering::default() });
+            let mut sampler = Vec::new();
+            for (reg, word) in [(24, word0), (25, 0), (26, word2), (27, 0)] {
+                sampler.extend([s_mov_b32(reg, 0xFF), word]);
+            }
+            // image_sample_lz v5, v[1:2], s[16:23], s[24:27] dmask:0x1
+            let sample = [0x3C << 26 | 0x27 << 18 | 1 << 8 | 1 << 3, 6 << 21 | 4 << 16 | 5 << 8 | 1];
+            let native = image_program(&[&sampler[..], &sample[..], &[vop1(0x001, 0, 256 + 5)][..]].concat());
+            let p = ir::build(&native.code, native.wave64, native.vgprs).expect("ir::build");
+            emit_program(&native, &p)
+        };
+        let moved = |word0, word2| dxil(true, word0, word2) != dxil(false, word0, word2);
+        let clamp = 2 | 2 << 3 | 2 << 6;
+        assert!(moved(clamp, 0), "rounding point sampler");
+        assert!(!moved(clamp | 1 << 27, 0), "truncating sampler");
+        assert!(!moved(clamp, 1 << 20), "linear magnification");
+        assert!(!moved(clamp, 1 << 22), "linear minification");
+        assert!(!moved(clamp, 2 << 26), "linear mip filter");
     }
 
     /// Visit the unabbreviated LLVM 3.7 records produced by emit::bitcode::Module.

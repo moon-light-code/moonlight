@@ -424,6 +424,10 @@ pub fn capacities(blake3_hex: &str, base: usize) {
     // Settle those before touching any site. A rejected patch falls back
     // to the ordinary title path, a successful one owns all three pools.
     if target.is_some_and(|t| !t.hosted) && larp_ultrawide::settle() {
+        // The mod sized both pairs before the settings hook. The title may
+        // still report its saved 4K mode here, even on an ultrawide display.
+        let fg = larp_gpu::dlssfg::requested();
+        larp_hle::settings::on_output(move |_, _| fg);
         tracing::info!("hook: VI-Ultrawide owns the render pools and back-buffer budget");
         return;
     }
@@ -569,7 +573,8 @@ fn enlarge_render_pools(c: &larp_game::hooks::Capacities, base: usize) -> bool {
 /// at title+0x247AF2D).
 ///
 /// Each set has two RGBA8 buffers in 128x128 tiles of 64 KiB. The title
-/// uses a 4K UI plane below 4K and none at 4K. With VI-Ultrawide applied
+/// normally omits the UI plane at 4K. Frame generation needs both sets
+/// even at 4K to keep the HUD out of scene interpolation. With VI-Ultrawide applied
 /// the UI can have its own scale, and the leftover check is disabled.
 fn backbuffer_budget(
     c: &larp_game::hooks::Capacities,
@@ -578,12 +583,19 @@ fn backbuffer_budget(
     target: Option<crate::mods::UltrawideTarget>,
 ) {
     let sites = c.backbuffer_budget;
+    // Settings have loaded. Freeze the choice before either budget patch:
+    // the title allocates its back buffers only once, even if FG changes.
+    let fg = larp_gpu::dlssfg::requested();
     let early = budget_now(larp_hle::settings::output_size(), target.is_some())
-        .map(|(w, h)| ((w, h), patch_backbuffer_budget(&sites, base, w, h, None)));
+        .map(|(w, h)| {
+            let ui = framegen_ui((w, h), None, fg);
+            ((w, h), patch_backbuffer_budget(&sites, base, w, h, ui))
+        });
     // The first settings apply settles any pending resolution. Patch each
     // site once and only certify the actual output for Series S DLAA.
     larp_hle::settings::on_output(move |w, h| {
         let ((w, h), ui) = backbuffer_target((w, h), target, larp_ultrawide::settle);
+        let ui = framegen_ui((w, h), ui, fg);
         let ready = match early {
             Some((size, patched)) => patched && size == (w, h),
             None => patch_backbuffer_budget(&sites, base, w, h, ui),
@@ -591,7 +603,18 @@ fn backbuffer_budget(
         if enlarged && ready {
             larp_hle::dlss::render_pools_ready(w, h);
         }
+        framegen_ui_reserved(ready, fg, ui)
     });
+}
+
+// A successful override can change a saved 4K mode to any output.
+// The reservation follows the UI allocation, not the output size.
+fn framegen_ui_reserved(ready: bool, fg: bool, ui: Option<(u32, u32)>) -> bool {
+    ready && fg && ui.is_some()
+}
+
+fn framegen_ui(output: (u32, u32), ui: Option<(u32, u32)>, fg: bool) -> Option<(u32, u32)> {
+    ui.or_else(|| (fg && output == (3840, 2160)).then_some(output))
 }
 
 /// Even a listed mode can be superseded by the Ultrawide toggle.
@@ -2636,6 +2659,22 @@ pub fn turn_limit(blake3_hex: &str, base: usize) {
     }
 }
 
+/// Tells the layer where the title keeps its mip job limits, its frame step
+/// and its streaming speed threshold in the image at `base`, if it is a
+/// build we have them for: the limits then follow the frame rate
+/// (`larp_gpu::texjobs`). Call before the title runs.
+pub fn tex_jobs(blake3_hex: &str, base: usize) {
+    let Some(m) = larp_game::hooks::hooks(blake3_hex).and_then(|h| h.mip_counts) else {
+        tracing::warn!("hook: none for this build (mip job limits): the title's limits stay as they are at any frame rate");
+        return;
+    };
+    larp_hle::texjobs::install(larp_hle::texjobs::Title {
+        limits: base + m.limits,
+        step: base + m.step,
+        speed_threshold: base + m.motion + 0x30,
+    });
+}
+
 /// Mip streaming's decisions as they were. Eligibility is shared with the
 /// adaptive limits hook. Diagnostics also follow add entry, lower caps,
 /// records' expiry, handle release, record init, owner band (the swap-in's
@@ -3218,7 +3257,7 @@ mod range_allocator_tests {
 
 #[cfg(test)]
 mod backbuffer_budget_tests {
-    use super::{backbuffer_budget_for, backbuffer_target, budget_now};
+    use super::{backbuffer_budget_for, backbuffer_target, budget_now, framegen_ui, framegen_ui_reserved};
     use crate::mods::UltrawideTarget;
 
     #[test]
@@ -3233,6 +3272,45 @@ mod backbuffer_budget_tests {
         assert_eq!(budget_now(None, false), None);
         assert_eq!(budget_now(Some((1920, 1080)), true), None);
         assert_eq!(budget_now(Some((3840, 2160)), true), None);
+    }
+
+    #[test]
+    fn framegen_reserves_the_second_4k_buffer_pair() {
+        let uhd = (3840, 2160);
+        let budget = |fg| backbuffer_budget_for(uhd.0, uhd.1, framegen_ui(uhd, None, fg));
+        assert_eq!(budget(true), Some(128 << 20));
+        assert_eq!(budget(false), Some(64 << 20));
+        assert_eq!(framegen_ui((2560, 1440), None, true), None);
+        assert_eq!(framegen_ui(uhd, Some((4096, 2304)), true), Some((4096, 2304)));
+    }
+
+    #[test]
+    fn framegen_covers_saved_4k_with_an_ultrawide_override_or_fallback() {
+        let title = (3840, 2160);
+        let target = UltrawideTarget { output: (3440, 1440), ui: (6450, 2700), hosted: true };
+        for (applied, expected_ui, bytes) in [(true, target.ui, 0x0B60_0000), (false, title, 0x0800_0000)] {
+            let (output, ui) = backbuffer_target(title, Some(target), || applied);
+            let ui = framegen_ui(output, ui, true);
+            assert_eq!(ui, Some(expected_ui));
+            assert!(framegen_ui_reserved(true, true, ui));
+            assert!(!framegen_ui_reserved(false, true, ui));
+            assert!(!framegen_ui_reserved(true, false, ui));
+            assert_eq!(backbuffer_budget_for(output.0, output.1, ui), Some(bytes));
+        }
+    }
+
+    #[test]
+    fn every_framegen_preset_fits_both_tiled_buffer_pairs() {
+        let resolution = larp_game::settings::SETTINGS.iter().find(|s| s.key == "resolution").unwrap();
+        for choice in resolution.choices {
+            let output @ (w, h) = larp_game::settings::size_of(choice.value);
+            let custom = (!larp_game::settings::title_lists(w, h)).then(|| larp_ultrawide::ui_size(output));
+            let ui = framegen_ui(output, custom, true);
+            let budget = backbuffer_budget_for(w, h, ui).unwrap();
+            let pair = |(x, y): (u32, u32)| x.div_ceil(128) * y.div_ceil(128) * 2 * 65536;
+            let used = pair(output) + pair(larp_game::settings::ui_plane(w, h));
+            assert!(budget >= used && budget - used < 2 << 20, "{}", choice.text);
+        }
     }
 
     #[test]

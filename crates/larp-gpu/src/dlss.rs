@@ -155,7 +155,7 @@ pub fn render_pools_ready(width: u32, height: u32) {
 /// Limit native mode to the output presets through 1440p.
 fn native_allowed(console: Console, upscaler: u32, output: Option<(u32, u32)>) -> bool {
     console == Console::SeriesX
-        || (upscaler == DLSS
+        || (matches!(upscaler, DLSS | FSR)
             && matches!(output, Some((1280, 720 | 800) | (1664, 936) | (1680, 1050) | (1920, 1080 | 1200) | (2560, 1440))))
 }
 
@@ -167,7 +167,7 @@ pub fn native_available() -> bool {
 }
 
 // Keep the previous Series S guard for custom near-native scales. Only
-// exactly 1.0 opts into DLAA, including LARP_UPSCALER_SCALE overrides.
+// exactly 1.0 opts into DLAA or FSR Native AA, including LARP_UPSCALER_SCALE overrides.
 const NATIVE: f32 = 0.98;
 const QUALITY: f32 = 2.0 / 3.0;
 
@@ -369,7 +369,7 @@ pub fn render_size(width: i32, height: i32) -> (i32, i32) {
         if !SAID.swap(true, Relaxed) {
             tracing::warn!(
                 width, height, upscaler = name(upscaler_of(selected)),
-                "Series S native mode unavailable. Using Quality. DLAA requires DLSS, scale 1.0 \
+                "Series S native mode unavailable. Using Quality. Native requires DLSS or FSR, scale 1.0 \
                  and verified render pools at a supported output up to 2560x1440."
             );
         }
@@ -387,8 +387,8 @@ pub fn render_size(width: i32, height: i32) -> (i32, i32) {
 fn scaled_size(width: i32, height: i32, scale: f32, backend: u32) -> (i32, i32) {
     // Scaled render targets must agree with the number of full 16x16 tiles.
     // For example, 3440x1440 Balanced rounded to 1995x835 in 0.6.2 (#807).
-    // Native DLAA uses the output rectangle itself, including 1080-line modes.
-    let unit = if backend == DLSS && scale == 1.0 { 1 } else { GRID };
+    // Native DLAA or FSR AA uses the output rectangle itself, including 1080-line modes.
+    let unit = if matches!(backend, DLSS | FSR) && scale == 1.0 { 1 } else { GRID };
     let side = |output: i32| {
         let lines = (f64::from(output) * f64::from(scale) / f64::from(unit)).round() as i32;
         lines.min(output / unit).max(1) * unit
@@ -949,6 +949,30 @@ struct Feature {
     last_evaluated: AtomicU64,
 }
 
+/// The Super Resolution feature of the context the title destroyed last, with that context's flags. The title
+/// remakes its context on a live settings change, mostly at the same sizes, so the next one takes it over
+/// instead of making one (#962).
+static SPARE: Mutex<Option<(u32, Arc<Feature>)>> = Mutex::new(None);
+
+/// Keeps `feature` for the next context; its next dispatch resets the history.
+fn keep_spare(flags: u32, feature: Arc<Feature>) {
+    feature.last_evaluated.store(u64::MAX, Relaxed);
+    let old = SPARE.lock().unwrap_or_else(|e| e.into_inner()).replace((flags, feature));
+    // Dropping the last share calls NGX and takes its lock.
+    drop(old);
+}
+
+/// The kept feature, if its context's flags (the NGX creation flags follow from them) were these; else it
+/// is released.
+fn take_spare(flags: u32) -> Option<Arc<Feature>> {
+    let spare = SPARE.lock().unwrap_or_else(|e| e.into_inner()).take();
+    spare.filter(|s| s.0 == flags).map(|s| s.1)
+}
+
+fn drop_spare() {
+    SPARE.lock().unwrap_or_else(|e| e.into_inner()).take();
+}
+
 impl Drop for Feature {
     fn drop(&mut self) {
         let Some(ngx) = NGX.get() else { return };
@@ -1155,7 +1179,14 @@ pub extern "system" fn destroy_context(context: *mut *mut c_void, _alloc: *const
         return FFX_PARAMETER;
     }
     // SAFETY: made by `create_context`; the title destroys it once.
-    drop(unsafe { Box::from_raw(ctx.cast::<Context>()) });
+    let ctx = unsafe { Box::from_raw(ctx.cast::<Context>()) };
+    let feature = ctx.feature.lock().unwrap_or_else(|e| e.into_inner()).feature.take();
+    // Kept only where DLSS still answers the next context; else its memory goes back now.
+    if upscaler_of(taken()) != DLSS {
+        drop_spare();
+    } else if let Some(feature) = feature {
+        keep_spare(ctx.flags, feature);
+    }
     // SAFETY: the title's slot.
     unsafe { context.write(std::ptr::null_mut()) };
     tracing::debug!("upscaler: the title destroyed its FidelityFX context");
@@ -1374,8 +1405,10 @@ fn make_feature(
     } else {
         "right before the DLSS feature is made"
     });
+    let started = std::time::Instant::now();
     // SAFETY: an open host list, a map of the core's and its out pointer.
     let result = unsafe { (ngx.create)(list, feature_id, params, &mut handle) };
+    let ms = started.elapsed().as_millis() as u64;
     memory(if packed.is_some() {
         "right after the DLSS Ray Reconstruction feature is made"
     } else {
@@ -1396,6 +1429,7 @@ fn make_feature(
         flags = format_args!("{flags:#x}"),
         ray_reconstruction = packed.is_some(),
         packed_roughness = packed,
+        ms,
         "DLSS: feature made"
     );
     Some(Feature {
@@ -1467,6 +1501,12 @@ fn ensure_feature(
     request: FeatureRequest,
 ) -> (Option<Arc<Feature>>, bool) {
     let mut slot = slot.lock().unwrap_or_else(|e| e.into_inner());
+    // The previous context's: kept below if it fits this request, released by the replacement if not.
+    let mut kept = false;
+    if slot.feature.is_none() && request.packed.is_none() {
+        slot.feature = take_spare(ctx.flags);
+        kept = slot.feature.is_some();
+    }
     if slot.feature.as_ref().is_some_and(|f| {
         f.output == request.output
             && f.quality == request.quality
@@ -1475,6 +1515,9 @@ fn ensure_feature(
             && (f.auto_exposure || !request.auto_exposure)
             && f.packed == request.packed
     }) {
+        if kept {
+            tracing::info!("DLSS: feature kept from the title's previous context, none made");
+        }
         return (slot.feature.clone(), false);
     }
     // A refused request can coexist with a different, prewarmed SR
@@ -1482,15 +1525,18 @@ fn ensure_feature(
     if slot.refused == Some(request) {
         return (None, false);
     }
+    // Release the outgoing feature before making its replacement, so a mode change
+    // does not hold both in VRAM at once (#1656). It was replaced either way, even
+    // when the new one is refused. Dropping the last share calls NGX and takes its
+    // lock, the same slot-then-NGX order as the creation below.
+    drop(slot.feature.take());
     let feature = {
         let _held = lock();
         make_feature(ngx, ctx, raw, request).map(Arc::new)
     };
     slot.refused = feature.is_none().then_some(request);
-    let old = std::mem::replace(&mut slot.feature, feature.clone());
-    // Dropping the last share calls NGX and takes its lock.
+    slot.feature.clone_from(&feature);
     drop(slot);
-    drop(old);
     (feature, true)
 }
 
@@ -1937,6 +1983,7 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
                 if evaluated_reset.is_some() {
                     if !keep_sr_with_rr() {
                         release_idle(&ctx.feature);
+                        drop_spare();
                     } else if made && crate::enabled_by_default("LARP_RR_PREWARM_SR") {
                         let mut slot = ctx.feature.lock().unwrap_or_else(|e| e.into_inner());
                         if let Some(sr) = standby_request(request, slot.feature.is_some(), slot.refused)
@@ -1966,6 +2013,7 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
             }
         }
 
+        let mut road_active = false;
         if evaluated_reset.is_none() {
             if !crate::rr::ready() && release_idle(&ctx.rr_feature) {
                 crate::rr::release_guides();
@@ -1980,6 +2028,9 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
             let map = Map { params: feature.params as *mut Params, layout: ngx.layout };
             crate::cardzones::own(list, "layer: DLSS upscale");
             let sr_reset = reset || crate::rr::switching(false);
+            let road = crate::asphalt::run(list, state, color, depth, title_depth as usize, render, None);
+            road_active = road.is_some();
+            let color = road.as_ref().map_or(color, |(tex, _)| tex.as_raw());
             let sr_reactive = bias_mask::for_dispatch(false, reactive, None);
             let result = {
                 let _held = lock();
@@ -1990,6 +2041,9 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
                     unsafe { (ngx.evaluate)(raw, feature.handle as *const c_void, map.params, std::ptr::null()) }
                 })
             };
+            if let Some((_, restore)) = road {
+                crate::barriers::record_textures(&list.list, &[restore]);
+            }
             state.after_foreign(list);
             list.hold(Box::new(feature));
             evaluated_reset = result.map_err(|result| once_failed("evaluating", result)).ok();
@@ -2011,7 +2065,13 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
                 );
             }
             if let Some((src, strength, mode)) = sharpen_src {
-                crate::sharpen::record_from(list, state, &src, out, hdr, strength, mode);
+                let fixed = if road_active {
+                    crate::asphalt::run(list, state, src.as_raw(), depth, title_depth as usize, render, Some(upscale))
+                } else {
+                    None
+                };
+                let input = fixed.as_ref().map_or(&src, |(t, _)| t);
+                crate::sharpen::record_from(list, state, input, out, hdr, strength, mode);
             }
             // The frame's depth, motion vectors and camera, for the frame
             // generated at its present.
@@ -2104,6 +2164,30 @@ mod tests {
         Console, DLSS, FSR, OWN, QUALITY, XESS, feature_request, scaled_size, native_allowed, perf_quality,
         resolved_scale, sanitize_pre_exposure,
     };
+
+    #[test]
+    fn a_kept_feature_goes_only_to_a_context_with_its_flags_and_starts_afresh() {
+        // (No NGX in the tests: dropping these releases nothing.)
+        let feature = || {
+            std::sync::Arc::new(super::Feature {
+                handle: 0,
+                params: 0,
+                render: [2, 2],
+                output: [4, 4],
+                quality: 2,
+                auto_exposure: true,
+                packed: None,
+                last_evaluated: std::sync::atomic::AtomicU64::new(7),
+            })
+        };
+        super::keep_spare(0x29, feature());
+        assert!(super::take_spare(0x09).is_none());
+        assert!(super::take_spare(0x29).is_none(), "a mismatch releases it");
+        super::keep_spare(0x29, feature());
+        let kept = super::take_spare(0x29).expect("the same flags");
+        // u64::MAX + 1 matches no dispatch, so the next one resets the history.
+        assert_eq!(kept.last_evaluated.load(std::sync::atomic::Ordering::Relaxed), u64::MAX);
+    }
 
     #[test]
     fn frame_history_forwards_the_evaluated_reset_across_gaps_and_switches() {
@@ -2282,21 +2366,25 @@ mod tests {
     }
 
     #[test]
-    fn series_s_native_requires_checked_pools_dlss_and_an_exact_supported_output() {
+    fn series_s_native_requires_checked_pools_dlss_or_fsr_and_an_exact_supported_output() {
         let s = Console::SeriesS;
         for (w, h) in [(1280, 720), (1280, 800), (1664, 936), (1680, 1050), (1920, 1080), (1920, 1200), (2560, 1440)] {
+            assert_eq!(resolved_scale(1.0, s, FSR, Some((w, h))), 1.0);
+            assert_eq!(scaled_size(w as i32, h as i32, 1.0, FSR), (w as i32, h as i32));
             assert_eq!(resolved_scale(1.0, s, DLSS, Some((w, h))), 1.0);
             assert_eq!(scaled_size(w as i32, h as i32, 1.0, DLSS), (w as i32, h as i32));
         }
         for output in [None, Some((0, 0)), Some((2560, 1600)), Some((3840, 2160))] {
+            assert_eq!(resolved_scale(1.0, s, FSR, output), QUALITY);
             assert!(!native_allowed(s, DLSS, output));
             assert_eq!(resolved_scale(1.0, s, DLSS, output), QUALITY);
         }
         let ok = Some((1280, 720));
-        for backend in [OWN, FSR, XESS] {
+        for backend in [OWN, XESS] {
             assert_eq!(resolved_scale(1.0, s, backend, ok), QUALITY);
         }
         for scale in [0.98, 0.99] {
+            assert_eq!(resolved_scale(scale, s, FSR, ok), QUALITY);
             assert_eq!(resolved_scale(scale, s, DLSS, ok), QUALITY);
         }
         for scale in [0.77, QUALITY, 0.58, 0.5, 1.0 / 3.0] {
@@ -2304,6 +2392,8 @@ mod tests {
         }
         assert_eq!(resolved_scale(1.0, Console::SeriesX, DLSS, None), 1.0);
         assert_eq!(resolved_scale(1.0, Console::SeriesX, FSR, None), 1.0);
+        assert_eq!(scaled_size(1920, 1080, 1.0, FSR), (1920, 1080));
+        assert_eq!(scaled_size(1920, 1080, QUALITY, FSR), (1280, 720));
     }
 
     #[test]

@@ -747,6 +747,18 @@ unsafe fn holds_object(out: *const u32) -> bool {
         }
 }
 
+/// Tells [`super::shown`] of a lookup: the live icons' probe, or an icon
+/// class of the title's by its number.
+fn note_shown(name: &[u8]) {
+    if name == LOOK_PROBE {
+        super::shown::note_probe();
+    } else if name.starts_with(ICON_CLASS)
+        && let Some(number) = icon_number(name)
+    {
+        super::shown::note_icon(number);
+    }
+}
+
 /// In place of the UI runtime's `ApplicationDomain.getDefinition(name)`:
 /// an icon class of the title's is looked up as the look picked now
 /// ([`redirected`]); the title's own name when that lookup does not answer
@@ -757,6 +769,9 @@ unsafe extern "system" fn class_lookup(vm: usize, domain: usize, out: *mut u32, 
     let asked = (!out.is_null() && !name.is_null() && len > 0 && len <= 256)
         // SAFETY: the caller's string data, `len` bytes long, alive for the call.
         .then(|| unsafe { std::slice::from_raw_parts(name, len as usize) });
+    if let Some(asked) = asked {
+        note_shown(asked);
+    }
     if let Some(alternate) = asked.and_then(redirected) {
         // SAFETY: the title's arguments, with a name of ours that lives as
         // long as the process.

@@ -277,6 +277,15 @@ fn hash_source_normalized(hash: &mut blake3::Hasher, source: &str) {
 // Include the *effective* kill policy, which varies by Radeon generation
 // even when the environment is identical (vodka-rdna 48f5910).
 pub(crate) fn hash_amd_settings(hash: &mut blake3::Hasher) {
+    // The ray-query stubs (`host.rs`, `set_ray_query_stub_for`) and the programs whose stubs
+    // hit change what the listed programs translate to.
+    if larp_shader::emit::ray_query_stub() {
+        hash.update(b"rq-stub");
+        for h in larp_shader::emit::ray_query_stub_hit_list() {
+            hash.update(&h.to_le_bytes());
+        }
+        hash.update(&[0]);
+    }
     if larp_shader::emit::host_is_amd() {
         hash.update(b"amd");
         // RDNA 2 needs per-lane descriptor indices in one additional program,

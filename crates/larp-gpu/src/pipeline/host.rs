@@ -113,6 +113,11 @@ impl GraphicsState {
             && self.depth_format != DXGI_FORMAT_UNKNOWN
             && self.targets.NumRenderTargets > 0
     }
+
+    /// Whether it draws into a colour target (not a depth-only pass).
+    pub(crate) fn has_colour_targets(&self) -> bool {
+        self.targets.NumRenderTargets > 0
+    }
 }
 
 /// Integer render target formats: D3D12 cannot blend into them.
@@ -1114,7 +1119,8 @@ impl HostPipeline {
                 promoted_uav_bundle: None,
                 root_srvs: Vec::new(),
                 root_uavs: Vec::new(),
-                walks_listed: !t.root_srvs.iter().any(|&s| larp_shader::emit::sites::is_rtas_slot(s))
+                walks_listed: !larp_shader::emit::ray_query_stub()
+                    && !t.root_srvs.iter().any(|&s| larp_shader::emit::sites::is_rtas_slot(s))
                     && u64::from_str_radix(&shader.hash, 16).is_ok_and(larp_shader::emit::sites::listed),
                 heap_structures: !stage_fallback
                     && !lean
@@ -2334,6 +2340,7 @@ mod tests {
             translated: OnceLock::new(),
             unreplaced: OnceLock::new(),
             quad: OnceLock::new(),
+            stores_any: OnceLock::new(),
         })
     }
 

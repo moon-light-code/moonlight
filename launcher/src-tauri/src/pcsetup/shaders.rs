@@ -23,6 +23,16 @@ pub fn resolve_shader_replace_dir(config: &Config, root: &Path) -> Option<PathBu
     crate::platform::shader_dir(root)
 }
 
+/// The `shader-replace` folder next to vodka.exe, when the configured one holds no shader at all (the install
+/// folder picked in its place): without the replacements some programs do not run and mirrors, glass and eyes
+/// render wrong (#1077). A folder with any pack in it, VODKA's or not, is the user's choice and stays.
+pub fn shipped_instead(configured: &Path, root: &Path) -> Option<PathBuf> {
+    let chosen = audit_shader_replace(configured);
+    let shipped = root.join("shader-replace");
+    (chosen.vodka_files == 0 && chosen.foreign_dxil == 0 && audit_shader_replace(&shipped).vodka_files > 0)
+        .then_some(shipped)
+}
+
 /// Common filename grammar. Only the updater accepts future sidecar types.
 pub(crate) fn shader_extension(name: &str) -> Option<&str> {
     let mut parts = name.split('.');

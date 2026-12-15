@@ -2332,6 +2332,25 @@ fn host_texture(
     };
     let pooled = std::cell::Cell::new(false);
     let in_pool = if at != 0 { crate::poolheap::texture(at, &plain) } else { None };
+    let placed_rt = {
+        use windows::Win32::Graphics::Dxgi::Common::{
+            DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB,
+            DXGI_FORMAT_R10G10B10A2_UNORM,
+        };
+        // Opt-in (`LARP_PLACED_RT=1`): on an RTX 5070 the committed targets took no more than
+        // placed ones, and an RTX 3060 Ti showed foliage and shoreline artifacts (#989, #1533).
+        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *ON.get_or_init(|| larp_shader::emit::host_nvidia() && placed_rt_asked(std::env::var("LARP_PLACED_RT").ok().as_deref()))
+            && desc1.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D
+            && d.flags & TARGET != 0
+            && matches!(
+                desc1.Format,
+                DXGI_FORMAT_R8G8B8A8_UNORM
+                    | DXGI_FORMAT_R8G8B8A8_UNORM_SRGB
+                    | DXGI_FORMAT_B8G8R8A8_UNORM
+                    | DXGI_FORMAT_R10G10B10A2_UNORM
+            )
+    };
     // A read-only texture (no target, depth or unordered flag) is created
     // not resident and handed to the paging queue, the host queues waiting
     // for it (`crate::residency`, `LARP_ASYNC_RESIDENT`): its creation then
@@ -2387,7 +2406,10 @@ fn host_texture(
             };
             let held = |t: &ID3D12Resource| match place {
                 crate::poolheap::Where::Placed(pool_heap, _) => crate::poolheap::hold(t, pool_heap),
-                crate::poolheap::Where::Tiled(pool_heap, tiles) => crate::poolheap::map(t, pool_heap, tiles),
+                // (Held too, so that `poolheap::pooled` knows the tiled ones.)
+                crate::poolheap::Where::Tiled(pool_heap, tiles) => {
+                    crate::poolheap::map(t, pool_heap, tiles) && crate::poolheap::hold(t, pool_heap)
+                }
             };
             match (made, texture.take()) {
                 (Ok(()), Some(t)) if held(&t) => {
@@ -2406,6 +2428,51 @@ fn host_texture(
                              once; counted)"
                         );
                     });
+                }
+            }
+        }
+        // On RTX 50-series (Blackwell) NVIDIA GPUs, committed 2D render targets in
+        // RGBA8/BGRA8/RGB10A2 formats allocate at 3.0x size via CreateCommittedResource3
+        // (#989). Placing them in an exact-sized private heap avoids the driver bloat.
+        if placed_rt {
+            const PRIVATE_RT_HEAP_KEY: windows::core::GUID =
+                windows::core::GUID::from_u128(0x989e_4b12_7c3a_4f51_8a62_1d3e_5b7c_9890);
+            let _zone = larp_tracy::zone!("host texture: placed RT private heap");
+            // SAFETY: a plain query on a live device for a single resource description.
+            let info = unsafe { device.GetResourceAllocationInfo2(0, 1, &desc1, None) };
+            if info.SizeInBytes != u64::MAX && info.SizeInBytes != 0 && info.Alignment != 0 {
+                let heap_desc = D3D12_HEAP_DESC {
+                    SizeInBytes: info.SizeInBytes,
+                    Properties: heap,
+                    Alignment: info.Alignment,
+                    Flags: heap_flags.get() | D3D12_HEAP_FLAG_ALLOW_ONLY_RT_DS_TEXTURES,
+                };
+                let mut private_heap: Option<ID3D12Heap> = None;
+                // SAFETY: plain heap creation; its lifetime is bound to the placed
+                // texture via private data below.
+                if unsafe { host.device.CreateHeap(&heap_desc, &mut private_heap) }.is_ok()
+                    && let Some(private_heap) = private_heap
+                {
+                    // SAFETY: as the committed creation below, placed at offset 0 of a
+                    // private heap sized by `GetResourceAllocationInfo2`.
+                    let made = unsafe {
+                        device.CreatePlacedResource2(
+                            &private_heap,
+                            0,
+                            &desc1,
+                            D3D12_BARRIER_LAYOUT(state as i32),
+                            clear_value.as_ref().map(|v| std::ptr::from_ref(v).cast()),
+                            (!formats.is_empty()).then_some(formats.as_slice()),
+                            &mut texture,
+                        )
+                    };
+                    if let (Ok(()), Some(t)) = (made, texture.take()) {
+                        // SAFETY: a plain call on a live object; the texture holds a
+                        // reference to its private heap until destroyed.
+                        if unsafe { t.SetPrivateDataInterface(&PRIVATE_RT_HEAP_KEY, &private_heap) }.is_ok() {
+                            return Ok(Some(t));
+                        }
+                    }
                 }
             }
         }
@@ -3518,6 +3585,24 @@ static RESOURCE_FUNCTIONS: Table<32> = {
     f[14] = heap_properties as *const (); // 0x70
     Table(f)
 };
+
+/// `LARP_PLACED_RT`: on only when set to `1`, `on`, `true` or `yes`.
+fn placed_rt_asked(value: Option<&str>) -> bool {
+    value.map(str::trim).is_some_and(|v| v == "1" || ["on", "true", "yes"].iter().any(|w| v.eq_ignore_ascii_case(w)))
+}
+
+#[cfg(test)]
+mod placed_rt_tests {
+    #[test]
+    fn placed_render_targets_are_opt_in() {
+        for off in [None, Some(""), Some("0"), Some("off"), Some("maybe")] {
+            assert!(!super::placed_rt_asked(off), "{off:?}");
+        }
+        for on in ["1", " on ", "TRUE", "yes"] {
+            assert!(super::placed_rt_asked(Some(on)), "{on}");
+        }
+    }
+}
 
 #[cfg(test)]
 mod placed_mip_tests {

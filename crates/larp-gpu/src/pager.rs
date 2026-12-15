@@ -1575,6 +1575,11 @@ fn elastic_arm(arena: u64) {
     ELASTIC_MOST.store(own.max(arena), Relaxed);
 }
 
+/// Whether the budget still has somewhere to rise to: below the arena's size, with the card under its target.
+fn may_rise(budget: u64, most: u64, card: u64, room: u64, target: u64) -> bool {
+    budget < most && card.saturating_sub(room) + ELASTIC_STEP <= target
+}
+
 /// The elastic budget's next value: `budget` now, `base` and `most` its
 /// bounds, the pool's use `used`, refusals for the budget this frame,
 /// `calm` frames without any, and the card's use against its target, of it
@@ -1591,7 +1596,7 @@ fn elastic_next(
     room: u64,
     target: u64,
 ) -> u64 {
-    if refused > 0 && card.saturating_sub(room) + ELASTIC_STEP <= target && budget < most {
+    if refused > 0 && may_rise(budget, most, card, room, target) {
         return (budget + ELASTIC_STEP).min(most);
     }
     if budget > base && refused == 0 && (calm >= ELASTIC_CALM || card > target) {
@@ -1749,6 +1754,14 @@ mod tests {
             map[4 + 3 * i] = size;
         }
         map
+    }
+
+    #[test]
+    fn refusals_are_a_shortage_only_where_the_budget_cannot_rise() {
+        const GIB: u64 = 1 << 30;
+        assert!(may_rise(4 * GIB, 8 * GIB, 12 * GIB, 0, 22 * GIB));
+        assert!(!may_rise(8 * GIB, 8 * GIB, 12 * GIB, 0, 22 * GIB), "at the arena's size");
+        assert!(!may_rise(4 * GIB, 8 * GIB, 22 * GIB, 0, 22 * GIB), "the card is full");
     }
 
     #[test]

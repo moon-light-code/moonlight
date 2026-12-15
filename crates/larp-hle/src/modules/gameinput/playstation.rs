@@ -230,6 +230,12 @@ pub(super) fn clear_triggers() {
     *HOOKED
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner) = Triggers::default();
+    clear_trigger_rumble();
+}
+
+/// Drops only the trigger rumble (vibration through the trigger motors). The
+/// title's adaptive trigger resistance is not vibration, so it stays (#1691).
+pub(super) fn clear_trigger_rumble() {
     *LEVELS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner) = Triggers::default();
@@ -399,10 +405,9 @@ pub(super) fn set_live_trigger_intensity(spec: &str) {
 /// built any this frame, otherwise the trigger levels GameInput's
 /// `SetRumble` carries, scaled by the active [`trigger_intensity`].
 pub(super) fn triggers() -> Triggers {
-    if RELEASING.load(std::sync::atomic::Ordering::Acquire)
-        || !super::Feedback::current().enabled()
-        || !enabled()
-    {
+    // A zero Vibration & Haptics Strength mutes trigger rumble but not the adaptive
+    // trigger resistance, which keeps following the launcher's trigger setting (#1691).
+    if RELEASING.load(std::sync::atomic::Ordering::Acquire) || !enabled() {
         return Triggers::default();
     }
     // Debug sanity modes (`LARP_DS_TRIGGERS=2` test, `3` demo) bypass intensity
@@ -416,7 +421,12 @@ pub(super) fn triggers() -> Triggers {
     if intensity == super::ps5_trigger::Intensity::Off {
         return Triggers::default();
     }
-    let raw = per_trigger(lock_triggers(&HOOKED), lock_triggers(&LEVELS));
+    let levels = if super::Feedback::current().enabled() {
+        lock_triggers(&LEVELS)
+    } else {
+        Triggers::default()
+    };
+    let raw = per_trigger(lock_triggers(&HOOKED), levels);
     Triggers {
         left: super::ps5_trigger::scale_encoded(raw.left, intensity),
         right: super::ps5_trigger::scale_encoded(raw.right, intensity),
@@ -716,7 +726,6 @@ unsafe fn capture(base: usize, list: *const std::ffi::c_void) {
     let in_image = |address: usize, size: usize| {
         address >= base && address.saturating_add(size) <= base.saturating_add(IMAGE_MAX)
     };
-    let feedback = super::Feedback::current();
     let mut found = lock_triggers(&HOOKED);
     for index in 0..count as usize {
         // SAFETY: checked pointer array.
@@ -771,13 +780,11 @@ unsafe fn capture(base: usize, list: *const std::ffi::c_void) {
         let bytes = super::ps5_trigger::encode(effect);
         *slot = if bytes[0] == 0x05 { [0; 11] } else { bytes };
     }
-    // Always process lightbar events above, even with feedback muted.
-    let mut hooked = HOOKED
+    // Lightbar events above and trigger resistance are kept even with feedback
+    // muted: a zero strength mutes vibration, not the adaptive triggers (#1691).
+    *HOOKED
         .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if feedback.allows() {
-        *hooked = found;
-    }
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = found;
 }
 
 /// The D-pad hat (low nibble of the first button byte): 0 up, clockwise in

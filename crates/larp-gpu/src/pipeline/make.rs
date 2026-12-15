@@ -307,6 +307,10 @@ fn preload_allowed_for(tier: u8) -> bool {
     allowed
 }
 
+/// What the workers are making now, named when memory runs low: a compile
+/// that takes all of it is one of these (#1079).
+static COMPILING: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
 /// Evidence for the two drop messages only. A preload tier is eligibility,
 /// not the worker's decision, and neither proves a driver cache hit.
 #[cfg(feature = "diagnostics")]
@@ -374,6 +378,9 @@ pub(crate) struct Pending {
     /// first and the last frame ([`note_dropped`]).
     #[cfg(feature = "diagnostics")]
     dropped: Mutex<Option<(u64, u64, u64)>>,
+    /// When ([`crate::host::now_ms`]) a draw with it was first skipped while
+    /// a worker made it ([`skips_new`]); `u64::MAX` before that.
+    skipped_since: AtomicU64,
     #[cfg(feature = "diagnostics")]
     evidence: DropEvidence,
     /// The quad mask variant of this one's pipeline ([`Pending::quad_of`]),
@@ -422,6 +429,7 @@ impl Pending {
             warmed: AtomicBool::new(false),
             #[cfg(feature = "diagnostics")]
             dropped: Mutex::new(None),
+            skipped_since: AtomicU64::new(u64::MAX),
             #[cfg(feature = "diagnostics")]
             evidence: DropEvidence::default(),
             base: None,
@@ -443,6 +451,7 @@ impl Pending {
             warmed: AtomicBool::new(false),
             #[cfg(feature = "diagnostics")]
             dropped: Mutex::new(None),
+            skipped_since: AtomicU64::new(u64::MAX),
             #[cfg(feature = "diagnostics")]
             evidence: DropEvidence::default(),
             base: Some(base.clone()),
@@ -477,6 +486,10 @@ impl Pending {
     /// What identifies it across runs ([`key_of`]).
     pub(crate) fn key(&self) -> &str {
         &self.key
+    }
+
+    fn is_made(&self) -> bool {
+        self.made.get().is_some()
     }
 
     // A retained pipeline stays in MAKING after publication. A failed
@@ -616,7 +629,10 @@ impl Pending {
                 &KEPT_FOR_DRAWS
             };
             kept.fetch_add(u64::from(made.is_some()), Ordering::Relaxed);
-            let _ = self.made.set(made);
+            let live = made.is_some();
+            if self.made.set(made).is_ok() {
+                note_made_after_skips(self, live);
+            }
             // Full fence before reading `DONE_WAITERS` in `notify_done` so a waiter
             // that increments `DONE_WAITERS` before re-checking `self.made.get()`
             // can never miss a wakeup.
@@ -980,8 +996,14 @@ pub(crate) fn ready(p: &Arc<Pending>) -> Option<&HostPipeline> {
         // them (#1640), eliminating multi-second title-thread stalls.
         let skip_quad = p.base.is_some() && !p.lasting() && !quad_variant_waits();
         if !skip_quad && (!p.is_async_geometry() || wait_all_graphics()) {
-            wait_for(p, frame);
+            if skips_new(p) {
+                skip_new(p, frame);
+            } else {
+                wait_for(p, frame);
+            }
         }
+    } else if skips_new(p) {
+        skip_new(p, frame);
     } else {
         wait(p, frame);
         if p.made.get().is_none() && p.lasting() && p.asked.load(Ordering::Relaxed) == frame {
@@ -1006,6 +1028,132 @@ pub(crate) fn ready(p: &Arc<Pending>) -> Option<&HostPipeline> {
         }
     }
     result?.as_ref()
+}
+
+/// Opt-in (`LARP_PIPELINE_SKIP_NEW_MS=<ms>`; unset or 0 keeps the default
+/// waits; port of larp #5350): in play (the title's render phases built,
+/// [`wait_until_all_made`]), a draw that would wait for a graphics pipeline
+/// new to the cache is skipped while a worker makes it, for up to `<ms>` from
+/// its first skip, and waits as before after that. Only where VODKA still
+/// waits ([`ready`]): its depth-tested geometry is already drawn without
+/// waiting (`is_async_geometry`).
+///
+/// New to the cache: no start warmed it ([`Pending::warmed`], also set for one
+/// the cold-PSO eviction took) and the warm manifest names no blob of it, so
+/// its making is the host driver's full compile (0.1 to 0.7 s for a mesh and
+/// pixel pipeline in larp's runs) on the drawing thread. Before skipping,
+/// the draw waits up to [`SKIP_NEW_WAIT`] per frame (all threads, a budget of
+/// its own) for the worker: a pipeline the driver compiled before comes from
+/// its own cache in about a millisecond. Never skipped ([`may_skip`]):
+/// lasting pipelines (dispatches, bakes), quad mask variants, draws with no
+/// colour target (the shadow cache's depth passes stay synchronous, as VODKA
+/// keeps them), draws whose programs can store anything besides their
+/// targets' pixels, draws at the menu's hold or with no workers. A skipped
+/// draw is an object missing for the length of its first compile; what it
+/// would have added to a target the title keeps across frames stays missing
+/// until the title draws that again.
+fn skip_new_for() -> Option<Duration> {
+    static FOR: OnceLock<Option<Duration>> = OnceLock::new();
+    *FOR.get_or_init(|| {
+        let ms = std::env::var("LARP_PIPELINE_SKIP_NEW_MS").ok().and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(0);
+        let limit = (ms > 0).then(|| Duration::from_millis(ms));
+        if limit.is_some() {
+            tracing::info!(
+                limit_ms = ms,
+                "pipelines: in play, draws with a pipeline new to the cache are skipped while a worker makes it \
+                 (LARP_PIPELINE_SKIP_NEW_MS)"
+            );
+        }
+        limit
+    })
+}
+
+/// What a frame's draws with new pipelines wait, in all, for workers before
+/// they are skipped ([`skips_new`]).
+const SKIP_NEW_WAIT: Duration = Duration::from_millis(4);
+
+/// The title's render phases are built ([`wait_until_all_made`]): it plays.
+static PHASES_DONE: AtomicBool = AtomicBool::new(false);
+
+/// Whether skipping a draw is allowed `now_ms` when its first skip was
+/// `first_ms` (`u64::MAX`: none yet) and skips may last `limit_ms`.
+fn skip_window_open(first_ms: u64, now_ms: u64, limit_ms: u64) -> bool {
+    first_ms == u64::MAX || now_ms.saturating_sub(first_ms) < limit_ms
+}
+
+/// Whether this draw with `p`, not made yet, may be skipped ([`skip_new_for`])
+/// after its short wait.
+fn skips_new(p: &Pending) -> bool {
+    let Some(limit) = skip_new_for() else { return false };
+    if p.base.is_some() || wait_all_graphics() || startup_active() || !PHASES_DONE.load(Ordering::Relaxed) || !may_skip(p) || !workers() {
+        return false;
+    }
+    skip_window_open(p.skipped_since.load(Ordering::Relaxed), crate::host::now_ms(), limit.as_millis() as u64)
+}
+
+/// Whether a draw with `p` may be skipped at all while it is made
+/// ([`skip_new_for`]): new to the cache, not lasting, with a colour target,
+/// and no program of it can store anything ([`super::Shader::stores_anything`]).
+fn may_skip(p: &Pending) -> bool {
+    !p.lasting()
+        && !p.warmed.load(Ordering::Relaxed)
+        && p.graphics_state().is_some_and(GraphicsState::has_colour_targets)
+        && !p.shaders.iter().any(|s| s.stores_anything())
+        && super::manifest::expected(&p.key).is_none()
+}
+
+/// Waits up to what is left of the frame's [`SKIP_NEW_WAIT`] (all threads)
+/// for a worker to make `p`; the draw is skipped if it is not made then.
+fn skip_new(p: &Pending, frame: u64) {
+    static SPENT: Mutex<(u64, Duration)> = Mutex::new((u64::MAX, Duration::ZERO));
+    let left = {
+        let mut spent = SPENT.lock().unwrap_or_else(|e| e.into_inner());
+        if spent.0 != frame {
+            *spent = (frame, Duration::ZERO);
+        }
+        let left = SKIP_NEW_WAIT.saturating_sub(spent.1);
+        spent.1 += left;
+        left
+    };
+    let started = Instant::now();
+    until_made(p, left);
+    let unused = left.saturating_sub(started.elapsed());
+    {
+        let mut spent = SPENT.lock().unwrap_or_else(|e| e.into_inner());
+        if spent.0 == frame {
+            spent.1 = spent.1.saturating_sub(unused);
+        }
+    }
+    if !p.is_made()
+        && p.skipped_since.compare_exchange(u64::MAX, crate::host::now_ms(), Ordering::Relaxed, Ordering::Relaxed).is_ok()
+    {
+        SKIPPED_NEW.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+/// Pipelines new to the cache whose draws were skipped while a worker made
+/// them ([`skips_new`]), and those made since.
+static SKIPPED_NEW: AtomicU64 = AtomicU64::new(0);
+static SKIPPED_NEW_MADE: AtomicU64 = AtomicU64::new(0);
+
+/// Says, for the first 16 and then at each power of two, how long draws
+/// with a new pipeline were skipped before it was made.
+fn note_made_after_skips(p: &Pending, made: bool) {
+    let first = p.skipped_since.load(Ordering::Relaxed);
+    if first == u64::MAX {
+        return;
+    }
+    let nth = SKIPPED_NEW_MADE.fetch_add(1, Ordering::Relaxed) + 1;
+    if nth <= 16 || nth.is_power_of_two() {
+        tracing::info!(
+            ms = crate::host::now_ms().saturating_sub(first),
+            made,
+            shaders = ?p.shaders,
+            nth,
+            new_pipelines_skipped = SKIPPED_NEW.load(Ordering::Relaxed),
+            "pipeline: draws with a new pipeline were skipped while a worker made it"
+        );
+    }
 }
 
 /// `LARP_WAIT_PIPELINES=1` forces synchronous waits even on depth-tested world
@@ -2020,12 +2168,14 @@ pub fn wait_until_all_made() {
     let began = Instant::now();
     let waiting = WAITING.load(Ordering::Relaxed);
     feeder();
+    PHASES_DONE.store(false, Ordering::Relaxed);
     set_worker_phase(&AT_PHASES, true);
     sync_driver_compiler_priority(true);
     while phases_pending(&LISTING, &WAITING) {
         std::thread::sleep(Duration::from_millis(50));
     }
     set_worker_phase(&AT_PHASES, false);
+    PHASES_DONE.store(true, Ordering::Relaxed);
     sync_driver_compiler_priority(false);
     super::shed_dxil();
     let held_ms = began.elapsed().as_millis() as u64;
@@ -2215,6 +2365,7 @@ fn progress() {
                         preload_ram_skipped = PRELOAD_RAM_SKIPPED.load(Ordering::Relaxed),
                         "pipelines: startup queue drained, switching to steady workers"
                     );
+                    super::blobs::report_startup_cache();
                     super::shed_dxil();
                 }
                 if !HOLD.load(Ordering::Relaxed) {
@@ -2473,6 +2624,7 @@ impl Queue {
                         avail_commit_mb = commit >> 20,
                         avail_phys_mb = phys >> 20,
                         workers = next.slots(usize::MAX),
+                        compiling = ?*COMPILING.lock().unwrap_or_else(|e| e.into_inner()),
                         "host pipeline workers: low Windows memory headroom, throttling bulk compile"
                     );
                 }
@@ -3015,8 +3167,87 @@ fn worker_count() -> WorkerPlan {
 /// physical free RAM (`ullAvailPhys`): monitoring both prevents high-core
 /// compile bursts from exhausting physical RAM and disk-thrashing a System
 /// Managed pagefile while virtual commit still looks healthy (#239).
+///
+/// A System Managed pagefile only grows once commit presses on its limit, so the
+/// commit side counts the room it can still grow into: compiles throttled before
+/// that point kept Windows from ever growing it, stuck at 1-2 workers (#1657).
 pub(crate) fn avail_memory_headroom() -> Option<(u64, u64)> {
-    memory_status().map(|m| (m.ull_avail_page_file, m.ull_avail_phys))
+    memory_status().map(|m| {
+        let commit = growable_commit(
+            m.ull_avail_page_file,
+            m.ull_total_page_file,
+            m.ull_total_phys,
+            system_managed_pagefile(),
+        );
+        (commit, m.ull_avail_phys)
+    })
+}
+
+/// Most commit growth counted for a System Managed pagefile.
+const PAGEFILE_GROWTH_CAP: u64 = 16 << 30;
+
+/// Commit headroom plus what a System Managed pagefile can still grow by: Windows
+/// grows it up to three times the RAM. The pagefile's present size is the commit
+/// limit beyond physical RAM.
+fn growable_commit(avail_commit: u64, commit_limit: u64, total_phys: u64, managed: bool) -> u64 {
+    if !managed {
+        return avail_commit;
+    }
+    let pagefile = commit_limit.saturating_sub(total_phys);
+    let growth = total_phys.saturating_mul(3).saturating_sub(pagefile).min(PAGEFILE_GROWTH_CAP);
+    avail_commit.saturating_add(growth)
+}
+
+/// Whether every pagefile in `PagingFiles` is System Managed (`?:\pagefile.sys`, or a
+/// path with no sizes or `0 0`). Read once.
+fn system_managed_pagefile() -> bool {
+    static MANAGED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *MANAGED.get_or_init(|| paging_files().is_some_and(|entries| pagefiles_system_managed(&entries)))
+}
+
+fn pagefiles_system_managed(entries: &[String]) -> bool {
+    let mut any = false;
+    for entry in entries.iter().map(|e| e.trim()).filter(|e| !e.is_empty()) {
+        let sizes: Vec<&str> = entry.split_whitespace().skip(1).collect();
+        if !(sizes.is_empty() || sizes == ["0", "0"]) {
+            return false;
+        }
+        any = true;
+    }
+    any
+}
+
+/// The `PagingFiles` multi-string under Memory Management.
+fn paging_files() -> Option<Vec<String>> {
+    use windows_sys::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_MULTI_SZ, RegGetValueW};
+    let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
+    let key = wide(r"SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management");
+    let value = wide("PagingFiles");
+    let mut buffer = vec![0u16; 2048];
+    let mut bytes = (buffer.len() * 2) as u32;
+    // SAFETY: terminated strings and a buffer of `bytes` bytes.
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            key.as_ptr(),
+            value.as_ptr(),
+            RRF_RT_REG_MULTI_SZ,
+            std::ptr::null_mut(),
+            buffer.as_mut_ptr().cast(),
+            &mut bytes,
+        )
+    };
+    if status != 0 {
+        return None;
+    }
+    let len = (bytes as usize / 2).min(buffer.len());
+    Some(
+        buffer[..len]
+            .split(|&c| c == 0)
+            .filter(|s| !s.is_empty())
+            .map(String::from_utf16_lossy)
+            .collect(),
+    )
 }
 
 const CRITICAL_BYTES: u64 = 1 << 30;
@@ -3424,7 +3655,15 @@ fn workers() -> bool {
 fn worker_makes(p: &Pending, asked: Instant, make: impl FnOnce(&Pending)) {
     let began = Instant::now();
     BUSY.fetch_add(1, Ordering::Relaxed);
+    let name = p.shaders.iter().map(|s| s.hash.as_str()).collect::<Vec<_>>().join("+");
+    COMPILING.lock().unwrap_or_else(|e| e.into_inner()).push(name.clone());
     p.make_with(make);
+    {
+        let mut compiling = COMPILING.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(at) = compiling.iter().position(|n| *n == name) {
+            compiling.swap_remove(at);
+        }
+    }
     BUSY.fetch_sub(1, Ordering::Relaxed);
     let ns = |d: Duration| u64::try_from(d.as_nanos()).unwrap_or(u64::MAX);
     WORKER_NS[0].fetch_add(ns(began - asked), Ordering::Relaxed);
@@ -3519,6 +3758,25 @@ mod tests {
     }
 
     #[test]
+    fn system_managed_pagefile_counts_its_growth_room() {
+        const GIB: u64 = 1 << 30;
+        // #1657: 32 GB RAM, a 4 GB System Managed pagefile, 1.6 GB of commit left.
+        let avail = 1_633 << 20;
+        let limit = 32 * GIB + 4 * GIB;
+        assert_eq!(growable_commit(avail, limit, 32 * GIB, false), avail);
+        assert_eq!(growable_commit(avail, limit, 32 * GIB, true), avail + PAGEFILE_GROWTH_CAP);
+        assert_eq!(BulkLimit::Full.update(Some(growable_commit(avail, limit, 32 * GIB, true))), BulkLimit::Full);
+        // Fully grown (three times the RAM): nothing more to count.
+        assert_eq!(growable_commit(avail, 4 * 8 * GIB, 8 * GIB, true), avail);
+        let entries = |list: &[&str]| list.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        assert!(pagefiles_system_managed(&entries(&["?:\\pagefile.sys"])));
+        assert!(pagefiles_system_managed(&entries(&["C:\\pagefile.sys 0 0"])));
+        assert!(!pagefiles_system_managed(&entries(&["C:\\pagefile.sys 4096 8192"])));
+        assert!(!pagefiles_system_managed(&entries(&["?:\\pagefile.sys", "D:\\pagefile.sys 1024 2048"])));
+        assert!(!pagefiles_system_managed(&[]));
+    }
+
+    #[test]
     fn amd_pipeline_exceptions_are_narrow_and_overridable() {
         assert_eq!(worker_limits(32, Some(128), None, true), (8, 8));
         assert_eq!(worker_limits(32, Some(128), None, false), (24, 24));
@@ -3567,6 +3825,20 @@ mod tests {
                 assert_eq!(policy.skip("cad3ecfdcdcf2a7d", true, || panic!("read twice")), skip);
             }
         }
+    }
+
+    #[test]
+    fn new_pipeline_skips_last_only_their_window() {
+        // No skip yet: open, whatever the time.
+        assert!(skip_window_open(u64::MAX, 0, 2000));
+        assert!(skip_window_open(u64::MAX, u64::MAX - 1, 2000));
+        // Within the window from the first skip, and not past it.
+        assert!(skip_window_open(10_000, 10_000, 2000));
+        assert!(skip_window_open(10_000, 11_999, 2000));
+        assert!(!skip_window_open(10_000, 12_000, 2000));
+        assert!(!skip_window_open(10_000, 50_000, 2000));
+        // A clock read before the first skip (another thread's) stays open.
+        assert!(skip_window_open(10_000, 9_000, 2000));
     }
 
     const GIB: u64 = 1 << 30;
@@ -3857,6 +4129,7 @@ mod tests {
             translated: OnceLock::new(),
             unreplaced: OnceLock::new(),
             quad: OnceLock::new(),
+            stores_any: OnceLock::new(),
         })
     }
 

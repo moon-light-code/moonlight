@@ -30,7 +30,6 @@ pub struct Definition {
 pub fn definitions() -> Vec<Definition> {
     SETTINGS
         .iter()
-        .filter(|def| !def.ini_only())
         .map(|def| Definition {
             key: def.key,
             label: def.label,
@@ -77,7 +76,7 @@ fn parse(text: &str) -> Values {
     {
         if let Some(def) = SETTINGS
             .iter()
-            .find(|def| !def.at_launch() && !def.ini_only() && def.key == key)
+            .find(|def| !def.at_launch() && def.key == key)
             && let Some(value) = parse_value(def, value)
         {
             if value == DEFAULT {
@@ -133,7 +132,7 @@ fn comment_only(line: &str) -> Option<String> {
 }
 
 fn rewrite(text: &str, changes: &Values) -> Result<String> {
-    let defs: HashMap<_, _> = SETTINGS.iter().filter(|def| !def.ini_only()).map(|def| (def.key, def)).collect();
+    let defs: HashMap<_, _> = SETTINGS.iter().map(|def| (def.key, def)).collect();
     for (key, value) in changes {
         let def = defs
             .get(key.as_str())
@@ -289,13 +288,12 @@ mod tests {
     }
 
     #[test]
-    fn ini_only_warp_is_preserved_but_unavailable_to_the_launcher() {
+    fn the_launcher_reads_and_writes_frame_warp() {
         let text = "[picture]\nframe_warp = on ; local experiment\n";
-        assert!(definitions().iter().all(|d| d.key != "frame_warp"));
-        assert!(!parse(text).contains_key("frame_warp"));
-        let changes = Values::from([("reflex".into(), "on".into())]);
-        assert!(rewrite(text, &changes).unwrap().contains("frame_warp = on ; local experiment"));
-        assert!(rewrite(text, &Values::from([("frame_warp".into(), "on".into())])).is_err());
+        assert!(definitions().iter().any(|d| d.key == "frame_warp"));
+        assert_eq!(parse(text).get("frame_warp").map(String::as_str), Some("on"));
+        let changes = Values::from([("frame_warp".into(), "off".into())]);
+        assert!(rewrite(text, &changes).unwrap().contains("frame_warp = off"));
     }
 
     #[test]

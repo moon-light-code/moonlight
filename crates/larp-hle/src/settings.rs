@@ -188,16 +188,23 @@ fn parse_scale_env(text: &str, min: f64, max: f64) -> Option<f64> {
     (v.is_finite() && (min..=max).contains(&v)).then_some(v)
 }
 
+/// LARP_UPSCALER_SCALE accepts one of the option's own values by its text
+/// (`quality`, any case) or a part of the output size as a number.
+fn parse_upscaler_scale_env(s: &Setting, text: &str) -> Option<f64> {
+    let t = text.trim();
+    s.choices
+        .iter()
+        .find(|c| c.text.eq_ignore_ascii_case(t))
+        .map(|c| c.value)
+        .or_else(|| t.parse::<f64>().ok().filter(|v| (0.33..=1.0).contains(v)))
+}
+
 /// The environment's value for `s`, if a variable fixes it.
 fn env(s: &Setting) -> Option<(String, f64)> {
     let var = s.env?;
     let text = std::env::var(var).ok()?;
     let value = match s.target {
-        Target::UpscalerScale => text
-            .trim()
-            .parse::<f64>()
-            .ok()
-            .filter(|v| (0.33..=1.0).contains(v)),
+        Target::UpscalerScale => parse_upscaler_scale_env(s, &text),
         Target::Field { .. } => text
             .trim()
             .parse::<u32>()
@@ -942,17 +949,21 @@ pub unsafe fn applying(block: *mut u8) {
 }
 
 /// The output this run's first settings apply made current.
+#[derive(Default)]
 struct RunOutput {
     /// The size the title makes its targets at, once (`(0, 0)` before it).
     size: (u32, u32),
     /// Whether that is the listed size put in place of one the title does
     /// not list ([`settle_output`]): kept so at every apply.
     fell_back: bool,
+    /// The budget hook confirmed room for a second buffer pair at 4K.
+    ui_reserved: bool,
 }
 
 static RUN_OUTPUT: std::sync::Mutex<RunOutput> = std::sync::Mutex::new(RunOutput {
     size: (0, 0),
     fell_back: false,
+    ui_reserved: false,
 });
 
 /// The run's output size in `block` (its width and height at `at`): read at
@@ -1000,14 +1011,15 @@ unsafe fn settle_output(
 
 /// Called once with the run's output size at the first settings apply,
 /// before the title makes its back buffers ([`on_output`]).
-static ON_OUTPUT: std::sync::OnceLock<Box<dyn Fn(u32, u32) + Send + Sync>> = std::sync::OnceLock::new();
+type OutputHook = Box<dyn Fn(u32, u32) -> bool + Send + Sync>;
+static ON_OUTPUT: std::sync::OnceLock<OutputHook> = std::sync::OnceLock::new();
 
 /// `f` is called once with the run's output size, at the title's first
 /// settings apply: the size whichever way it was chosen (the environment,
 /// or the title's own saved one), for what must be sized from it
 /// before the title makes its back buffers (`apps/larp` hooks'
-/// `backbuffer_budget`).
-pub fn on_output(f: impl Fn(u32, u32) + Send + Sync + 'static) {
+/// `backbuffer_budget`). Return true only if a separate UI set was reserved at 4K.
+pub fn on_output(f: impl Fn(u32, u32) -> bool + Send + Sync + 'static) {
     let _ = ON_OUTPUT.set(Box::new(f));
 }
 
@@ -1029,6 +1041,17 @@ fn any_size() -> bool {
     ANY_SIZE.get().is_some_and(|patched| patched())
 }
 
+/// Set when `larp-ultrawide` lays the UI out at a size other than the output
+/// (`apps/larp` mods; it counts once [`any_size`] says the patches are in).
+static SCALED_UI: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The UI then gets its own plane whatever output size the title saved: at a
+/// saved 4K the title would instead shrink the larger UI over its picture
+/// itself, which drew the HUD pixelated at 3440x1440 (#1046).
+pub fn scaled_ui() {
+    SCALED_UI.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// The largest of the title's own sizes inside `w` x `h` (the smallest of
 /// them when none fits).
 fn listed_within(w: u32, h: u32) -> (u32, u32) {
@@ -1048,9 +1071,8 @@ fn listed_within(w: u32, h: u32) -> (u32, u32) {
 /// that output expects (`apps/larp` hooks' `backbuffer_budget`), also for a
 /// size the title does not list (16:10): `larp-ultrawide` reads this layer's
 /// detour of the settings apply as a fork that forces 3840x2160 here, and
-/// maps its UI from that size; at 4K it is
-/// off, as the stock budget expects (a flag the title saved from a run at
-/// another size would otherwise stay on). The size is the run's, from its
+/// maps its UI from that size. At 4K only enable it when the budget hook
+/// confirmed room for both sets. The size is the run's, from its
 /// first apply: the title makes its back buffers once.
 ///
 /// # Safety
@@ -1066,7 +1088,7 @@ unsafe fn ui_layout(block: *mut u8, first: bool) {
     // SAFETY: inside the block (the table), by the caller.
     unsafe {
         settle_output(block, (width_at, height_at), first, &mut guard, any_size);
-        let run = &guard.size;
+        let run = guard.size;
         if first {
             println!(
                 "ui layout      output {}x{}; the title's UI plane as it came: on {}, {}x{}",
@@ -1076,13 +1098,15 @@ unsafe fn ui_layout(block: *mut u8, first: bool) {
                 read(block, 0x63C, Kind::U32),
                 read(block, 0x640, Kind::U32)
             );
-            if let Some(f) = ON_OUTPUT.get() {
-                f(run.0, run.1);
-            }
+            guard.ui_reserved = ON_OUTPUT.get().is_some_and(|f| f(run.0, run.1));
         }
-        match *run {
+        match run {
             (0, _) | (_, 0) => {}
-            (3840, 2160) => write(block, 0x638, Kind::Bool, 0.0),
+            size if !(separate_ui(size, guard.ui_reserved)
+                || (size == (3840, 2160) && SCALED_UI.load(std::sync::atomic::Ordering::Relaxed) && any_size())) =>
+            {
+                write(block, 0x638, Kind::Bool, 0.0);
+            }
             _ => {
                 write(block, 0x638, Kind::Bool, 1.0);
                 write(block, 0x63C, Kind::U32, 3840.0);
@@ -1090,6 +1114,10 @@ unsafe fn ui_layout(block: *mut u8, first: bool) {
             }
         }
     }
+}
+
+fn separate_ui(size: (u32, u32), reserved: bool) -> bool {
+    size != (3840, 2160) || reserved
 }
 
 /// At the entry of `frame_settings_mgr_update(manager)`, in a diagnostics
@@ -1233,6 +1261,39 @@ mod tests {
     use super::*;
 
     #[test]
+    fn upscaler_scale_env_takes_a_mode_word_or_a_number_within_bounds() {
+        let def = SETTINGS.iter().find(|d| d.target == Target::UpscalerScale).unwrap();
+        for (text, scale) in [
+            ("native", 1.0), ("ultra quality", 0.77), ("quality", 2.0 / 3.0),
+            ("balanced", 0.58), ("performance", 0.5), ("ultra performance", 1.0 / 3.0),
+            ("Quality", 2.0 / 3.0), ("PERFORMANCE", 0.5), (" balanced ", 0.58),
+            ("Ultra Performance", 1.0 / 3.0), ("\tultra quality\n", 0.77),
+        ] {
+            assert_eq!(parse_upscaler_scale_env(def, text), Some(scale), "{text}");
+        }
+        // Every word the option itself offers is taken, with its own value.
+        for choice in def.choices {
+            assert_eq!(parse_upscaler_scale_env(def, choice.text), Some(choice.value), "{}", choice.text);
+        }
+        for (text, scale) in [("0.33", 0.33), ("0.5", 0.5), (" 0.667 ", 0.667), ("0.77", 0.77), ("1", 1.0), ("1.0", 1.0)] {
+            assert_eq!(parse_upscaler_scale_env(def, text), Some(scale), "{text}");
+        }
+        for text in [
+            "", " ", "0", "0.32", "1.01", "2", "-0.5", "50%", "NaN", "inf", "default", "off", "dlss",
+            "ultra", "ultraquality", "ultra-quality", "ultra_performance", "ultra  quality", "quality mode", "high",
+        ] {
+            assert_eq!(parse_upscaler_scale_env(def, text), None, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn separate_ui_requires_a_confirmed_extra_budget_at_4k() {
+        assert!(separate_ui((3840, 2160), true));
+        assert!(!separate_ui((3840, 2160), false));
+        assert!(separate_ui((2560, 1440), false));
+    }
+
+    #[test]
     fn frame_rate_uses_the_effective_setting_and_keeps_the_title_default_separate() {
         let file = file::File::parse("[picture]\nframe_rate = 30\nframe_rate = 40\nframe_rate = 45\n");
         let mut opts = options(Path::new("settings.ini"), &file);
@@ -1318,7 +1379,7 @@ mod tests {
             input(0, false);
         };
         let row = SETTINGS.iter()
-            .filter(|s| s.page == larp_game::settings::Page::Picture && !s.at_launch() && !s.ini_only())
+            .filter(|s| s.page == larp_game::settings::Page::Picture && !s.at_launch())
             .position(|s| s.target == Target::PanelScale)
             .unwrap();
         press(TOGGLE);
@@ -1408,10 +1469,7 @@ mod tests {
 
         // 16:10 asked for, the patches declined: 2560x1440, and still at a
         // later apply that puts the environment's 2560x1600 back.
-        let mut run = RunOutput {
-            size: (0, 0),
-            fell_back: false,
-        };
+        let mut run = RunOutput::default();
         put(b, (2560, 1600));
         unsafe { settle_output(b, (width_at, height_at), true, &mut run, || false) };
         assert_eq!(
@@ -1427,10 +1485,7 @@ mod tests {
         assert_eq!((run.size, size(b)), ((2560, 1440), (2560, 1440)));
 
         // The patches in: 16:10 stays.
-        let mut run = RunOutput {
-            size: (0, 0),
-            fell_back: false,
-        };
+        let mut run = RunOutput::default();
         put(b, (2560, 1600));
         unsafe { settle_output(b, (width_at, height_at), true, &mut run, || true) };
         assert_eq!(
@@ -1439,10 +1494,7 @@ mod tests {
         );
 
         // A listed size: the patches are not asked about.
-        let mut run = RunOutput {
-            size: (0, 0),
-            fell_back: false,
-        };
+        let mut run = RunOutput::default();
         put(b, (1920, 1080));
         unsafe {
             settle_output(b, (width_at, height_at), true, &mut run, || {

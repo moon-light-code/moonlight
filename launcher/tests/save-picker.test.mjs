@@ -163,6 +163,7 @@ test('import success and late errors belong only to the original source and dest
   const s = fixture()
   const button = { dataset: { source: 'source', destination: 'A' } }
   const imported = s.runAction('saves-import', button)
+  await tick()
   const first = s.requests.at(-1)
   assert.equal(first.command, 'preview_save_import')
   assert.equal(first.args.dataDir, 'A')
@@ -190,6 +191,9 @@ test('import success and late errors belong only to the original source and dest
   const change = s.changePath('dataDir', 'B')
   s.requests.at(-1).resolve()
   await change
+  // With no bindings file chosen it follows the data folder: the Keybinds tab drops its state and reloads.
+  assert.equal(s.bindingsState, undefined)
+  assert.equal(s.bindingsReloads, 1)
   s.requests.at(-1).resolve([automatic])
   await tick()
   assert.doesNotMatch(s.html, /imported into A/)

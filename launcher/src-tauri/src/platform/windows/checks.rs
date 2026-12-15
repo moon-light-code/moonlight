@@ -125,10 +125,12 @@ pub(crate) fn facts() -> Facts {
                     .to_owned();
                 facts.vendor = desc.VendorId;
                 facts.vram_gb = desc.DedicatedVideoMemory as f64 / (1u64 << 30) as f64;
-                if desc.VendorId == 0x10de
-                    && let Ok(umd) = adapter.CheckInterfaceSupport(&IDXGIDevice::IID)
-                {
-                    facts.nvidia_driver = Some(nvidia_version(umd as u64));
+                if let Ok(umd) = adapter.CheckInterfaceSupport(&IDXGIDevice::IID) {
+                    match desc.VendorId {
+                        0x10de => facts.nvidia_driver = Some(nvidia_version(umd as u64)),
+                        0x1002 => facts.amd_driver = Some(umd as u64),
+                        _ => {}
+                    }
                 }
             }
         }
@@ -168,6 +170,14 @@ pub(crate) fn check_gpu(facts: &Facts) -> Check {
         return Check::new("gpu", title, Status::Info, "Could not be read.");
     }
     let vram = format!("{} · {:.0} GB VRAM", facts.gpu, facts.vram_gb);
+    if lacks_dxr11(facts.vendor, &facts.gpu) {
+        return Check::new(
+            "gpu",
+            title,
+            Status::Bad,
+            format!("{vram} · No DXR 1.1 ray tracing: the world can render black or invisible."),
+        );
+    }
     match facts.vendor {
         0x10de => Check::new("gpu", title, Status::Ok, vram),
         0x1002 => Check::new(
@@ -178,6 +188,47 @@ pub(crate) fn check_gpu(facts: &Facts) -> Check {
         ),
         _ => Check::new("gpu", title, Status::Warn, vram),
     }
+}
+
+/// Cards known to have no DXR 1.1, which the layer's ray tracing needs: GeForce GTX and GT, and Radeon
+/// before the RX 6000 series (RX 400/500, RX 5000, Vega). Anything not recognised here is left alone.
+pub(crate) fn lacks_dxr11(vendor: u32, name: &str) -> bool {
+    let name = name.to_ascii_uppercase();
+    let mut words = name.split_ascii_whitespace();
+    match vendor {
+        0x10de => words.any(|word| word == "GTX" || word == "GT"),
+        0x1002 if words.clone().any(|word| word == "VEGA") => name.contains("RX VEGA"),
+        0x1002 => {
+            words.any(|word| word == "RX")
+                && words.next().is_some_and(|model| {
+                    let digits = model.trim_end_matches(|c: char| c.is_ascii_alphabetic());
+                    digits.len() == 3 || (digits.len() == 4 && digits.starts_with('5'))
+                })
+        }
+        _ => false,
+    }
+}
+
+/// The AMD driver from which RX 6000 cards are reported to prepare shaders without hanging
+/// (Adrenalin 26.11.2, #1142).
+const MIN_RDNA2_DRIVER: [u64; 4] = [32, 0, 21045, 29003];
+
+pub(crate) fn check_amd_driver(facts: &Facts) -> Option<Check> {
+    let umd = facts.amd_driver?;
+    let name = facts.gpu.to_ascii_uppercase();
+    let rdna2 = name
+        .split_once("RX 6")
+        .is_some_and(|(_, model)| model.bytes().take_while(u8::is_ascii_digit).count() == 3);
+    let version = [48, 32, 16, 0].map(|shift| (umd >> shift) & 0xffff);
+    (rdna2 && version < MIN_RDNA2_DRIVER).then(|| {
+        let [a, b, c, d] = version;
+        Check::new(
+            "driver",
+            "AMD driver",
+            Status::Warn,
+            format!("Version {a}.{b}.{c}.{d}. Update to AMD Adrenalin 26.11.2 or newer: older drivers can hang while preparing shaders on RX 6000 cards."),
+        )
+    })
 }
 
 pub(crate) fn check_driver(facts: &Facts) -> Option<Check> {
@@ -504,6 +555,7 @@ pub(crate) fn run_checks(config: &Config, root: &Path, console: &str, texture: &
     let procs = processes();
     let mut checks = vec![check_gpu(&facts)];
     checks.extend(check_driver(&facts));
+    checks.extend(check_amd_driver(&facts));
     checks.extend(check_preset(&facts, console, texture));
     checks.push(check_pagefile(&facts));
     if let Ok(exe) = setup_runner(&config.paths.larp_exe) {

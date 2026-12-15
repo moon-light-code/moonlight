@@ -5,7 +5,7 @@ import type { Bindings } from '../../types'
 export const bindingDefaults: Omit<Bindings, 'enabled' | 'keys'> = {
   sensitivity: 0.135, nativeAim: true, aimSensitivity: 0.0015, invertY: false,
   menuMouse: true, prompts: 'auto', keyboardDriving: true, vehicleAutoCenter: 'auto',
-  nativeActions: true, autoPadLayout: true, wheelWeaponSwitch: true, sprintMode: 'tap',
+  nativeActions: true, autoPadLayout: false, wheelWeaponSwitch: true, sprintMode: 'tap',
 }
 
 export const defaultKeys: Bindings['keys'] = {
@@ -15,7 +15,9 @@ export const defaultKeys: Bindings['keys'] = {
   Menu: ['Esc'], View: ['V'], DpadUp: ['Up'], DpadDown: ['Down'], DpadLeft: ['Left'], DpadRight: ['E', 'Right'],
   Headlights: ['H'], QuickThrow: ['G'], SwitchShoulder: ['X'], Dive: ['Ctrl'], VehicleAim: ['Mouse2'],
   Horn: ['N'], Handbrake: ['Space'], AircraftYawLeft: ['Q'], AircraftYawRight: ['E'],
-  AircraftPitchForward: ['Shift'], AircraftPitchBack: ['Ctrl'], AircraftGear: ['G'], Focus: ['CapsLock', 'Mouse4'],
+  AircraftPitchForward: ['W'], AircraftPitchBack: ['S'], AircraftRollLeft: ['A'], AircraftRollRight: ['D'],
+  AircraftThrottleUp: ['Shift'], AircraftThrottleDown: ['Ctrl'], AircraftFire: ['Space', 'Mouse1'],
+  AircraftGear: ['G'], Focus: ['CapsLock', 'Mouse4'],
   RightStickMouse: ['Alt'], LookUp: ['I'], LookDown: ['K'], LookLeft: ['J'], LookRight: ['L'],
 }
 
@@ -37,18 +39,22 @@ export function resetBinding(b: Bindings, key: string): void {
 // instead depends on the seat, aiming, swimming, menus and stick overrides.
 const onFoot = ['foot', 'aim']
 const movement = [...onFoot, 'swim', 'vehicle', 'boat', 'aircraft']
+// While piloting, the aircraft rows take the left stick and the trigger.
+const grounded = [...onFoot, 'swim', 'vehicle', 'boat']
 const driving = ['vehicle', 'boat']
 const gameplay = [...onFoot, ...driving]
 const navigation = [...gameplay, 'menu']
 export const actionContexts: Record<string, string[]> = {
-  MoveUp: movement, MoveDown: movement, MoveLeft: movement, MoveRight: movement,
-  Sprint: onFoot, RT: movement, LT: onFoot, A: [...onFoot, 'menu'], B: navigation,
+  MoveUp: grounded, MoveDown: grounded, MoveLeft: grounded, MoveRight: grounded,
+  Sprint: onFoot, RT: grounded, LT: onFoot, A: [...onFoot, 'menu'], B: navigation,
   X: ['foot', 'boat'], Y: movement, LB: gameplay, RB: gameplay, LS: onFoot, RS: gameplay,
   Menu: [...movement, 'menu'], View: movement, DpadUp: navigation, DpadDown: navigation,
   DpadLeft: navigation, DpadRight: navigation,
   Headlights: driving, QuickThrow: onFoot, SwitchShoulder: ['aim'], Dive: ['swim'], VehicleAim: driving,
   Horn: driving, Handbrake: ['vehicle'], AircraftYawLeft: ['aircraft'], AircraftYawRight: ['aircraft'],
-  AircraftPitchForward: ['aircraft'], AircraftPitchBack: ['aircraft'], AircraftGear: ['aircraft'],
+  AircraftPitchForward: ['aircraft'], AircraftPitchBack: ['aircraft'], AircraftRollLeft: ['aircraft'],
+  AircraftRollRight: ['aircraft'], AircraftThrottleUp: ['aircraft'], AircraftThrottleDown: ['aircraft'],
+  AircraftFire: ['aircraft'], AircraftGear: ['aircraft'],
   Focus: gameplay, RightStickMouse: ['stick'], LookUp: ['stick'], LookDown: ['stick'], LookLeft: ['stick'], LookRight: ['stick'],
 }
 

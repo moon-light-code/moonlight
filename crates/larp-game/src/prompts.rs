@@ -382,6 +382,74 @@ impl KeyCapLayout {
     }
 }
 
+/// Which face button a prompt on screen pictures, from the icon lookups:
+/// each live icon looks up [`LOOK_PROBE`] every frame while it is shown,
+/// and the title looks up an icon's class as it builds a prompt. The face
+/// button is the last face icon (A, B, X, Y) looked up since the probe
+/// last fell quiet; it counts while the probe keeps running.
+pub mod shown {
+    use std::sync::OnceLock;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::Instant;
+
+    use larp_core::pad::PadControl;
+
+    /// The probe counts as running while its last lookup is this recent:
+    /// a frame at 30 fps is 33 ms, a hitch a few frames more.
+    pub(crate) const LIVE_GAP_US: u64 = 300_000;
+
+    /// The last probe lookup (µs on [`now_us`]'s clock, 0 = none) and the
+    /// face icon number of the current run (0 = none).
+    static PROBE_US: AtomicU64 = AtomicU64::new(0);
+    static FACE: AtomicU64 = AtomicU64::new(0);
+
+    fn now_us() -> u64 {
+        static START: OnceLock<Instant> = OnceLock::new();
+        u64::try_from(START.get_or_init(Instant::now).elapsed().as_micros()).unwrap_or(u64::MAX).max(1)
+    }
+
+    pub(crate) fn alive(probe_us: u64, now: u64) -> bool {
+        probe_us != 0 && now.saturating_sub(probe_us) < LIVE_GAP_US
+    }
+
+    /// The face icon of the run after icon `number` is looked up at `now`:
+    /// a lookup while the probe is quiet starts a new run.
+    pub(crate) fn face_after(probe_us: u64, face: u64, number: u32, now: u64) -> u64 {
+        let face = if alive(probe_us, now) { face } else { 0 };
+        if (30..=33).contains(&number) { u64::from(number) } else { face }
+    }
+
+    pub(crate) fn control(face: u64) -> Option<PadControl> {
+        match face {
+            30 => Some(PadControl::A),
+            31 => Some(PadControl::B),
+            32 => Some(PadControl::X),
+            33 => Some(PadControl::Y),
+            _ => None,
+        }
+    }
+
+    /// Called by the lookup hook for the probe.
+    pub(crate) fn note_probe() {
+        PROBE_US.store(now_us(), Ordering::Release);
+    }
+
+    /// Called by the lookup hook for icon class `number`.
+    pub(crate) fn note_icon(number: u32) {
+        let now = now_us();
+        let face = face_after(PROBE_US.load(Ordering::Acquire), FACE.load(Ordering::Acquire), number, now);
+        FACE.store(face, Ordering::Release);
+    }
+
+    /// The face button a prompt on screen pictures now, if any.
+    pub fn face_prompt() -> Option<PadControl> {
+        if !alive(PROBE_US.load(Ordering::Acquire), now_us()) {
+            return None;
+        }
+        control(FACE.load(Ordering::Acquire))
+    }
+}
+
 fn input_labels(controls: &[PadControl]) -> Option<Vec<&'static str>> {
     labels_for(BOUND_KEYS.get().map(Vec::as_slice), controls)
 }
@@ -1214,6 +1282,30 @@ pub(crate) mod fixtures {
 
     pub(crate) fn icon_movie(icons: &[(u32, Vec<u16>)]) -> Vec<u8> {
         parts(icons).movie()
+    }
+}
+
+#[cfg(test)]
+mod shown_tests {
+    use super::shown::{LIVE_GAP_US, alive, control, face_after};
+    use larp_core::pad::PadControl;
+
+    #[test]
+    fn the_face_prompt_is_the_last_face_icon_of_a_running_probe() {
+        // A pump prompt: X looked up as the probe starts (the 15:51:11 case).
+        let face = face_after(0, 0, 32, 1_000_000);
+        assert_eq!(control(face), Some(PadControl::X));
+        // The probe runs: X stays; a d-pad icon does not change it.
+        let probe = 1_000_100;
+        assert!(alive(probe, probe + 33_000));
+        assert_eq!(face_after(probe, face, 4, probe + 33_000), 32);
+        // A menu's A icon after it takes over.
+        assert_eq!(control(face_after(probe, face, 30, probe + 40_000)), Some(PadControl::A));
+        // The probe falls quiet: no prompt; the next run starts afresh.
+        assert!(!alive(probe, probe + LIVE_GAP_US));
+        assert_eq!(face_after(probe, face, 4, probe + 5_000_000), 0);
+        assert_eq!(control(0), None);
+        assert!(!alive(0, 10));
     }
 }
 

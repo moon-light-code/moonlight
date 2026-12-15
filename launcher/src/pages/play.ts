@@ -234,7 +234,7 @@ function renderQuickGraphicsInner(): string {
       ]))}
     ${row(t('Resolution'), '', renderResolutionSelectHtml('quick-resolution'))}
     ${row(t('Upscaler'), pins?.upscaler || pins?.upscaler_mode ? pinned : displayChoice('upscaler_mode') !== settingValue('upscaler_mode') && up !== 'off'
-      ? t('DLAA is unavailable with these settings. Using Quality.') : '',
+      ? t('DLAA / FSR Native AA is unavailable with these settings. Using Quality.') : '',
       renderSegmentedHtml('setting', 'upscaler', up, segmentedTitleControls.upscaler) +
         renderUpscalerModeSelectHtml('quick-upscaler-mode', up === 'off'),
       up === 'xess' && !wantsXessFg ? runtimeNote('xess') : '')}

@@ -1,0 +1,770 @@
+# VODKA open issues on skuza-oss/vodka: a verdict for every one
+
+724 open issues, read on 2026-12-13. Verdicts come from each title, description and maintainer replies, not from running the game. Only the issues in the two fix sections have a code change; none of them was checked in the running game.
+
+| Verdict | Issues |
+|---|---|
+| Crash or hang: needs the reporter's hardware, game files or logs | 194 |
+| Visual defect: needs the reporter's GPU and the game on screen | 162 |
+| Feature request, not built | 114 |
+| Performance, streaming or memory: needs their hardware to measure | 93 |
+| Input, controls or prompts: needs the running game to reproduce | 65 |
+| Maintainer says addressed in v0.7.0 (now merged); not confirmed on screen | 47 |
+| Change applied from community work; not confirmed in game | 24 |
+| Question, report or request rather than a defect | 10 |
+| Install or setup on their PC, not a code defect | 8 |
+| Fixed here | 7 |
+
+## Crash or hang: needs the reporter's hardware, game files or logs (194)
+
+- [1462](https://github.com/skuza-oss/vodka/issues/1462) GPU hang (0x887A0006) at the same ExecuteIndirect compute dispatch on every launch, no page fault
+- [1461](https://github.com/skuza-oss/vodka/issues/1461) The game is crashing on the loading screen.
+- [1459](https://github.com/skuza-oss/vodka/issues/1459) vodka crashes on Linux (CachyOS)
+- [1457](https://github.com/skuza-oss/vodka/issues/1457) CPU 13th Generation Intel (R) Core (TM) i7-13620H CPU reaches 100% when starting the game next game 
+- [1454](https://github.com/skuza-oss/vodka/issues/1454) Crash 0xC0000005 in larp-image (+0x3de94db) on scene transition — RTX 4060 Ti 8 GB, Series S preset
+- [1448](https://github.com/skuza-oss/vodka/issues/1448) Falha na placa AMD RX9060xt 8vram
+- [1442](https://github.com/skuza-oss/vodka/issues/1442) VODKA crashes when launching GTA VI: unimplemented XboxBvhBuilder import (0xC0000409)
+- [1438](https://github.com/skuza-oss/vodka/issues/1438) crashing on Slam Dunk quest in chapter 2
+- [1437](https://github.com/skuza-oss/vodka/issues/1437) GPU hang / device removed (0x887A0005 → DEVICE_HUNG 0x887A0006) on RTX 5070 Ti — DRED shows a differ
+- [1420](https://github.com/skuza-oss/vodka/issues/1420) [Linux/Proton] Title crash (0xC0000005) in the Island Dreams dive, always via +0x257035e → +0x221c29
+- [1419](https://github.com/skuza-oss/vodka/issues/1419) host GPU failure (Game crash)
+- [1417](https://github.com/skuza-oss/vodka/issues/1417) Ошибка Breakpoint (0x80000003)
+- [1406](https://github.com/skuza-oss/vodka/issues/1406) Crash 0xc0000005 at larp-image-b99f876b74d4a77f.dll+0x3de5030 (read 0x2c) when starting the console 
+- [1386](https://github.com/skuza-oss/vodka/issues/1386) [Crash] Unhandled exception 0xc0000005 at larp-image+0x23cf683
+- [1383](https://github.com/skuza-oss/vodka/issues/1383) Game Assertion / Breakpoint (0x80000003):
+- [1371](https://github.com/skuza-oss/vodka/issues/1371) [0.7.0] Crash changing temporal anti aliasing from default to 0
+- [1362](https://github.com/skuza-oss/vodka/issues/1362) Still crash on Intel Arc B-series GPU
+- [1360](https://github.com/skuza-oss/vodka/issues/1360) Crash after ~2.5 h: panic in XMemMapPhysicalPages / title_memory_view (range end index out of range)
+- [1346](https://github.com/skuza-oss/vodka/issues/1346) Crash in Water first mission Lucia Gameplay after crossing bridge
+- [1333](https://github.com/skuza-oss/vodka/issues/1333) [Bug] crash on latest vesrion
+- [1325](https://github.com/skuza-oss/vodka/issues/1325) Launcher preflight passes, but Play exits at libHttpClient.GDK.dll!HCInitialize (0xC0000409)
+- [1312](https://github.com/skuza-oss/vodka/issues/1312) v0.7.0 Random Crash
+- [1311](https://github.com/skuza-oss/vodka/issues/1311) Version 0.7.0 fails to run on the 7900XTX.
+- [1308](https://github.com/skuza-oss/vodka/issues/1308) Hard system shutdown (Kernel-Power 41, BugcheckCode 0) during gameplay
+- [1307](https://github.com/skuza-oss/vodka/issues/1307) Linux path on Navi 14 (RX 5500M): D3D12 device created, title crashes immediately (Breakpad minidump
+- [1298](https://github.com/skuza-oss/vodka/issues/1298) vodka: Failed
+- [1293](https://github.com/skuza-oss/vodka/issues/1293) Can't seem to get DLSS or FSR working [Cachyos, GE-PROTON 11-18, vkd3d-1.1-5800-g91320c7]
+- [1292](https://github.com/skuza-oss/vodka/issues/1292) [Bug / Crash] v0.7.0: shader preparation crashes twice at vodka.exe+0x88db6f on full rebuild
+- [1284](https://github.com/skuza-oss/vodka/issues/1284) vodka: Failed
+- [1262](https://github.com/skuza-oss/vodka/issues/1262) crashed during gameplay - hang pc no error on system event viewer
+- [1257](https://github.com/skuza-oss/vodka/issues/1257) v0.7.0 experimental Crash (0xC0000005 in AMD shader compiler): Update your AMD Radeon driver, try Se
+- [1253](https://github.com/skuza-oss/vodka/issues/1253) v0.7.0 crashes seconds after world load on 4 GB RTX 3050 Laptop (Linux / Proton)
+- [1243](https://github.com/skuza-oss/vodka/issues/1243) Crash during Chapter 1 final sequence at Hospital
+- [1232](https://github.com/skuza-oss/vodka/issues/1232) erro 0xC0000005 após em 10 segundos de aberto
+- [1229](https://github.com/skuza-oss/vodka/issues/1229) Freeze and crash during bank heist shootout (30-second watchdog, 0xC0000005)
+- [1212](https://github.com/skuza-oss/vodka/issues/1212) [0.7.0][Linux/Proton] GPU hang (Xid 109 CTX SWITCH TIMEOUT) ~1 s after world entry, all pipelines pr
+- [1206](https://github.com/skuza-oss/vodka/issues/1206) game crashes
+- [1204](https://github.com/skuza-oss/vodka/issues/1204) [v0.6.3/v0.7.0] 0xC0000005 at image+0x5247a5d (read 0x18) after store licence checks when loading fr
+- [1185](https://github.com/skuza-oss/vodka/issues/1185) Crash on cinematic audio init (XMA/Opus decoder) with DLSS SR + MFG Unlocker on Linux/Proton
+- [1176](https://github.com/skuza-oss/vodka/issues/1176) Crashing with unclear reason (0xC0000409)
+- [1173](https://github.com/skuza-oss/vodka/issues/1173) Launcher unable to start game (Play ended with exit code 1 (0x00000001)
+- [1170](https://github.com/skuza-oss/vodka/issues/1170) Crash 0xC0000005
+- [1168](https://github.com/skuza-oss/vodka/issues/1168) AMD 9060XT Crash
+- [1167](https://github.com/skuza-oss/vodka/issues/1167) Textures vanishing
+- [1166](https://github.com/skuza-oss/vodka/issues/1166) "Dubious Provenance" Crash
+- [1165](https://github.com/skuza-oss/vodka/issues/1165) Always crashes on "Day Release" Mission, in club segment
+- [1156](https://github.com/skuza-oss/vodka/issues/1156) Crash (0xC0000409)
+- [1107](https://github.com/skuza-oss/vodka/issues/1107) [Linux][Radeon RX 6700 XT] Broken mouths in cutscenes + title crash after 22m26s (exit code 3) - v0.
+- [1071](https://github.com/skuza-oss/vodka/issues/1071) [v0.6.3] 0xC0000005 in the title's descriptor_table_fill via hooks::table_filled_gfx (larp-image+0x4
+- [1070](https://github.com/skuza-oss/vodka/issues/1070) Frame generation (DLSS and FSR) crashes on RTX 3080 Laptop; stable with FG off
+- [1063](https://github.com/skuza-oss/vodka/issues/1063) GPU hang / device removal on Linux (Proton) – RTX 3060 – "copies of positions" RT pass fails to comp
+- [1056](https://github.com/skuza-oss/vodka/issues/1056) [Linux/Proton] Deterministic Xid 109 + Xid 31 in compute lists at world entry (RTX 3080, 615.78.08);
+- [1050](https://github.com/skuza-oss/vodka/issues/1050) [Linux/Proton] NVIDIA 620.85.02: device removed 3 s–3 min into gameplay, 580.196.07 stable 65+ min (
+- [1029](https://github.com/skuza-oss/vodka/issues/1029) Game crash after 20/30 minutes of gameplay
+- [1027](https://github.com/skuza-oss/vodka/issues/1027) log out during loading of pipelines
+- [1025](https://github.com/skuza-oss/vodka/issues/1025) LLVM out of memory crash during shader compilation – RTX 5070 12GB, 32GB RAM
+- [1024](https://github.com/skuza-oss/vodka/issues/1024) [v0.6.3] Vehicle collisions followed by GPU relay timeout and NVIDIA Xid 109 under Proton
+- [1021](https://github.com/skuza-oss/vodka/issues/1021) Startup never finishes: one pipeline stays "being made" forever
+- [1014](https://github.com/skuza-oss/vodka/issues/1014) Process exited with code -529697949. Played less than a minute this time, less than a minute in all.
+- [1012](https://github.com/skuza-oss/vodka/issues/1012) Game crushes after 10-40 min
+- [988](https://github.com/skuza-oss/vodka/issues/988) prepare-shaders deadlocks on the shaders.rpf batch (~26.5k programs) - with and without --pipelines,
+- [984](https://github.com/skuza-oss/vodka/issues/984) Run fail 0x80000003
+- [983](https://github.com/skuza-oss/vodka/issues/983) 0.6.3 crashes at startup (0xC0000005 / 0x80000003) right after pipelines compile — 0.6.1 runs fine o
+- [978](https://github.com/skuza-oss/vodka/issues/978) crash crash man
+- [968](https://github.com/skuza-oss/vodka/issues/968) RTX 3050 6GB CRASHEA
+- [967](https://github.com/skuza-oss/vodka/issues/967) vodka: Failed
+- [960](https://github.com/skuza-oss/vodka/issues/960) Crashing in cutscene; mostly transition points; rarely gameplay; some stutter point will crash somet
+- [959](https://github.com/skuza-oss/vodka/issues/959) Crash when using Ultrawide mode at certain resolutions
+- [956](https://github.com/skuza-oss/vodka/issues/956) vodka: Failed
+- [950](https://github.com/skuza-oss/vodka/issues/950) Game Crash
+- [941](https://github.com/skuza-oss/vodka/issues/941) Vodka v0.6.3 crash: host GPU device removed 0x887A0005 during gameplay (latest build, 3440x1440)
+- [929](https://github.com/skuza-oss/vodka/issues/929) vodka: Failed
+- [926](https://github.com/skuza-oss/vodka/issues/926) weird loading bug
+- [925](https://github.com/skuza-oss/vodka/issues/925) vodka: Failed
+- [914](https://github.com/skuza-oss/vodka/issues/914) vodka: Failed
+- [911](https://github.com/skuza-oss/vodka/issues/911) [v0.5.5] RTX 4070 Laptop 8 GB, 0xC0000005 in nvwgf2umx.dll+0x460be7 during mission Prestream (3 cras
+- [908](https://github.com/skuza-oss/vodka/issues/908) Game not opening, launcher error
+- [887](https://github.com/skuza-oss/vodka/issues/887) AMD RX7600 - CRASH SHADER PREPARATION
+- [883](https://github.com/skuza-oss/vodka/issues/883) Can't start the game
+- [881](https://github.com/skuza-oss/vodka/issues/881) 0xC0000005 rpf check, it think my rpf is corrupted,but its not ,just modified.
+- [880](https://github.com/skuza-oss/vodka/issues/880) 30-Second Hang Watchdog (0xC0000005)
+- [878](https://github.com/skuza-oss/vodka/issues/878) [0.6.2-0.6.3]AMD 9070XT host GPU device removed ...
+- [876](https://github.com/skuza-oss/vodka/issues/876) [Bug / Crash] v0.6.2-v0.6.3: reproducible crash at one mission stage (car from container, back off t
+- [875](https://github.com/skuza-oss/vodka/issues/875) v0.6.3,v0.6.2,v0.5.5: Persistent loading crash (0xC0000005 execute access violation at caller +0x3CC
+- [873](https://github.com/skuza-oss/vodka/issues/873) AMD 6900XT
+- [866](https://github.com/skuza-oss/vodka/issues/866) packs.rpf check from 0.6x?
+- [853](https://github.com/skuza-oss/vodka/issues/853) Can't play for more than 5-10 minutes without a crash, usually less time.
+- [846](https://github.com/skuza-oss/vodka/issues/846) GPU failure 0x887A0005 after switching away from the game on 0.6.2 (frame generation paused, then ca
+- [823](https://github.com/skuza-oss/vodka/issues/823) Crash in every build in 5-10 min of gameplay (The specified device interface or feature level is not
+- [820](https://github.com/skuza-oss/vodka/issues/820) [v0.6.2] Game crashes when entering gameplay after loading - v0.6.1 works fine
+- [815](https://github.com/skuza-oss/vodka/issues/815) "Preparing Shaders" fails instantly on older CPUs (0xC000001D)
+- [809](https://github.com/skuza-oss/vodka/issues/809) RTX 5060 Ti: repeated 0x887A0005 during gameplay with FG on and off, NvAPI_DRS_SaveSettings returns 
+- [801](https://github.com/skuza-oss/vodka/issues/801) Crashing before opening... On a good machine that already runs LARP at ~25fps
+- [800](https://github.com/skuza-oss/vodka/issues/800) crash
+- [798](https://github.com/skuza-oss/vodka/issues/798) [FEEDBACK REPORT] [ v0.6.1 ] — RTX 3070 8G: REFLEX 2 EXPERIMENTAL SUCCESS // DLSS-G presentation des
+- [795](https://github.com/skuza-oss/vodka/issues/795) crash Play ended with exit code -1073741674 (0xc0000096)
+- [794](https://github.com/skuza-oss/vodka/issues/794) Diagnostics build crashes (title Breakpad) ~90s into entry
+- [792](https://github.com/skuza-oss/vodka/issues/792) [v0.6.1 RTX 3060] Shader translator panics during first compile, then GPU device removed in game
+- [787](https://github.com/skuza-oss/vodka/issues/787) LARP_SUBRENDER_WORKERS=4 crashes with device removed during startup burst
+- [782](https://github.com/skuza-oss/vodka/issues/782) [v0.6.1] 0x887A0006 GPU device removed with ray_reconstruction = on (RTX 3080)
+- [777](https://github.com/skuza-oss/vodka/issues/777) [Bug] v0.6.1 crashes during heavy gunfights: 0xC0000005 at title image +0x4F94414
+- [762](https://github.com/skuza-oss/vodka/issues/762) crash during the middle game
+- [741](https://github.com/skuza-oss/vodka/issues/741) [v0.6] Compiling pipelines stops at 83499 / 83500 — one short of the total, and the title asserts on
+- [735](https://github.com/skuza-oss/vodka/issues/735) RDNA 2 (RX 6950 XT): 0xC0000005 in amdxc64.dll during pipeline compilation (Prepare Shaders + world 
+- [734](https://github.com/skuza-oss/vodka/issues/734) Series X 3840x2160: city fps falls, then 0x8007000E / int3 +0x4da6315; 2560x1440 output is black
+- [733](https://github.com/skuza-oss/vodka/issues/733) Game crashes on vehicle request
+- [730](https://github.com/skuza-oss/vodka/issues/730) Launcher crashes after update
+- [715](https://github.com/skuza-oss/vodka/issues/715) Device removed (0x887A0004 / 0x887A0005) on RTX 4060 – same pipeline in flight every crash
+- [707](https://github.com/skuza-oss/vodka/issues/707) Preload shaders gives errors
+- [702](https://github.com/skuza-oss/vodka/issues/702) Out of VRAM / memory (0xC0000409)
+- [689](https://github.com/skuza-oss/vodka/issues/689) Error 0x80000003 - Game Assertion / Breakpoint
+- [686](https://github.com/skuza-oss/vodka/issues/686) crash
+- [676](https://github.com/skuza-oss/vodka/issues/676) Offline shader prewarming hangs forever/never finishes
+- [665](https://github.com/skuza-oss/vodka/issues/665) Play ended with exit code 1 (0x00000001)
+- [644](https://github.com/skuza-oss/vodka/issues/644) Async Compute Queue Cause GPU hang Driver disconnect code
+- [639](https://github.com/skuza-oss/vodka/issues/639) Error: no table of the pieces' functions for this build (pieces): streamed buffers cannot be bound
+- [627](https://github.com/skuza-oss/vodka/issues/627) The launcher report a crash without strating the game "Crash (0xC0000005 access violation)"
+- [607](https://github.com/skuza-oss/vodka/issues/607) Crash while compiling pipelines
+- [605](https://github.com/skuza-oss/vodka/issues/605) Crashing after a few minutes
+- [570](https://github.com/skuza-oss/vodka/issues/570) crash during play
+- [569](https://github.com/skuza-oss/vodka/issues/569) Every time I compile shaders, my memory is overloaded and crashes
+- [567](https://github.com/skuza-oss/vodka/issues/567) Crash code -2147483645
+- [561](https://github.com/skuza-oss/vodka/issues/561) Discharge time mission issue
+- [560](https://github.com/skuza-oss/vodka/issues/560) GAME STOP AND DON'T WANT TO CONTINUE ON A MISSION
+- [559](https://github.com/skuza-oss/vodka/issues/559) Reproducible DirectStorage zlib decompression failure (0x8007000D) and assertion at +0x4DA6315 durin
+- [551](https://github.com/skuza-oss/vodka/issues/551) Deterministic 0x80000003 at +0x4da6315 after a dstorage zlib failure on a valid stream (levels.rpf b
+- [545](https://github.com/skuza-oss/vodka/issues/545) [0.5.5] 0x80000003 error after changing hairstyle
+- [543](https://github.com/skuza-oss/vodka/issues/543) vodka: Failed
+- [542](https://github.com/skuza-oss/vodka/issues/542) My pc turn into potato when im compiling pipelines
+- [541](https://github.com/skuza-oss/vodka/issues/541) Play ended with exit code 1 (0x00000001)
+- [535](https://github.com/skuza-oss/vodka/issues/535) cpu usage randomly drop and fps drop huge amount
+- [534](https://github.com/skuza-oss/vodka/issues/534) Crashes with GPU error when everything stable during gameplay
+- [525](https://github.com/skuza-oss/vodka/issues/525) Process exited with code -2005270523.
+- [524](https://github.com/skuza-oss/vodka/issues/524) Shaders redownloading everytime
+- [520](https://github.com/skuza-oss/vodka/issues/520) Crashes when loading the pipeline and reason is that Virtual memory usage exceeds 50GB ?!
+- [506](https://github.com/skuza-oss/vodka/issues/506) Crash 0xc0000005 after minutes in game
+- [504](https://github.com/skuza-oss/vodka/issues/504) Crash
+- [499](https://github.com/skuza-oss/vodka/issues/499) HELP PLS! GPU Driver Reset / Device Removed (0x887A0005)
+- [495](https://github.com/skuza-oss/vodka/issues/495) Game Assertion/Breakpoint Error (0x80000003)
+- [490](https://github.com/skuza-oss/vodka/issues/490) Error on launcher. Cannot load up the game.
+- [489](https://github.com/skuza-oss/vodka/issues/489) [v0.5.5] Device removed (0x887A0004) on 6GB/16GB every 20-40 min; larp rc.4 with same settings does 
+- [486](https://github.com/skuza-oss/vodka/issues/486) regular crashes after 0.5.0 and subsequent updates
+- [485](https://github.com/skuza-oss/vodka/issues/485) Gameplay crash - Series S does not support Native/DLAA upscaler mode when not using Native/DLAA upsc
+- [483](https://github.com/skuza-oss/vodka/issues/483) Game not starting with: Play stopped on an error the game or a graphics component did not handle (0x
+- [478](https://github.com/skuza-oss/vodka/issues/478) Crash after 3-5 min every time 0.5.5
+- [475](https://github.com/skuza-oss/vodka/issues/475) Loading game
+- [469](https://github.com/skuza-oss/vodka/issues/469) Vodka dont play
+- [460](https://github.com/skuza-oss/vodka/issues/460) vodka: Failed
+- [459](https://github.com/skuza-oss/vodka/issues/459) Make this work for Gtx 10 series please (Gtx 1080 TI)
+- [458](https://github.com/skuza-oss/vodka/issues/458) Game froze after arriving at Jason's house
+- [451](https://github.com/skuza-oss/vodka/issues/451) vodka: Failed
+- [445](https://github.com/skuza-oss/vodka/issues/445) shader compiling crash
+- [444](https://github.com/skuza-oss/vodka/issues/444) Win10 + RTX 3080 Ti: GPU device removed after 19-57 min with DLSS frame generation (MFG-Unlocker), 3
+- [424](https://github.com/skuza-oss/vodka/issues/424) GPU device removal crash during gameplay after changing settings (DLSS FG 2x / motion blur off)
+- [423](https://github.com/skuza-oss/vodka/issues/423) vodka: Failed
+- [410](https://github.com/skuza-oss/vodka/issues/410) CRASH
+- [409](https://github.com/skuza-oss/vodka/issues/409) Combining pipelines only compiles 2 at a time when I have 12 threads.
+- [407](https://github.com/skuza-oss/vodka/issues/407) [Crash] Can't start shader prep.
+- [375](https://github.com/skuza-oss/vodka/issues/375) stucks in loading screen
+- [357](https://github.com/skuza-oss/vodka/issues/357) crash after couple minutes
+- [341](https://github.com/skuza-oss/vodka/issues/341) Dlss Upscaling or Frame Genration (Only one works when turned the second on, the game crashes)
+- [334](https://github.com/skuza-oss/vodka/issues/334) Crash
+- [333](https://github.com/skuza-oss/vodka/issues/333) [Bug / Crash]: device removed (0x887A0005) every 4–10 minutes at any resolution, upscaler mode, fram
+- [329](https://github.com/skuza-oss/vodka/issues/329) game crashed when trying to paint the wall
+- [328](https://github.com/skuza-oss/vodka/issues/328) vodka: Failed
+- [319](https://github.com/skuza-oss/vodka/issues/319) Play ended with exit code -1073741795 (0xc000001d)
+- [316](https://github.com/skuza-oss/vodka/issues/316) vodka: Fix and verify failed (see the log)
+- [308](https://github.com/skuza-oss/vodka/issues/308) Crash 0xC000001D (illegal instruction, AVX-encoded bytes) on Ryzen 5800X after minigame context swit
+- [300](https://github.com/skuza-oss/vodka/issues/300) Keeping building pipelines in-game while playing
+- [293](https://github.com/skuza-oss/vodka/issues/293) Crashes after running from the police first mission
+- [285](https://github.com/skuza-oss/vodka/issues/285) ReShade loaded from mods\ -> deterministic 0xc0000005 at larp-image+0x2215c35
+- [275](https://github.com/skuza-oss/vodka/issues/275) Game can't preload shader
+- [273](https://github.com/skuza-oss/vodka/issues/273) Crashing on Series X version randomly
+- [266](https://github.com/skuza-oss/vodka/issues/266) [v0.5.4] larp_gpu::regions GPU-owned buffer overlaps (descriptor/host.rs:2809 & shadow.rs:3460), una
+- [244](https://github.com/skuza-oss/vodka/issues/244) Title: Still crashing on v0.5.4: LLVM ERROR: out of memory (0xC0000409) about 1m20 into "compiling p
+- [237](https://github.com/skuza-oss/vodka/issues/237) Stuck in the pipeline compilation
+- [226](https://github.com/skuza-oss/vodka/issues/226) [launcher] Crash (0xC0000005 in NVIDIA / Frame Gen driver)
+- [216](https://github.com/skuza-oss/vodka/issues/216) Low VRAM error On RTX 4060
+- [200](https://github.com/skuza-oss/vodka/issues/200) vodka: Failed
+- [197](https://github.com/skuza-oss/vodka/issues/197) Error: malformed image: Could not read file magic [launcher] Play ended with exit code 1 (0x00000001
+- [194](https://github.com/skuza-oss/vodka/issues/194) [v0.5.2] Windows Defender detects vodka.exe as Trojan
+- [190](https://github.com/skuza-oss/vodka/issues/190) Cpu 99 gpu 99 ?! Whyy
+- [171](https://github.com/skuza-oss/vodka/issues/171) [0.5.1] Abrupt 0xC0000409 crash ~5-11 min into outdoor gameplay (Series X, RTX 4070 Ti)
+- [169](https://github.com/skuza-oss/vodka/issues/169) Game crash , too much CPU usage too .
+- [165](https://github.com/skuza-oss/vodka/issues/165) GPU Driver Reset / Device Removed (0x887A0005) Crash after 15-30 minutes
+- [155](https://github.com/skuza-oss/vodka/issues/155) Game crashes on 0.5.0 didnt happen on 0.4.5
+- [148](https://github.com/skuza-oss/vodka/issues/148) map stops game and constant stutters
+- [141](https://github.com/skuza-oss/vodka/issues/141) Game crashes while building shaders, behavior is incosistent and hard to pin what is causing it.
+- [132](https://github.com/skuza-oss/vodka/issues/132) Launch stop after clicking "Play"
+- [122](https://github.com/skuza-oss/vodka/issues/122) [v0.4.15 / Windows NVIDIA] Gameplay stops after ~5 hours, then title watchdog exits with 0xC0000005 
+- [119](https://github.com/skuza-oss/vodka/issues/119) an error appears after pressing Play
+- [73](https://github.com/skuza-oss/vodka/issues/73) crashes before launch
+- [68](https://github.com/skuza-oss/vodka/issues/68) 0xC0000005 in world (write to reserved memory) - RTX 5080 Laptop, Series S, v0.4.13
+- [56](https://github.com/skuza-oss/vodka/issues/56) Game Exit error -1073740940 (0xc0000374) after 15-30min play
+
+## Visual defect: needs the reporter's GPU and the game on screen (162)
+
+- [1463](https://github.com/skuza-oss/vodka/issues/1463) Rotating the view causes flashes
+- [1458](https://github.com/skuza-oss/vodka/issues/1458) HUD and Phone texture diseapering while in 1rst person mode.
+- [1450](https://github.com/skuza-oss/vodka/issues/1450) [Linux, AMDGPU] Window/glass reflections break at certain angles
+- [1447](https://github.com/skuza-oss/vodka/issues/1447) AMD | Lighting from sun is incorrect (squared edges, no lightning applied to characters and world)
+- [1431](https://github.com/skuza-oss/vodka/issues/1431) Ray-traced local shadows above Low, make Rectangle artifacts on night
+- [1430](https://github.com/skuza-oss/vodka/issues/1430) AMD RX 5700 XT (RDNA 1) — Missing textures and unsupported mesh shader pipelines
+- [1429](https://github.com/skuza-oss/vodka/issues/1429) RX 6600 8 GB (RDNA2): card memory over the Windows budget in 108/132 summaries, water keeps no refle
+- [1425](https://github.com/skuza-oss/vodka/issues/1425) Reflections and shadows smear during camera movement
+- [1422](https://github.com/skuza-oss/vodka/issues/1422) Texture shimmer and blocky mip patches at 1440p on RDNA 2 (RX 6700 XT) - Series X, FSR Quality
+- [1412](https://github.com/skuza-oss/vodka/issues/1412) DLSS Glow Around Edges of Surfaces
+- [1410](https://github.com/skuza-oss/vodka/issues/1410) When Ray-traced sun shadows is set to High or above, incorrect character shadow bleed-through occurs
+- [1390](https://github.com/skuza-oss/vodka/issues/1390) Severe FSR visual artifacts (light overexposure, pixelated glow, screen flicker) + permanent charact
+- [1385](https://github.com/skuza-oss/vodka/issues/1385) Bug
+- [1378](https://github.com/skuza-oss/vodka/issues/1378) bright screen
+- [1375](https://github.com/skuza-oss/vodka/issues/1375) Edge/reflection flickering since v0.6.3, still on v0.7.0
+- [1369](https://github.com/skuza-oss/vodka/issues/1369) (6700XT) Sunlight not working accurately
+- [1368](https://github.com/skuza-oss/vodka/issues/1368) VODKA 0.7.0 — Broken foliage shadows and missing object shadows
+- [1366](https://github.com/skuza-oss/vodka/issues/1366) Buggy frames and low visual clarity
+- [1363](https://github.com/skuza-oss/vodka/issues/1363) Black screen (but ui fully working)
+- [1359](https://github.com/skuza-oss/vodka/issues/1359) vegetation isn't rendering but collision still works
+- [1355](https://github.com/skuza-oss/vodka/issues/1355) Black Textures + Dark shadows + Glitchty Textures
+- [1352](https://github.com/skuza-oss/vodka/issues/1352) 手柄连接不上、设置里的“着色器替换”显示需要修复
+- [1350](https://github.com/skuza-oss/vodka/issues/1350) Glass and mirrors, eyes, and glossy surfaces
+- [1342](https://github.com/skuza-oss/vodka/issues/1342) Square Block sunlight issue
+- [1338](https://github.com/skuza-oss/vodka/issues/1338) First-person ADS crosshair missing for the assault rifle (pistol shows one) (v0.7.0)
+- [1337](https://github.com/skuza-oss/vodka/issues/1337) Purple edges on buildings, characters and vehicles over water (v0.7.0)
+- [1326](https://github.com/skuza-oss/vodka/issues/1326) Glitchy road textures.
+- [1316](https://github.com/skuza-oss/vodka/issues/1316) Version 0.7.0 – AMD Radeon 6650XT: in-game lighting is abnormal, with black patches/blocks.
+- [1303](https://github.com/skuza-oss/vodka/issues/1303) Everything looks over saturated and strange
+- [1297](https://github.com/skuza-oss/vodka/issues/1297) Texture bug on AMD GPU.
+- [1295](https://github.com/skuza-oss/vodka/issues/1295) Road textures stay low-resolution while driving and only load in after stopping for ~2 seconds
+- [1274](https://github.com/skuza-oss/vodka/issues/1274) Weird shadow glitch with lines on the floor *dlaa at 2k
+- [1269](https://github.com/skuza-oss/vodka/issues/1269) black squares ray-tracing visual bug
+- [1268](https://github.com/skuza-oss/vodka/issues/1268) blue and rainbow lines around water
+- [1267](https://github.com/skuza-oss/vodka/issues/1267) Hello dear developers, I am facing a very serious issue: everything on the screen appears in colors 
+- [1260](https://github.com/skuza-oss/vodka/issues/1260) strange visual bug, brightness bug
+- [1258](https://github.com/skuza-oss/vodka/issues/1258) My tree and book become white
+- [1244](https://github.com/skuza-oss/vodka/issues/1244) Small visual glitch on diving mission chapter 1
+- [1227](https://github.com/skuza-oss/vodka/issues/1227) road dark spots at night
+- [1217](https://github.com/skuza-oss/vodka/issues/1217) Visual Glitches when generating shadows and reflections
+- [1214](https://github.com/skuza-oss/vodka/issues/1214) AMD build, bugged shadows and water reflections
+- [1200](https://github.com/skuza-oss/vodka/issues/1200) Ultrawide map
+- [1182](https://github.com/skuza-oss/vodka/issues/1182) [AMD RDNA3] Shadow artifacts on RX 7900 XTX (v0.7.0 experimental Radeon): geometric water shadows, s
+- [1178](https://github.com/skuza-oss/vodka/issues/1178) smoke and shadow problems
+- [1177](https://github.com/skuza-oss/vodka/issues/1177) Sun / lightning problem (Radeon)
+- [1151](https://github.com/skuza-oss/vodka/issues/1151) Dark squares in water from light sources
+- [1139](https://github.com/skuza-oss/vodka/issues/1139) No shadows or reflections rendering for RX 6800 XT
+- [1136](https://github.com/skuza-oss/vodka/issues/1136) the lights on the building in the city are flickering in distance during the night
+- [1129](https://github.com/skuza-oss/vodka/issues/1129) No shadows or reflections rendering for RX 6800
+- [1085](https://github.com/skuza-oss/vodka/issues/1085) Missing bloom and sun light rays on the Vodka build
+- [1083](https://github.com/skuza-oss/vodka/issues/1083) Ultrawide (21:9) – Incorrect HUD scaling and menu background rendering.
+- [1080](https://github.com/skuza-oss/vodka/issues/1080) [Graphics] Blocky square artifacts on vegetation when zooming in
+- [1067](https://github.com/skuza-oss/vodka/issues/1067) Some outlines or silhouettes are still purple or blue and temporal fix
+- [1055](https://github.com/skuza-oss/vodka/issues/1055) Glitched lighting?
+- [1045](https://github.com/skuza-oss/vodka/issues/1045) Blocky pixel/Shadow inside Building
+- [1040](https://github.com/skuza-oss/vodka/issues/1040) Frame gen not working on map screen
+- [1005](https://github.com/skuza-oss/vodka/issues/1005) Texture Bug With Video Proof
+- [994](https://github.com/skuza-oss/vodka/issues/994) Colorful lines on certain surfaces
+- [990](https://github.com/skuza-oss/vodka/issues/990) Excessive Glare and Overly Bright Light Sources
+- [977](https://github.com/skuza-oss/vodka/issues/977) 0.6.x: stretched geometry strips, see-through terrain hole and missing texture patches (0.5.5 is cle
+- [970](https://github.com/skuza-oss/vodka/issues/970) 2D Images have very low resolution unless getting really close.
+- [969](https://github.com/skuza-oss/vodka/issues/969) Daylight flashes in horizontal tiles with F10 shadow overrides on Series X (RTX 5090, Proton)
+- [965](https://github.com/skuza-oss/vodka/issues/965) Intermittent ghosting — DLSS FG pauses 41x with reason "no_inputs" (MFG-Unlocker disabled)
+- [957](https://github.com/skuza-oss/vodka/issues/957) textures on vehicles and inside houses
+- [954](https://github.com/skuza-oss/vodka/issues/954) Green and colored visual artifacts along water and shoreline edges
+- [935](https://github.com/skuza-oss/vodka/issues/935) RTGI VISUAL PROBLEM INTERIORS
+- [932](https://github.com/skuza-oss/vodka/issues/932) [Bug] Visual bug on interiors
+- [928](https://github.com/skuza-oss/vodka/issues/928) no textures
+- [918](https://github.com/skuza-oss/vodka/issues/918) Glitch Blue in the texture
+- [912](https://github.com/skuza-oss/vodka/issues/912) Abnormal overexposure occurs in the game.
+- [907](https://github.com/skuza-oss/vodka/issues/907) Gas station pump menu labels missing
+- [888](https://github.com/skuza-oss/vodka/issues/888) [Bug]: Focus / Dead Eye causes full-screen corruption (v0.6.3, RTX 5070 Laptop)
+- [882](https://github.com/skuza-oss/vodka/issues/882) Blocky lighting on some edges and flickering reflections
+- [855](https://github.com/skuza-oss/vodka/issues/855) Purple lights appear on the water
+- [847](https://github.com/skuza-oss/vodka/issues/847) Insanely bad looking RT effects
+- [825](https://github.com/skuza-oss/vodka/issues/825) Weird blue lights around water/objects near water
+- [817](https://github.com/skuza-oss/vodka/issues/817) Weird artifact in sky after update
+- [816](https://github.com/skuza-oss/vodka/issues/816) [v0.6.2] Blinking RGB lights on indoor surfaces (motel, chapter 2). Not present in 0.6.1.
+- [799](https://github.com/skuza-oss/vodka/issues/799) Glitch Shaders
+- [779](https://github.com/skuza-oss/vodka/issues/779) Texture becomes pixelated/downscaled when viewed head-on, but looks normal from side angles
+- [775](https://github.com/skuza-oss/vodka/issues/775) Ghosting / smearing at Ultra Quality (0.77) and Native-DLAA (1.0) only; FSR 3.1 is clean at the same
+- [770](https://github.com/skuza-oss/vodka/issues/770) shadows flickering
+- [764](https://github.com/skuza-oss/vodka/issues/764) [v0.6.1] Shadows and light of objects in interiors flicker and move constantly even with a still cam
+- [757](https://github.com/skuza-oss/vodka/issues/757) water texture
+- [753](https://github.com/skuza-oss/vodka/issues/753) Blocky sunlight and flickering shadows in the opening prison bathroom, colored squares when changing
+- [720](https://github.com/skuza-oss/vodka/issues/720) Black squares error in shadows
+- [706](https://github.com/skuza-oss/vodka/issues/706) FPS are very low inside the garage at the Pegassi residence
+- [705](https://github.com/skuza-oss/vodka/issues/705) Pink/magenta surfaces on road and building materials (persists 0.5.5 → 0.6.0), boundaries follow lig
+- [696](https://github.com/skuza-oss/vodka/issues/696) Plane crash then game crashed
+- [694](https://github.com/skuza-oss/vodka/issues/694) broken FOV in cutscenes on ultrawide monitors
+- [691](https://github.com/skuza-oss/vodka/issues/691) flashlights bug at nightclub in vice city
+- [681](https://github.com/skuza-oss/vodka/issues/681) Weird lights around objects
+- [679](https://github.com/skuza-oss/vodka/issues/679) Light squares in darkness
+- [648](https://github.com/skuza-oss/vodka/issues/648) Graphical glitch
+- [647](https://github.com/skuza-oss/vodka/issues/647) graphic bug (annoying)
+- [646](https://github.com/skuza-oss/vodka/issues/646) When enable higher ray tracing, shadows and lighting settings, the shadows have huge square boxes. e
+- [645](https://github.com/skuza-oss/vodka/issues/645) VODKA 0.6.0 – Persistent graphical corruption, white vehicle windows and checkerboard artifacts on R
+- [642](https://github.com/skuza-oss/vodka/issues/642) Blurry/Pixelated Distance
+- [621](https://github.com/skuza-oss/vodka/issues/621) [v0.5.5] Ultrawide fit_cave compresses in-game laptop / console interfaces to one side
+- [611](https://github.com/skuza-oss/vodka/issues/611) Window Reflections sometimes have boxxy artifacts.
+- [610](https://github.com/skuza-oss/vodka/issues/610) Stretched Ultrawide Map
+- [588](https://github.com/skuza-oss/vodka/issues/588) Interior scenes almost completely black: ceiling lights emit no light, only window light visible
+- [581](https://github.com/skuza-oss/vodka/issues/581) pixel fog
+- [580](https://github.com/skuza-oss/vodka/issues/580) [Bug] Checkerboard / grid pattern artifact on ground and road textures
+- [573](https://github.com/skuza-oss/vodka/issues/573) Is there any solution for artifacts caused by frame generation?
+- [554](https://github.com/skuza-oss/vodka/issues/554) Bug in water, and the last mission in chapter 1
+- [553](https://github.com/skuza-oss/vodka/issues/553) Bug: blue textures on the sea
+- [548](https://github.com/skuza-oss/vodka/issues/548) [Bug] v0.5.5 dark band along the bottom of the screen while driving at night
+- [526](https://github.com/skuza-oss/vodka/issues/526) BUG REPORT FOR DEV 0.5.5
+- [523](https://github.com/skuza-oss/vodka/issues/523) visual glitch
+- [522](https://github.com/skuza-oss/vodka/issues/522) Broken Focus Ability
+- [515](https://github.com/skuza-oss/vodka/issues/515) Blue glowing outlines on foliage, boats and shoreline near the sea (water area)
+- [510](https://github.com/skuza-oss/vodka/issues/510) shader replacer fix wont work and lighting issue on floors,eyes,glasses,walls,object.etc...
+- [508](https://github.com/skuza-oss/vodka/issues/508) Severe ghosting / temporal artifacting at ultrawide 4K resolution (7680x2160)
+- [497](https://github.com/skuza-oss/vodka/issues/497) Reflections are completely fucked up (had the same issue on LarpCity but it disappeared using v1.3.1
+- [492](https://github.com/skuza-oss/vodka/issues/492) Improve NVIDIA GTX optimization and fix graphical bugs
+- [466](https://github.com/skuza-oss/vodka/issues/466) [Bug] : in Jason's house when viewing at sea and forests, the forests are contrastly flickering
+- [462](https://github.com/skuza-oss/vodka/issues/462) Grainy / noisy pixels on moving objects, distant surfaces and shadows
+- [446](https://github.com/skuza-oss/vodka/issues/446) major bug with DLLS
+- [442](https://github.com/skuza-oss/vodka/issues/442) Weird Blue artifacts
+- [420](https://github.com/skuza-oss/vodka/issues/420) Bad texture shadow on 1660ti MaxQ- Laptop tester
+- [418](https://github.com/skuza-oss/vodka/issues/418) blue line on dlss quality
+- [408](https://github.com/skuza-oss/vodka/issues/408) [0.5.5] Black opaque discs in the sky near the sun (looks like lens flare rendered black)
+- [379](https://github.com/skuza-oss/vodka/issues/379) [Bug] v0.5.5 Blue lines on my graphics
+- [351](https://github.com/skuza-oss/vodka/issues/351) Weird shadows\black lines and performance drop after changing the upskaler
+- [318](https://github.com/skuza-oss/vodka/issues/318) Please fix HDR
+- [310](https://github.com/skuza-oss/vodka/issues/310) issues shadows bug and crash
+- [307](https://github.com/skuza-oss/vodka/issues/307) Red interiors
+- [295](https://github.com/skuza-oss/vodka/issues/295) [Graphics] Bright blue outline/fringing artifacts on objects overlapping water surfaces
+- [291](https://github.com/skuza-oss/vodka/issues/291) Weird green artifacts around car
+- [284](https://github.com/skuza-oss/vodka/issues/284) Objetcs mostly vehicles dont appear in cutscenes.
+- [282](https://github.com/skuza-oss/vodka/issues/282) Weird line's in shadow from lantern
+- [280](https://github.com/skuza-oss/vodka/issues/280) DLSS Native (DLAA) on Series X turns glass and reflections into a blocky mosaic
+- [259](https://github.com/skuza-oss/vodka/issues/259) Red spray coming out of guns
+- [258](https://github.com/skuza-oss/vodka/issues/258) Emergency vehicle lights do not display properly
+- [256](https://github.com/skuza-oss/vodka/issues/256) Distant small-text textures blurry at DLSS/FSR Quality and below (fine at Native/Ultra Quality); mip
+- [246](https://github.com/skuza-oss/vodka/issues/246) Blue visual artifact / glowing line glitch near water and dock
+- [241](https://github.com/skuza-oss/vodka/issues/241) [BUG] VISUAL ARTIFACTS
+- [235](https://github.com/skuza-oss/vodka/issues/235) Blue artifact at night when using DLSS Performance.
+- [229](https://github.com/skuza-oss/vodka/issues/229) Grainy/pixelated fog, mist and clouds
+- [228](https://github.com/skuza-oss/vodka/issues/228) DXR 1.0: Shadowed surfaces render excessively dark or nearly black
+- [221](https://github.com/skuza-oss/vodka/issues/221) Checkerboard image at home
+- [213](https://github.com/skuza-oss/vodka/issues/213) Black blocky staircase on reflections edge at acute angle
+- [211](https://github.com/skuza-oss/vodka/issues/211) Delayed NPC LOD transitions and missing geometry during the opening Vice City cutscene
+- [208](https://github.com/skuza-oss/vodka/issues/208) Native DLAA Glitch screen
+- [193](https://github.com/skuza-oss/vodka/issues/193) dark and glitched garage indoor
+- [192](https://github.com/skuza-oss/vodka/issues/192) [BUG CLOTHING] [v0.5.2] Incorrect clothing texture rendering — Fitted Tank variants
+- [181](https://github.com/skuza-oss/vodka/issues/181) Focus Mode green stripes, Gunshop menu blurry
+- [175](https://github.com/skuza-oss/vodka/issues/175) Problems with the shadows
+- [167](https://github.com/skuza-oss/vodka/issues/167) No ray tracing GI and/or shadows during cutscenes inside vehicles/planes
+- [166](https://github.com/skuza-oss/vodka/issues/166) Foam in hot tub constantly flickers in gameplay
+- [164](https://github.com/skuza-oss/vodka/issues/164) [0.5.1] Mid-distance ground renders pitch black and highlights blow out in gameplay (Series X, RTX 4
+- [143](https://github.com/skuza-oss/vodka/issues/143) [BUG] Weird Road Texture Glitch at Night
+- [118](https://github.com/skuza-oss/vodka/issues/118) Tree foliage textures and some lighting flickering
+- [107](https://github.com/skuza-oss/vodka/issues/107) problems with lighting in the premises
+- [106](https://github.com/skuza-oss/vodka/issues/106) Red gun smoke at night / in interiors (VODKA 0.4.15)
+- [94](https://github.com/skuza-oss/vodka/issues/94) Broken effect on focus mode
+- [80](https://github.com/skuza-oss/vodka/issues/80) the matter of darkness and light
+- [47](https://github.com/skuza-oss/vodka/issues/47) Weird lightning issue on Jasons hair
+- [45](https://github.com/skuza-oss/vodka/issues/45) Shadow of main character and his car disappeared after v0.4.12
+- [11](https://github.com/skuza-oss/vodka/issues/11) The blue outline by the water. TEST ON: NVIDIA GeForce 3070 Ti (8Gb), RAM: 32 Gb DDR4, CPU: AMD Ryze
+- [5](https://github.com/skuza-oss/vodka/issues/5) RT reflections: Jason's body missing in glass reflections (only hair/cap/beard visible)
+
+## Feature request, not built (114)
+
+- [1455](https://github.com/skuza-oss/vodka/issues/1455) RX 580 support?
+- [1449](https://github.com/skuza-oss/vodka/issues/1449) Optimize playability for 4GB VRAM 3050
+- [1446](https://github.com/skuza-oss/vodka/issues/1446) Add a discord register games
+- [1427](https://github.com/skuza-oss/vodka/issues/1427) [AMD / RDNA 3.5] Severe performance bottleneck (3–7 FPS) on Radeon 890M (ASUS ROG Xbox Ally X) in VO
+- [1409](https://github.com/skuza-oss/vodka/issues/1409) Improvement for low end gpus
+- [1382](https://github.com/skuza-oss/vodka/issues/1382) Save file swap from previous launcher
+- [1370](https://github.com/skuza-oss/vodka/issues/1370) Support for 16:9
+- [1364](https://github.com/skuza-oss/vodka/issues/1364) Add macOS support to VODKA
+- [1354](https://github.com/skuza-oss/vodka/issues/1354) Add membership boosts option
+- [1345](https://github.com/skuza-oss/vodka/issues/1345) [SAVEGAME] - for Vodka
+- [1340](https://github.com/skuza-oss/vodka/issues/1340) Please make vodka run in bottles for linux
+- [1336](https://github.com/skuza-oss/vodka/issues/1336) Black squares on shadows with DLSS Quality, gone with DLAA (RTX 5070, v0.7.0)
+- [1334](https://github.com/skuza-oss/vodka/issues/1334) First Person Mode Unable to Reverse Back
+- [1318](https://github.com/skuza-oss/vodka/issues/1318) request for adding mfg support using optiscaler
+- [1279](https://github.com/skuza-oss/vodka/issues/1279) Switch Joycon On-Screen Button Prompts/UI
+- [1261](https://github.com/skuza-oss/vodka/issues/1261) Menu-only keys for menu tab switching (e.g. MenuTabLeft = Q, MenuTabRight = E)
+- [1259](https://github.com/skuza-oss/vodka/issues/1259) Consistent shader compilation
+- [1231](https://github.com/skuza-oss/vodka/issues/1231) HDR HUD nits control
+- [1226](https://github.com/skuza-oss/vodka/issues/1226) Allow choosing any amount of cpu threads!
+- [1220](https://github.com/skuza-oss/vodka/issues/1220) [0.7.0]Fight Keyboard bind not working properly.
+- [1218](https://github.com/skuza-oss/vodka/issues/1218) optimisation for hdd disks ?
+- [1215](https://github.com/skuza-oss/vodka/issues/1215) 16:9 HUD title, even at ultrawide resolutions.
+- [1179](https://github.com/skuza-oss/vodka/issues/1179) Old keybinds
+- [1164](https://github.com/skuza-oss/vodka/issues/1164) Parashute won't open, Plance controls broken, binding sucks in 7.00, please fix.
+- [1140](https://github.com/skuza-oss/vodka/issues/1140) Feature request for 0.7.0
+- [1134](https://github.com/skuza-oss/vodka/issues/1134) [Feature] Community hardware presets & configuration sharing ranked by votes/likes
+- [1133](https://github.com/skuza-oss/vodka/issues/1133) [Launcher] Add optional toggle to auto-launch game after Prepare Shaders completes
+- [1127](https://github.com/skuza-oss/vodka/issues/1127) Native DLSS-G 5x/6x on RTX 50 — RTX 5070 runtime evidence and v0.6.3 patch
+- [1121](https://github.com/skuza-oss/vodka/issues/1121) Add an option to select release versions to install from in the launcher
+- [1116](https://github.com/skuza-oss/vodka/issues/1116) GTA VI on RTX 50 Series
+- [1101](https://github.com/skuza-oss/vodka/issues/1101) Skuza, pay attention to this PR
+- [1092](https://github.com/skuza-oss/vodka/issues/1092) [Feature Request] Implement Reflex 2 and its framewarp feature.
+- [1089](https://github.com/skuza-oss/vodka/issues/1089) Color Improvement Option / Filters for better in-game visuals
+- [1087](https://github.com/skuza-oss/vodka/issues/1087) DualSense rumble in grass — cause and fix (larp-frontier RC11.2)
+- [1086](https://github.com/skuza-oss/vodka/issues/1086) DualSense speaker at 5.1 / 7.1 — cause and fix (larp-frontier RC11.2)
+- [1074](https://github.com/skuza-oss/vodka/issues/1074) Predefined visual fidelity presets in the launcher
+- [1047](https://github.com/skuza-oss/vodka/issues/1047) Ultrawide Shadow Artifacts and HUD Fix
+- [1028](https://github.com/skuza-oss/vodka/issues/1028) Automatically hide mouse cursor in menus
+- [1026](https://github.com/skuza-oss/vodka/issues/1026) Add option to set custom enviroment variables in launcher
+- [1015](https://github.com/skuza-oss/vodka/issues/1015) Option To Turn Off Lens Flare
+- [1009](https://github.com/skuza-oss/vodka/issues/1009) I patched in Super UltraWide 32:9 centered UI and hud. Sharing how I did it for a future build.
+- [997](https://github.com/skuza-oss/vodka/issues/997) Add nvidia reflex 2 and its features?
+- [982](https://github.com/skuza-oss/vodka/issues/982) 6.3 - Was the option for NVIDIA presets removed?
+- [974](https://github.com/skuza-oss/vodka/issues/974) Custom DLSS scaling in percentage
+- [966](https://github.com/skuza-oss/vodka/issues/966) Toggle compilation progress overlay at runtime
+- [963](https://github.com/skuza-oss/vodka/issues/963) Optional Discord Rich Presence (RPC) toggle
+- [955](https://github.com/skuza-oss/vodka/issues/955) Shave down original built-in animation input lag
+- [948](https://github.com/skuza-oss/vodka/issues/948) PS5 touchpad support
+- [938](https://github.com/skuza-oss/vodka/issues/938) VODKA: sm86 XeSS frame generation cannot be enabled — FG stays on the built-in Streamline / DLSS-G p
+- [922](https://github.com/skuza-oss/vodka/issues/922) Option to revert graphical downgrades/go back to retail graphics
+- [915](https://github.com/skuza-oss/vodka/issues/915) [Feature] Pre-flight VRAM check in the launcher — show background apps holding GPU memory and offer 
+- [879](https://github.com/skuza-oss/vodka/issues/879) Controller key mouse?
+- [877](https://github.com/skuza-oss/vodka/issues/877) Vodka support linux.
+- [874](https://github.com/skuza-oss/vodka/issues/874) Can not sprint when hold down botton SHIFT
+- [852](https://github.com/skuza-oss/vodka/issues/852) Mandy love mod
+- [832](https://github.com/skuza-oss/vodka/issues/832) subrenderWorkers fixed at 8, not adapted to CPU cores and not editable in the UI
+- [810](https://github.com/skuza-oss/vodka/issues/810) Add option to choose monitor
+- [789](https://github.com/skuza-oss/vodka/issues/789) mouse wheel zoom for binoculars and scopes (working patch on v0.6.1)
+- [778](https://github.com/skuza-oss/vodka/issues/778) Show CPU & GPU Temperatures in the F9 Overlay
+- [772](https://github.com/skuza-oss/vodka/issues/772) 照片导出
+- [750](https://github.com/skuza-oss/vodka/issues/750) 2gb nvprofile for 12gb cards
+- [736](https://github.com/skuza-oss/vodka/issues/736) (Launcher) Add an import option for exe icon.
+- [724](https://github.com/skuza-oss/vodka/issues/724) PS5 rumble curve keeps the small motor at ~42% even at the lowest in-game vibration setting
+- [704](https://github.com/skuza-oss/vodka/issues/704) Feature Request: Photo Mode Local Saving
+- [700](https://github.com/skuza-oss/vodka/issues/700) Some things I'd love to see added
+- [697](https://github.com/skuza-oss/vodka/issues/697) gta vi modding fluxer
+- [684](https://github.com/skuza-oss/vodka/issues/684) Gas pedal takes forever to start moving the car
+- [666](https://github.com/skuza-oss/vodka/issues/666) Custom dlss scale numbers
+- [643](https://github.com/skuza-oss/vodka/issues/643) Allow ray tracing to be turned OFF
+- [626](https://github.com/skuza-oss/vodka/issues/626) Feature Request: Finer Object Detail Distance Increments
+- [608](https://github.com/skuza-oss/vodka/issues/608) Controller Support Extension + others
+- [604](https://github.com/skuza-oss/vodka/issues/604) MESH SHADER ! Pascal support
+- [597](https://github.com/skuza-oss/vodka/issues/597) Reflex 2 on vodka
+- [595](https://github.com/skuza-oss/vodka/issues/595) Mod Request: Remove the snake from Jason's House
+- [579](https://github.com/skuza-oss/vodka/issues/579) Keyboard settings from larpcity
+- [568](https://github.com/skuza-oss/vodka/issues/568) Radio Button on Keyboard PC
+- [550](https://github.com/skuza-oss/vodka/issues/550) Is there a way to enable sound from the dualsense while using a computer with 7.1 channel speakers?
+- [538](https://github.com/skuza-oss/vodka/issues/538) More Ultrawide screen options
+- [509](https://github.com/skuza-oss/vodka/issues/509) Add support for Shader Model 6.9 / 6.10 ray tracing optimizations alongside NVIDIA RTX Neural Textur
+- [493](https://github.com/skuza-oss/vodka/issues/493) Moving the FPS counter
+- [477](https://github.com/skuza-oss/vodka/issues/477) can u pls optimize for rtx 3050 4 gb pls
+- [464](https://github.com/skuza-oss/vodka/issues/464) Stuttering causing frame drops
+- [439](https://github.com/skuza-oss/vodka/issues/439) Feature request: Pascal (GTX 10xx) support
+- [436](https://github.com/skuza-oss/vodka/issues/436) Ultrawide 16:9 HUD Elements
+- [434](https://github.com/skuza-oss/vodka/issues/434) Current Prompts option misleading
+- [395](https://github.com/skuza-oss/vodka/issues/395) A way to disable mouse/keyboard inputs (besides menu stuff like F9/F10)
+- [378](https://github.com/skuza-oss/vodka/issues/378) GPU-bound at 99% in dense areas (RTX 3060 12GB, Series S, 1080p DLSS Quality)
+- [365](https://github.com/skuza-oss/vodka/issues/365) [Enhancement] Add `MMCSS` service check hint to PC Setup to prevent audio crackling
+- [359](https://github.com/skuza-oss/vodka/issues/359) enhance the save functionality
+- [347](https://github.com/skuza-oss/vodka/issues/347) Pls fix Reflection Ray Tracing!
+- [342](https://github.com/skuza-oss/vodka/issues/342) Add optional TrueKeys keyboard and mouse support to the launcher
+- [339](https://github.com/skuza-oss/vodka/issues/339) Xbox Controller
+- [305](https://github.com/skuza-oss/vodka/issues/305) Support native truekeys
+- [290](https://github.com/skuza-oss/vodka/issues/290) ultrawide issue
+- [287](https://github.com/skuza-oss/vodka/issues/287) Add mods/trainers install support
+- [283](https://github.com/skuza-oss/vodka/issues/283) Look this prompt for cache VFS format
+- [261](https://github.com/skuza-oss/vodka/issues/261) [Feature]: Support for Multi-Monitor Setups
+- [238](https://github.com/skuza-oss/vodka/issues/238) KB+M controls in menus/map currently interfere with the photo studio mode
+- [214](https://github.com/skuza-oss/vodka/issues/214) Feature Request: Merge upstream DualSense speaker, haptics and Bluetooth improvements
+- [195](https://github.com/skuza-oss/vodka/issues/195) Pascal Support
+- [177](https://github.com/skuza-oss/vodka/issues/177) Dedicated map key
+- [168](https://github.com/skuza-oss/vodka/issues/168) Launcher: let PS5 pads reach script-hook mods (LARP_DS_SDL) and raise the in-game pipeline worker ca
+- [162](https://github.com/skuza-oss/vodka/issues/162) DualShock4 support
+- [160](https://github.com/skuza-oss/vodka/issues/160) Save profiles: keep separate sets of saves and switch between them in the launcher
+- [120](https://github.com/skuza-oss/vodka/issues/120) Photos made in phone are stretched in ultrawide resolution
+- [116](https://github.com/skuza-oss/vodka/issues/116) "Could you please add a Mandy mode toggle?"
+- [108](https://github.com/skuza-oss/vodka/issues/108) missing resolution
+- [104](https://github.com/skuza-oss/vodka/issues/104) Request: Simplified Chinese localization across launcher, F10 settings, F9 overlay and in-game UI
+- [86](https://github.com/skuza-oss/vodka/issues/86) Modern GUI menu like Larp
+- [78](https://github.com/skuza-oss/vodka/issues/78) LOADİNG FİX
+- [77](https://github.com/skuza-oss/vodka/issues/77) feature request: add setting in launcher to generate a quick play desktop shortcut
+- [61](https://github.com/skuza-oss/vodka/issues/61) Adding Support for Arabic Translation Mods
+- [59](https://github.com/skuza-oss/vodka/issues/59) Ultrawide, but without the Ultrawide mod
+- [43](https://github.com/skuza-oss/vodka/issues/43) 8gb VRAM Consumption
+
+## Performance, streaming or memory: needs their hardware to measure (93)
+
+- [1445](https://github.com/skuza-oss/vodka/issues/1445) [6 GB] VRAM creeps 1.5–2 GB over budget during long sessions (Copies/Geometry/RayTracing pools grow)
+- [1415](https://github.com/skuza-oss/vodka/issues/1415) [AMD RDNA 4 / 6C12T] Slow texture streaming at high driving speed, 50-60ms prep_ms spikes, and missi
+- [1411](https://github.com/skuza-oss/vodka/issues/1411) [v0.7.0][RX 7600] Multi-second gameplay freezes with an empty pipeline queue
+- [1405](https://github.com/skuza-oss/vodka/issues/1405) TEXTURE LATE LOAD - INS , CARS DISSAPEARING, LOW QUALITY MESHES DUE TO CPU RELATED ISSUES AFTER v.0.
+- [1395](https://github.com/skuza-oss/vodka/issues/1395) [Feedback] v0.7.0 · RTX 3070 8 GB · 383.8 ms hitch with 249.8 ms preparation and zero reported GPU o
+- [1339](https://github.com/skuza-oss/vodka/issues/1339) Severe frame drops while using the binoculars (v0.7.0)
+- [1335](https://github.com/skuza-oss/vodka/issues/1335) [Bug] High `thin_wait_ms` spikes during high draw counts (>100 ms frames) trigger DLSS Frame Generat
+- [1332](https://github.com/skuza-oss/vodka/issues/1332) [Bug] NVIDIA Reflex oversleeping (`reflex_ms` > 50 ms) causes FPS drops to ~17.3 fps
+- [1322](https://github.com/skuza-oss/vodka/issues/1322) compilng pipelines
+- [1319](https://github.com/skuza-oss/vodka/issues/1319) AMD + Linux -- Crashing on VRAM Full
+- [1315](https://github.com/skuza-oss/vodka/issues/1315) From 23fps to 6 on last mission Chapter 1
+- [1310](https://github.com/skuza-oss/vodka/issues/1310) Low quality textures and stuttering when driving/travelling fast
+- [1300](https://github.com/skuza-oss/vodka/issues/1300) Severe FPS drop (4-8 FPS) and streamed pool saturation in gameplay on RX 6600
+- [1277](https://github.com/skuza-oss/vodka/issues/1277) MASSIVE fps drops when using the "view ball" perspective in mini golf. Possibly tied to same issues 
+- [1275](https://github.com/skuza-oss/vodka/issues/1275) Long Pipeline Loading
+- [1256](https://github.com/skuza-oss/vodka/issues/1256) Delayed geometry/asset streaming during rapid camera cuts in cutscenes (e.g., Intro beach/boat scene
+- [1254](https://github.com/skuza-oss/vodka/issues/1254) Unstable subpar performance on Ultrawide monitors
+- [1245](https://github.com/skuza-oss/vodka/issues/1245) Driving Hitches (image and audio) at high speeds
+- [1239](https://github.com/skuza-oss/vodka/issues/1239) [Bug]: Severe stutter at airport on RTX 3060 Ti 8GB (v0.7.0, Series S, XeSS FG)
+- [1236](https://github.com/skuza-oss/vodka/issues/1236) v0.7.0: VRAM fills after ~6 min in-world, the GPU starts paging and base fps falls 34 → 10; an earli
+- [1230](https://github.com/skuza-oss/vodka/issues/1230) Why is the frame rate still 180 FPS even though I’ve enabled 2x frame generation and set a 60 FPS li
+- [1223](https://github.com/skuza-oss/vodka/issues/1223) [v0.7.0] Hitches went from ~3/min to 30-50/min after updating from v0.6.x (RTX 4080 Laptop)
+- [1203](https://github.com/skuza-oss/vodka/issues/1203) [Linux/Proton] v0.7.0: NVRM intermapRegisterDmaMapping burst at world entry on RTX 4060 8 GB (620.85
+- [1196](https://github.com/skuza-oss/vodka/issues/1196) [AMD RDNA2] RX 6600M 8 GB: 1080p FSR Quality, frame generation off — ~21 fps median, card memory ove
+- [1194](https://github.com/skuza-oss/vodka/issues/1194) I use Vodka 7.0, but Vodka 0.5.5 worked better when driving fast in the car.
+- [1191](https://github.com/skuza-oss/vodka/issues/1191) [AMD RDNA 4] FSR Frame Generation causes stuttering and tearing despite higher FPS
+- [1189](https://github.com/skuza-oss/vodka/issues/1189) Severe intermittent frame-time spikes on RTX 5070 at 4K with Series X profile
+- [1184](https://github.com/skuza-oss/vodka/issues/1184) Poor performance since Update v0.7
+- [1175](https://github.com/skuza-oss/vodka/issues/1175) frame gen shows the real fps instead the generate while using game default TAAU on upscaler
+- [1155](https://github.com/skuza-oss/vodka/issues/1155) Textures struggle to load on high speeds with a car (Radeon)
+- [1144](https://github.com/skuza-oss/vodka/issues/1144) [v0.7.0] RX 6750 XT (RDNA 2): no crash, but FSR frame generation stutters badly and Series S clamps 
+- [1062](https://github.com/skuza-oss/vodka/issues/1062) [FEEDBACK] [v0.6.3] AliasPool grew from 542 to 1,627 MB after two DLSS Quality → Performance → Quali
+- [1042](https://github.com/skuza-oss/vodka/issues/1042) TEXTURE STREAMING BROKEN AND DELAY INA CTIONS
+- [1041](https://github.com/skuza-oss/vodka/issues/1041) VODKA 0.6.3 — Freezes, audio cuts out, and texture issues at high speeds
+- [1037](https://github.com/skuza-oss/vodka/issues/1037) Constant Freezing and Texture Streaming Issues
+- [1035](https://github.com/skuza-oss/vodka/issues/1035) Deferred-list translators: 12 threads beat the default 8 on a 28-thread i7-14700K
+- [1011](https://github.com/skuza-oss/vodka/issues/1011) XeSS FG: XeLL never delays the game tick, so the wait moves to the GPU and input feels laggy
+- [1006](https://github.com/skuza-oss/vodka/issues/1006) v0.6.3: Low texture quality, Low poly cars, and blocky objects when travelling fast
+- [999](https://github.com/skuza-oss/vodka/issues/999) eveyrthing is ok lag and shuttering is for nothing vram using 4.4 ram 3.3
+- [989](https://github.com/skuza-oss/vodka/issues/989) v0.6.3: 500–560 ms GPU-wait hitches after ~80 min; card_mb 13,045 MB on 12 GB RTX 5070, 3–4.5 GB out
+- [953](https://github.com/skuza-oss/vodka/issues/953) [Performance feedback] v0.6.3 on RTX 3070 8 GB — 105-minute Series S run, VRAM pressure and frame pr
+- [952](https://github.com/skuza-oss/vodka/issues/952) game run smoothly but while driving running it lags and frame drop heavily
+- [943](https://github.com/skuza-oss/vodka/issues/943) [Bug] DLSS frame generation never generates frames with the Ultrawide toggle (3840x1600, presented_e
+- [871](https://github.com/skuza-oss/vodka/issues/871) Unstable FPS or freezes in Chapter 1 during the mission in the hospital (at the end of the chapter)
+- [860](https://github.com/skuza-oss/vodka/issues/860) perf: 3060 measurements, settings that worked, and three flag-gated layer patches (shader dumps + ch
+- [845](https://github.com/skuza-oss/vodka/issues/845) Any Fix For Occasional Stutters and Dips
+- [841](https://github.com/skuza-oss/vodka/issues/841) Follow-up to #734: Series S 1080p, FG 3x, 3h45m, no crash, title fps median 34
+- [811](https://github.com/skuza-oss/vodka/issues/811) v0.6.2: recurring driving hitches in deferred-list submission at Series S 1080p
+- [748](https://github.com/skuza-oss/vodka/issues/748) Major FPS drop while driving sports bike on low and graphic cards like 3050 6 GB
+- [728](https://github.com/skuza-oss/vodka/issues/728) CPU usage limited during pipeline compilation
+- [680](https://github.com/skuza-oss/vodka/issues/680) Severe FPS Drops and 1–2 Second Freezes During Gunfights
+- [624](https://github.com/skuza-oss/vodka/issues/624) 第一人称和保险柜输入密码界面严重卡顿
+- [590](https://github.com/skuza-oss/vodka/issues/590) [PERF] i5-9400F + RTX 5050 8 GB: 16 FPS in the open world vs. 30 FPS target — CPU, drawcall, COPY qu
+- [584](https://github.com/skuza-oss/vodka/issues/584) v0.5.5: unstable frame times and lower FPS than v0.5.2 on RTX 4060 Laptop (8 GB), same settings — ro
+- [571](https://github.com/skuza-oss/vodka/issues/571) Pipeline compilation takes way longer than expected
+- [549](https://github.com/skuza-oss/vodka/issues/549) FPS drops slowly when time goes by
+- [539](https://github.com/skuza-oss/vodka/issues/539) Hospital cutscene runs at 12-14 fps: submissions wait ~45 ms/frame for the card (RTX 3060 Ti, Series
+- [517](https://github.com/skuza-oss/vodka/issues/517) Issue with shader loading
+- [511](https://github.com/skuza-oss/vodka/issues/511) Port LarpCeption's CPU-side scheduling work (join wake, job futex, lighting split + LPT, kept-mip fl
+- [491](https://github.com/skuza-oss/vodka/issues/491) performance drop
+- [488](https://github.com/skuza-oss/vodka/issues/488) 1440p + DLSS FG 2x is CPU-submission bound: 85-95% of frame time the GPU is idle, dense-city draw co
+- [473](https://github.com/skuza-oss/vodka/issues/473) [OPTIMISATION] Lower performance than larpcity on high end PC
+- [456](https://github.com/skuza-oss/vodka/issues/456) VRAM usage
+- [449](https://github.com/skuza-oss/vodka/issues/449) [FEEDBACK] [ v0.5.5 ] Ray Reconstruction — Sustained performance degradation, severe frame-time spik
+- [448](https://github.com/skuza-oss/vodka/issues/448) Since v0.5.3: FPS gets stuck at half the cap (15 of 30), F10 cap change fixes it
+- [433](https://github.com/skuza-oss/vodka/issues/433) [v0.5.5] 10-15 FPS regression compared to v0.5.3 on RTX 5090
+- [421](https://github.com/skuza-oss/vodka/issues/421) [FEEDBACK] [ v0.5.5/ v0.5.1 / v0.5.2 ] — Extended RTX 3070 Performance Analysis, Frame Generation Re
+- [419](https://github.com/skuza-oss/vodka/issues/419) Perfomance is way worse on 0.5.5
+- [372](https://github.com/skuza-oss/vodka/issues/372) [v0.5.5] Pipeline stalls and DLSS-G 2× present skips at 1080p, plus warm-start delay after worker ch
+- [355](https://github.com/skuza-oss/vodka/issues/355) [FEEDBACK] v0.5.4 on RTX 3050 Ti Laptop 4 GB: 11.3 fps median vs 3.9 on LarpCity v1.3.0 (same save, 
+- [346](https://github.com/skuza-oss/vodka/issues/346) Game detects 9GB VRAM instead of 12
+- [338](https://github.com/skuza-oss/vodka/issues/338) [FEEDBACK] v0.5.4 on RTX 3070 8 GB: 32.2 fps median vs 23.0 on LarpCity v1.3.1-rc.4 (same save, same
+- [323](https://github.com/skuza-oss/vodka/issues/323) Intermittent frametime spikes during gameplay with DLSS FG 3× in VODKA 0.5.5
+- [315](https://github.com/skuza-oss/vodka/issues/315) Severe FPS drops and stuttering in Vice City on RTX 4060 Laptop (i7-12700H, 16 GB RAM)
+- [301](https://github.com/skuza-oss/vodka/issues/301) Severe FPS drop when switching DLSS presets at runtime (Quality → Performance)
+- [296](https://github.com/skuza-oss/vodka/issues/296) heavy stutter and audio breakup
+- [251](https://github.com/skuza-oss/vodka/issues/251) [Bug] Frame Generation (2x) silently disables / detaches mid-gameplay without Alt-Tab or window focu
+- [240](https://github.com/skuza-oss/vodka/issues/240) v0.5.3 & v0.5.4: stutter still grows after ~5 min of gameplay (follow-up to #224, the fix didn't sol
+- [234](https://github.com/skuza-oss/vodka/issues/234) UPSALCER ISSUE OR SOMETHING LIKE THAT AND MULTI FRAME GEN
+- [232](https://github.com/skuza-oss/vodka/issues/232) Frame gen stop working
+- [230](https://github.com/skuza-oss/vodka/issues/230) [Performance] Severe FPS degradation during extended gameplay (10-7 FPS → 2 FPS)
+- [225](https://github.com/skuza-oss/vodka/issues/225) Occasionally Freezes for some seconds at high speeds
+- [224](https://github.com/skuza-oss/vodka/issues/224) v0.5.2: smooth for ~5 min, then massive stutter and keeps growing until it's constant (GPU/CPU/VRAM 
+- [212](https://github.com/skuza-oss/vodka/issues/212) Severe 20+ second stalls, ~0.1–2 FPS drops, and larp_gpu::regions errors when changing upscaler / sc
+- [201](https://github.com/skuza-oss/vodka/issues/201) Micro stuttering and stuttering in busy areas after update
+- [187](https://github.com/skuza-oss/vodka/issues/187) Low GPU and CPU Utilization
+- [176](https://github.com/skuza-oss/vodka/issues/176) vodka v0.5.1 (not stable it stutters) not smooth like 0.4.15
+- [174](https://github.com/skuza-oss/vodka/issues/174) Frame Generation doesn't work
+- [134](https://github.com/skuza-oss/vodka/issues/134) [FEEDBACK] v0.4.15 — Extended Performance Report: Series S/X, Ray Reconstruction, VRAM Pressure and 
+- [131](https://github.com/skuza-oss/vodka/issues/131) Aiming / gunfights cause ~100 ms hitches at 4K (RTX 4080 Super, 9800X3D) - same pattern as LarpCity 
+- [125](https://github.com/skuza-oss/vodka/issues/125) Problem
+- [87](https://github.com/skuza-oss/vodka/issues/87) Performance regression since foliage fix
+- [34](https://github.com/skuza-oss/vodka/issues/34) Severe Story Mode stutter and multi-second freezes on RTX 2060 in v0.4.7
+
+## Input, controls or prompts: needs the running game to reproduce (65)
+
+- [1443](https://github.com/skuza-oss/vodka/issues/1443) Sniper scope aiming: Large, discrete mouse movement steps at high zoom levels
+- [1403](https://github.com/skuza-oss/vodka/issues/1403) [0.7.0] Holding RMB and pressing B triggers/sticks crouch instead of reload; interaction prompts col
+- [1387](https://github.com/skuza-oss/vodka/issues/1387) buttons delay in gym minigames
+- [1384](https://github.com/skuza-oss/vodka/issues/1384) [Bug] Screen jitter and erratic DualSense rumble when opening phone while driving (v0.7.0)
+- [1380](https://github.com/skuza-oss/vodka/issues/1380) Version 0.7.0 messed up the key bindings for mouse+keyboard players
+- [1357](https://github.com/skuza-oss/vodka/issues/1357) Scissor lift at VCIA south hangars has no exit key mapped, so game becomes unplayable without contro
+- [1356](https://github.com/skuza-oss/vodka/issues/1356) Keyboard and mouse control regressions
+- [1331](https://github.com/skuza-oss/vodka/issues/1331) Controls seems broken.
+- [1328](https://github.com/skuza-oss/vodka/issues/1328) [Bug] Water droplets appear on vehicles in sunny weather (`weather_fix` key ignored)
+- [1304](https://github.com/skuza-oss/vodka/issues/1304) v0.7.0: Dynamic `active pad sources` remapping flip-flops controls mid-gameplay & duplicates prompts
+- [1299](https://github.com/skuza-oss/vodka/issues/1299) [Input latency] v0.7.0 — sluggish mouse/keyboard response despite satisfactory displayed FPS (RTX 40
+- [1288](https://github.com/skuza-oss/vodka/issues/1288) Auto (PC) prompts stay on key caps on the first launch after a pipeline recompile
+- [1234](https://github.com/skuza-oss/vodka/issues/1234) Cannot complete mission Feng Shui with Cal, the game you play on the Joy system doesn't accept mouse
+- [1222](https://github.com/skuza-oss/vodka/issues/1222) Custom bindings do not work any more
+- [1211](https://github.com/skuza-oss/vodka/issues/1211) Game stops responding to controls after changing frame rate to 60
+- [1205](https://github.com/skuza-oss/vodka/issues/1205) Controller constantly and forever vibrates in game at a low rumble.
+- [1171](https://github.com/skuza-oss/vodka/issues/1171) Problems with assigning buttons and loading textures.
+- [1145](https://github.com/skuza-oss/vodka/issues/1145) rmb lmb bug sport
+- [1138](https://github.com/skuza-oss/vodka/issues/1138) Weapon wheel and radio menu not showing
+- [1106](https://github.com/skuza-oss/vodka/issues/1106) No fire action reachable on motorcycles (bike drive-by)
+- [1105](https://github.com/skuza-oss/vodka/issues/1105) Bug Report: Manual Save Disabled, Mouse Input Failures & Key Binding Issues
+- [1051](https://github.com/skuza-oss/vodka/issues/1051) [Bug]: Focus + Aim cancellation (follow-up to #474/#995) — LookInputBlock relock tears down minigame
+- [1018](https://github.com/skuza-oss/vodka/issues/1018) Trigger rumble felt on LarpCity v1.3.1 but not on VODKA v0.6.3 (same pad, same XInput path, same hoo
+- [1001](https://github.com/skuza-oss/vodka/issues/1001) mouse bug
+- [995](https://github.com/skuza-oss/vodka/issues/995) Focus mode while using a weapons
+- [993](https://github.com/skuza-oss/vodka/issues/993) v0.6.3: Wrong input icons with PS5 gamepad (keyboard instead of gamepad)
+- [980](https://github.com/skuza-oss/vodka/issues/980) scrambled my controls
+- [872](https://github.com/skuza-oss/vodka/issues/872) Practicing Safe" mission stuck in a loop – safe won't unlock after multiple perfect runs
+- [868](https://github.com/skuza-oss/vodka/issues/868) Camera randomly turning 180 degree on a controller
+- [851](https://github.com/skuza-oss/vodka/issues/851) \
+- [850](https://github.com/skuza-oss/vodka/issues/850) Pressing anykey or mouse button makes onscreen keyboard keys revert to gamepad buttons
+- [849](https://github.com/skuza-oss/vodka/issues/849) Noise in Sound during Gameplay (Cranky Noises)
+- [824](https://github.com/skuza-oss/vodka/issues/824) Mouse not working once i get on deck
+- [812](https://github.com/skuza-oss/vodka/issues/812) DONT MOVE MUSE
+- [781](https://github.com/skuza-oss/vodka/issues/781) Keyboard and Xbox controller input not working (mouse works)
+- [763](https://github.com/skuza-oss/vodka/issues/763) crushes
+- [761](https://github.com/skuza-oss/vodka/issues/761) keyboard user
+- [727](https://github.com/skuza-oss/vodka/issues/727) Xbox Controller RT throttle delay / requires double-press for full RPM in vehicles
+- [723](https://github.com/skuza-oss/vodka/issues/723) Positional audio is backwards left/right AND front/back in VODKA 0.6.1 (Series X)
+- [622](https://github.com/skuza-oss/vodka/issues/622) Graphical bug: Flickering objects on the ground
+- [593](https://github.com/skuza-oss/vodka/issues/593) Mouse not working inside the game
+- [586](https://github.com/skuza-oss/vodka/issues/586) Wheel inside inventory doesn't work anymore
+- [537](https://github.com/skuza-oss/vodka/issues/537) Reload key/rebind doesn't work
+- [507](https://github.com/skuza-oss/vodka/issues/507) mouse capture by GTA 6 doesn't work - mouse view doesn't work
+- [505](https://github.com/skuza-oss/vodka/issues/505) AUDIO LAG
+- [496](https://github.com/skuza-oss/vodka/issues/496) Mouse still doesn't work.
+- [474](https://github.com/skuza-oss/vodka/issues/474) Focus mode with Aim dosent work
+- [471](https://github.com/skuza-oss/vodka/issues/471) First person Does not work
+- [463](https://github.com/skuza-oss/vodka/issues/463) mission fengsui
+- [429](https://github.com/skuza-oss/vodka/issues/429) v0.5.5: GameSir G7 SE pad detected but no buttons work (keyboard works); RT tier 0.0 on RTX 3070 Ti
+- [374](https://github.com/skuza-oss/vodka/issues/374) Dualsense Adaptive Triggers not working, USB or Bluetooth
+- [362](https://github.com/skuza-oss/vodka/issues/362) [Bug] v0.5.5: Switch Pro and BetterJoy virtual Xbox 360 detected, but no menu input
+- [326](https://github.com/skuza-oss/vodka/issues/326) Showing keyboard icons while playing with gamepad
+- [321](https://github.com/skuza-oss/vodka/issues/321) Classic controls fix Shift-Ctrl-Space bindings, but disallow double tap to sprint.
+- [289](https://github.com/skuza-oss/vodka/issues/289) crash when pressing new game in mini-game in the mission 'feng shui
+- [286](https://github.com/skuza-oss/vodka/issues/286) Basketball dont throwing
+- [278](https://github.com/skuza-oss/vodka/issues/278) Keybind issues
+- [254](https://github.com/skuza-oss/vodka/issues/254) When in a vehicle the shown shortcuts are wrong.
+- [247](https://github.com/skuza-oss/vodka/issues/247) haptic vibration dualsense
+- [218](https://github.com/skuza-oss/vodka/issues/218) Need to press multiple time to set a Destination on the map
+- [203](https://github.com/skuza-oss/vodka/issues/203) No haptic feedback on xbox controller
+- [180](https://github.com/skuza-oss/vodka/issues/180) Mouse dosent work
+- [130](https://github.com/skuza-oss/vodka/issues/130) gun not loading in the cash store at story start
+- [100](https://github.com/skuza-oss/vodka/issues/100) Issue with keyboard and controller
+- [4](https://github.com/skuza-oss/vodka/issues/4) No controller Input
+
+## Maintainer says addressed in v0.7.0 (now merged); not confirmed on screen (47)
+
+- [1186](https://github.com/skuza-oss/vodka/issues/1186) Textures Loading Problem
+- [1075](https://github.com/skuza-oss/vodka/issues/1075) Inability to crack a safe using a borescope
+- [1061](https://github.com/skuza-oss/vodka/issues/1061) key binds for airplanes
+- [1038](https://github.com/skuza-oss/vodka/issues/1038) Заправка багается с клавиатуры
+- [1010](https://github.com/skuza-oss/vodka/issues/1010) key SPACE doesnt trigger Service in gas stations when sitting in cars, works when get out of the car
+- [1003](https://github.com/skuza-oss/vodka/issues/1003) [BUG] Space triggers handbrake instead of mission-specific jump on KBM
+- [958](https://github.com/skuza-oss/vodka/issues/958) A AMD merece um fork como este!
+- [942](https://github.com/skuza-oss/vodka/issues/942) Cannot save game
+- [934](https://github.com/skuza-oss/vodka/issues/934) Plane controls
+- [931](https://github.com/skuza-oss/vodka/issues/931) Game Assertion / Breakpoint (0x80000003): Check data\7952987A\crashes.log for the +0x offset, or ver
+- [927](https://github.com/skuza-oss/vodka/issues/927) [Crash] Boat scene
+- [924](https://github.com/skuza-oss/vodka/issues/924) PS5 DualSense Controller Stopped Working After Updating to VODKA 6.3
+- [921](https://github.com/skuza-oss/vodka/issues/921) vodka: Failed
+- [920](https://github.com/skuza-oss/vodka/issues/920) Keybind for making my Partner wait in the car error which gets me softlocked in a mission
+- [910](https://github.com/skuza-oss/vodka/issues/910) Crash 0xC0000005 at vodka.exe+0x1c13a7 (reserved, never committed) on 16 GB RAM / 8 GB card; larp #1
+- [894](https://github.com/skuza-oss/vodka/issues/894) Out of memory during pipeline compilation: commit charge hits 78/82 GB at 10k/60k, then host GPU dev
+- [891](https://github.com/skuza-oss/vodka/issues/891) Smooth Trigger pushing with MnK ?
+- [886](https://github.com/skuza-oss/vodka/issues/886) Couldn't save game
+- [884](https://github.com/skuza-oss/vodka/issues/884) Ultrawide at 5120x2160: pause map cursor ring is offset from the screen's centre (UI not scaled, pau
+- [822](https://github.com/skuza-oss/vodka/issues/822) [Ultrawide] Map cursor is off-center and clicks land ~640 px away at 21:9 (5120×2160)
+- [808](https://github.com/skuza-oss/vodka/issues/808) FPS Graph Location, Size, Opacity Selection In Launcher
+- [797](https://github.com/skuza-oss/vodka/issues/797) Installator takes way too much time
+- [738](https://github.com/skuza-oss/vodka/issues/738) Rebind Aircraft gas and brake
+- [718](https://github.com/skuza-oss/vodka/issues/718) [Bug] v0.6.1 update reintroduces replacement shader 191ecaed66eea3b1 on NVIDIA 616.92
+- [711](https://github.com/skuza-oss/vodka/issues/711) Game never loads, crashes during compile or stuck at 1 pipeline left
+- [699](https://github.com/skuza-oss/vodka/issues/699) Out of VRAM/memory (0xC0000409)
+- [668](https://github.com/skuza-oss/vodka/issues/668) vodka: Setting the NVIDIA shader heap failed (see the log)
+- [619](https://github.com/skuza-oss/vodka/issues/619) [Feature Request] Analog trigger controls for keyboard & mouse minigames
+- [606](https://github.com/skuza-oss/vodka/issues/606) vodka: Failed
+- [589](https://github.com/skuza-oss/vodka/issues/589) Ultrawide toggle (non-hosted VI-Ultrawide) makes VODKA's capacity hooks skip: write-combined heap, a
+- [577](https://github.com/skuza-oss/vodka/issues/577) MAKE A FOV adjuster 30-120 or 50-120 in first person
+- [576](https://github.com/skuza-oss/vodka/issues/576) Runaway pipeline build for replacement shader `191ecaed66eea3b1` (compute): RAM grows past 128 GB, t
+- [552](https://github.com/skuza-oss/vodka/issues/552) Pipelines processing crashes
+- [540](https://github.com/skuza-oss/vodka/issues/540) [v0.5.5] 0x80000003 crash when opening smartphone with VI-Ultrawide on Series X 1.0.2.1 (5120x1440)
+- [502](https://github.com/skuza-oss/vodka/issues/502) Indirect lighting goes stale in screen tiles when the render size is above 16,383 tiles (native at 4
+- [481](https://github.com/skuza-oss/vodka/issues/481) Game crash that requires a PC restart
+- [457](https://github.com/skuza-oss/vodka/issues/457) Ultrawide issue with DLDSR 2.25x resolution causing a crash
+- [428](https://github.com/skuza-oss/vodka/issues/428) [v0.5.5] Crash 0x80000003 when Ultrawide (3440x1440) is combined with Resolution = 2560x1440 (back-b
+- [416](https://github.com/skuza-oss/vodka/issues/416) Audio corruption with SMT enabled; fixed by disabling SMT in BIOS
+- [332](https://github.com/skuza-oss/vodka/issues/332) Story softlock at 50% completion
+- [322](https://github.com/skuza-oss/vodka/issues/322) [Bug] v0.5.5 shoreline fringe persists with the alias overlap limit enabled
+- [299](https://github.com/skuza-oss/vodka/issues/299) Ultrawide + Series X crashes at startup (0x80000003 at +0x56a2afd): back-buffer block sized for LARP
+- [279](https://github.com/skuza-oss/vodka/issues/279) [Crash] Reproducible 0x80000003 assertion at larp-image+0x4dcbc9d during pipeline loading (v0.4.15–v
+- [267](https://github.com/skuza-oss/vodka/issues/267) v0.5.4: DLSS-G access violation on window close after 2h54m of story play (RTX 4070 Ti SUPER)
+- [255](https://github.com/skuza-oss/vodka/issues/255) Game crashes approximately 3 seconds after the cutscene starts – AMD Radeon RX 9070 XT 16GB (Latest 
+- [250](https://github.com/skuza-oss/vodka/issues/250) v0.5.3+ Breaks camera with TrueKeys
+- [147](https://github.com/skuza-oss/vodka/issues/147) Linux/Proton version?
+
+## Change applied from community work; not confirmed in game (24)
+
+- [1374](https://github.com/skuza-oss/vodka/issues/1374) [Crash] Title assertion 0x80000003 at larp-image+0x19f4f58 (r11=0xc0000017 STATUS_NO_MEMORY) ~4s aft — keeps address space below 4 GiB free for the game
+- [1372](https://github.com/skuza-oss/vodka/issues/1372) Blocky, hard-edged sun shadows on building pillars in daylight (v0.7.0, RTX 5060 Ti 8 GB, Series S) — aimed at: NVIDIA blocky sun shadow fixes
+- [1365](https://github.com/skuza-oss/vodka/issues/1365) [v0.7.0] Severe FPS drop from 30 to 13 when Discord streaming — RTX 5070 Laptop 8GB / VRAM pressure — one more step of streaming pressure past the card budget; eases it, not proven to end it
+- [1353](https://github.com/skuza-oss/vodka/issues/1353) Crash on startup with 0x80000003 (STATUS_NO_MEMORY 0xc0000017) at +0x19f4f58 — keeps address space below 4 GiB free for the game
+- [1348](https://github.com/skuza-oss/vodka/issues/1348) The water looks incorrect when the GI quality is “Ultra”. — same symptom as 1224; covered by the water reflections fix
+- [1237](https://github.com/skuza-oss/vodka/issues/1237) Recurring title assertion 0x80000003 at larp-image+0x8f67e7 (title job pool exhausted): seen on stoc — waits for a free frame context instead of crashing
+- [1224](https://github.com/skuza-oss/vodka/issues/1224) Shoreline water reflections disappear with Ultra GI in v0.7.0 — water reflections fix at Ultra global illumination
+- [1202](https://github.com/skuza-oss/vodka/issues/1202) [v0.7.0] Automatic PadLayout remapping breaks KB/M ergonomics between on-foot and UI/radial wheel (p — new AutoPadLayout = 0 in bindings.ini keeps your keys as bound
+- [1198](https://github.com/skuza-oss/vodka/issues/1198) [v0.7.0 / RX 9060 XT] Instant 0x80000003 assertion at startup (+0x19f4f58), Series X and S, FG on an — keeps address space below 4 GiB free for the game
+- [1190](https://github.com/skuza-oss/vodka/issues/1190) World is Invisible [RX 5070 XT] — PC Setup now says the card lacks DXR 1.1 (a warning, not a render fix)
+- [1150](https://github.com/skuza-oss/vodka/issues/1150) Tiny QOL for launcher: remember maximize state — the launcher reopens maximized
+- [1142](https://github.com/skuza-oss/vodka/issues/1142) Compiling pipelines stuck at 3 pipelines from the end — PC Setup suggests a newer AMD driver on RX 6000
+- [1113](https://github.com/skuza-oss/vodka/issues/1113) Chapter 3 car-theft step softlocks: LT latched at 100%, story cannot progress — paired triggers engage at once and release separately, and a lost button release no longer sticks
+- [1104](https://github.com/skuza-oss/vodka/issues/1104) Mouse button bound to LT leaves the emulated trigger latched at 1.0 (release lost) — a released mouse button is no longer left held, and each trigger releases on its own. The reporter's exact cause is not proven
+- [1094](https://github.com/skuza-oss/vodka/issues/1094) [Feature] Add a lighting fallback for GTX 16 series GPUs without DXR 1.1 — PC Setup now says the card lacks DXR 1.1 (a warning, not the requested fallback)
+- [1079](https://github.com/skuza-oss/vodka/issues/1079) Memory leak Used 120GB Page File During shader compilation — now logs which shaders were compiling when memory ran low (diagnostic only)
+- [1078](https://github.com/skuza-oss/vodka/issues/1078) [v0.6.3] F10 settings overlay: stuck input hold after it closes - game keeps running but takes no in — F10 can no longer leave the game without input for good
+- [1077](https://github.com/skuza-oss/vodka/issues/1077) GTA 6 – Incorrect Rendering of Mirrors, Glossy Floors, Glasses and Eyes (D3D12) — an empty shader-replace folder no longer drops the replacement shaders (may not be this report's whole cause)
+- [1076](https://github.com/skuza-oss/vodka/issues/1076) Focus mode (L3 + R3) draws garbage shapes and loses colour — discarded render targets are cleared, for Focus mode blocks on Series S
+- [1046](https://github.com/skuza-oss/vodka/issues/1046) 3440x1440p Ultrawide HUD pixelated — scaled HUD gets its own layer (aimed at)
+- [1007](https://github.com/skuza-oss/vodka/issues/1007) [PERF] v0.6.3: Frequent freezes when driving in city (i7-9700, DDR4-3000), fewer frametime spikes bu — normal translator priority on CPUs with 8 threads or fewer (aimed at)
+- [962](https://github.com/skuza-oss/vodka/issues/962) [Performance feedback] v0.6.3 on RTX 4090 24 GB, 3440x1440 ultrawide: ~1 s DLSS re-create on every l — two of the listed items: far textures and DLSS re-creation
+- [572](https://github.com/skuza-oss/vodka/issues/572) Warm pipeline manifest is discarded by settings that don't affect pipelines (upscaler, DLSS preset…) — one warm pipeline manifest per configuration
+- [271](https://github.com/skuza-oss/vodka/issues/271) Atmosphere Fog Tiling Graphic Bug — fog no longer leaves stale sky rectangles
+
+## Question, report or request rather than a defect (10)
+
+- [1413](https://github.com/skuza-oss/vodka/issues/1413) Improvements for low end gpus
+- [1278](https://github.com/skuza-oss/vodka/issues/1278) Document the paid add-on toggles (LARP_OWNED) for third-party launchers
+- [1242](https://github.com/skuza-oss/vodka/issues/1242) RecompLauncher support
+- [1172](https://github.com/skuza-oss/vodka/issues/1172) Evaluate LanePairs for two more tiled cascade shadow shaders on NVIDIA Wave32
+- [1126](https://github.com/skuza-oss/vodka/issues/1126) RecompLauncher support
+- [903](https://github.com/skuza-oss/vodka/issues/903) Reduce CPU overhead for small mip transfers and ray tracing address lookups
+- [500](https://github.com/skuza-oss/vodka/issues/500) [Feature] Open/close the F10 menu with a controller combo (View + Menu / Create + Options)
+- [484](https://github.com/skuza-oss/vodka/issues/484) [Feature] Option to move the performance overlay to another corner
+- [243](https://github.com/skuza-oss/vodka/issues/243) [Feature]: GTX 16 / DXR 1.0 preset + streaming memory lend during scripted holds (6 GB cards)
+- [3](https://github.com/skuza-oss/vodka/issues/3) Linux support
+
+## Install or setup on their PC, not a code defect (8)
+
+- [1456](https://github.com/skuza-oss/vodka/issues/1456) won't open
+- [1301](https://github.com/skuza-oss/vodka/issues/1301) Failed to create webview:WebView2 error
+- [594](https://github.com/skuza-oss/vodka/issues/594) Missing WebView2
+- [557](https://github.com/skuza-oss/vodka/issues/557) [Bug / False Positive] VirusTotal flags vodka-launcher.exe as malicious (1/68 - Trapmine)
+- [288](https://github.com/skuza-oss/vodka/issues/288) не могу перенести сохранение из larp cite
+- [249](https://github.com/skuza-oss/vodka/issues/249) Save from Victory Sandbar not detected in Vodka (starts new game)
+- [159](https://github.com/skuza-oss/vodka/issues/159) where find cash folder
+- [97](https://github.com/skuza-oss/vodka/issues/97) WARNING: Don't run PowerShell commands from issue comments (malware bots)
+
+## Fixed here (7)
+
+- [1434](https://github.com/skuza-oss/vodka/issues/1434) get-runtimes.ps1 cannot run on Windows PowerShell 5.1: $PSScriptRoot in a default and missing Get-Fi — get-runtimes.ps1 now works on Windows PowerShell 5.1 and accepts a comma list
+- [1433](https://github.com/skuza-oss/vodka/issues/1433) Chinese IME (Shift / CapsLock) steals game keys in borderless fullscreen — the game window no longer attaches an input method, so an IME cannot take Shift or CapsLock
+- [1349](https://github.com/skuza-oss/vodka/issues/1349) All log lines are marked as "ERR" — the console shows each line's own level instead of ERR
+- [1323](https://github.com/skuza-oss/vodka/issues/1323) Build fails on DXC (HLSL 2021+): variable named `matrix` in two replacement compute shaders — renamed the `matrix` variable in the two shaders that newer DXC rejects
+- [1263](https://github.com/skuza-oss/vodka/issues/1263) Launcher incorrectly reports MFG-Unlocker as missing on RTX 50 with Streamline installed — RTX 50 cards are no longer asked for the MFG unlocker
+- [1137](https://github.com/skuza-oss/vodka/issues/1137) Menu Select prompt shows the Sprint key (Shift) instead of the A key (Enter) when SprintMode = tap — A prompts show the A key; the sprint key is only a fallback
+- [1023](https://github.com/skuza-oss/vodka/issues/1023) frame_rate 40 (Series S) runs on a 60 Hz clock at boot and after any title setting change; only a li — a chosen frame-rate cap now holds at boot and after settings changes

@@ -196,6 +196,7 @@ pub(super) fn build(
             root.join("shader-replace").display()
         );
     };
+    let dir = crate::pcsetup::shipped_instead(&dir, root).unwrap_or(dir);
     child.env("LARP_SHADER_REPLACE", dir);
     let launch = &config.launch;
     if kind == Kind::Shaders {

@@ -1,5 +1,94 @@
 # Changelog
 
+## 0.8.0
+
+Built on 0.7.3 (merged from upstream; where both had the same fix, 0.7.3's version is kept when it is the more complete one) with the open community fixes below merged and reviewed. None of it has been checked in the running game.
+
+**Upgrading from 0.7.3:** shaders are prepared again once. This release changes the shader translator (FMA split, ray-query stubs), the pipeline keys and some replacement shaders, so 0.7.3's zero-rebuild cache does not carry over.
+
+Merging 0.7.3, where both changed the same thing:
+- Storage workers stay level with the list translators by default (#1194; `LARP_DSTORAGE_PRIORITY=normal` opts out, and 0.7.3's `match` still works), inside 0.7.3's burst workers.
+- List translators use 0.7.3's demand priority, except that CPUs with 8 or fewer logical processors stay at normal (#1007). The multi-CCD core split is unchanged.
+- Streaming pressure uses 0.7.3's card floor, which goes to level 4 past the budget (#1905). Under Wine, a card about to be full still raises it four times as fast.
+- Frame-rate texture limits (#1296) and 0.7.3's opt-in `LARP_ADAPTIVE_MIP_LIMITS=1` are both kept.
+- The Standard-layout reload fix from 0.7.3 works together with the last-route memory (#1304, #1403).
+- 0.7.3's ray-tracing build barriers replace the #1330 batch-split reuse.
+- The DLSS 5 Swapper toggle sits next to 0.7.3's built-in DLSS 5 Neural Rendering in Settings → Upscaling. They are separate options.
+
+- Crashes: use-after-free in async calls, faults inside the crash handler, freed descriptor slots reused while the GPU still read them, an empty frame context pool (#1237), low address space at startup (#1198, #1353, #1374), diagnostics builds no longer bypass the persistent descriptor fast path (#794), and unresolved imports now named in the launcher (#1325).
+- NVIDIA rendering: ray-traced effects on GTX 16 cards without DXR 1.1, subtitles kept out of frame generation at 4K, a stalled DLSS-G picture now recovers, the secondary texture LOD bias is honoured, thick volume textures use the right layout, and non-pooled 2D RGBA/R10G10B10A2 render targets on NVIDIA can be placed in exact-sized private heaps. Opt-in: `LARP_PLACED_RT=1` (placed render targets, #989), `LARP_FG_WIRES=1` (fences in frame generation), `LARP_PIPELINE_SKIP_NEW_MS` (new-pipeline hitches), and a DLSS road speckle filter (#143).
+- Streaming & performance: texture request limits follow the frame rate (#952, #1041, #1042), storage workers run level with the translators (#1194), shader caches are kept apart per driver, the drawn-pipeline history is bounded, texture compaction backs off exponentially when relocations fail (#1468), deferred-list translators scale up to 12 threads on high-core CPUs (#1035), and XeLL frame pacing under XeSS FG now runs before the game tick (#1011).
+- Input: a mouse trigger no longer sticks (#1104, #1113), Space answers the gas station prompt in a car (#1010), the Settings FOV slider tracks the mouse correctly, and `LARP_DS_GENTLE_RUMBLE=1` removes the DualSense low-rumble 42% floor (#724).
+- Display & Launcher: added `2560x1080` (21:9) resolution support (#1482), added `fit_stretch` option in `uw-options.ini` to disable ultrawide laptop/console UI compression (#621), log lines show their own level (#1349), RTX 50 no longer asks for the MFG Unlocker (#1263), stale French shader-heap string removed (#1486), and updater, portable relaunch and save import fixes.
+- Build: two shaders compile on newer DXC (#1323).
+- Further fixes from reported issues: a `LARP_RT` set before starting the launcher now reaches the game (#1570); DualSense adaptive triggers keep working with Vibration & Haptics Strength at 0, which now mutes only vibration (#1691); `VehicleAutoCenter` applies to a controller when mouse and keyboard is off (#1751); Import saves asks before replacing the current saves (#1516); a DLSS mode change releases the old feature before making the new one instead of holding both in VRAM (#1656); and the shader compile memory throttle counts a System Managed pagefile's growth room, so it no longer sticks at 1-2 workers (#1657).
+- Aircraft: every pilot action now has its own default key and its own row in the launcher and F10: pitch W/S, roll A/D, yaw Q/E, throttle Shift/Ctrl, fire Space and left mouse, landing gear G. Throttle and fire were only reachable on the mouse buttons or as a side effect of yaw, and pitch showed as unbound. Fire's keys only count while piloting, so Space still picks a camera in Quick Navigation. Files that set pitch to Shift/Ctrl keep W/S as throttle.
+- Keyboard and mouse: `AutoPadLayout` now defaults to `0`, so keys are sent as bound, as up to 0.6.3, instead of following the in-game controller layout. That layout following repainted prompt keycaps and moved keys in prompts, brawls, conversations and cars (#1473, #1569, #1638, #1564, #1791, #1701, #1611). Set `AutoPadLayout = 1` in `bindings.ini` to follow the layout again.
+- Launcher: **Settings → Upscaling → DLSS 5** turns a DLSS 5 install beside `vodka.exe` on or off. VODKA does not include DLSS 5: bring your own DLSS 5 redistributable, installed with DLSS 5 Swapper (see the README).
+- `ISSUE_VERDICTS.md` lists a verdict for every open issue at the time.
+
+## Unreleased
+
+### Shadows, water and speed (not confirmed in game)
+- Square and grainy blocks in ray-traced and sun shadows on NVIDIA (PR #1241, #1246, #1225; `LARP_FMA_SPLIT=0` restores the old multiply-adds).
+- Water reflections with global illumination at Ultra (PR #1285, #1224).
+- Less CPU work per frame and per cached pipeline (PR #1249, #1321, #1329, #1330, #1248); pipeline manifests kept per launch context (PR #1314).
+- 12 GB cards: one more step of streaming pressure past the budget (PR #1377, #1398). PR #1265 (shared alias pool copies on 12 GB cards) is left out: it brought back the shoreline fringe of #322.
+
+### Crashes and input (not confirmed in game)
+- A frame batch take with an empty context pool (PR #1428, #1237), Radeon low-memory startup assertion (PR #1376, #1198), save blob sizes (PR #1324), xmem and gfx error paths (PR #1393, #1397), sampler fallbacks (PR #1272).
+- Shift and Ctrl in the radio wheel while driving (PR #1435), input method off for the game window (PR #1440), `get-runtimes.ps1` on Windows PowerShell 5.1 (PR #1439).
+
+### Keyboard and mouse
+- `AutoPadLayout = 0` in `bindings.ini` sends the keys as bound instead of following the title's controller layout on foot and in vehicles (#1202).
+- With a Sprint key in tap or hold-A mode, menu prompts such as Select show the A key again instead of the Sprint key, which does nothing there (#1137).
+- A mouse button whose release the window missed no longer stays held, such as a trigger stuck fully down (PR #1125, #1104, #1113). Thanks to Kal0s-design.
+- Map clicks that land between two polls are no longer lost; `LARP_MAP_CLICK=double` asks for a double click instead (PR #1031). Thanks to sulista88.
+- The map shows only its own cursor ring, without the Windows arrow on top of it (PR #1093). Thanks to jfmmm.
+- Closing the F10 menu can no longer leave the game without input for good: it waits for a release for two seconds at most, then gives the input back and logs what still read as held (#1078).
+
+### Ultrawide
+- The scaled HUD gets its own display layer even when the game has 4K saved as its resolution, aimed at the pixelated HUD at 3440x1440 (#1046).
+
+### Graphics and stability
+- Shaders are translated again once after this update.
+- Radeon: keep direct sunlight where the AMD compiler miscompiles a negated branch (PR #1158), remove rectangular shading blocks (PR #1159) and black shadow patches from fast float math (PR #1157, `LARP_AMD_FAST_FP=1` turns it back on), and fix corrupted ped and animal ray-traced reflections (PR #1162). Thanks to VGLALALA and iceboerg00.
+- Linux/Proton: keep buffer views that do not line up with their element size instead of leaving them empty (PR #1066). Thanks to dfendr.
+- Keep the minimum LOD when cube maps are sampled with gradients (PR #1043). Thanks to TokyoMkt.
+- Skip the MFG Unlocker on RTX 50 cards, which have multi frame generation already (PR #986). Thanks to Yazan26.
+- Compact texture heaps before 8 GB cards reach their placement limit, leaving more video memory free while streaming (PR #1008). Thanks to Arkenoz.
+- Less repeated preparation: three placement and recording switches no longer discard the warm pipeline list (PR #1097), and streaming bursts merge asked page ranges once (PR #1019). Thanks to ilovetoscam and victorportel.
+- Keep the 40 FPS frame interval at boot and after display changes (PR #1073, #1023). Thanks to Anon0ne.
+- Radeon: in-place ray tracing structure updates keep the flags of the build they update (PR #1160). Thanks to VGLALALA.
+- FSR drops its history after a skipped or failed upscale instead of blending with stale frames (PR #1143). Thanks to ilovetoscam.
+- Changing only the data, cache or library folders no longer throws away the warm pipeline list (PR #304). Thanks to Kal0s-design.
+- A run killed while saving pipeline keys no longer corrupts the next key written (PR #1188). Thanks to Shweepsi.
+- `nvprofile` treats the driver's shader heap setting as a size and keeps a larger one; `nvprofile --mb` sets it (PR #1124). Thanks to SleekGeek-254.
+- Series S below native resolution: Focus no longer draws coloured blocks over the picture. Render targets the game discards and only reads are cleared to zero, as on the console (#1076; ported from larpcity/larp#4307 and #6026).
+- Launcher: a configured shader-replace folder that holds no shaders no longer drops the replacement shaders without a word; the folder next to vodka.exe is used and the console says so (#1077).
+- The log names the shaders being compiled when memory runs low while preparing shaders (#1079).
+- The replacement shaders read the ninth lighting tile column bit, matching the ultrawide rewrite for renders over 4096 pixels wide (shader part of PR #303).
+- Atmospheric fog no longer leaves rectangles of the previous sky while panning past a bright sky (#271).
+- Dual-source blending no longer fails pipeline creation (PR #1043, its pipeline half).
+- XMA audio quantisation extensions are read correctly (PR #1020).
+- Startup no longer crashes when the NVIDIA model cache is inaccessible (PR #979), and read-back submissions stay whole (PR #1048).
+- Fewer stalls on CPUs with 8 or fewer threads (PR #1052, #1007).
+
+### Performance
+- Far textures are no longer thinned while the texture pool budget is still growing with memory free on the card (#962).
+- The DLSS feature is kept when the game rebuilds its upscaler at the same sizes, instead of being made again; the log records how long making one takes (#962).
+
+### Latency
+- Reflex 2 Frame Warp (experimental, off by default) is now listed in the launcher and the F10 menu. It needs NVIDIA's nvngx_latewarp.dll, which VODKA does not ship, and does nothing while frame generation is on.
+
+### Launcher
+- PC Setup flags graphics cards without DXR 1.1 ray tracing (GeForce GTX and GT, Radeon before RX 6000), which render the world black or invisible (#1190, #1094).
+- PC Setup suggests AMD Adrenalin 26.11.2 on RX 6000 cards with an older driver, where preparing shaders can hang (#1142).
+- The launcher opens maximized again if it was closed maximized (#1150).
+- Edit the bindings file that Play really uses when the game folder is read-only (PR #1110).
+- Keep Mouse4 off Focus when an older `bindings.ini` already uses it (PR #1180).
+- Clamp frame generation to 2x when Auto means FSR, and name saved options as their controls do (PR #1187).
+- Translate backend and updater messages that showed in English (PRs #1181, #1131). Launcher fixes by Shweepsi.
 ## 0.7.3 - Zero-rebuild RTX 40 tile fix, all-RTX DLSS 5, streaming & CPU pacing, unified Linux launcher
 
 **Upgrading from v0.7.2?** Keep your existing shader cache — v0.7.3 preserves all v0.7.2 CPU shader translations and cached pipelines with **zero full shader rebuild** (only the two guarded NVIDIA sun-tile compute pipelines compile once in milliseconds and stay cached).

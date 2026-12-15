@@ -438,6 +438,9 @@ fn mark(api: Backend, frame: u64, kind: Kind) {
 /// The title's update thread is about to run a game tick: the driver's
 /// sleep, then the simulation of a new frame begins.
 pub fn tick_begin() {
+    if crate::xefg::on() {
+        crate::xefg::tick_begin();
+    }
     let Some(api) = api() else { return };
     // Numbered first: Streamline's sleep is for the frame about to begin.
     let frame = number();
@@ -464,6 +467,9 @@ pub fn tick_begin() {
 
 /// The game tick [`tick_begin`] opened has returned.
 pub fn tick_end() {
+    if crate::xefg::on() {
+        crate::xefg::tick_end();
+    }
     let frame = TICK.swap(0, Relaxed);
     if frame != 0
         && let Some(api) = api()
@@ -509,6 +515,9 @@ pub fn frame_posted(token: u64) {
 /// The title's submit thread begins a frame at the origin event: the oldest
 /// posted one, or with none posted one of its own.
 pub(crate) fn submit_begin() {
+    if crate::xefg::on() {
+        crate::xefg::submit_begin();
+    }
     let Some(api) = api() else { return };
     let frame = {
         let mut submitting = submitting();

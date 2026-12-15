@@ -43,6 +43,11 @@ pub const ACTION_KEYS: &[&str] = &[
     "AircraftYawRight",
     "AircraftPitchForward",
     "AircraftPitchBack",
+    "AircraftRollLeft",
+    "AircraftRollRight",
+    "AircraftThrottleUp",
+    "AircraftThrottleDown",
+    "AircraftFire",
     "AircraftGear",
     "Focus",
     "RightStickMouse",
@@ -81,6 +86,11 @@ const BACKFILL_ACTIONS: &[&str] = &[
     "AircraftYawRight",
     "AircraftPitchForward",
     "AircraftPitchBack",
+    "AircraftRollLeft",
+    "AircraftRollRight",
+    "AircraftThrottleUp",
+    "AircraftThrottleDown",
+    "AircraftFire",
     "AircraftGear",
     "Focus",
     "RightStickMouse",
@@ -157,8 +167,13 @@ impl Default for Bindings {
             ("Handbrake", &["Space"][..]),
             ("AircraftYawLeft", &["Q"][..]),
             ("AircraftYawRight", &["E"][..]),
-            ("AircraftPitchForward", &["Shift"][..]),
-            ("AircraftPitchBack", &["Ctrl"][..]),
+            ("AircraftPitchForward", &["W"][..]),
+            ("AircraftPitchBack", &["S"][..]),
+            ("AircraftRollLeft", &["A"][..]),
+            ("AircraftRollRight", &["D"][..]),
+            ("AircraftThrottleUp", &["Shift"][..]),
+            ("AircraftThrottleDown", &["Ctrl"][..]),
+            ("AircraftFire", &["Space", "Mouse1"][..]),
             ("AircraftGear", &["G"][..]),
             ("Focus", &["CapsLock", "Mouse4"][..]),
             ("RightStickMouse", &["Alt"][..]),
@@ -183,7 +198,8 @@ impl Default for Bindings {
             keyboard_driving: true,
             vehicle_auto_center: "auto".to_owned(),
             native_actions: true,
-            auto_pad_layout: true,
+            // Off as in the game's own default (keys as bound, #1473, #1569, #1638).
+            auto_pad_layout: false,
             wheel_weapon_switch: true,
             sprint_mode: "tap".to_owned(),
             keys,
@@ -625,9 +641,17 @@ fn parse_with_extras(text: &str, mut keep: impl FnMut(&str)) -> Result<Bindings>
     // The game reads a missing Focus line as CapsLock alone. Never add the
     // default file's Mouse4 to Focus when the file gives it to another action.
     let focus_mouse_taken = b.keys.values().flatten().any(|key| key == "Mouse4" || key == "0x05");
-    let pitch_explicit = seen_actions.contains("AircraftPitchForward") || seen_actions.contains("AircraftPitchBack");
+    // As the game reads it: a file that bound pitch itself (Shift/Ctrl, before the
+    // throttle rows existed) flew with W/S as throttle, so that is its throttle default.
+    let legacy_pitch = ["AircraftPitchForward", "AircraftPitchBack"]
+        .iter()
+        .all(|a| seen_actions.contains(*a) && b.keys.get(*a).is_some_and(|k| !k.is_empty()))
+        && !b.keys["AircraftPitchForward"].iter().any(|k| k.eq_ignore_ascii_case("W"));
     for &action in BACKFILL_ACTIONS {
-        if pitch_explicit && matches!(action, "AircraftPitchForward" | "AircraftPitchBack") {
+        if legacy_pitch && matches!(action, "AircraftThrottleUp" | "AircraftThrottleDown") && !seen_actions.contains(action) {
+            let from = if action == "AircraftThrottleUp" { "MoveUp" } else { "MoveDown" };
+            let keys = b.keys.get(from).cloned().unwrap_or_default();
+            b.keys.insert(action.to_owned(), keys);
             continue;
         }
         if action == "Horn" && horn_key_taken {
@@ -761,6 +785,11 @@ pub fn format_ini(b: &Bindings) -> String {
         "AircraftYawRight",
         "AircraftPitchForward",
         "AircraftPitchBack",
+        "AircraftRollLeft",
+        "AircraftRollRight",
+        "AircraftThrottleUp",
+        "AircraftThrottleDown",
+        "AircraftFire",
         "AircraftGear",
         "Focus",
         "RightStickMouse",
@@ -912,7 +941,7 @@ mod tests {
         assert!(text.contains("KeyboardDriving = 1"));
         assert!(text.contains("VehicleAutoCenter = auto"));
         assert!(text.contains("NativeActions = 1"));
-        assert!(text.contains("AutoPadLayout = 1"));
+        assert!(text.contains("AutoPadLayout = 0"));
         assert!(text.contains("WheelWeaponSwitch = 1"));
         assert!(text.contains("Sprint = none"));
         assert!(text.contains("A = Shift, Enter"));
@@ -931,25 +960,25 @@ mod tests {
         let original = initial.bindings.unwrap();
         let mut ui = serde_json::to_value(&original).unwrap();
         assert_eq!(ui["autoPadLayout"], false);
-        ui["invertY"] = true.into();
+        ui["autoPadLayout"] = true.into();
         let edited = serde_json::from_value(ui).unwrap();
         let saved = edit(&path, &initial.source, Some(edited)).unwrap().bindings.unwrap();
-        assert!(!saved.auto_pad_layout);
+        assert!(saved.auto_pad_layout);
         assert_eq!(saved.keys, original.keys);
         assert_eq!(load(&path).unwrap().bindings, Some(saved));
-        assert!(fs::read_to_string(&path).unwrap().contains("\nAutoPadLayout = 0\n"));
+        assert!(fs::read_to_string(&path).unwrap().contains("\nAutoPadLayout = 1\n"));
 
-        fs::write(&path, format!("AutoPadLayout = 1\nauto_pad_layout = Off\n{keys}")).unwrap();
+        fs::write(&path, format!("AutoPadLayout = 0\nauto_pad_layout = On\n{keys}")).unwrap();
         let mut current = load(&path).unwrap().bindings.unwrap();
-        assert!(!current.auto_pad_layout);
-        current.auto_pad_layout = true;
+        assert!(current.auto_pad_layout);
+        current.auto_pad_layout = false;
         save(&path, current).unwrap();
         let text = fs::read_to_string(&path).unwrap();
         assert_eq!(text.matches("AutoPadLayout = ").count(), 1);
         assert!(!text.contains("auto_pad_layout"));
-        assert_eq!(parse(&text).unwrap(), Bindings { auto_pad_layout: true, ..original });
+        assert_eq!(parse(&text).unwrap(), Bindings { auto_pad_layout: false, ..original });
         assert!(parse("AutoPadLayout = invalid").is_err());
-        assert!(reset(&path).unwrap().bindings.unwrap().auto_pad_layout);
+        assert!(!reset(&path).unwrap().bindings.unwrap().auto_pad_layout);
     }
 
     #[test]
@@ -1041,8 +1070,13 @@ mod tests {
     fn aircraft_defaults_match_legacy_files_and_custom_bindings_roundtrip() {
         let defaults = Bindings::default();
         for b in [defaults, parse("MoveUp = Z\nMoveDown = S").unwrap()] {
-            assert_eq!(b.keys["AircraftPitchForward"], ["Shift"]);
-            assert_eq!(b.keys["AircraftPitchBack"], ["Ctrl"]);
+            assert_eq!(b.keys["AircraftPitchForward"], ["W"]);
+            assert_eq!(b.keys["AircraftPitchBack"], ["S"]);
+            assert_eq!(b.keys["AircraftRollLeft"], ["A"]);
+            assert_eq!(b.keys["AircraftRollRight"], ["D"]);
+            assert_eq!(b.keys["AircraftThrottleUp"], ["Shift"]);
+            assert_eq!(b.keys["AircraftThrottleDown"], ["Ctrl"]);
+            assert_eq!(b.keys["AircraftFire"], ["Space", "Mouse1"]);
             assert_eq!(b.keys["AircraftGear"], ["G"]);
             assert_eq!(parse(&format_ini(&b)).unwrap().keys, b.keys);
         }
@@ -1056,7 +1090,10 @@ mod tests {
         let saved = format_ini(&validate_and_normalize(custom.clone()).unwrap());
         assert_eq!(parse(&saved).unwrap(), custom);
         let partial = parse("AircraftPitchForward = Num8\nAircraftGear = none").unwrap();
-        assert!(partial.keys["AircraftPitchBack"].is_empty());
+        assert_eq!(partial.keys["AircraftPitchBack"], ["S"], "a missing row takes its default, as in game");
+        // Older Shift/Ctrl pitch files keep W/S as throttle.
+        let legacy = parse("MoveUp = W\nMoveDown = S\nAircraftPitchForward = Shift\nAircraftPitchBack = Ctrl").unwrap();
+        assert_eq!((&legacy.keys["AircraftThrottleUp"][..], &legacy.keys["AircraftThrottleDown"][..]), (&["W".to_owned()][..], &["S".to_owned()][..]));
         assert!(partial.keys["AircraftGear"].is_empty());
         assert_eq!(parse(&format_ini(&partial)).unwrap(), partial);
     }

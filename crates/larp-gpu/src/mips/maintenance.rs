@@ -8,6 +8,21 @@ use super::*;
 static LAST_REQUEST: AtomicU64 = AtomicU64::new(u64::MAX);
 static LAST_TRIM: AtomicU64 = AtomicU64::new(u64::MAX);
 static READY: Mutex<Vec<Placement>> = Mutex::new(Vec::new());
+/// Backoff after a compaction pass that placed and dropped nothing while
+/// relocations were refused (#1468): the next pass waits 15 frames, doubling
+/// with each such pass up to 240, and any progress clears it.
+static NEXT_COMPACT_FRAME: AtomicU64 = AtomicU64::new(0);
+static COMPACT_FAIL_STREAK: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+fn note_compaction_pass(frame: u64, progress: bool, refused: bool) {
+    if progress {
+        COMPACT_FAIL_STREAK.store(0, Relaxed);
+        NEXT_COMPACT_FRAME.store(0, Relaxed);
+    } else if refused {
+        let streak = COMPACT_FAIL_STREAK.fetch_add(1, Relaxed);
+        NEXT_COMPACT_FRAME.store(frame.saturating_add(15u64 << streak.min(4)), Relaxed);
+    }
+}
 
 #[derive(Clone, Copy, Debug)]
 enum Caller {
@@ -131,13 +146,20 @@ fn prepare(caller: Caller) {
     if !READY.lock().unwrap_or_else(|e| e.into_inner()).is_empty() {
         return;
     }
+    let frame = crate::frame::current();
+    if frame < NEXT_COMPACT_FRAME.load(Relaxed) {
+        return;
+    }
     let Some(sparse) = sparse_heaps() else { return };
     let Some(host) = crate::host::host() else {
         return;
     };
+    let dropped_before = COMPACTED[2].load(Relaxed);
     let Some(order) = candidates(&MIPS, &sparse.ids, caller) else {
         return;
     };
+    let dropped = COMPACTED[2].load(Relaxed) != dropped_before;
+    let refused = std::cell::Cell::new(false);
     #[cfg(feature = "replay")]
     let allocating = start.map(|_| std::time::Instant::now());
     // Neither the handles lock nor the ready batch is held during driver
@@ -154,6 +176,7 @@ fn prepare(caller: Caller) {
         };
         let Some((texture, bytes)) = crate::texheap::relocate(host, old) else {
             COMPACTED[3].fetch_add(1, Relaxed);
+            refused.set(true);
             // SAFETY: synchronous result of this thread's relocation.
             return Err(match unsafe { larp_d3d12ma_last_refusal() } {
                 1 => Refusal::NoFit,
@@ -175,6 +198,7 @@ fn prepare(caller: Caller) {
             "mip relocation prepared"
         );
     }
+    note_compaction_pass(frame, dropped || !placed.is_empty(), refused.get());
     if !placed.is_empty() {
         *READY.lock().unwrap_or_else(|e| e.into_inner()) = placed;
     }

@@ -139,6 +139,7 @@ pub use lower::{
 };
 pub use lower::{bvh_fences_enabled, coherent_views_enabled, heap_first_lane_enabled, host_is_amd, set_host_amd};
 pub use lower::{host_is_rdna2, set_host_rdna2};
+pub use lower::{ray_query_stub, ray_query_stub_hit_list, ray_query_stub_hits, set_ray_query_stub};
 pub use rect::rect_list_gs;
 pub use shader::{
     BYTES_IN_HEAP, CONSTANTS_IN_HEAP, CONSTANTS_REACH, MEMORY_FAULTS, MEMORY_PAGES,
@@ -235,9 +236,9 @@ pub fn set_host_rx_9000(vendor: u32, device: u32) -> bool {
 
 /// The lowering and clean-up passes that run before DXIL is written.
 /// `LARP_SHADER_OPT`:
-/// - unset: every pass except fast floating-point math on AMD devices
-///   outside the RX 9000 allowlist. `LARP_AMD_FAST_FP=0/1` overrides both
-///   fast passes on AMD.
+/// - unset: every pass but 256 ([`DEFAULT_OFF`]), and on AMD devices outside
+///   the RX 9000 allowlist also without fast floating-point math.
+///   `LARP_AMD_FAST_FP=0/1` overrides both fast passes on AMD.
 /// - `0`: disable all optional passes.
 /// - a number (decimal or `0x` hex): those passes; 1 dead code, 2 constants
 ///   and identities, 4 one instruction for one value, 8 what a branch taken
@@ -261,6 +262,10 @@ pub fn set_host_rx_9000(vendor: u32, device: u32) -> bool {
 ///
 /// Part of the translation: the shader cache keys on it (`larp-gpu`'s
 /// does).
+///
+/// On an AMD host with `LARP_SHADER_OPT` unset, fast float math (`FAST_FP` and
+/// `FAST_MUL_LEGACY`) is left out ([`amd_strict_fp`]): it is read at each call,
+/// after the host device says its vendor, so the cache key and translation agree.
 pub fn shader_opt() -> u32 {
     // A tool may ask before a device is selected. Cache the parsed options,
     // then choose the effective mask for both translation and the cache key.
@@ -304,6 +309,17 @@ fn lighting_override(value: Option<&str>) -> Option<bool> {
     }
 }
 
+/// Passes left out when `LARP_SHADER_OPT` is unset or unreadable; naming
+/// them in the number still turns them on.
+///
+/// `FAST_MUL_LEGACY`: the legacy multiply's `0 x Inf = 0` is what the title's
+/// HDR lighting relies on near the sun, and the fast product is taken
+/// wherever `may_be_non_finite` cannot see an Inf coming, which misses
+/// texture reads and products that overflow. Issue 408: black discs on the
+/// sun and its glint on the water with the default 16383 on 0.7.0, gone with
+/// only this bit off (16127), at the same frame rate.
+const DEFAULT_OFF: u32 = FAST_MUL_LEGACY;
+
 /// Adapted from VGLALALA/vodka-rdna 91aa79c. Fast math can spread NaN/Inf
 /// through indirect lighting on Radeon. A valid explicit mask still wins.
 fn shader_passes(value: Option<&str>, amd_fast: Option<&str>, amd: bool) -> u32 {
@@ -317,17 +333,19 @@ fn shader_passes(value: Option<&str>, amd_fast: Option<&str>, amd: bool) -> u32 
     let default = if amd && lighting_override(amd_fast) != Some(true) {
         all & !(FAST_FP | FAST_MUL_LEGACY | CLASS_CONE_MUL)
     } else {
-        all
+        all & !DEFAULT_OFF
     };
     parsed.map_or(default, |n| n & all)
 }
 
 #[cfg(test)]
 #[test]
-fn fast_legacy_mul_is_on_by_default_and_can_be_disabled() {
+fn fast_legacy_mul_is_off_by_default_and_can_be_enabled() {
     let parse_shader_opt = |value| shader_passes(value, None, false);
-    assert_ne!(parse_shader_opt(None) & FAST_MUL_LEGACY, 0);
-    assert_ne!(parse_shader_opt(Some("invalid")) & FAST_MUL_LEGACY, 0);
+    assert_eq!(parse_shader_opt(None) & FAST_MUL_LEGACY, 0);
+    assert_eq!(parse_shader_opt(Some("invalid")) & FAST_MUL_LEGACY, 0);
+    assert_ne!(parse_shader_opt(None) & FAST_FP, 0);
+    assert_ne!(parse_shader_opt(Some("16383")) & FAST_MUL_LEGACY, 0);
     assert_eq!(parse_shader_opt(Some("0x100")), FAST_MUL_LEGACY);
     assert_eq!(parse_shader_opt(Some("256")), FAST_MUL_LEGACY);
     assert_eq!(parse_shader_opt(Some("0")), 0);

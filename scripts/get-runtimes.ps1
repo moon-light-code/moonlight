@@ -157,15 +157,14 @@ function Get-VerificationError {
     param([string]$Path, [string]$Sha256, [string]$Signer)
 
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return 'file is missing' }
-    # Windows PowerShell can lose Get-FileHash when PowerShell 7 modules take precedence.
+    # Not Get-FileHash: Windows PowerShell can lose it when PowerShell 7 modules are on PSModulePath.
+    $stream = [IO.File]::OpenRead($Path)
     $sha = [Security.Cryptography.SHA256]::Create()
-    $stream = $null
     try {
-        $stream = [IO.File]::OpenRead($Path)
         $actual = [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '')
     } finally {
-        if ($stream) { $stream.Dispose() }
         $sha.Dispose()
+        $stream.Dispose()
     }
     if ($actual -ne $Sha256) { return "SHA-256 is $actual, expected $Sha256" }
     if ($Signer -and [IO.Path]::GetExtension($Path) -eq '.dll') {

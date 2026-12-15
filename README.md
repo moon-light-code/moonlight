@@ -95,6 +95,14 @@ Choose **Performance overlay size** in **Graphics** or **F10 → Picture** to re
 
 FSR is also available for both upscaler and frame generator (`frame_generator = fsr`, `frame_generation = 2x`). The benchmark figures below count native rendered frames with frame generation disabled.
 
+### DLSS 5 (neural rendering, bring your own)
+
+VODKA does **not** include DLSS 5 and never downloads it. To use it, install your own DLSS 5 redistributable with DLSS 5 Swapper, pointed at the folder with `vodka.exe` (not the GTA VI folder: the game renders inside `vodka.exe`). That puts ReShade (`dxgi.dll`), the RenoDX DLSS 5 add-on and `nvngx_dlssnr.dll` beside `vodka.exe`.
+
+Once it is there, **Settings → Upscaling → DLSS 5** in the launcher turns it on or off (it renames `renodx-dlss5.addon64`, so DLSS 5 Swapper's Restore still works). Remove it with DLSS 5 Swapper's Restore.
+
+![DLSS 5 in VODKA](docs/dlss5/dlss5-vodka.webp)
+
 ### PC Setup
 
 The launcher's **PC Setup** page checks the usual causes of crashes and low frame rates: pagefile, NVIDIA shader cache profile, which GPU runs `vodka.exe` on PCs with two GPUs, hardware-accelerated GPU scheduling, driver version, game files, controller remappers, overlays, RAM and disk space, plus settings for your card's VRAM. **Apply all recommended** fixes them in one go (pagefile and GPU scheduling ask for administrator approval and a restart). Coming from LarpCity? The same page finds your LarpCity saves and imports them, backing up VODKA's own saves first.
@@ -130,7 +138,7 @@ Keep your current controller scheme. With the default keyboard bindings, use **S
 
 Use the top row of number keys. Release the number to keep that pressure, then release **U** or **O** to let go of the trigger. You can hold both triggers at different levels. For example, to steady engine RPM, hold **Alt + O**, tap **9** or **0** until the gauge is in range, then keep holding **Alt + O**. Existing key assignments take priority. In detected two-trigger minigames, the mouse buttons also raise pressure gradually while held and lower it on release.
 
-**Aircraft** — With keyboard driving enabled, pilots use **W/S** for throttle, **Shift/Ctrl** for pitch, **Q/E** for yaw and **G** for landing gear. Throttle follows the forward and back bindings. Choose two non-conflicting pitch keys under **Vehicles & Aircraft** to keep those keys on throttle. If either direction has no usable key, forward and back control pitch instead.
+**Aircraft** — With keyboard driving enabled, pilots use **W/S** to pitch, **A/D** to roll, **Q/E** to yaw, **Shift/Ctrl** for throttle, **Space** or **left mouse** to fire and **G** for landing gear. Every one of these is its own row under **Vehicles & Aircraft** (launcher Keybinds and **F10 → Controls**) and only applies in the pilot seat, so on-foot keys are unchanged. Clearing a row falls back to the on-foot key it replaces; a `bindings.ini` that set pitch to Shift/Ctrl before these rows existed keeps W/S as throttle.
 
 - **Live hotkeys:** `F5` Force On-Foot toggle · `F6` cursor lock/unlock · `F7` First-Person View · `F8` cycle vehicle camera auto-center (`auto` 1.5 s / `off` / `on`) · `[` / `]` live AimSensitivity · `F9` performance HUD · `F10` settings & live Controls · `Alt+Enter` borderless fullscreen toggle.
 
@@ -216,7 +224,10 @@ Optional environment variables for troubleshooting are listed below. Restart the
 | --- | --- |
 | `LARP_HITCH_MS=100` | Log frames of 100 ms or longer. Set to `0` to disable these reports. |
 | `LARP_HOST_RAM_FLOOR_MB=768` | Skip new optional GPU copies when free system memory drops below 768 MiB. Off by default. Host copies may take more memory and run slower. |
-| `LARP_THIN_PRIORITY=normal` | Restore the previous translator thread priority and Windows power policy. |
+| `LARP_THIN_PRIORITY=normal` | Set translator thread priority (`normal` is the default on ≤ 8 logical CPUs; `above_normal` or `1` enables boosted priority and disables thread power throttling). |
+| `LARP_TEX_JOB_LIMITS=off` | Keep the game's own per-frame texture request limits. By default they are raised by the frames the game misses below its frame rate, up to 4x; a number such as `200` fixes the percentage. |
+| `LARP_TEX_SPEED_DEMOTE=off` | Keep full texture detail coming in while driving fast, instead of the game lowering it above its own speed. Costs more texture loading. |
+| `LARP_DSTORAGE_PRIORITY=normal` | Run the storage workers at normal priority instead of the translator threads' priority. |
 | `LARP_BG_ECORES=0` | Disable background efficiency-core placement on hybrid CPUs. |
 | `LARP_ADAPTIVE_MIP_LIMITS=1` | Experimental. Allow up to four times as many texture requests per frame after two slow frames. Keeps the game's page budget and returns to normal under RAM or VRAM pressure. Off by default. |
 | `LARP_IN_WORLD_PIPELINE_WORKERS=2` | Limit pipeline workers after startup to two, capped by the startup worker count. |
@@ -225,6 +236,8 @@ Optional environment variables for troubleshooting are listed below. Restart the
 | `LARP_KEEP_GRAPHICS_PIPELINES=base` | Keep extra base pipelines in RAM. `all` adds quad variants. Both can increase startup time and memory use. Extra retention stops below 4 GiB of physical or commit headroom. Leave unset for selective preloading. |
 | `LARP_RR_PREWARM_SR=0` | Skip early creation of the fallback upscaler on high-memory GPUs. |
 | `LARP_DLSS_KEEP_SR=0` | Release Super Resolution while Ray Reconstruction is active to conserve VRAM. A transition can take longer. |
+| `LARP_RT_STUB=off` | On GPUs below ray-tracing tier 1.1 (such as the GTX 16 series), VODKA translates the ray-traced programs without inline ray queries, and every ray reports a miss. Set `off` to drop those programs as before, or `on` to force the substitute on any GPU for comparison. |
+| `LARP_RT_STUB_HIT=<hashes>` | With the substitute active, the listed programs (comma-separated hashes as the log names them, or `all`) report a hit at the ray's minimum distance instead of a miss. |
 
 Scheduling, pipeline retention and long-frame diagnostics incorporate work from [recompdev/Tequila v0.1.0](https://github.com/recompdev/tequila/tree/b1bafc74a939a183e36f98b175cb277c15a50b1f) under the GNU GPL.
 

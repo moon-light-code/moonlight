@@ -141,6 +141,7 @@ pub const SWITCHES: &[&str] = &[
     "LARP_EXEC_CLEANUP",
     "LARP_EXEC_EDGES",
     "LARP_F16_NATIVE",
+    "LARP_FMA_SPLIT",
     "LARP_FORWARD_RAW_LANES",
     "LARP_GFX_REG_OPT",
     "LARP_HALF_INDEX",
