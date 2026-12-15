@@ -1356,5 +1356,17 @@ export default {
   "You're up to date": "En son sürümü kullanıyorsunuz",
   "Your settings, saves and shader cache are kept.": "Ayarlarınız, oyun kayıtlarınız ve shader önbelleği korunur.",
   "{0} {1} + {0} FG 2×": "{0} {1} + {0} 2× kare oluşturma",
-  "{0} · {1} video memory": "{0} · Ekran kartı belleği: {1}"
+  "{0} · {1} video memory": "{0} · Ekran kartı belleği: {1}",
+  "Xbox controller vibration": "Xbox kontrolcü titreşimi",
+  "Turns the DualSense touch audio into vibration on an Xbox controller's grip and trigger motors.": "DualSense dokunsal sesini Xbox kontrolcüsünün tutuş ve tetik motorlarında titreşime dönüştürür.",
+  "Overall strength of audio-driven vibration. 1.0 is the default.": "Sesle sürülen titreşimin genel gücü. Varsayılan 1.0.",
+  "Haptic audio to Xbox vibration": "Xbox titreşimine haptik ses",
+  "Haptic vibration strength": "Haptik titreşim gücü",
+  "Grip vibration strength": "Tutuş titreşim gücü",
+  "Trigger vibration strength": "Tetik titreşim gücü",
+  "Xbox vibration translation": "Xbox titreşim aktarımı",
+  "Uses the game's DualSense feedback on your Xbox controller. Turn off for the default Xbox rumble.": "Oyunun DualSense geri bildirimini Xbox kontrolcünüzde kullanır. Varsayılan Xbox titreşimi için kapatın.",
+  "Drive for the grip vibration. 1.0 is the default and maximum.": "Tutuş titreşiminin tahriki. 1.0 varsayılan ve en yüksek değerdir.",
+  "Overall drive for the trigger vibration from audio and trigger effects. 0.5 is the default.": "Ses ve tetik efektlerinden gelen tetik titreşiminin genel tahriki. Varsayılan 0.5.",
+  "Turn on Haptic audio to Xbox vibration above to adjust this.": "Bunu ayarlamak için yukarıdaki \"Xbox titreşimine haptik ses\" seçeneğini açın."
 } satisfies Record<string, string>

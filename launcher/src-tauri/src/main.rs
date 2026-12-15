@@ -1,4 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+// The launch-options contract test builds its default JSON in one macro.
+#![recursion_limit = "256"]
 
 mod bindings;
 mod config;

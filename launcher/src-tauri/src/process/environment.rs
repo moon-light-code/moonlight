@@ -96,6 +96,11 @@ pub(super) const MANAGED_LARP_ENV_KEYS: &[&str] = &[
     "LARP_DS_HAPTICS",
     "LARP_DS_TRIGGER_STRENGTH",
     "LARP_DS_LIGHTBAR",
+    "LARP_XBOX_HAPTIC",
+    "LARP_HAPTIC_MOTORS",
+    "LARP_HAPTIC_MOTOR_GAIN",
+    "LARP_HAPTIC_GRIP_GAIN",
+    "LARP_HAPTIC_TRIGGER_GAIN",
     "LARP_MIP_BIAS",
     "LARP_KEPT_MIPS_MB",
     "LARP_DSTORAGE_CACHE_GB",
@@ -459,6 +464,12 @@ pub(super) fn build(
     if launch.ds_lightbar != "dynamic" && !launch.ds_lightbar.is_empty() {
         child.env("LARP_DS_LIGHTBAR", &launch.ds_lightbar);
     }
+    child
+        .env("LARP_XBOX_HAPTIC", if launch.xbox_haptics { "1" } else { "0" })
+        .env("LARP_HAPTIC_MOTORS", if launch.haptic_motors { "1" } else { "0" })
+        .env("LARP_HAPTIC_MOTOR_GAIN", launch.haptic_motor_gain.to_string())
+        .env("LARP_HAPTIC_GRIP_GAIN", launch.haptic_grip_gain.to_string())
+        .env("LARP_HAPTIC_TRIGGER_GAIN", launch.haptic_trigger_gain.to_string());
     if let Some(mb) = launch.kept_mips_mb {
         child.env("LARP_KEPT_MIPS_MB", mb.to_string());
     }

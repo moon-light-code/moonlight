@@ -1553,5 +1553,17 @@ export default {
   "You're up to date": "已是最新版本",
   "Your settings, saves and shader cache are kept.": "设置、存档和着色器缓存都会保留。",
   "{0} {1} + {0} FG 2×": "{0} {1}模式 + {0} 2× 帧生成",
-  "{0} · {1} video memory": "{0} · {1} 显存"
+  "{0} · {1} video memory": "{0} · {1} 显存",
+  "Xbox controller vibration": "Xbox 手柄震动",
+  "Turns the DualSense touch audio into vibration on an Xbox controller's grip and trigger motors.": "把游戏发给 DualSense 的触觉音频转成 Xbox 手柄握把和扳机的震动。",
+  "Overall strength of audio-driven vibration. 1.0 is the default.": "音频驱动震动的总强度。默认 1.0。",
+  "Haptic audio to Xbox vibration": "触觉音频转到 Xbox 震动",
+  "Haptic vibration strength": "触觉震动强度",
+  "Grip vibration strength": "握把震动强度",
+  "Trigger vibration strength": "扳机震动强度",
+  "Xbox vibration translation": "Xbox 震动转译",
+  "Uses the game's DualSense feedback on your Xbox controller. Turn off for the default Xbox rumble.": "把游戏的 DualSense 反馈转用到 Xbox 手柄上。关闭后使用 Xbox 默认震动。",
+  "Drive for the grip vibration. 1.0 is the default and maximum.": "握把震动的驱动强度。默认值和最大值都是 1.0。",
+  "Overall drive for the trigger vibration from audio and trigger effects. 0.5 is the default.": "调节音频和扳机特效送到扳机震动的总强度。默认 0.5。",
+  "Turn on Haptic audio to Xbox vibration above to adjust this.": "请先打开上方的“触觉音频转到 Xbox 震动”再调整此项。"
 } satisfies Record<string, string>

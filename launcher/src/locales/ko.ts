@@ -1569,5 +1569,17 @@ export default {
   "You're up to date": "최신 버전입니다",
   "Your settings, saves and shader cache are kept.": "설정, 저장 데이터, 셰이더 캐시는 유지됩니다.",
   "{0} {1} + {0} FG 2×": "{0} {1} + {0} 2× 프레임 생성",
-  "{0} · {1} video memory": "{0} · 비디오 메모리 {1}"
+  "{0} · {1} video memory": "{0} · 비디오 메모리 {1}",
+  "Xbox controller vibration": "Xbox 컨트롤러 진동",
+  "Turns the DualSense touch audio into vibration on an Xbox controller's grip and trigger motors.": "DualSense 터치 오디오를 Xbox 컨트롤러의 그립 및 트리거 모터 진동으로 바꿉니다.",
+  "Overall strength of audio-driven vibration. 1.0 is the default.": "오디오 기반 진동의 전체 강도입니다. 기본값은 1.0입니다.",
+  "Haptic audio to Xbox vibration": "Xbox 진동으로 햅틱 오디오",
+  "Haptic vibration strength": "햅틱 진동 강도",
+  "Grip vibration strength": "그립 진동 강도",
+  "Trigger vibration strength": "트리거 진동 강도",
+  "Xbox vibration translation": "Xbox 진동 변환",
+  "Uses the game's DualSense feedback on your Xbox controller. Turn off for the default Xbox rumble.": "게임의 DualSense 피드백을 Xbox 컨트롤러에서 사용합니다. 기본 Xbox 진동을 쓰려면 끄세요.",
+  "Drive for the grip vibration. 1.0 is the default and maximum.": "그립 진동의 구동력입니다. 1.0이 기본값이자 최댓값입니다.",
+  "Overall drive for the trigger vibration from audio and trigger effects. 0.5 is the default.": "오디오와 트리거 효과에서 오는 트리거 진동의 전체 구동력입니다. 기본값은 0.5입니다.",
+  "Turn on Haptic audio to Xbox vibration above to adjust this.": "이 값을 조정하려면 위의 \"Xbox 진동으로 햅틱 오디오\"를 켜세요."
 } satisfies Record<string, string>

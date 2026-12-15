@@ -63,6 +63,11 @@ fn play() -> Env {
     let mut env = shared();
     env.extend([
         ("LARP_DS_TRIGGER_STRENGTH", "strong"),
+        ("LARP_XBOX_HAPTIC", "0"),
+        ("LARP_HAPTIC_MOTORS", "1"),
+        ("LARP_HAPTIC_MOTOR_GAIN", "1"),
+        ("LARP_HAPTIC_GRIP_GAIN", "1"),
+        ("LARP_HAPTIC_TRIGGER_GAIN", "0.5"),
         ("LARP_LAZY_PIPELINES", "0"),
         ("LARP_MNK_BINDINGS", "@/game $ 雪/bindings.ini"),
         ("LARP_OVERLAY_THEME", "ember"),
@@ -162,6 +167,11 @@ fn configured_play_and_balanced_have_distinct_environment_contracts() {
         ds_trigger_strength: "weak".into(),
         ds_lightbar: "amber".into(),
         ds_haptics: false,
+        xbox_haptics: false,
+        haptic_motors: false,
+        haptic_motor_gain: 0.9,
+        haptic_grip_gain: 0.8,
+        haptic_trigger_gain: 0.75,
         dstorage_cache_gb: Some(0),
         ..Default::default()
     };
@@ -224,6 +234,11 @@ fn configured_play_and_balanced_have_distinct_environment_contracts() {
         ("LARP_DS_LIGHTBAR", "amber"),
         ("LARP_DS_TRIGGERS", "0"),
         ("LARP_DS_TRIGGER_STRENGTH", "weak"),
+        ("LARP_XBOX_HAPTIC", "0"),
+        ("LARP_HAPTIC_MOTORS", "0"),
+        ("LARP_HAPTIC_MOTOR_GAIN", "0.9"),
+        ("LARP_HAPTIC_GRIP_GAIN", "0.8"),
+        ("LARP_HAPTIC_TRIGGER_GAIN", "0.75"),
         ("LARP_GAME_LANGUAGE", "pt-BR"),
         ("LARP_HIDE_PIPELINE_BANNER", "1"),
         ("LARP_KEPT_MIPS_MB", "512"),
@@ -462,6 +477,7 @@ const MANAGED: &str = "
     DLSS_INT8 DLSS_INT8_DIR OWNED RT SUBRENDER_WORKERS LAZY_PIPELINES PERF_OVERLAY
     HIDE_PIPELINE_BANNER GAME_LANGUAGE ULTRAWIDE MODS_DIR NO_TEARING VSYNC ASYNC_COMPUTE
     WEATHER_FIX RAIN_FIX DS_TRIGGERS DS_HAPTICS DS_TRIGGER_STRENGTH DS_LIGHTBAR MIP_BIAS
+    XBOX_HAPTIC HAPTIC_MOTORS HAPTIC_MOTOR_GAIN HAPTIC_GRIP_GAIN HAPTIC_TRIGGER_GAIN
     KEPT_MIPS_MB DSTORAGE_CACHE_GB RESOLUTION DISPLAY_MODE HDR FRAME_RATE UPSCALER
     UPSCALER_SCALE SHARPENING SHARPENER RR FRAME_GENERATION FRAME_GENERATOR REFLEX
     FRAME_WARP_MAX_DEG TEXTURE_DETAIL DEPTH_OF_FIELD FIRST_PERSON VIGNETTE AIM_VIGNETTE DARK_EDGES

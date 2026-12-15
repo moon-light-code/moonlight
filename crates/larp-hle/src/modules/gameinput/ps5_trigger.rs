@@ -231,6 +231,91 @@ pub(super) fn encode(effect: Trigger) -> [u8; 11] {
     out
 }
 
+/// Whether `effect` is a vibration effect (rather than resistance), for
+/// pads that only buzz.
+pub(super) fn is_vibration(effect: Trigger) -> bool {
+    matches!(
+        effect,
+        Trigger::Vibration { .. } | Trigger::MultiVibration { .. }
+    )
+}
+
+/// Per-zone strength (zones 0-9, 0-8 each) of `effect`, in the same zone
+/// layout [`encode`] writes: for pads that can only buzz, the zones where
+/// the effect is felt (resistance or vibration) and how strong.
+pub(super) fn zone_strengths(effect: Trigger) -> [u8; 10] {
+    let mut zones = [0u8; 10];
+    match effect {
+        Trigger::Off => {}
+        Trigger::Feedback { position, strength } => {
+            for z in zones.iter_mut().skip(usize::from(position.min(9))) {
+                *z = strength.min(8);
+            }
+        }
+        Trigger::Weapon {
+            start,
+            end,
+            strength,
+        } => {
+            let start = start.clamp(2, 7);
+            let end = end.clamp(start + 1, 8);
+            if strength > 0 {
+                zones[usize::from(start)] = strength.min(8);
+                zones[usize::from(end)] = strength.min(8);
+            }
+        }
+        Trigger::Vibration {
+            position,
+            amplitude,
+            frequency,
+        } => {
+            if frequency != 0 {
+                for z in zones.iter_mut().skip(usize::from(position.min(9))) {
+                    *z = amplitude.min(8);
+                }
+            }
+        }
+        Trigger::MultiFeedback(s) => {
+            for (zone, value) in zones.iter_mut().zip(s) {
+                *zone = value.min(8);
+            }
+        }
+        Trigger::MultiVibration {
+            frequency,
+            amplitudes,
+        } => {
+            if frequency != 0 {
+                for (zone, value) in zones.iter_mut().zip(amplitudes) {
+                    *zone = value.min(8);
+                }
+            }
+        }
+        Trigger::Slope {
+            start,
+            end,
+            start_strength,
+            end_strength,
+        } => {
+            let start = start.min(8);
+            let end = end.clamp(start + 1, 9);
+            let slope = (f32::from(end_strength) - f32::from(start_strength)) / f32::from(end - start);
+            for (i, zone) in zones.iter_mut().enumerate() {
+                let i = i as u8;
+                if i >= start {
+                    *zone = if i <= end {
+                        (f32::from(start_strength) + slope * f32::from(i - start))
+                            .round()
+                            .clamp(0.0, 8.0) as u8
+                    } else {
+                        end_strength.min(8)
+                    };
+                }
+            }
+        }
+    }
+    zones
+}
+
 /// The trigger effect of `kind` with the values `v` (the object from +0x10),
 /// `None` for a kind that is not a trigger's.
 pub(super) fn decode(kind: i32, v: &[u8; 16]) -> Option<Trigger> {

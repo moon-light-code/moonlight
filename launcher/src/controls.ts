@@ -64,7 +64,7 @@ export const pathFields: PathFieldMeta[] = [
   },
 ]
 
-export type LaunchControlType = 'segmented' | 'select' | 'toggle' | 'integer' | 'decimal' | 'dll'
+export type LaunchControlType = 'segmented' | 'select' | 'toggle' | 'integer' | 'decimal' | 'slider' | 'dll'
 
 export interface LaunchFieldMeta {
   key: keyof LaunchOptions
@@ -158,6 +158,42 @@ export const launchFields: LaunchFieldMeta[] = [
     label: 'DualSense Haptics (USB)',
     description: 'Connect by USB for detailed vibration effects.',
     control: 'toggle',
+  },
+  {
+    key: 'xboxHaptics',
+    label: 'Xbox vibration translation',
+    description: "Uses the game's DualSense feedback on your Xbox controller. Turn off for the default Xbox rumble.",
+    control: 'toggle',
+  },
+  {
+    key: 'hapticMotors',
+    label: 'Haptic audio to Xbox vibration',
+    description: "Turns the DualSense touch audio into vibration on an Xbox controller's grip and trigger motors.",
+    control: 'toggle',
+  },
+  {
+    key: 'hapticMotorGain',
+    label: 'Haptic vibration strength',
+    description: 'Overall strength of audio-driven vibration. 1.0 is the default.',
+    control: 'slider',
+    min: 0.05,
+    max: 1,
+  },
+  {
+    key: 'hapticGripGain',
+    label: 'Grip vibration strength',
+    description: 'Drive for the grip vibration. 1.0 is the default and maximum.',
+    control: 'slider',
+    min: 0.05,
+    max: 1,
+  },
+  {
+    key: 'hapticTriggerGain',
+    label: 'Trigger vibration strength',
+    description: 'Overall drive for the trigger vibration from audio and trigger effects. 0.5 is the default.',
+    control: 'slider',
+    min: 0.05,
+    max: 1,
   },
   {
     key: 'ultrawide',
@@ -484,6 +520,15 @@ export const graphicsTabFields: string[] = [
 
 /** Controller settings. */
 export const dualsenseFields: string[] = ['dsInput', 'dsTriggers', 'dsTriggerStrength', 'dsLightbar', 'dsHaptics']
+
+/** Xbox pad feedback mapped from the game's DualSense side. */
+export const xboxHapticsFields: string[] = [
+  'xboxHaptics',
+  'hapticMotors',
+  'hapticMotorGain',
+  'hapticGripGain',
+  'hapticTriggerGain',
+]
 
 /** Screen effects and camera settings. */
 export const postfxFields: string[] = [

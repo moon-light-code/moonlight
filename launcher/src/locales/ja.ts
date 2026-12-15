@@ -1518,5 +1518,16 @@ export default {
   "{0}. VODKA is tuned and tested on NVIDIA only.": "{0}。VODKA は NVIDIA でのみ調整とテストを行っています。",
   "{0}. VODKA is tuned and tested on NVIDIA only; AMD cards often crash in the shader compiler. LarpCity has a separate AMD build.": "{0}。VODKA は NVIDIA でのみ調整とテストを行っています。AMD のカードはシェーダーコンパイラーでクラッシュすることがよくあります。LarpCity には AMD 向けの別ビルドがあります。",
   "{0}/{1} runtimes verified": "{0}/{1} ランタイム検証済み",
-  "Press F9 in game for the performance overlay.": "ゲーム中に F9 を押すとパフォーマンスオーバーレイを表示します。"
+  "Press F9 in game for the performance overlay.": "ゲーム中に F9 を押すとパフォーマンスオーバーレイを表示します。",
+  "Xbox vibration translation": "Xbox 振動変換",
+  "Uses the game's DualSense feedback on your Xbox controller. Turn off for the default Xbox rumble.": "ゲームのDualSenseフィードバックをXboxコントローラーで使用します。オフにするとXbox標準の振動になります。",
+  "Haptic audio to Xbox vibration": "Xboxの振動へハプティックオーディオ",
+  "Turns the DualSense touch audio into vibration on an Xbox controller's grip and trigger motors.": "DualSenseのタッチオーディオを、Xboxコントローラーのグリップとトリガーの振動に変換します。",
+  "Haptic vibration strength": "ハプティック振動の強さ",
+  "Overall strength of audio-driven vibration. 1.0 is the default.": "オーディオ駆動の振動の全体的な強さ。既定値は1.0です。",
+  "Grip vibration strength": "グリップ振動の強さ",
+  "Drive for the grip vibration. 1.0 is the default and maximum.": "グリップ振動の駆動力。1.0が既定値かつ最大値です。",
+  "Trigger vibration strength": "トリガー振動の強さ",
+  "Overall drive for the trigger vibration from audio and trigger effects. 0.5 is the default.": "オーディオとトリガー効果から来るトリガー振動の全体的な駆動力。既定値は0.5です。",
+  "Turn on Haptic audio to Xbox vibration above to adjust this.": "この設定を調整するには、上の「Xboxの振動へハプティックオーディオ」をオンにしてください。"
 } satisfies Record<string, string>

@@ -68,6 +68,11 @@ export interface LaunchOptions {
   dsTriggerStrength: string
   dsLightbar: string
   dsHaptics: boolean
+  xboxHaptics: boolean
+  hapticMotors: boolean
+  hapticMotorGain: number
+  hapticGripGain: number
+  hapticTriggerGain: number
   dstorageCacheGb: number | null
   useMfgUnlocker: boolean
   mfgUnlocker: string

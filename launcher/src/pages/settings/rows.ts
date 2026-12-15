@@ -1,7 +1,7 @@
 import { renderPins } from '../../runner-settings'
 import {
   advancedEngineFields, advancedGroup, advancedGroups, advancedOverrideFields,
-  gameTabLaunchFields, gameTabPathKeys, icons,
+  dualsenseFields, gameTabLaunchFields, gameTabPathKeys, icons, xboxHapticsFields,
 } from '../../controls'
 import { LAUNCHER_LANGUAGES, t } from '../../i18n'
 import {
@@ -155,6 +155,9 @@ export function renderSection(section: Section, filtering: boolean): string {
       return (filtering ? '' : renderUpscalingPreset() + renderDlssRuntimeCallouts()) + fields(section.keys)
     case 'keybinds':
       return renderKeybindsTab()
+    case 'controller':
+      return group('DualSense Controller', fields(dualsenseFields))
+        + group('Xbox controller vibration', fields(xboxHapticsFields))
     case 'game':
       return gameRows()
     case 'folders':

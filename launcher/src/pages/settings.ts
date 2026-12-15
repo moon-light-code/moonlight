@@ -85,6 +85,7 @@ function handleLaunchInput(target: HTMLInputElement | HTMLSelectElement, key: ke
   if (target instanceof HTMLInputElement) {
     if (target.type === 'checkbox') value = target.checked
     else if (target.type === 'number') value = target.value === '' ? null : target.valueAsNumber
+    else if (target.type === 'range') value = Number(target.valueAsNumber.toFixed(2))
   } else if (key === 'subrenderWorkers') {
     value = Number(target.value)
   }

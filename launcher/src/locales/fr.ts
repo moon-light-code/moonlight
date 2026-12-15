@@ -1595,5 +1595,17 @@ export default {
   "You're up to date": "Vous avez la dernière version",
   "Your settings, saves and shader cache are kept.": "Vos paramètres, vos sauvegardes et le cache de shaders seront conservés.",
   "{0} {1} + {0} FG 2×": "{0} {1} + génération d’images {0} 2×",
-  "{0} · {1} video memory": "{0} · {1} de mémoire vidéo"
+  "{0} · {1} video memory": "{0} · {1} de mémoire vidéo",
+  "Xbox controller vibration": "Vibration de la manette Xbox",
+  "Turns the DualSense touch audio into vibration on an Xbox controller's grip and trigger motors.": "Transforme l’audio tactile DualSense en vibrations des moteurs de poignée et de gâchette d’une manette Xbox.",
+  "Overall strength of audio-driven vibration. 1.0 is the default.": "Force globale des vibrations pilotées par l’audio. 1.0 par défaut.",
+  "Haptic audio to Xbox vibration": "Audio haptique vers vibration Xbox",
+  "Haptic vibration strength": "Force de vibration haptique",
+  "Grip vibration strength": "Force de vibration de poignée",
+  "Trigger vibration strength": "Force de vibration de gâchette",
+  "Xbox vibration translation": "Traduction de vibration Xbox",
+  "Uses the game's DualSense feedback on your Xbox controller. Turn off for the default Xbox rumble.": "Utilise le retour DualSense du jeu sur votre manette Xbox. Désactivez-le pour la vibration Xbox par défaut.",
+  "Drive for the grip vibration. 1.0 is the default and maximum.": "Commande de la vibration de poignée. 1,0 est la valeur par défaut et maximale.",
+  "Overall drive for the trigger vibration from audio and trigger effects. 0.5 is the default.": "Commande globale de la vibration de gâchette (audio et effets de gâchette). 0,5 par défaut.",
+  "Turn on Haptic audio to Xbox vibration above to adjust this.": "Activez « Audio haptique vers vibration Xbox » ci-dessus pour ajuster ceci."
 } satisfies Record<string, string>

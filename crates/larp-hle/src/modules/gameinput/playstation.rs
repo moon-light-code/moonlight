@@ -233,6 +233,7 @@ pub(super) fn clear_triggers() {
     *LEVELS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner) = Triggers::default();
+    super::trigger_effects::clear();
 }
 
 fn clear_effects() {
@@ -676,12 +677,22 @@ unsafe extern "system" fn apply_hook(
         unsafe { std::mem::transmute(original) };
     // SAFETY: forwarded from the title's call.
     let result = unsafe { original(pad, list) };
-    if enabled()
-        && !RELEASING.load(Ordering::Acquire)
-        && let Some(base) = crate::runtime::main_image()
-    {
-        // SAFETY: the list is the title's, and `capture` checks every pointer.
-        unsafe { capture(base, list) };
+    if let Some(base) = crate::runtime::main_image() {
+        if enabled() && !RELEASING.load(Ordering::Acquire) {
+            // SAFETY: the list is the title's, and `capture` checks every pointer.
+            unsafe { capture(base, list) };
+        }
+        if super::probe::enabled() {
+            // SAFETY: the list is the title's; the probe checks every pointer.
+            unsafe { super::probe::effects(base, list) };
+        }
+        if super::trigger_effects::enabled()
+            && !RELEASING.load(Ordering::Acquire)
+            && super::Feedback::current().enabled()
+        {
+            // SAFETY: the list is the title's; `capture_host` checks every pointer.
+            unsafe { capture_host(base, list) };
+        }
     }
     result
 }
@@ -777,6 +788,67 @@ unsafe fn capture(base: usize, list: *const std::ffi::c_void) {
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     if feedback.allows() {
         *hooked = found;
+    }
+}
+
+/// Reads the effect objects the title built, for host pads without a
+/// DualSense: target 2/3 objects (L2/R2) are decoded to per-zone motor
+/// strengths and stored in [`super::trigger_effects`]. Mirrors the pointer
+/// checks of [`capture`]; effects keep their last value until replaced or
+/// released (a kind 2 `Off` object clears that trigger).
+///
+/// # Safety
+/// `base` is the mapped image base and `list` is the title's list pointer
+/// as passed to its pad apply function.
+#[cfg(windows)]
+unsafe fn capture_host(base: usize, list: *const std::ffi::c_void) {
+    if list.is_null() || !super::trigger_effects::enabled() {
+        return;
+    }
+    // SAFETY: the title passes `{ pointer, count }` as its list.
+    let objects = unsafe { std::ptr::read_unaligned(list.cast::<*const *const std::ffi::c_void>()) };
+    let count = unsafe { std::ptr::read_unaligned((list as *const u8).add(8).cast::<u32>()) };
+    if objects.is_null() || count == 0 || count > 64 {
+        return;
+    }
+    let in_image = |address: usize, size: usize| {
+        address >= base && address.saturating_add(size) <= base.saturating_add(IMAGE_MAX)
+    };
+    for index in 0..count as usize {
+        // SAFETY: checked pointer array.
+        let object = unsafe { std::ptr::read_unaligned(objects.add(index)) };
+        if object.is_null() {
+            continue;
+        }
+        // SAFETY: the object starts with its vtable.
+        let vtable = unsafe { std::ptr::read_unaligned(object.cast::<usize>()) };
+        if !in_image(vtable, 16) {
+            continue;
+        }
+        // SAFETY: the type getter is the object's second vtable method.
+        let getter = unsafe { std::ptr::read_unaligned((vtable as *const usize).add(1)) };
+        if !in_image(getter, 1) {
+            continue;
+        }
+        let getter: unsafe extern "system" fn(*const std::ffi::c_void) -> i32 =
+            unsafe { std::mem::transmute(getter) };
+        // SAFETY: a method of this object's vtable.
+        let ty = unsafe { getter(object) };
+        // SAFETY: target at +8.
+        let target = unsafe { std::ptr::read_unaligned((object as *const u8).add(8).cast::<u32>()) };
+        if target != 2 && target != 3 {
+            continue;
+        }
+        // SAFETY: values from +0x10.
+        let values = unsafe { std::ptr::read_unaligned((object as *const u8).add(0x10).cast::<[u8; 16]>()) };
+        let Some(effect) = super::ps5_trigger::decode(ty, &values) else {
+            continue;
+        };
+        super::trigger_effects::set(
+            target == 2,
+            super::ps5_trigger::zone_strengths(effect),
+            super::ps5_trigger::is_vibration(effect),
+        );
     }
 }
 
