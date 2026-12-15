@@ -5,7 +5,7 @@ import test from 'node:test'
 import { runInNewContext } from 'node:vm'
 import ts from 'typescript'
 import { launcherScript, statements } from './launcher-source.mjs'
-import { launchFields, pathFields, percentageKeys, percentageSlider } from '../src/controls.ts'
+import { launchFields, pathFields, percentageKeys, percentageSlider, segmentedTitleControls } from '../src/controls.ts'
 import { setLanguage, t } from '../src/i18n.ts'
 import {
   actionContexts, bindingChanged, bindingConflicts, bindingDefaults, defaultKeys, resetBinding,
@@ -61,8 +61,22 @@ test('Game pairs the experimental rain toggle with its live F10 override', () =>
   assert.equal(regular.find(m => m[1] === 'rain_fix')[3], 'Now')
 })
 
+test('Controller holds a live sensitivity and curve for each stick', () => {
+  const controller = settingsSections(definitions).find(s => s.id === 'controller')
+  for (const stick of ['left', 'right']) {
+    for (const kind of ['sensitivity', 'curve']) {
+      const key = stick + '_stick_' + kind
+      assert.ok(controller.keys.includes(key), key)
+      assert.equal(regular.find(m => m[1] === key)[3], 'Now')
+    }
+    assert.deepEqual(segmentedTitleControls[stick + '_stick_curve'].map(o => o.value), ['default', 'quadratic'])
+  }
+})
+
 test('percentage sliders round-trip all runtime choices, including irregular steps and 100% defaults', () => {
-  assert.deepEqual([...percentageKeys].sort(), ['crowd_density', 'draw_scale', 'panel_scale', 'traffic_density'])
+  assert.deepEqual([...percentageKeys].sort(), [
+    'crowd_density', 'draw_scale', 'left_stick_sensitivity', 'panel_scale', 'right_stick_sensitivity', 'traffic_density',
+  ])
   for (const key of percentageKeys) {
     const name = title.split('key: "' + key + '"')[1].match(/choices: (\w+)/)[1]
     const choices = [...title.split('const ' + name + ':')[1].split('];')[0].matchAll(/c\("(\d+%)"/g)].map(m => m[1])

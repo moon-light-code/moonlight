@@ -37,6 +37,7 @@ pub(crate) mod menumouse;
 pub mod mnk;
 pub mod playstation;
 mod ps5_trigger;
+pub(crate) mod sticks;
 mod taps;
 mod touchpad;
 pub(crate) use feedback::set_feedback_strength;
@@ -606,6 +607,8 @@ fn menu_input(
     if taken {
         (PadState::default(), Vec::new())
     } else {
+        // Before Frame Warp's record: it follows what the title turns by.
+        let pad = sticks::shaped(pad, crate::mouselook::pad_chooses);
         if !holding {
             if larp_gpu::framewarp::active() {
                 larp_gpu::framewarp::set_vehicle(!matches!(crate::vehicle::seat(), crate::vehicle::Seat::None));

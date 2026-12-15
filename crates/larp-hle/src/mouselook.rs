@@ -193,6 +193,9 @@ pub fn installed() -> bool {
 /// `NativeAim` not off and the image (`blake3_hex`) is [`BUILD`]. Call
 /// before the title runs.
 pub fn install_for(blake3_hex: &str, base: usize) {
+    if blake3_hex == BUILD {
+        SCREENS.store(base, Ordering::Release);
+    }
     let Some(aim) = crate::modules::gameinput::aim_settings() else { return };
     if !aim.native {
         tracing::info!("mouse aiming: through the right stick (NativeAim = 0)");
@@ -902,9 +905,24 @@ unsafe fn hud_table(base: usize) -> Option<(u64, usize)> {
     }
 }
 
+/// The title's image where its screens can be told, with mouse and keyboard on
+/// or off; 0 on any other build.
+static SCREENS: AtomicUsize = AtomicUsize::new(0);
+
+/// Whether the pad picks something on a screen of the title's now: what
+/// [`menu_or_paused`] lists, or a wheel. False on a build without known screens.
+pub(crate) fn pad_chooses() -> bool {
+    let base = SCREENS.load(Ordering::Acquire);
+    base != 0 && (screen_shown(base).is_some() || wheel_shown(base))
+}
+
 /// The weapon / equipment / radio wheel shows (and no pause or shop menu).
 pub fn radial_wheel_active() -> bool {
-    let base = BASE.load(Ordering::Acquire);
+    wheel_shown(BASE.load(Ordering::Acquire))
+}
+
+/// `base`: 0 or the image of [`BUILD`].
+fn wheel_shown(base: usize) -> bool {
     if base == 0 || map_active() {
         return false;
     }
@@ -931,7 +949,11 @@ pub fn radial_wheel_active() -> bool {
 /// pause, no player yet, the pause or shop menu, a modal; `None` in the
 /// world (the weapon wheel included).
 pub fn menu_or_paused() -> Option<&'static str> {
-    let base = BASE.load(Ordering::Acquire);
+    screen_shown(BASE.load(Ordering::Acquire))
+}
+
+/// `base`: 0 or the image of [`BUILD`].
+fn screen_shown(base: usize) -> Option<&'static str> {
     if base == 0 {
         return None;
     }
