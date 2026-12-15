@@ -204,6 +204,14 @@ To pre-translate shaders into the active `LARP_CACHE_DIR\shaders` cache before l
 
 Choose **Settings → Advanced → Shader preparation**. **Full** is the launcher default. **Balanced** prepares compute shaders and graphics shaders used in previous draws. **Fast** translates shaders without preparing pipelines. On the command line, use `--prepare-mode full`, `--prepare-mode balanced` or `--prepare-mode fast`. The CLI defaults to Fast. The existing `--pipelines` flag selects Full and cannot be combined with `--prepare-mode`.
 
+### Summarize a PresentMon capture
+
+With Python 3.10+ and a [PresentMon](https://github.com/GameTechDev/PresentMon) CSV from one process and swap chain, run `python scripts/presentmon_stats.py frames.csv > summary.json`. Record just the test interval with display tracking enabled. Loading, menus and pauses inside the file count toward the result. The report contains aggregate numbers only.
+
+`DisplayedTime` measures screen cadence, including generated frames. The script reports `FrameTime` and `MsBetweenPresents` separately when available. Use the game log for rendered FPS. Each series counts positive intervals in milliseconds and skips empty, `NA` and zero entries. Average FPS is the count divided by their summed duration in seconds. The 1% and 0.1% lows use 1000 divided by the nearest-rank p99 and p99.9 interval respectively, with `null` below 100 and 1000 samples. `ge100_ms` counts intervals of at least 100 ms.
+
+To compare matched runs, use `python scripts/presentmon_stats.py after.csv --baseline before.csv`. The report includes both summaries and changes from the baseline. Higher FPS and lower frame times are improvements. Compare hitches per minute across different durations. The tool cannot verify that the scene, settings or cache state match.
+
 ## Diagnosing long frames
 
 For a repeatable GPU crash, enable **Settings → Advanced → GPU crash details** before launching again. This adds diagnostic overhead. Turn it off after collecting the log. Command-line users can set `LARP_D3D12_DRED=hw` for hardware breadcrumbs on supported devices.
