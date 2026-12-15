@@ -32,7 +32,7 @@ cbuffer Params : register(b0) {
     uint g_work_h;
     float g_white;     // HDR10: the nits that are 1.0 (paper white)
     float g_max_ratio; // HDR10: the most a pixel's light is raised
-    float g_pad0;
+    float g_mix;       // blend between original (0) and model result (1)
     float g_pad1;
 };
 
@@ -172,6 +172,7 @@ void resolve_pass(uint2 tid) {
             result *= most / now;
         }
     }
+    result = lerp(before, result, saturate(g_mix));
     // Colour outside BT.709, which the proxy cannot hold, is kept as it was.
     result += min(original, 0.0);
     g_dst[tid] = float4(encode(finite_or_zero(result)), source.a);

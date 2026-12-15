@@ -55,6 +55,17 @@ pub enum Target {
     /// The size its model works at, each side as a part of the picture's
     /// (`larp_gpu::dlss::nr::ask_scale`): 1, 0.75, 0.5 or 0.25.
     NeuralRenderingScale,
+    /// DLSS 5 style (`larp_gpu::dlss::nr::ask_style`): 0 standard, 1 natural
+    /// (default), 2 cinematic.
+    NeuralRenderingStyle,
+    /// DLSS 5 linear-light blend strength (`larp_gpu::dlss::nr::ask_strength`):
+    /// 0.2 to 1.0.
+    NeuralRenderingStrength,
+    /// DLSS 5 local structure / micro-contrast (`larp_gpu::dlss::nr::ask_detail`):
+    /// 0.0 to 1.0.
+    NeuralRenderingDetail,
+    /// DLSS 5 model preset (`larp_gpu::dlss::nr::ask_preset`): 0 auto, 1 A, 2 B.
+    NeuralRenderingPreset,
     /// The pictures frame generation makes to each of the title's frames
     /// (`larp_gpu::dlssfg`): 0 none, 1 to 3.
     FrameGeneration,
@@ -105,6 +116,10 @@ impl Target {
             Target::RayReconstruction => Some("off"),
             Target::NeuralRendering => Some("off"),
             Target::NeuralRenderingScale => Some("100%"),
+            Target::NeuralRenderingStyle => Some("natural"),
+            Target::NeuralRenderingStrength => Some("100%"),
+            Target::NeuralRenderingDetail => Some("100%"),
+            Target::NeuralRenderingPreset => Some("auto"),
             Target::Sharpener => Some("rcas"),
             Target::Reflex => Some("on"),
             Target::FrameWarp => Some("off"),
@@ -137,6 +152,10 @@ impl Target {
             | Target::RayReconstruction
             | Target::NeuralRendering
             | Target::NeuralRenderingScale
+            | Target::NeuralRenderingStyle
+            | Target::NeuralRenderingStrength
+            | Target::NeuralRenderingDetail
+            | Target::NeuralRenderingPreset
             | Target::FrameGeneration
             | Target::FrameGenerator
             | Target::TextureDetail
@@ -545,6 +564,46 @@ pub const SETTINGS: &[Setting] = &[
         about: "Sets the model resolution. Lower settings reduce GPU work and fine detail. The display resolution stays the same.",
         target: Target::NeuralRenderingScale,
         choices: &[c("100%", 1.0), c("75%", 0.75), c("50%", 0.5), c("25%", 0.25)],
+        when: When::Now,
+        env: None,
+    },
+    Setting {
+        key: "neural_rendering_style",
+        page: Page::Picture,
+        label: "Neural Rendering style",
+        about: "Natural keeps the game's exposure and colours. Standard and cinematic add stronger contrast and shadow darkening.",
+        target: Target::NeuralRenderingStyle,
+        choices: &[c("natural", 1.0), c("standard", 0.0), c("cinematic", 2.0)],
+        when: When::Now,
+        env: None,
+    },
+    Setting {
+        key: "neural_rendering_strength",
+        page: Page::Picture,
+        label: "Neural Rendering strength",
+        about: "Blends the neural picture with the game's own picture in linear light. Lower values keep more of the original lighting.",
+        target: Target::NeuralRenderingStrength,
+        choices: &[c("100%", 1.0), c("80%", 0.8), c("60%", 0.6), c("40%", 0.4), c("20%", 0.2)],
+        when: When::Now,
+        env: None,
+    },
+    Setting {
+        key: "neural_rendering_detail",
+        page: Page::Picture,
+        label: "Neural Rendering detail",
+        about: "Fine surface detail and micro-contrast added by DLSS 5. Lower values reduce sharpening without lowering resolution.",
+        target: Target::NeuralRenderingDetail,
+        choices: &[c("100%", 1.0), c("75%", 0.75), c("50%", 0.5), c("25%", 0.25), c("0%", 0.0)],
+        when: When::Now,
+        env: None,
+    },
+    Setting {
+        key: "neural_rendering_preset",
+        page: Page::Picture,
+        label: "Neural Rendering preset",
+        about: "Model variant: Auto lets the driver choose, A is the main model, and B is the lighter, faster model.",
+        target: Target::NeuralRenderingPreset,
+        choices: &[c("auto", 0.0), c("A", 1.0), c("B", 2.0)],
         when: When::Now,
         env: None,
     },

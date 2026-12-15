@@ -92,10 +92,16 @@ const GIVE_UP_AFTER: u32 = 8;
 // identify a specific activation, so a late probe cannot undo an F10 edit.
 const PENDING: u64 = 1;
 static ASKED_SCALE: AtomicU32 = AtomicU32::new(1.0_f32.to_bits());
+static ASKED_STYLE: AtomicU32 = AtomicU32::new(STYLE_NATURAL);
+static ASKED_STRENGTH: AtomicU32 = AtomicU32::new(1.0_f32.to_bits());
+static ASKED_DETAIL: AtomicU32 = AtomicU32::new(1.0_f32.to_bits());
+static ASKED_PRESET: AtomicU32 = AtomicU32::new(PRESET_AUTO);
 static EPOCH: AtomicU64 = AtomicU64::new(0);
 static NEEDS_CLEANUP: AtomicBool = AtomicBool::new(false);
 static GIVEN_UP: OnceLock<String> = OnceLock::new();
 static ACTIVE_SCALE: AtomicU32 = AtomicU32::new(0);
+static ACTIVE_PRESET: AtomicU32 = AtomicU32::new(PRESET_AUTO);
+static ACTIVE_DETAIL: AtomicU32 = AtomicU32::new(1.0_f32.to_bits());
 static BUSY: AtomicU64 = AtomicU64::new(0);
 static EVALUATED: AtomicU64 = AtomicU64::new(0);
 static NO_INPUTS: AtomicU64 = AtomicU64::new(0);
@@ -156,21 +162,115 @@ pub fn scale() -> f32 {
     f32::from_bits(ASKED_SCALE.load(Relaxed))
 }
 
-/// Keep using the current feature while a sequence of scale edits settles.
-struct Resolution {
-    applied: f32,
-    pending: Option<(f32, Instant)>,
+/// `DLSSNR.Style`: 0 standard, 1 natural (default — preserves authored tone
+/// and avoids artificial shadow darkening), 2 cinematic.
+pub const STYLE_STANDARD: u32 = 0;
+pub const STYLE_NATURAL: u32 = 1;
+pub const STYLE_CINEMATIC: u32 = 2;
+
+pub fn ask_style(style: Option<u32>) {
+    let v = match style {
+        Some(STYLE_STANDARD) => STYLE_STANDARD,
+        Some(STYLE_CINEMATIC) => STYLE_CINEMATIC,
+        _ => STYLE_NATURAL,
+    };
+    ASKED_STYLE.store(v, Relaxed);
 }
 
-impl Resolution {
-    fn new(applied: f32) -> Self {
+pub fn style() -> u32 {
+    ASKED_STYLE.load(Relaxed)
+}
+
+fn style_name(style: u32) -> &'static str {
+    match style {
+        STYLE_STANDARD => "standard",
+        STYLE_CINEMATIC => "cinematic",
+        _ => "natural",
+    }
+}
+
+/// Blend strength between original picture and neural output in linear light.
+pub const STRENGTHS: [f32; 5] = [1.0, 0.8, 0.6, 0.4, 0.2];
+
+fn nearest_from(values: &[f32], v: f32) -> f32 {
+    let mut best = values[0];
+    for &s in values {
+        if (s - v).abs() < (best - v).abs() {
+            best = s;
+        }
+    }
+    best
+}
+
+pub fn ask_strength(strength: Option<f64>) {
+    let bits = strength
+        .filter(|v| v.is_finite())
+        .map_or(1.0, |v| nearest_from(&STRENGTHS, v as f32))
+        .to_bits();
+    ASKED_STRENGTH.store(bits, Relaxed);
+}
+
+pub fn strength() -> f32 {
+    f32::from_bits(ASKED_STRENGTH.load(Relaxed))
+}
+
+/// `DLSSNR.LocalStructureStrength`: fine surface detail / micro-contrast
+/// enhancement (0.0 to 1.0; skin structure follows automatically at -1.0).
+pub const DETAILS: [f32; 5] = [1.0, 0.75, 0.5, 0.25, 0.0];
+
+pub fn ask_detail(detail: Option<f64>) {
+    let bits = detail
+        .filter(|v| v.is_finite())
+        .map_or(1.0, |v| nearest_from(&DETAILS, v as f32))
+        .to_bits();
+    ASKED_DETAIL.store(bits, Relaxed);
+}
+
+pub fn detail() -> f32 {
+    f32::from_bits(ASKED_DETAIL.load(Relaxed))
+}
+
+/// `DLSSNR.Hint.Render.Preset`: 0 auto (runtime default), 1 A (main), 2 B (fast).
+pub const PRESET_AUTO: u32 = 0;
+pub const PRESET_A: u32 = 1;
+pub const PRESET_B: u32 = 2;
+
+pub fn ask_preset(preset: Option<u32>) {
+    let v = match preset {
+        Some(PRESET_A) => PRESET_A,
+        Some(PRESET_B) => PRESET_B,
+        _ => PRESET_AUTO,
+    };
+    ASKED_PRESET.store(v, Relaxed);
+}
+
+pub fn preset() -> u32 {
+    ASKED_PRESET.load(Relaxed)
+}
+
+fn preset_name(preset: u32) -> &'static str {
+    match preset {
+        PRESET_A => "A",
+        PRESET_B => "B",
+        _ => "auto",
+    }
+}
+
+/// Keep using the current feature while a sequence of rebuild-triggering edits settles.
+struct Debounced<T> {
+    applied: T,
+    pending: Option<(T, Instant)>,
+}
+
+impl<T: Copy + PartialEq> Debounced<T> {
+    fn new(applied: T) -> Self {
         Self {
             applied,
             pending: None,
         }
     }
 
-    fn update(&mut self, requested: f32, now: Instant) -> f32 {
+    fn update(&mut self, requested: T, now: Instant) -> T {
         const DEBOUNCE: Duration = Duration::from_millis(250);
         match self.pending {
             _ if requested == self.applied => self.pending = None,
@@ -185,6 +285,8 @@ impl Resolution {
         self.applied
     }
 }
+
+type Resolution = Debounced<f32>;
 
 /// The model's working size for a picture of `size` at `scale`: even, and
 /// at least 64 pixels a side (the picture's own size at a scale of 1).
@@ -209,15 +311,17 @@ struct Tuning {
 }
 
 impl Tuning {
-    const DEFAULT: Tuning = Tuning {
-        preset: 0,
-        style: 0,
-        intensity: 1.0,
-        local_structure: 1.0,
-        local_tone: 0.0,
-        skin_structure: -1.0,
-        auto_mask: true,
-    };
+    fn current(preset: u32, local_structure: f32) -> Tuning {
+        Tuning {
+            preset,
+            style: style(),
+            intensity: 1.0,
+            local_structure,
+            local_tone: 0.0,
+            skin_structure: -1.0,
+            auto_mask: true,
+        }
+    }
 
     /// Read by the model when the feature is made, and given again at
     /// every evaluation.
@@ -261,16 +365,24 @@ pub fn status() -> String {
     if applied == 0.0 {
         return "Waiting for depth and motion vectors from DLSS, FSR or XeSS.".into();
     }
-    let mut text = format!("Active at {}.", scale_name(applied));
-    let requested = scale();
-    if requested != applied {
-        text.push_str(&format!(" Pending {}.", scale_name(requested)));
+    let mut text = format!(
+        "Active: {}, {}, {}, {:.0}% strength.",
+        scale_name(applied),
+        style_name(style()),
+        preset_name(ACTIVE_PRESET.load(Relaxed)),
+        strength().clamp(0.0, 1.0) * 100.0,
+    );
+    let pending_rebuild = scale() != applied
+        || preset() != ACTIVE_PRESET.load(Relaxed)
+        || detail().to_bits() != ACTIVE_DETAIL.load(Relaxed);
+    if pending_rebuild {
+        text.push_str(" Updating...");
     }
     text
 }
 
 fn scale_name(scale: f32) -> String {
-    format!("{:.0}% resolution", scale.min(1.0) * 100.0)
+    format!("{:.0}%", scale.min(1.0) * 100.0)
 }
 
 /// Keep the saved preference, but require fresh guides when upscaling resumes.
@@ -468,7 +580,8 @@ struct Constants {
     work: [u32; 2],
     white: f32,
     max_ratio: f32,
-    pad: [f32; 2],
+    mix: f32,
+    pad: f32,
 }
 
 const CONSTANT_WORDS: u32 = (size_of::<Constants>() / 4) as u32;
@@ -708,6 +821,9 @@ struct State {
     lists: Vec<OwnList>,
     /// What the textures and the feature are made for.
     made_for: Option<Made>,
+    /// Creation-time model parameters the active feature was built with
+    /// (`preset`, `local_structure.to_bits()`).
+    feature_cfg_for: Option<(u32, u32)>,
     /// Our passes, made at the first frame.
     pass: Option<Pass>,
     textures: Option<Textures>,
@@ -719,6 +835,7 @@ struct State {
     last_serial: u64,
     epoch: u64,
     resolution: Resolution,
+    feature_cfg: Debounced<(u32, u32)>,
     timer: Option<timing::Timer>,
     /// The last present was not evaluated: the model's history is not of
     /// the frame before this one.
@@ -754,6 +871,7 @@ impl State {
             sent: 0,
             lists: Vec::new(),
             made_for: None,
+            feature_cfg_for: None,
             pass: None,
             textures: None,
             session: None,
@@ -762,6 +880,7 @@ impl State {
             last_serial: 0,
             epoch: epoch(),
             resolution: Resolution::new(scale()),
+            feature_cfg: Debounced::new((preset(), detail().to_bits())),
             timer: timing::Timer::new(host),
             gap: true,
             failures: 0,
@@ -790,13 +909,19 @@ impl State {
 
     /// The feature and the textures, kept until no list names them.
     fn retire_made(&mut self) {
-        if let Some(feature) = self.feature.take() {
-            self.retire(Box::new(feature));
-        }
+        self.retire_feature();
         if let Some(textures) = self.textures.take() {
             self.retire(Box::new(textures));
         }
         self.made_for = None;
+    }
+
+    /// Only the NGX feature, kept until no list names it (textures stay reusable).
+    fn retire_feature(&mut self) {
+        if let Some(feature) = self.feature.take() {
+            self.retire(Box::new(feature));
+        }
+        self.feature_cfg_for = None;
         self.gap = true;
     }
 
@@ -1081,7 +1206,11 @@ pub(crate) fn present(
     evaluate(host, shown, size, format, &mut guard, &mut enhanced);
     NEEDS_CLEANUP.store(true, Relaxed);
     let applied = if enhanced.is_some() {
-        guard.as_ref().map_or(0, |s| s.resolution.applied.to_bits())
+        guard.as_ref().map_or(0, |s| {
+            ACTIVE_PRESET.store(s.feature_cfg.applied.0, Relaxed);
+            ACTIVE_DETAIL.store(s.feature_cfg.applied.1, Relaxed);
+            s.resolution.applied.to_bits()
+        })
     } else {
         0
     };
@@ -1137,7 +1266,9 @@ fn evaluate(
         s.epoch = current;
         s.gap = true;
     }
-    let applied = s.resolution.update(scale(), Instant::now());
+    let now = Instant::now();
+    let applied = s.resolution.update(scale(), now);
+    let applied_cfg = s.feature_cfg.update((preset(), detail().to_bits()), now);
     let aside = |s: &mut State, counter: &AtomicU64| {
         counter.fetch_add(1, Relaxed);
         s.gap = true;
@@ -1175,7 +1306,7 @@ fn evaluate(
             Err(why) => return give_up(why),
         }
     }
-    let tuning = Tuning::DEFAULT;
+    let tuning = Tuning::current(applied_cfg.0, f32::from_bits(applied_cfg.1));
     let work = work_size(size, applied);
     let made = Made {
         size,
@@ -1208,6 +1339,11 @@ fn evaluate(
             }
             Err(why) => return give_up(why),
         }
+    } else if s.feature.is_some() && s.feature_cfg_for != Some(applied_cfg) {
+        // Preset or local structure changed: recreate only the NGX feature and
+        // reuse the existing textures.
+        s.retire_feature();
+        s.reap();
     }
     if s.feature.is_none() {
         // Made on a list of its own: it is evaluated only once that list
@@ -1255,6 +1391,7 @@ fn evaluate(
              vectors on)"
         );
         s.feature = Some(feature);
+        s.feature_cfg_for = Some(applied_cfg);
         s.gap = true;
         return;
     }
@@ -1298,7 +1435,8 @@ fn evaluate(
         work,
         white: crate::hdr::paper_white(),
         max_ratio: MAX_RATIO,
-        pad: [0.0; 2],
+        mix: strength(),
+        pad: 0.0,
     };
     // Each frame's descriptors in a slot of the ring of its own.
     let slot = (next % u64::from(VIEW_RING)) as u32 * VIEWS_PER_FRAME;
@@ -1627,6 +1765,48 @@ mod tests {
         assert_eq!(scale_name(0.75), "75% resolution");
         assert_eq!(scale_name(0.5), "50% resolution");
         assert_eq!(scale_name(0.25), "25% resolution");
+        assert_eq!(style_name(STYLE_STANDARD), "standard");
+        assert_eq!(style_name(STYLE_NATURAL), "natural");
+        assert_eq!(style_name(STYLE_CINEMATIC), "cinematic");
+        assert_eq!(preset_name(PRESET_AUTO), "auto");
+        assert_eq!(preset_name(PRESET_A), "A");
+        assert_eq!(preset_name(PRESET_B), "B");
+    }
+
+    #[test]
+    fn tuning_defaults_and_snapping_behave_predictably() {
+        assert_eq!(style(), STYLE_NATURAL);
+        assert_eq!(preset(), PRESET_AUTO);
+        assert_eq!(strength(), 1.0);
+        assert_eq!(detail(), 1.0);
+        ask_style(Some(STYLE_STANDARD));
+        assert_eq!(style(), STYLE_STANDARD);
+        ask_style(Some(STYLE_CINEMATIC));
+        assert_eq!(style(), STYLE_CINEMATIC);
+        ask_style(Some(99));
+        assert_eq!(style(), STYLE_NATURAL);
+        ask_preset(Some(PRESET_B));
+        assert_eq!(preset(), PRESET_B);
+        ask_preset(Some(PRESET_A));
+        assert_eq!(preset(), PRESET_A);
+        ask_preset(None);
+        assert_eq!(preset(), PRESET_AUTO);
+        ask_strength(Some(0.62));
+        assert_eq!(strength(), 0.6);
+        ask_strength(Some(f64::NAN));
+        assert_eq!(strength(), 1.0);
+        ask_detail(Some(0.48));
+        assert_eq!(detail(), 0.5);
+        ask_detail(Some(0.0));
+        assert_eq!(detail(), 0.0);
+        ask_detail(None);
+        assert_eq!(detail(), 1.0);
+        let t = Instant::now();
+        let mut cfg = Debounced::new((PRESET_AUTO, 1.0_f32.to_bits()));
+        let target = (PRESET_B, 0.5_f32.to_bits());
+        assert_eq!(cfg.update(target, t), (PRESET_AUTO, 1.0_f32.to_bits()));
+        assert_eq!(cfg.update(target, t + Duration::from_millis(249)), (PRESET_AUTO, 1.0_f32.to_bits()));
+        assert_eq!(cfg.update(target, t + Duration::from_millis(250)), target);
     }
 
     #[test]
