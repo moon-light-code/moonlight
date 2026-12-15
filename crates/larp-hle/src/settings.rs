@@ -265,6 +265,13 @@ fn env(s: &Setting) -> Option<(String, f64)> {
         Target::DrawScale => parse_scale_env(&text, 0.20, 1.50),
         Target::CrowdDensity | Target::TrafficDensity => parse_scale_env(&text, 0.0, 1.50),
         Target::PanelScale => parse_panel_scale_env(&text),
+        Target::PanelCorner => match text.trim().to_ascii_lowercase().as_str() {
+            "top_left" | "top-left" | "topleft" | "tl" | "0" => Some(0.0),
+            "top_right" | "top-right" | "topright" | "tr" | "1" => Some(1.0),
+            "bottom_left" | "bottom-left" | "bottomleft" | "bl" | "2" => Some(2.0),
+            "bottom_right" | "bottom-right" | "bottomright" | "br" | "3" => Some(3.0),
+            _ => None,
+        },
     };
     match value {
         Some(v) => Some((text.trim().to_owned(), v)),
@@ -320,6 +327,9 @@ fn ours(target: Target, value: Option<f64>) {
         Target::CrowdDensity => crate::population::set_crowd(value.map(|v| v as f32)),
         Target::TrafficDensity => crate::population::set_traffic(value.map(|v| v as f32)),
         Target::PanelScale => larp_gpu::overlay::ask_panel_scale((value.unwrap_or(1.0) * 100.0).round() as u32),
+        Target::PanelCorner => larp_gpu::overlay::ask_panel_corner(
+            larp_gpu::overlay::PanelCorner::from_u32(value.unwrap_or(0.0).round() as u32),
+        ),
         Target::Field { .. } | Target::OutputSize { .. } | Target::DrawScale => {}
     }
 }
@@ -346,6 +356,7 @@ fn ours_status(target: Target) -> String {
         | Target::ScreenEffect(_)
         | Target::DrawScale
         | Target::PanelScale
+        | Target::PanelCorner
         | Target::Field { .. }
         | Target::OutputSize { .. } => String::new(),
     }
@@ -759,7 +770,8 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             | Target::DrawScale
             | Target::CrowdDensity
             | Target::TrafficDensity
-            | Target::PanelScale => None,
+            | Target::PanelScale
+            | Target::PanelCorner => None,
         }
     }
 }
@@ -799,7 +811,8 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             | Target::DrawScale
             | Target::CrowdDensity
             | Target::TrafficDensity
-            | Target::PanelScale => {}
+            | Target::PanelScale
+            | Target::PanelCorner => {}
         }
     }
 }
@@ -1348,6 +1361,74 @@ mod tests {
         }
         press(TOGGLE);
         assert_eq!(first_person_fov(), Some(91.0));
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn panel_corner_menu_saves_resets_and_respects_the_environment() {
+        use larp_gpu::overlay::{PanelCorner, panel_corner};
+        use std::fs;
+
+        const CHILD: &str = "LARP_TEST_PANEL_CORNER";
+        let Ok(case) = std::env::var(CHILD) else {
+            for value in ["invalid", "bottom_right"] {
+                let output = std::process::Command::new(std::env::current_exe().unwrap())
+                    .args(["--exact", std::thread::current().name().unwrap(), "--nocapture"])
+                    .env(CHILD, value)
+                    .env("LARP_PANEL_CORNER", value)
+                    .output()
+                    .unwrap();
+                let stdout = String::from_utf8_lossy(&output.stdout);
+                assert!(
+                    output.status.success() && stdout.contains("1 passed;"),
+                    "{stdout}{}",
+                    String::from_utf8_lossy(&output.stderr)
+                );
+            }
+            return;
+        };
+
+        let path = std::env::temp_dir().join(format!("larp-panel-corner-{}.ini", std::process::id()));
+        let text = "[picture]\npanel_corner = top_left\n";
+        fs::write(&path, text).unwrap();
+        load(path.clone());
+        let press = |action| {
+            assert!(input(action, true));
+            input(0, false);
+        };
+        let row = SETTINGS.iter()
+            .filter(|s| s.page == larp_game::settings::Page::Picture && !s.at_launch() && !s.ini_only())
+            .position(|s| s.target == Target::PanelCorner)
+            .unwrap();
+        press(TOGGLE);
+        for _ in 0..row {
+            press(DOWN);
+        }
+        if case == "invalid" {
+            assert_eq!(panel_corner(), PanelCorner::TopLeft);
+            for (label, corner) in [
+                ("top_right", PanelCorner::TopRight),
+                ("bottom_left", PanelCorner::BottomLeft),
+                ("bottom_right", PanelCorner::BottomRight),
+                ("default", PanelCorner::TopLeft),
+                ("top_left", PanelCorner::TopLeft),
+            ] {
+                press(CONFIRM);
+                press(RIGHT);
+                press(CONFIRM);
+                assert_eq!(panel_corner(), corner);
+                assert_eq!(fs::read_to_string(&path).unwrap(), text.replace("top_left", label));
+                assert!(!QUEUED.load(Ordering::Acquire));
+            }
+        } else {
+            assert_eq!(panel_corner(), PanelCorner::BottomRight);
+            press(CONFIRM);
+            press(RIGHT);
+            press(CONFIRM);
+            assert_eq!(panel_corner(), PanelCorner::BottomRight);
+            assert_eq!(fs::read_to_string(&path).unwrap(), text);
+        }
+        press(TOGGLE);
         fs::remove_file(path).unwrap();
     }
 
