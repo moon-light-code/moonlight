@@ -218,6 +218,13 @@ export const launchFields: LaunchFieldMeta[] = [
     control: 'toggle',
   },
   {
+    key: 'anisotropy',
+    label: 'Minimum anisotropic filtering',
+    description: 'May sharpen tiled textures with mipmaps at shallow viewing angles and increase GPU time. Higher game settings stay in effect. Default keeps LARP_ANISOTROPY.',
+    control: 'select',
+    choices: [['default', 'Default'], ['2', '2×'], ['4', '4×'], ['8', '8×'], ['16', '16×']],
+  },
+  {
     key: 'rainFix',
     label: 'Rain Fix (Experimental)',
     description: 'Restores missing rain in free roam on build 1.0.2.1. Missions and cutscenes keep their own weather.',
@@ -476,6 +483,7 @@ export const graphicsTabFields: string[] = [
   'allowTearing',
   'vsync',
   'frame_rate',
+  'anisotropy',
   'gamma',
   'perfOverlay',
   'panel_scale',

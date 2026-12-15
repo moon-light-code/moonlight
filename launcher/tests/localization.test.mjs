@@ -86,6 +86,39 @@ test('DLSS preview follows the output resolution on both profiles', () => {
   assert.equal(renderDimensions('series-s', 'default', 'performance', 'off', true), '')
 })
 
+test('Graphics exposes only supported anisotropy levels and keeps texture mip bias', async () => {
+  const field = launchFields.find(f => f.key === 'anisotropy')
+  assert.equal(graphicsTabFields.filter(key => key === field.key).length, 1)
+  assert.equal(field.control, 'select')
+  assert.deepEqual(field.choices, [['default', 'Default'], ['2', '2×'], ['4', '4×'], ['8', '8×'], ['16', '16×']])
+  function launchFieldState(launch) {
+    const names = ['renderLaunchFieldRow', 'getFieldDimState', 'isLaunchModified', 'handleLaunchInput', 'launchChoiceLabel']
+    const functions = statements.filter(node => ts.isFunctionDeclaration(node) && names.includes(node.name?.text))
+    const config = { launch }
+    const state = {
+      config, boot: { defaultLaunch: { ...config.launch } }, launchFields, getLanguage,
+      t, esc, tx: (...args) => esc(t(...args)), icons: {},
+      HTMLInputElement: class {}, isNvidiaGpu: () => false, settingValue: () => 'default',
+      setLaunchOptionValue(key, value) { config.launch[key] = value },
+    }
+    runInNewContext(launcherScript(functions.map(node => node.getText()).join('\n')), state)
+    return state
+  }
+  const state = launchFieldState({ anisotropy: 'default', mipBias: -0.5 })
+  for (const code of ['en', ...languages]) {
+    await setLanguage(code, null)
+    if (code !== 'en') assert.notEqual(t(field.label), field.label, code)
+    for (const [value, label] of field.choices) {
+      state.handleLaunchInput({ value, reportValidity: () => true }, field.key)
+      const html = state.renderLaunchFieldRow(field)
+      assert.match(html, /<select [^>]*data-option="anisotropy">/)
+      assert.ok(html.includes('LARP_ANISOTROPY'), code)
+      assert.ok(html.includes('<option value="' + value + '" selected>' + esc(t(label)) + '</option>'), code)
+      assert.deepEqual(state.config.launch, { anisotropy: value, mipBias: -0.5 })
+    }
+  }
+})
+
 test('rendering thread choices save numeric overrides and return to Auto', async () => {
   const key = 'subrenderWorkers'
   const field = launchFields.find(f => f.key === key)
@@ -392,6 +425,9 @@ function requiredMessages() {
     scan(root)
   }
   for (const match of settings.matchAll(/(?:label: |untested\("[^"]+", )"([^"]+)"/g)) required.add(match[1])
+  const filterValidation = "Choose Default, 2×, 4×, 8× or 16× for anisotropic filtering."
+  assert.ok(read('../src-tauri/src/config.rs').includes(JSON.stringify(filterValidation)))
+  required.add(filterValidation)
   for (const match of read('../src-tauri/src/runtimes.rs').matchAll(/detail: "([^"]+)"/g)) required.add(match[1])
   // Native diagnostics and status messages that reach the UI without a frontend literal.
   const rules = read('../src-tauri/src/process/crash.rs').split('#[cfg(test)]')[0]

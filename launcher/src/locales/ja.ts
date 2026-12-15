@@ -2,6 +2,7 @@
 // English source text is the fallback and the lookup key. Keep numbered placeholders ({0}, {1}, ...) intact.
 export default {
   "Apply FSR preset": "FSR プリセットを適用",
+  "Choose Default, 2×, 4×, 8× or 16× for anisotropic filtering.": "異方性フィルタリングはデフォルト、2×、4×、8×、16× から選択してください。",
   "Check setup again after changing the runner or paths.": "互換レイヤーやパスを変更したら、セットアップをもう一度確認してください。",
   "Check the runner in System before playing.": "プレイする前に「システム」で互換レイヤーを確認してください。",
   "Downloading and installing shader compiler…": "シェーダーコンパイラーをダウンロードしてインストールしています…",
@@ -18,6 +19,8 @@ export default {
   "Choose separate Wine and Proton prefixes": "Wine と Proton には別々のプレフィックスを選んでください",
   "Choose the data directory in Settings → Folders first.": "先に「設定 → フォルダー」でデータフォルダーを選んでください。",
   "Extract the complete Linux package beside the launcher": "Linux パッケージ全体をランチャーと同じ場所に展開してください",
+  "May sharpen tiled textures with mipmaps at shallow viewing angles and increase GPU time. Higher game settings stay in effect. Default keeps LARP_ANISOTROPY.": "斜めから見たミップマップ付きタイルテクスチャが鮮明になる場合がありますが、GPU の処理時間が増えることがあります。ゲーム側の設定が高い場合はそちらが優先されます。デフォルトでは LARP_ANISOTROPY を維持します。",
+  "Minimum anisotropic filtering": "異方性フィルタリングの最小倍率",
   "Missing or linked launcher script: {0}": "起動スクリプトが見つからないか、シンボリックリンクです: {0}",
   "Missing shader-replace folder. Extract the complete Linux archive or fix Shader Replacements in Settings.": "shader-replace フォルダーがありません。Linux アーカイブ全体を展開するか、「設定」でシェーダー置き換えフォルダーを修正してください。",
   "Review the previous Linux launcher settings first": "先に以前の Linux ランチャー設定を確認してください",

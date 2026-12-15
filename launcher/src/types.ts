@@ -48,6 +48,7 @@ export interface LaunchOptions {
   dlssInt8: string
   rt: string
   mipBias: number | null
+  anisotropy: 'default' | '2' | '4' | '8' | '16'
   subrenderWorkers: number
   lazyPipelines: boolean
   prepareMode: 'full' | 'balanced' | 'fast'

@@ -187,6 +187,26 @@ fn shader_preparation_forwards_the_profile_without_creating_it() {
 }
 
 #[test]
+fn anisotropy_matches_play_and_preparation_without_clearing_overrides() {
+    const KEY: &str = "LARP_ANISOTROPY";
+    assert!(!is_managed_larp_env(KEY));
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let mut config = shader_config(root);
+    for level in [DEFAULT, "2", "4", "8", "16", DEFAULT] {
+        config.launch.anisotropy = level.into();
+        for kind in [Kind::Play, Kind::Shaders, Kind::Profile] {
+            let child = prepare_command(&config, root, kind).unwrap();
+            let assignment = child.get_envs()
+                .find(|(name, _)| name.eq_ignore_ascii_case(KEY))
+                .map(|(_, value)| value);
+            let set = kind != Kind::Profile && level != DEFAULT;
+            assert_eq!(assignment, set.then_some(Some(std::ffi::OsStr::new(level))), "{kind:?}");
+        }
+    }
+}
+
+#[test]
 fn balanced_matches_play_manifest_inputs_without_play_side_effects() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
@@ -467,7 +487,7 @@ fn mfg_unlocker_auto_resolves_and_requires_streamline() {
 }
 
 /// These overrides pass through unless the user explicitly selects a mode.
-const OPTIONAL_OVERRIDES: &[&str] = &["LARP_D3D12_DRED", "LARP_DUALSENSE", "LARP_DS_SDL"];
+const OPTIONAL_OVERRIDES: &[&str] = &["LARP_ANISOTROPY", "LARP_D3D12_DRED", "LARP_DUALSENSE", "LARP_DS_SDL"];
 
 /// Every `"LARP_*"` key literal in `prepare_command`'s source, so a key added there later
 /// without adding it to [`MANAGED_LARP_ENV_KEYS`] fails this test.
@@ -568,6 +588,7 @@ fn every_key_prepare_command_sets_is_managed() {
     launch.kept_mips_mb = Some(1024);
     launch.dstorage_cache_gb = Some(4);
     launch.gpu_crash_diagnostics = true;
+    launch.anisotropy = "8".into();
     let child = prepare_command(&config, &root, Kind::Play).unwrap();
     let set: Vec<String> = child
         .get_envs()
@@ -578,6 +599,7 @@ fn every_key_prepare_command_sets_is_managed() {
     for key in [
         "LARP_RESOLUTION",
         "LARP_NO_TEARING",
+        "LARP_ANISOTROPY",
         "LARP_MIP_BIAS",
         "LARP_KEPT_MIPS_MB",
         "LARP_DSTORAGE_CACHE_GB",

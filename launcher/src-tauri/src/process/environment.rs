@@ -199,6 +199,9 @@ pub(super) fn build(
     };
     child.env("LARP_SHADER_REPLACE", dir);
     let launch = &config.launch;
+    if launch.anisotropy != DEFAULT {
+        child.env("LARP_ANISOTROPY", &launch.anisotropy);
+    }
     if kind == Kind::Shaders {
         // Match the screen effects selected during play without requiring a writable profile.
         if paths.data_dir.is_absolute() {
