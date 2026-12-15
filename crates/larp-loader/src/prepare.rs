@@ -254,6 +254,29 @@ mod tests {
     }
 
     #[test]
+    fn malformed_relocation_blocks_stop_without_discarding_prior_entries() {
+        let mut original = image(0x1000, 0x1000, &[0xa010]);
+        let directory =
+            OPT + layout::OPT_DATA_DIRECTORY + dir::BASERELOC * layout::DATA_DIRECTORY_SIZE;
+        put(&mut original, directory + 4, &18u32.to_le_bytes());
+        put(&mut original, DATA + 10, &0x1000u32.to_le_bytes());
+        put(&mut original, DATA + 14, &7u32.to_le_bytes());
+        let info = ImageInfo::parse(&original).unwrap();
+
+        assert_eq!(dir64_relocations(&original, &info), [(DATA + 8, 0x1010)]);
+
+        for invalid_size in [0u32, 7, 0x100] {
+            let mut malformed = image(0x1000, 0x1000, &[0xa010]);
+            put(&mut malformed, DATA + 4, &invalid_size.to_le_bytes());
+            let info = ImageInfo::parse(&malformed).unwrap();
+            assert!(
+                dir64_relocations(&malformed, &info).is_empty(),
+                "block size {invalid_size} must be ignored"
+            );
+        }
+    }
+
+    #[test]
     fn overflowing_tls_field_never_matches_a_low_relocation() {
         let original = image(0xffff_fff8, 0, &[0xa010, 0]);
         let prepared = prepare(&original).unwrap();
