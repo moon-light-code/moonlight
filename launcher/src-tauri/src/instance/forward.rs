@@ -20,7 +20,9 @@ pub(super) struct Identity {
 
 impl Identity {
     pub(super) fn current(launcher: &Path) -> Result<Self> {
-        Self::resolve(&std::env::current_exe()?, launcher)
+        // Use the persistent launcher path (e.g. outer .AppImage on Linux) as both
+        // executable and root anchor so per-invocation FUSE mount paths match.
+        Self::resolve(launcher, launcher)
     }
 
     fn resolve(exe: &Path, launcher: &Path) -> Result<Self> {
@@ -160,5 +162,17 @@ mod tests {
         assert!(!owner.accepts(dir.path()));
         child.stdin.take().unwrap().write_all(b"exit\n").unwrap();
         assert!(child.wait().unwrap().success());
+    }
+
+    #[test]
+    fn current_uses_launcher_path_as_executable_identity() {
+        let dir = tempfile::tempdir().unwrap();
+        let appimage = dir.path().join("VODKA.AppImage");
+        fs::write(&appimage, b"appimage").unwrap();
+        let first = Identity::current(&appimage).unwrap();
+        let second = Identity::current(&appimage).unwrap();
+        assert_eq!(first.executable, appimage.canonicalize().unwrap());
+        let _payload = first.publish(dir.path()).unwrap();
+        assert!(second.accepts(dir.path()));
     }
 }

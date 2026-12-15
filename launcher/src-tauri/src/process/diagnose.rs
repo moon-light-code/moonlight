@@ -43,13 +43,13 @@ pub(super) fn crash_tail(report: &RunReport, root: &Path, data_dir: &Path) -> St
         .unwrap_or_default()
 }
 
-pub(super) fn diagnose_exit(
+pub(super) fn diagnose_exit_with_hint(
     kind: Kind,
     report: &RunReport,
     root: &Path,
     data_dir: &Path,
     vendor: Option<u32>,
-) -> (String, Option<StartupError>, Option<crash::Crash>) {
+) -> (String, Option<StartupError>, Option<crash::Crash>, Option<&'static str>) {
     let tail = crash_tail(report, root, data_dir);
     #[cfg(target_os = "linux")]
     {
@@ -57,6 +57,7 @@ pub(super) fn diagnose_exit(
         if let Some(signal) = report.exit.signal() {
             return (
                 format!("Linux runner terminated by signal {signal}"),
+                None,
                 None,
                 None,
             );
@@ -72,16 +73,31 @@ pub(super) fn diagnose_exit(
                 ),
                 None,
                 None,
+                None,
             );
         }
     }
-    let code = guest_code(&tail).or_else(|| report.exit.code());
+    let code = resolve_guest_code(crate::platform::WRAPPED, report.exit.code(), &tail);
     let diagnostics = &report.diagnostics;
     // Keep the original diagnosis in launcher.log even when the UI offers recovery.
     let message = diagnose_run(kind, code, diagnostics.panic.as_deref(), &tail);
     let startup = diagnostics.startup_error(kind, code, &tail);
     let crash = (kind == Kind::Play && !report.exit.success())
         .then(|| crash::classify(code, diagnostics, &tail, startup, vendor));
+    let hint = diagnostics.archive_hint(kind, code);
+    (message, startup, crash, hint)
+}
+
+#[cfg(test)]
+pub(super) fn diagnose_exit(
+    kind: Kind,
+    report: &RunReport,
+    root: &Path,
+    data_dir: &Path,
+    vendor: Option<u32>,
+) -> (String, Option<StartupError>, Option<crash::Crash>) {
+    let (message, startup, crash, _) =
+        diagnose_exit_with_hint(kind, report, root, data_dir, vendor);
     (message, startup, crash)
 }
 
@@ -378,17 +394,54 @@ pub(super) fn cpp_specific_hint(lower: &str) -> Option<&'static str> {
     }
 }
 
-fn guest_code(tail: &str) -> Option<i32> {
-    if !crate::platform::WRAPPED {
-        return None;
+fn resolve_guest_code(wrapped: bool, raw_code: Option<i32>, tail: &str) -> Option<i32> {
+    if !wrapped {
+        return raw_code;
     }
-    let token = tail
-        .lines()
-        .next()?
-        .strip_prefix("unhandled exception 0x")?
-        .split_whitespace()
-        .next()?;
-    (token.len() == 8)
-        .then(|| u32::from_str_radix(token, 16).ok().map(|c| c as i32))
-        .flatten()
+    if let Some(first) = tail.lines().next() {
+        let header = first.trim();
+        let stripped = header.strip_prefix("larp: ").unwrap_or(header);
+        if let Some(token) = stripped
+            .strip_prefix("unhandled exception 0x")
+            .and_then(|s| s.split_whitespace().next())
+            && token.len() == 8
+            && let Ok(code) = u32::from_str_radix(token, 16)
+        {
+            return Some(code as i32);
+        }
+        if trapped_import(header).is_some() {
+            return Some(0xC000_0409u32 as i32);
+        }
+        if stripped.to_ascii_lowercase().starts_with("host gpu failure:") {
+            return Some(0x887A_0005u32 as i32);
+        }
+    }
+    raw_code
+}
+
+#[cfg(test)]
+mod guest_code_tests {
+    use super::*;
+
+    #[test]
+    fn wrapped_guest_code_recovers_truncated_ntstatus_headers() {
+        assert_eq!(
+            resolve_guest_code(true, Some(3), "unhandled exception 0x80000003 at 0x10"),
+            Some(0x8000_0003u32 as i32)
+        );
+        assert_eq!(
+            resolve_guest_code(true, Some(5), "larp: host GPU failure: DXGI_ERROR_DEVICE_REMOVED"),
+            Some(0x887A_0005u32 as i32)
+        );
+        assert_eq!(
+            resolve_guest_code(true, Some(9), "larp: unimplemented import foo.dll!Bar called"),
+            Some(0xC000_0409u32 as i32)
+        );
+        // Without an explicit header, do not speculate on truncated POSIX exit codes.
+        assert_eq!(resolve_guest_code(true, Some(9), ""), Some(9));
+        assert_eq!(
+            resolve_guest_code(false, Some(5), "larp: host GPU failure: test"),
+            Some(5)
+        );
+    }
 }

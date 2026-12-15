@@ -87,7 +87,12 @@ pub(super) fn live_group(group_id: u32, skip_leader: bool) -> Result<bool> {
         // A process name may include ')' or arbitrary non-UTF8 bytes.
         let stat = match fs::read(entry.path().join("stat")) {
             Ok(bytes) => bytes,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e)
+                if e.kind() == std::io::ErrorKind::NotFound
+                    || e.raw_os_error() == Some(rustix::io::Errno::SRCH.raw_os_error()) =>
+            {
+                continue;
+            }
             Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
                 // Restricted procfs. A group member we cannot inspect is not proof of completion.
                 if pid > 1

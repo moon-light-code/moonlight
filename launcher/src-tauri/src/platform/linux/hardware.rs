@@ -3,7 +3,11 @@
 use crate::hardware::Hardware;
 use std::{fs, path::Path};
 
-fn describe(hardware: &mut Hardware, root: &Path, nvidia: &str) -> usize {
+/// Discrete GPUs report >2 GiB of dedicated VRAM, while integrated GPUs report
+/// none or a small UMA carve-out (typically 512 MiB–2 GiB).
+const DISCRETE_VRAM_THRESHOLD: usize = 2 * 1024 * 1024 * 1024;
+
+fn describe_cards(hardware: &mut Hardware, root: &Path, nvidia: &str) -> (usize, bool) {
     if let Ok(os) = fs::read_to_string(root.join("etc/os-release"))
         && let Some(name) = os
             .lines()
@@ -12,7 +16,7 @@ fn describe(hardware: &mut Hardware, root: &Path, nvidia: &str) -> usize {
         hardware.os = name.trim_matches('"').to_owned();
     }
     let Ok(entries) = fs::read_dir(root.join("sys/class/drm")) else {
-        return 0;
+        return (0, false);
     };
     let mut cards = Vec::new();
     for entry in entries.flatten() {
@@ -87,9 +91,32 @@ fn describe(hardware: &mut Hardware, root: &Path, nvidia: &str) -> usize {
         ));
     }
     let count = cards.len();
+    let has_nvidia = cards
+        .iter()
+        .any(|(_, _, vendor, _)| *vendor == Some(0x10de));
+    hardware.vendor_id = None;
+    hardware.vram_bytes = None;
     if let [(_, _, vendor, vram)] = cards.as_slice() {
         hardware.vendor_id = *vendor;
         hardware.vram_bytes = *vram;
+    } else {
+        // On hybrid iGPU + discrete GPU systems, only pick a vendor when a
+        // single card clearly has discrete VRAM and no NVIDIA card is still
+        // missing VRAM data. Dual discrete setups (e.g. AMD dGPU + NVIDIA dGPU)
+        // stay ambiguous so neither vendor's options are stripped.
+        let unknown_nvidia_vram = cards
+            .iter()
+            .any(|(_, _, vendor, vram)| *vendor == Some(0x10de) && vram.is_none());
+        let discrete: Vec<_> = cards
+            .iter()
+            .filter(|(_, _, _, vram)| vram.is_some_and(|bytes| bytes > DISCRETE_VRAM_THRESHOLD))
+            .collect();
+        if !unknown_nvidia_vram
+            && let [(_, _, vendor, vram)] = discrete.as_slice()
+        {
+            hardware.vendor_id = *vendor;
+            hardware.vram_bytes = *vram;
+        }
     }
     if !cards.is_empty() {
         cards.sort();
@@ -98,7 +125,12 @@ fn describe(hardware: &mut Hardware, root: &Path, nvidia: &str) -> usize {
         hardware.gpu = Some(gpus.join(", "));
         hardware.driver = Some(drivers.join(", "));
     }
-    count
+    (count, has_nvidia)
+}
+
+#[cfg(test)]
+fn describe(hardware: &mut Hardware, root: &Path, nvidia: &str) -> usize {
+    describe_cards(hardware, root, nvidia).0
 }
 
 #[test]
@@ -147,8 +179,8 @@ fn probe() -> (Hardware, usize) {
         os: std::env::consts::OS.to_owned(),
     };
     let root = Path::new("/");
-    let mut count = describe(&mut hardware, root, "");
-    if hardware.vendor_id == Some(0x10de) {
+    let (mut count, has_nvidia) = describe_cards(&mut hardware, root, "");
+    if has_nvidia {
         let mut cmd = std::process::Command::new("/usr/bin/nvidia-smi");
         cmd.args([
             "--query-gpu=pci.bus_id,name,memory.total",
@@ -167,7 +199,8 @@ fn probe() -> (Hardware, usize) {
             if let Ok(out) = child.wait_with_output()
                 && out.status.success()
             {
-                count = describe(&mut hardware, root, &String::from_utf8_lossy(&out.stdout));
+                (count, _) =
+                    describe_cards(&mut hardware, root, &String::from_utf8_lossy(&out.stdout));
             }
         }
     }
@@ -217,4 +250,68 @@ fn vram_is_correlated_by_pci_address() {
     );
     assert_eq!(h.vram_bytes, Some(4096 * 1024 * 1024));
     assert!(h.gpu.unwrap().contains("Card"));
+}
+
+#[test]
+fn hybrid_igpu_and_nvidia_sets_nvidia_vendor_and_vram() {
+    let t = tempfile::tempdir().unwrap();
+    let igpu = t.path().join("sys/class/drm/card0/device");
+    let dgpu = t.path().join("sys/class/drm/card1/device");
+    fs::create_dir_all(&igpu).unwrap();
+    fs::create_dir_all(&dgpu).unwrap();
+    fs::write(igpu.join("uevent"), "PCI_ID=1002:164E\nPCI_SLOT_NAME=0000:0c:00.0\n").unwrap();
+    fs::write(dgpu.join("uevent"), "PCI_ID=10DE:2504\nPCI_SLOT_NAME=0000:01:00.0\n").unwrap();
+
+    let mut h = Hardware {
+        gpu: None,
+        vendor_id: None,
+        vram_bytes: None,
+        logical_cores: 1,
+        os: String::new(),
+        driver: None,
+    };
+    assert_eq!(
+        describe(&mut h, t.path(), "00000000:01:00.0, GeForce RTX 3060, 12288"),
+        2
+    );
+    assert_eq!(h.vendor_id, Some(0x10de));
+    assert_eq!(h.vram_bytes, Some(12288 * 1024 * 1024));
+    assert!(h.gpu.unwrap().contains("GeForce RTX 3060"));
+}
+
+#[test]
+fn dual_discrete_amd_and_nvidia_keeps_vendor_ambiguous() {
+    let t = tempfile::tempdir().unwrap();
+    let amd = t.path().join("sys/class/drm/card0/device");
+    let nv = t.path().join("sys/class/drm/card1/device");
+    fs::create_dir_all(&amd).unwrap();
+    fs::create_dir_all(&nv).unwrap();
+    fs::write(amd.join("uevent"), "PCI_ID=1002:744C\nPCI_SLOT_NAME=0000:03:00.0\n").unwrap();
+    fs::write(
+        amd.join("mem_info_vram_total"),
+        format!("{}\n", 16usize * 1024 * 1024 * 1024),
+    )
+    .unwrap();
+    fs::write(nv.join("uevent"), "PCI_ID=10DE:2504\nPCI_SLOT_NAME=0000:01:00.0\n").unwrap();
+
+    let mut h = Hardware {
+        gpu: None,
+        vendor_id: None,
+        vram_bytes: None,
+        logical_cores: 1,
+        os: String::new(),
+        driver: None,
+    };
+    let (count, has_nvidia) = describe_cards(&mut h, t.path(), "");
+    assert_eq!(count, 2);
+    assert!(has_nvidia);
+    assert_eq!(h.vendor_id, None);
+    assert_eq!(h.vram_bytes, None);
+
+    let (count, has_nvidia) =
+        describe_cards(&mut h, t.path(), "00000000:01:00.0, GeForce RTX 3060, 12288");
+    assert_eq!(count, 2);
+    assert!(has_nvidia);
+    assert_eq!(h.vendor_id, None);
+    assert_eq!(h.vram_bytes, None);
 }
