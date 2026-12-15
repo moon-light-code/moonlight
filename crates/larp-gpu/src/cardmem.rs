@@ -135,8 +135,15 @@ impl Figures {
     /// whole within the margin. Past the budget, allow both near-band
     /// drops as in VGLALALA's vodka-rdna 9cd83d07, even without refusals.
     fn pressure_floor(&self) -> u32 {
+        self.pressure_floor_capped(over_budget_floor())
+    }
+
+    /// [`Self::pressure_floor`] with the level the card past its budget asks
+    /// for given: [`MOST_PRESSURE`] by default, [`CARD_OVER_MOST`] with
+    /// `LARP_NEAR_THIN_OVER_BUDGET=0` ([`over_budget_floor`]).
+    fn pressure_floor_capped(&self, over_budget: u32) -> u32 {
         if self.over_budget() {
-            MOST_PRESSURE
+            over_budget
         } else if self.budget != 0 && self.used > self.target() {
             CARD_OVER_MOST
         } else {
@@ -335,6 +342,36 @@ pub(crate) const MOST_PRESSURE: u32 = 4;
 /// The most the card past its target but within budget asks for (far and middle
 /// bands thinned, the nearest whole).
 const CARD_OVER_MOST: u32 = 2;
+
+/// The pressure floor of a card past its budget with no refusals, for the
+/// run. Since v0.7.2 (#1905) that alone may raise the level to
+/// [`MOST_PRESSURE`], which thins the nearest band too; v0.7.1 held it at
+/// [`CARD_OVER_MOST`] so near textures (faces, clothes, text) keep their
+/// detail. `LARP_NEAR_THIN_OVER_BUDGET=0` asks for v0.7.1's cap (#2766):
+/// refusals of the pool still raise the level to [`MOST_PRESSURE`].
+fn over_budget_floor() -> u32 {
+    static FLOOR: std::sync::LazyLock<u32> = std::sync::LazyLock::new(|| {
+        let floor = over_budget_floor_for(std::env::var("LARP_NEAR_THIN_OVER_BUDGET").ok().as_deref());
+        if floor != MOST_PRESSURE {
+            tracing::info!(
+                level = floor,
+                "streaming pressure: a card past its budget alone thins no nearer than level {floor} \
+                 (LARP_NEAR_THIN_OVER_BUDGET=0); pool refusals still reach {MOST_PRESSURE}"
+            );
+        }
+        floor
+    });
+    *FLOOR
+}
+
+/// [`over_budget_floor`] for the switch's value.
+fn over_budget_floor_for(value: Option<&str>) -> u32 {
+    match value.map(str::trim) {
+        Some("0" | "off" | "false" | "no") => CARD_OVER_MOST,
+        _ => MOST_PRESSURE,
+    }
+}
+
 const RAISE_FRAMES: u32 = 8;
 const LOWER_FRAMES: u32 = 450;
 const BOUNCE_FRAMES: u32 = 300;
@@ -479,7 +516,7 @@ pub(crate) fn pressure_tick(frame: u64) {
             refused,
             shortage,
             card_over = card_floor != 0,
-            card_over_budget = card_floor == MOST_PRESSURE,
+            card_over_budget = card.as_ref().is_some_and(Figures::over_budget),
             "streaming pressure: far streamed textures thinned to level {level} of {MOST_PRESSURE} (0: as the title \
              chooses); the nearest keep their detail longest"
         );
@@ -1053,6 +1090,30 @@ mod tests {
             assert_eq!(run(&mut p, margin, LOWER_FRAMES * 3), [3, 2]);
             assert_eq!(run(&mut p, CALM, LOWER_FRAMES * 2), [1, 0]);
         }
+    }
+
+    /// #2766: with `LARP_NEAR_THIN_OVER_BUDGET=0` a card past its budget
+    /// alone stops at v0.7.1's level 2 (the nearest band whole) and goes
+    /// back down once under the target; refusals still reach level 4.
+    #[test]
+    fn capped_card_overrun_holds_the_nearest_band() {
+        assert_eq!(over_budget_floor_for(None), MOST_PRESSURE);
+        assert_eq!(over_budget_floor_for(Some("1")), MOST_PRESSURE);
+        for off in ["0", " 0 ", "off", "false", "no"] {
+            assert_eq!(over_budget_floor_for(Some(off)), CARD_OVER_MOST, "{off:?}");
+        }
+        let f = Figures { budget: 6629 << 20, system: 6629 << 20, used: 6813 << 20 };
+        assert!(f.over_budget());
+        assert_eq!(f.pressure_floor_capped(MOST_PRESSURE), MOST_PRESSURE);
+        let over = Sample { card_floor: f.pressure_floor_capped(CARD_OVER_MOST), ..CALM };
+        assert_eq!(over.card_floor, CARD_OVER_MOST);
+        let mut p = Pressure::default();
+        assert_eq!(run(&mut p, over, 100_000), [1, 2]);
+        // Refusals are not capped.
+        assert_eq!(run(&mut p, Sample { refused: 1, ..over }, RAISE_FRAMES * 2), [3, 4]);
+        assert_eq!(run(&mut p, over, LOWER_FRAMES * 4), [3, 2]);
+        // Under the target again: back to the title's own choice.
+        assert_eq!(run(&mut p, CALM, LOWER_FRAMES * 8), [1, 0]);
     }
 
     #[test]
