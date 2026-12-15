@@ -44,6 +44,7 @@ printf '%s\n' "$PWD" "$WINEDLLOVERRIDES" "$LARP_DATA_DIR" "$LARP_CACHE_DIR" \
     "$LARP_SHADER_REPLACE" "${PRESSURE_VESSEL_FILESYSTEMS_RW:-}" "${PROTONPATH:-}" "$WINEPREFIX" > "$RECORD.env"
 printf '%s\n' "${LARP_FSR_PATH:-}" "${LARP_DLSS_PATH:-}" "${LARP_MNK_BINDINGS:-}" > "$RECORD.paths"
 printf '%s\n' "${LARP_LOG_FILE:-}" > "$RECORD.log-path"
+printf '%s\n' "${DXVK_NVAPI_DRS_SETTINGS:-}" > "$RECORD.drs"
 exit "${STATUS:-0}"
 STUB
 cp "$scratch/bin/umu-run" "$scratch/bin/wine"
@@ -52,7 +53,7 @@ export HOME="$scratch/home" PATH="$scratch/bin:/usr/bin:/bin" RECORD="$scratch/a
 export PROTONPATH="$scratch/Proton" VODKA_RUNNER=proton WINEPREFIX="$scratch/prefix"
 export LARP_LINUX_DATA="$scratch/saves" LARP_LINUX_CACHE="$scratch/cache"
 export WINEDLLOVERRIDES='test=n' PRESSURE_VESSEL_FILESYSTEMS_RW='/existing'
-unset CARGO_TARGET_DIR WINE LARP_GAME_EXE LARP_LOG_FILE
+unset CARGO_TARGET_DIR WINE LARP_GAME_EXE LARP_LOG_FILE DXVK_NVAPI_DRS_SETTINGS
 cd -- "$scratch"
 
 reject() {
@@ -213,6 +214,24 @@ grep -Fxq 'Z:\run\media\deck\My Logs\session.log' "$RECORD.log-path"
 grep -Fq '/run/media/deck/My Logs' "$RECORD.env"
 LARP_LOG_FILE='C:\logs\session.log' bash "$run" --config
 grep -Fxq 'C:\logs\session.log' "$RECORD.log-path"
+
+# NVIDIA shader heap DRS default under Wine/Proton: set when unset, merged
+# with unrelated entries, preserved when user specifies 0x1ABC0F, and skipped
+# on an explicit empty opt-out.
+bash "$run" --config
+grep -Fxq '0x1ABC0F=0x80000000' "$RECORD.drs"
+bash "$run" --print-env --config > "$scratch/preview-drs"
+grep -Fxq 'DXVK_NVAPI_DRS_SETTINGS=0x1ABC0F=0x80000000' "$scratch/preview-drs"
+DXVK_NVAPI_DRS_SETTINGS='ngx_dlss_sr_override=on' bash "$run" --config
+grep -Fxq 'ngx_dlss_sr_override=on,0x1ABC0F=0x80000000' "$RECORD.drs"
+DXVK_NVAPI_DRS_SETTINGS='ngx_dlss_sr_override=on,' bash "$run" --config
+grep -Fxq 'ngx_dlss_sr_override=on,0x1ABC0F=0x80000000' "$RECORD.drs"
+DXVK_NVAPI_DRS_SETTINGS='0x001abc0f=0x40000000,ngx_dlss_sr_override=on' bash "$run" --config
+grep -Fxq '0x001abc0f=0x40000000,ngx_dlss_sr_override=on' "$RECORD.drs"
+DXVK_NVAPI_DRS_SETTINGS='1752079=1073741824' bash "$run" --config
+grep -Fxq '1752079=1073741824' "$RECORD.drs"
+DXVK_NVAPI_DRS_SETTINGS='' bash "$run" --config
+grep -Fxq '' "$RECORD.drs"
 
 # A direct launch can use either runtime location. Prepare must see the same one.
 fsr_loader=amd_fidelityfx_loader_dx12.dll

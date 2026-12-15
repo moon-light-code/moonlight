@@ -53,7 +53,7 @@ fn fake_package(command: &mut Command, root: &Path) {
     ] {
         fs::write(&runner,r#"#!/bin/bash
 printf '%s\n' "$@" > "$RECORD"
-printf '%s\n' "$PWD" "$WINEPREFIX" "$LARP_FSR_PATH" "$LARP_FRAME_RATE" "$LARP_UPSCALER_SCALE" "$LARP_FRAME_GENERATION" "$VKD3D_CONFIG" "$LARP_PIPELINE_WORKERS" "$LARP_GAME_DIR" > "$RECORD.env"
+printf '%s\n' "$PWD" "$WINEPREFIX" "$LARP_FSR_PATH" "$LARP_FRAME_RATE" "$LARP_UPSCALER_SCALE" "$LARP_FRAME_GENERATION" "$VKD3D_CONFIG" "$LARP_PIPELINE_WORKERS" "$LARP_GAME_DIR" "${DXVK_NVAPI_DRS_SETTINGS:-}" > "$RECORD.env"
 if [[ $2 == prepare-shaders && -f $RECORD.legacy ]]; then echo "unrecognized subcommand 'prepare-shaders'" >&2; exit 2; fi
 echo 'prepared 2/2 shaders (2 cached, 0 newly translated, 3 pipelines, 0 skipped)'
 "#).unwrap();
@@ -76,6 +76,7 @@ echo 'prepared 2/2 shaders (2 cached, 0 newly translated, 3 pipelines, 0 skipped
         .env("LARP_FSR_PATH", "/run/media/test/fsr")
         .env("VKD3D_CONFIG", "custom")
         .env("VODKA_RUNNER", "proton")
+        .env_remove("DXVK_NVAPI_DRS_SETTINGS")
         .env_remove("VODKA_DEV_ROOT");
 }
 
@@ -210,10 +211,30 @@ fn native_argv_environment_checks_and_fallback() {
                     ]
                 );
                 assert_eq!(lines[8], mapped(&c.paths.game_dir));
+                assert_eq!(lines[9], "0x1ABC0F=0x80000000");
             }
         }
         assert!(!root.join("hook-ran").exists());
     });
+}
+
+#[test]
+fn nvidia_shader_heap_drs_defaults_merges_and_respects_overrides() {
+    use std::ffi::{OsStr, OsString};
+    let merge = |v: Option<&str>| platform::merge_nvidia_shader_heap_drs(v.map(OsStr::new));
+    assert_eq!(merge(None), Some(OsString::from("0x1ABC0F=0x80000000")));
+    assert_eq!(merge(Some("")), None);
+    assert_eq!(
+        merge(Some("ngx_dlss_sr_override=on")),
+        Some(OsString::from("ngx_dlss_sr_override=on,0x1ABC0F=0x80000000"))
+    );
+    assert_eq!(
+        merge(Some("ngx_dlss_sr_override=on,")),
+        Some(OsString::from("ngx_dlss_sr_override=on,0x1ABC0F=0x80000000"))
+    );
+    assert_eq!(merge(Some("0x1ABC0F=0x40000000")), None);
+    assert_eq!(merge(Some("ngx_dlss_sr_override=on, 0x001abc0f=0x40000000")), None);
+    assert_eq!(merge(Some("1752079=0x40000000")), None);
 }
 
 #[test]

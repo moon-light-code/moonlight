@@ -7,10 +7,44 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
-    ffi::OsStr,
+    ffi::{OsStr, OsString},
     path::{Path, PathBuf},
     process::Command,
 };
+
+const NVIDIA_SHADER_HEAP_DRS_KEY: u32 = 0x001A_BC0F;
+const NVIDIA_SHADER_HEAP_DRS_ENTRY: &str = "0x1ABC0F=0x80000000";
+
+/// Returns an updated `DXVK_NVAPI_DRS_SETTINGS` value that ensures NVIDIA's
+/// 2 GiB shader heap setting (`0x1ABC0F=0x80000000`) is present under
+/// Wine/Proton, or `None` when the existing environment value should be kept
+/// unchanged (explicit empty opt-out, or user already configured `0x1ABC0F`).
+pub(crate) fn merge_nvidia_shader_heap_drs(existing: Option<&OsStr>) -> Option<OsString> {
+    let Some(raw) = existing else {
+        return Some(OsString::from(NVIDIA_SHADER_HEAP_DRS_ENTRY));
+    };
+    if raw.is_empty() {
+        return None;
+    }
+    let text = raw.to_string_lossy();
+    let already_set = text.split(',').any(|entry| {
+        let key = entry.split('=').next().unwrap_or("").trim();
+        let parsed = key
+            .strip_prefix("0x")
+            .or_else(|| key.strip_prefix("0X"))
+            .map_or_else(|| key.parse::<u32>(), |hex| u32::from_str_radix(hex, 16));
+        parsed.ok() == Some(NVIDIA_SHADER_HEAP_DRS_KEY)
+    });
+    if already_set {
+        return None;
+    }
+    let mut merged = OsString::from(text.trim_end_matches(','));
+    if !merged.is_empty() {
+        merged.push(",");
+    }
+    merged.push(NVIDIA_SHADER_HEAP_DRS_ENTRY);
+    Some(merged)
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -188,6 +222,11 @@ impl LaunchContext {
             .insert("LARP_LINUX_CACHE".into(), c.paths.cache_dir.clone().into());
         env.0
             .insert("LARP_SHADER_REPLACE".into(), install.shaders.clone().into());
+        if let Some(drs) = merge_nvidia_shader_heap_drs(
+            env.0.get(OsStr::new("DXVK_NVAPI_DRS_SETTINGS")).map(AsRef::as_ref),
+        ) {
+            env.0.insert("DXVK_NVAPI_DRS_SETTINGS".into(), drs);
+        }
         Ok(Self { env, install, game })
     }
     pub(crate) fn command(&self, kind: Kind) -> Command {

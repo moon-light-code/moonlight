@@ -128,6 +128,29 @@ for key in LARP_FSR_PATH LARP_DLSS_PATH LARP_DLSS_INT8_DIR LARP_STREAMLINE_DIR L
     export "$key=$mapped"
 done
 export VKD3D_CONFIG=${VKD3D_CONFIG-pipeline_library_app_cache}
+# Under Wine/Proton, NVAPI's DRS settings database is unavailable, so VODKA's
+# Windows nvprofile pass cannot raise the NVIDIA shader heap (0x001ABC0F).
+# Pass it via dxvk-nvapi unless the user explicitly opted out (empty) or
+# supplied their own 0x1ABC0F value. Harmless on non-NVIDIA adapters.
+if [[ ! -v DXVK_NVAPI_DRS_SETTINGS ]]; then
+    export DXVK_NVAPI_DRS_SETTINGS='0x1ABC0F=0x80000000'
+elif [[ -n $DXVK_NVAPI_DRS_SETTINGS ]]; then
+    has_shader_heap_drs=0
+    IFS=, read -r -a drs_entries <<< "$DXVK_NVAPI_DRS_SETTINGS"
+    for drs_entry in "${drs_entries[@]}"; do
+        drs_key=${drs_entry%%=*}
+        drs_key=${drs_key#"${drs_key%%[![:space:]]*}"}
+        drs_key=${drs_key%"${drs_key##*[![:space:]]}"}
+        if [[ ${drs_key,,} =~ ^0x0*1abc0f$ || $drs_key == 1752079 ]]; then
+            has_shader_heap_drs=1
+            break
+        fi
+    done
+    if ((!has_shader_heap_drs)); then
+        drs_trimmed=${DXVK_NVAPI_DRS_SETTINGS%,}
+        export DXVK_NVAPI_DRS_SETTINGS="${drs_trimmed:+$drs_trimmed,}0x1ABC0F=0x80000000"
+    fi
+fi
 if [[ $runner == proton ]]; then
     export STEAM_COMPAT_INSTALL_PATH=${STEAM_COMPAT_INSTALL_PATH:-$bin}
     expose_paths "$bin" "$shaders" "$data" "$cache" "$WINEPREFIX" "${extra_paths[@]}"
@@ -145,6 +168,7 @@ if ((print_env)); then
     if [[ $runner == proton ]]; then printf 'PROTONPATH=%s\n' "$PROTONPATH"; fi
     if [[ -n ${LARP_LOG_FILE:-} ]]; then printf 'LARP_LOG_FILE=%s\n' "$LARP_LOG_FILE"; fi
     if [[ -n ${LARP_FSR_PATH:-} ]]; then printf 'LARP_FSR_PATH=%s\n' "$LARP_FSR_PATH"; fi
+    if [[ -n ${DXVK_NVAPI_DRS_SETTINGS:-} ]]; then printf 'DXVK_NVAPI_DRS_SETTINGS=%s\n' "$DXVK_NVAPI_DRS_SETTINGS"; fi
     printf '%q ' "${cmd[@]}"
     printf '\n'
     exit 0
