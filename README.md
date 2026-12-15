@@ -119,6 +119,12 @@ Turn on **Ultrawide** in the launcher's Graphics page (or set `LARP_ULTRAWIDE=1`
 
 **Ultrawide and 16:10 monitors** — Choose **3440×1440** or a 16:10 size under **Resolution**, or set `LARP_RESOLUTION` to a preset such as `3440x1440`. These presets use VI-Ultrawide’s resolution, aspect ratio and UI fixes automatically, even with the Ultrawide toggle off. They ignore `uw-options.ini`. To return to a standard mode, turn off Ultrawide and choose Default or a 16:9 resolution.
 
+### Discord Rich Presence
+
+While the game runs, `vodka.exe` shows **Playing Grand Theft Auto VI** on your Discord profile, with an elapsed-time counter. It talks to the Discord desktop app over its local pipe, needs no extra files, and does nothing if Discord is closed (it reconnects when Discord starts).
+
+The game name Discord shows is the name of a Discord application. Create one named `Grand Theft Auto VI` in the [Discord Developer Portal](https://discord.com/developers/applications), optionally upload a Rich Presence art asset named `gta6`, then put its Application ID in `DEFAULT_CLIENT_ID` in `apps/larp/src/discord.rs` or set `LARP_DISCORD_CLIENT_ID`. Lines starting with `discord:` in `launcher.log` show what happened. `LARP_DISCORD_DETAILS` and `LARP_DISCORD_STATE` change the two text lines, and `LARP_DISCORD=0` turns it off. On Linux under Wine or Proton, Discord's pipe needs a bridge such as `wine-discord-ipc-bridge`.
+
 ### Native PC Keyboard & Mouse Controls
 
 VODKA ships with native 1:1 raw mouse aiming, context-aware per-seat driving/boat/aircraft controls, surgical native RAGE actions (`H` headlights, `G` quick throw/detonate, `X` swap camera shoulder, `Ctrl` underwater dive, `RMB` drive-by aim without braking, scroll-wheel weapon switching, 0 ms minigame right-stick detection), PC keyboard key-cap / PlayStation button prompts, and a live in-game **`F10 → Controls`** editor (ported from `CNF-Mouse-Keyboard`, `Night6767/NativeKeyboardandMouse`, `Darner`, and `larpcity/larp`, GPL-3.0-or-later).

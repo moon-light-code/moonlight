@@ -6,6 +6,7 @@
 mod agility;
 mod census;
 mod copyback;
+mod discord;
 mod first_person_fov;
 mod heap_events;
 mod hooks;
@@ -342,6 +343,7 @@ fn main() -> Result<()> {
             if execute {
                 mods::start_ultrawide(exe.parent());
                 mods::load_mods();
+                discord::start();
             }
             run::run(&exe, unimplemented, strict, execute, console, stream_budget, card_budget, &title_args)
         }
