@@ -41,7 +41,7 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
 use windows::Win32::Graphics::Direct3D12::{ID3D12Device, ID3D12GraphicsCommandList, ID3D12Resource};
-use windows::Win32::Graphics::Dxgi::IDXGIFactory2;
+use windows::Win32::Graphics::Dxgi::{IDXGIFactory2, IDXGISwapChain, IDXGISwapChain1, IDXGISwapChain3};
 use windows::core::Interface;
 
 /// Streamline 2.14.16, the SDK these structures are from.
@@ -324,6 +324,9 @@ struct Api {
     reflex_set_options: unsafe extern "C" fn(*const ReflexOptions) -> i32,
     reflex_sleep: unsafe extern "C" fn(Token) -> i32,
     pcl_set_marker: unsafe extern "C" fn(u32, Token) -> i32,
+    /// `slGetNativeInterface`, where the interposer exports it: the system's
+    /// object under a proxy ([`native_swap_chain`]).
+    native_interface: Option<unsafe extern "C" fn(*mut c_void, *mut *mut c_void) -> i32>,
 }
 
 // SAFETY: function pointers into a library loaded for the whole run.
@@ -649,6 +652,13 @@ fn load(device: &ID3D12Device) -> Result<Api, String> {
             ),
         )
     };
+    // Not needed for frame generation itself: without it the presents under
+    // the proxy are not seen (`crate::presenthook`) and nothing else changes.
+    // SAFETY: Streamline's function of that name, with its signature from
+    // the SDK's `sl_core_api.h`.
+    let native_interface = export(c"slGetNativeInterface")
+        .ok()
+        .map(|f| unsafe { std::mem::transmute::<*mut c_void, unsafe extern "C" fn(*mut c_void, *mut *mut c_void) -> i32>(f) });
     // Kept for the run: Streamline may read the preferences' strings later.
     // Its own folder first, then DLSS's (the module's comment).
     let dlss = std::env::var_os("LARP_DLSS_PATH").filter(|p| !p.is_empty());
@@ -746,6 +756,7 @@ fn load(device: &ID3D12Device) -> Result<Api, String> {
                     FEATURE_PCL,
                     c"slPCLSetMarker",
                 )?),
+                native_interface,
             }
         };
         Ok(api)
@@ -918,6 +929,29 @@ pub(crate) fn upgrade_factory(factory: &IDXGIFactory2) -> Option<IDXGIFactory2> 
         return None;
     }
     Some(upgraded)
+}
+
+/// The system's swap chain under Streamline's proxy `chain`: the one every
+/// picture shown is presented to, the generated ones too, which the proxy's
+/// own `Present` is not. `None` without Streamline, if the interposer has
+/// no `slGetNativeInterface`, if it refused, or if `chain` is no proxy.
+pub(crate) fn native_swap_chain(chain: &IDXGISwapChain3) -> Option<IDXGISwapChain1> {
+    let native = api()?.native_interface?;
+    let mut raw = std::ptr::null_mut();
+    // SAFETY: the proxy's pointer and the out pointer.
+    let result = unsafe { native(chain.as_raw(), &mut raw) };
+    said("slGetNativeInterface", result);
+    if result != 0 || raw.is_null() {
+        return None;
+    }
+    // SAFETY: Streamline returns the base interface with a reference of its
+    // own (`sl.cpp`: `m_base->AddRef()`), an `IDXGISwapChain`.
+    let base = unsafe { IDXGISwapChain::from_raw(raw) };
+    // What is no proxy comes back as itself.
+    if base.as_raw() == chain.as_raw() {
+        return None;
+    }
+    base.cast::<IDXGISwapChain1>().ok()
 }
 
 fn token(api: &Api, frame: u64) -> Option<Token> {

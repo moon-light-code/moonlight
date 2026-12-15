@@ -32,8 +32,12 @@ use windows::core::Interface;
 use crate::dlssfg::View;
 use crate::host::Host;
 
+pub(crate) mod each;
 pub(crate) mod field;
 mod margin;
+mod nearer;
+mod stand_in;
+mod track;
 
 /// NVIDIA NGX Feature ID 15 (`NVSDK_NGX_Feature_Reserved15` = Reflex 2 Latewarp).
 const NGX_FEATURE_LATEWARP: i32 = 15;
@@ -109,10 +113,30 @@ fn switch(value: Option<&str>, default: bool) -> bool {
     }
 }
 
+/// Whether `LARP_FRAME_WARP_WITH_FG` asks for every picture shown to be warped.
+fn asks_each(value: Option<&str>) -> bool {
+    value.is_some_and(|v| v.trim().eq_ignore_ascii_case("each"))
+}
+
+/// What warps a picture where every picture shown is warped ([`each`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Backend {
+    /// NVIDIA's runtime, `nvngx_latewarp.dll` (default): Reflex 2 Frame Warp.
+    Nvidia,
+    /// The layer's own stand-in ([`stand_in`]): the picture turned, nothing
+    /// more. Not Reflex 2: for testing that path without NVIDIA's runtime.
+    StandIn,
+}
+
 /// Tunables (initialized once from `LARP_FRAME_WARP_*`, live-updatable).
 /// On unless `LARP_FRAME_WARP_WITH_FG` disables it: with DLSS-G running and this
 /// off, no warp is ever recorded.
 static WITH_FG: AtomicBool = AtomicBool::new(true);
+/// `LARP_FRAME_WARP_WITH_FG=each`: with DLSS-G every picture shown is warped at
+/// its own present ([`each`]), and none before DLSS-G sees it.
+static EACH: AtomicBool = AtomicBool::new(false);
+/// `LARP_FRAME_WARP_BACKEND=reproject` ([`Backend`]).
+static STAND_IN: AtomicBool = AtomicBool::new(false);
 /// Default 1.9 deg keeps `nvngx_latewarp.dll` on its clean single-pass gather kernel (<2.0 deg).
 const DEFAULT_REACH_DEG: f32 = 1.9;
 static MAX_DEG_BITS: AtomicU32 = AtomicU32::new(DEFAULT_REACH_DEG.to_bits());
@@ -265,6 +289,20 @@ fn camera_tuning() -> &'static CameraTuning {
         TRACE.store(std::env::var("LARP_FRAME_WARP_TRACE").as_deref() == Ok("1"), Ordering::Relaxed);
         let with_fg = std::env::var("LARP_FRAME_WARP_WITH_FG").ok();
         WITH_FG.store(switch(with_fg.as_deref(), true), Ordering::Relaxed);
+        EACH.store(asks_each(with_fg.as_deref()), Ordering::Relaxed);
+        if let Ok(v) = std::env::var("LARP_FRAME_WARP_BACKEND") {
+            match v.trim().to_ascii_lowercase().as_str() {
+                "" | "nvidia" => {}
+                "reproject" => {
+                    STAND_IN.store(true, Ordering::Relaxed);
+                    tracing::warn!(
+                        "LARP_FRAME_WARP_BACKEND=reproject: with LARP_FRAME_WARP_WITH_FG=each pictures are warped by the \
+                         layer's own stand-in (a turn of the picture), not by NVIDIA Reflex 2; for testing that path only"
+                    );
+                }
+                _ => tracing::warn!(value = v, "LARP_FRAME_WARP_BACKEND: expected nvidia or reproject; nvidia"),
+            }
+        }
         if let Ok(v) = std::env::var("LARP_FRAME_WARP_MAX_DEG")
             && let Ok(deg) = v.trim().parse::<f32>()
             && deg.is_finite()
@@ -282,6 +320,7 @@ fn camera_tuning() -> &'static CameraTuning {
         let tuning = CameraTuning::parse(orbit.as_deref(), pitch.as_deref());
         tracing::info!(
             with_fg = WITH_FG.load(Ordering::Relaxed),
+            each_picture = EACH.load(Ordering::Relaxed),
             fg_field = fg_field(),
             orbit = tuning.orbit,
             stick_pitch = tuning.stick_pitch,
@@ -336,7 +375,22 @@ pub(crate) fn wants_inputs() -> bool {
 /// Whether Frame Warp should also warp the HUDless frame when DLSS FG / MFG is on.
 #[inline]
 pub(crate) fn with_fg_active() -> bool {
-    active() && WITH_FG.load(Ordering::Relaxed)
+    active() && WITH_FG.load(Ordering::Relaxed) && !each_picture_asked()
+}
+
+/// Whether Frame Warp of every picture shown was asked for, whatever the
+/// mode is now: what the system swap chain's presents are taken for when
+/// the swap chain is made (`crate::presenthook::install`).
+#[inline]
+pub(crate) fn each_picture_asked() -> bool {
+    init_from_env();
+    EACH.load(Ordering::Relaxed)
+}
+
+/// What warps a picture there, as asked.
+#[inline]
+fn backend() -> Backend {
+    if STAND_IN.load(Ordering::Relaxed) { Backend::StandIn } else { Backend::Nvidia }
 }
 
 /// The optional field describes a rotation around the eye. A translated
@@ -449,6 +503,9 @@ pub(crate) fn overlay_stats() -> Option<OverlayStats> {
 
 /// Live status string for the in-game F10 menu.
 pub fn status() -> String {
+    if let Some(said) = each::status() {
+        return said;
+    }
     overlay_stats().map(|s| s.status()).unwrap_or_default()
 }
 
@@ -925,6 +982,18 @@ impl PoseTracker {
         rate.map(|r| r * part)
     }
 
+    /// The input, lent to the tracker of every picture shown ([`each`]).
+    fn input(&self) -> track::Input<'_> {
+        track::Input {
+            consumed: self.consumed,
+            live_mouse: self.live_mouse,
+            mouse_history: &self.mouse_history,
+            stick_last_ts_ns: self.stick_last_ts_ns,
+            stick: [self.stick_rx, self.stick_ry],
+            latest: self.latest,
+        }
+    }
+
     fn missed_present(&mut self) {
         self.prev_view = None;
         self.prev_consumed = None;
@@ -1292,6 +1361,11 @@ fn build_target_view(rendered: &View, yaw: f64, pitch: f64) -> View {
 }
 
 fn orbit_view(rendered: &View, yaw_right_rad: f64, pitch_up_rad: f64, radius: f64) -> View {
+    orbit_view_within(rendered, yaw_right_rad, pitch_up_rad, radius, 0.05)
+}
+
+/// [`orbit_view`] with the camera moved by no more than `most` metres.
+fn orbit_view_within(rendered: &View, yaw_right_rad: f64, pitch_up_rad: f64, radius: f64, most: f64) -> View {
     let right0 = [rendered.to_world[0][0], rendered.to_world[0][1], rendered.to_world[0][2]];
     let back0 = [rendered.to_world[2][0], rendered.to_world[2][1], rendered.to_world[2][2]];
     let fwd0 = [-back0[0], -back0[1], -back0[2]];
@@ -1312,10 +1386,11 @@ fn orbit_view(rendered: &View, yaw_right_rad: f64, pitch_up_rad: f64, radius: f6
     let right2 = norm3(cross3(fwd2, up2));
     let back2 = [-fwd2[0], -fwd2[1], -fwd2[2]];
 
-    // Keep the inferred pivot stationary. Bound translation at 5 cm even
-    // if a noisy radius estimate coincides with a fast turn.
+    // Keep the inferred pivot stationary. Bound translation (at 5 cm for a
+    // frame warped once) even if a noisy radius estimate coincides with a
+    // fast turn.
     let shift = std::array::from_fn(|i| radius * (back2[i] - back0[i]));
-    let gain = 0.05 / dot3(shift, shift).sqrt().max(0.05);
+    let gain = most / dot3(shift, shift).sqrt().max(most);
     let pos0 = std::array::from_fn(|i| pos0[i] + gain * shift[i]);
     let to_world = [
         [right2[0], right2[1], right2[2], 0.0],
@@ -1853,6 +1928,7 @@ static ENGINE: OnceLock<Mutex<FrameWarpEngine>> = OnceLock::new();
 
 /// Releases resolution-dependent Frame Warp textures before swapchain resize.
 pub(crate) fn before_resize() {
+    each::before_resize();
     // A previously active engine can still own the old size after a toggle.
     if let Some(engine) = ENGINE.get() && let Ok(mut eng) = engine.lock() {
         eng.before_resize();
@@ -2066,6 +2142,108 @@ pub(crate) fn record_warp(
     Some(target_view)
 }
 
+/// Loads NVIDIA's runtime if it is there, once, before the first picture is
+/// warped with it: where every picture shown is warped ([`each`]) a warp is
+/// recorded where a picture is on its way to the screen, which is no place
+/// to load a library.
+fn prepare_runtime() {
+    static TRIED: AtomicBool = AtomicBool::new(false);
+    if TRIED.swap(true, Ordering::AcqRel) || latewarp_dll_path().is_none() {
+        return;
+    }
+    let mut eng = ENGINE.get_or_init(|| Mutex::new(FrameWarpEngine::new())).lock().unwrap_or_else(|e| e.into_inner());
+    if !eng.ngx_tried {
+        eng.ngx_tried = true;
+        eng.ngx = NgxLatewarpState::new();
+        if eng.ngx.is_none() {
+            NGX_FAILED.store(true, Ordering::Relaxed);
+        }
+    }
+}
+
+/// A picture to warp where every picture shown is warped ([`each`]).
+struct Picture<'a> {
+    /// In `NON_PIXEL_SHADER_RESOURCE`, and left there.
+    color: &'a ID3D12Resource,
+    size: [u32; 2],
+    format: DXGI_FORMAT,
+    /// Readable by a compute shader.
+    depth: &'a ID3D12Resource,
+    depth_size: [u32; 2],
+    depth_inverted: bool,
+    rendered: &'a View,
+    target: &'a View,
+}
+
+/// Records NVIDIA's warp of `picture` into the UAV output texture, left in
+/// `COPY_SOURCE` for the caller to copy from. `None`, with nothing recorded
+/// that changes a picture, without NVIDIA's runtime or if it refused. The
+/// output and the feature are one each, shared with [`record_warp`]: the
+/// caller keeps the two on one queue at a time ([`each::recent`]). No
+/// mirrored margin: its leases follow the layer's own lists.
+fn record_picture(host: &Host, list: &ID3D12GraphicsCommandList, picture: &Picture) -> Option<ID3D12Resource> {
+    let mut eng = ENGINE.get_or_init(|| Mutex::new(FrameWarpEngine::new())).lock().unwrap_or_else(|e| e.into_inner());
+    let eng = &mut *eng;
+    if eng.ngx.is_none() || !eng.ensure_output(&host.device, picture.size, picture.format) {
+        return None;
+    }
+    let output = eng.output.as_ref()?.clone();
+    eng.frame_counter = eng.frame_counter.wrapping_add(1);
+    if eng.timer.is_none() {
+        eng.timer = GpuTimer::new(host);
+    }
+    if let Some(us) = eng.timer.as_ref().and_then(GpuTimer::read_last_us) {
+        LAST_GPU_US.store(us, Ordering::Relaxed);
+    }
+    let mut timer = eng.timer.as_mut().filter(|_| eng.frame_counter % 8 == 1);
+    // SAFETY: valid open graphics command list and live resources.
+    unsafe {
+        list.ResourceBarrier(&[transition(
+            &output,
+            D3D12_RESOURCE_STATE_COPY_SOURCE,
+            D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+        )]);
+        if let Some(timer) = timer.as_ref() {
+            timer.begin(list);
+        }
+    }
+    let ngx = eng.ngx.as_mut()?;
+    let ok = ngx.evaluate(
+        list,
+        picture.color,
+        picture.depth,
+        &output,
+        picture.size,
+        picture.depth_size,
+        picture.depth_inverted,
+        picture.target,
+        picture.rendered,
+    );
+    // SAFETY: as above; the output goes back to its resting state on either result.
+    unsafe {
+        if let Some(timer) = timer.as_mut() {
+            timer.end(list);
+        }
+        list.ResourceBarrier(&[transition(
+            &output,
+            D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+            D3D12_RESOURCE_STATE_COPY_SOURCE,
+        )]);
+    }
+    if !ok {
+        SKIPPED_FRAMES.fetch_add(1, Ordering::Relaxed);
+        if ngx.failed {
+            NGX_FAILED.store(true, Ordering::Relaxed);
+            note(WarpState::NgxFailed);
+        }
+        return None;
+    }
+    ACTIVE_BACKEND.store(1, Ordering::Relaxed);
+    note(WarpState::Active);
+    WARPED_FRAMES.fetch_add(1, Ordering::Relaxed);
+    Some(output)
+}
+
 #[cfg(test)]
 mod camera_tests;
 
@@ -2107,6 +2285,14 @@ mod tests {
         }
         for other in ["", "2", "maybe"] {
             assert!(switch(Some(other), true) && !switch(Some(other), false), "{other}");
+        }
+    }
+
+    #[test]
+    fn every_picture_is_warped_only_when_asked_for_by_name() {
+        assert!(asks_each(Some("each")) && asks_each(Some(" EACH ")));
+        for other in [None, Some(""), Some("1"), Some("on"), Some("0"), Some("off"), Some("2"), Some("maybe")] {
+            assert!(!asks_each(other), "{other:?}");
         }
     }
 

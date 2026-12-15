@@ -1579,6 +1579,9 @@ pub(crate) fn present(
     format: DXGI_FORMAT,
     plain: bool,
 ) -> bool {
+    // Nothing goes with this present to where every picture shown is
+    // warped until this frame has been looked at (`streamline_frame`).
+    crate::framewarp::each::withdraw();
     if crate::xefg::presents() {
         // Intel's swap chain generates (`crate::xefg`): one generator at a time.
         return false;
@@ -1942,7 +1945,7 @@ fn streamline_frame(
     host: &Host,
     swap_chain: &IDXGISwapChain3,
     shown: &crate::resource::HostTexture,
-    _over: &[Over],
+    over: &[Over],
     size: [u32; 2],
     window: [u32; 2],
     format: DXGI_FORMAT,
@@ -2072,7 +2075,7 @@ fn streamline_frame(
         use crate::framewarp::{WarpState, note};
         if hudless.is_some() && stretch {
             note(WarpState::Stretched);
-        } else if path.is_none() {
+        } else if path.is_none() && !crate::framewarp::each_picture_asked() {
             note(if p.field_refused { WarpState::FieldRefused } else { WarpState::BlockedByFg });
         }
     }
@@ -2080,7 +2083,16 @@ fn streamline_frame(
     let mut field = p.warp_field.take();
     let mut field_recorded = false;
     let mut field_failed = false;
+    // Where every picture shown is warped (`crate::framewarp::each`): the
+    // frame's interface goes into a texture of its own, to be laid over
+    // each picture after its warp, and stays off the picture presented.
+    let interface = crate::framewarp::each::layer_for(host, window, format, stretch);
+    let mut interface_laid = false;
+    let mut interface_panel = None;
     let ran = p.run(host, |list| {
+        if let Some(layer) = &interface {
+            (interface_laid, interface_panel) = crate::framewarp::each::record_layer(host, list, layer, over, window, format);
+        }
         // SAFETY: an open list of ours; the title's picture read where its
         // layout holds a copy's read or bracketed to where one does; our
         // picture and input copies in their states of rest, left in them.
@@ -2174,7 +2186,7 @@ fn streamline_frame(
         );
     });
     let has_hudless = hudless.is_some();
-    p.retire(Box::new((hudless, inputs.copies.clone())));
+    p.retire(Box::new((hudless.clone(), inputs.copies.clone())));
     // NR can release its output on the very next present. Its own fence
     // covers evaluation, while this list has a later, independent fence.
     if shown.rest().is_some() {
@@ -2190,6 +2202,12 @@ fn streamline_frame(
     } else {
         p.warp_field = field;
     }
+    if let Some(layer) = &interface {
+        p.retire(Box::new((layer.clone(), interface_panel)));
+    }
+    // The layer's queue has written the frame's depth and interface once
+    // our fence passes this.
+    let written = (p.fence.clone(), p.sent);
     if !ran || !tagged {
         *held(&SL_WARPED) = None;
         return off(&mut earlier, &FAILED[Generator::Dlss.index()], "tag_failed");
@@ -2236,6 +2254,24 @@ fn streamline_frame(
         GENERATED_EACH.store(active_count, Relaxed);
     }
     let continuous = continuous && focused && !changed && active_count == count;
+    if let Some(layer) = interface {
+        crate::framewarp::each::give(crate::framewarp::each::Given {
+            pictures: active_count + 1,
+            view,
+            consumed: inputs.consumed,
+            reset: inputs.reset,
+            depth: inputs.copies.depth.clone(),
+            depth_size: inputs.render,
+            depth_inverted: inputs.depth_inverted,
+            keep: inputs.copies.clone(),
+            layer,
+            laid: interface_laid,
+            written,
+            size: window,
+            format,
+            picture: hudless.clone(),
+        });
+    }
     *earlier = Some(view);
     RESETS.fetch_add(u64::from(reset), Relaxed);
     GENERATED[Generator::Dlss.index()].fetch_add(u64::from(active_count), Relaxed);

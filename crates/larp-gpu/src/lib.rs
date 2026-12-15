@@ -57,6 +57,8 @@ pub mod bvh;
 pub mod dlss;
 pub mod dlssfg;
 pub mod framewarp;
+/// The system swap chain's presents under Streamline's proxy, for what is done to every picture shown.
+mod presenthook;
 pub mod rr;
 pub(crate) mod mip_bias;
 pub mod ffx;

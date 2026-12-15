@@ -7,6 +7,7 @@ Frame Warp stays off by default. Turn it on with `frame_warp = on` in `settings.
 ## Attribution
 
 - The online axis calibrator and trust gate are ported from `chasmlol/reflex2-framewarp-reshade`.
+- Warping every picture at its own present (`LARP_FRAME_WARP_WITH_FG=each`), with a camera partway between two frames for a generated picture, follows the same project (MIT). The code here is written for VODKA.
 - The camera controls, mirrored margins and field experiment adapt [tomk134's fw4 patch](https://github.com/tomk134/vodka-fw/tree/02792df2492a711c77b4903384f251dcb30741f6) for VODKA's presentation path.
 - The stick velocity predictor, the mouse slow-pan smoother, warp timing normalization, the slow-turn fade, the eased calibrator weight and the enabled-mode defaults are adapted from [tomk134/vodka-fw Build 21](https://github.com/tomk134/vodka-fw/blob/0ede3b2/patches/vodka-v0.7.3-framewarp.patch) (commit `0ede3b2`) by tomk134 (`tomgks#1371` on Fluxer). Both tomk134 sources are GPL-3.0-or-later, the same license as VODKA.
 
@@ -21,7 +22,7 @@ The defaults below apply once Frame Warp is on. Set environment overrides before
 | `LARP_FRAME_WARP_ORBIT` | 0 | Scales third-person translation from 0 to 1. At 0 the warp turns the view around the eye: nothing inside the picture is uncovered, and near objects lean with the turn by at most the warp's angle. At 1 the eye orbits the inferred pivot and leaves a dotted strip beside the character. |
 | `LARP_FRAME_WARP_PITCH` | 0 | Scales the predicted stick pitch from 0 to 1. A stick pushed sideways is rarely level, and a self-levelling third-person camera ignores that small pitch. Without this limit the warp shows a band without picture at the top or bottom of the screen. Mouse pitch and a newer view's measured pitch remain intact. |
 | `LARP_FRAME_WARP_EDGE_PAD` | 96 | Mirrors color and depth at each edge before warping and crops afterward. Values are output pixels per edge, rounded down to multiples of 8 and capped at 256. `0` disables. Mirrored edges can briefly duplicate objects at the screen edge. |
-| `LARP_FRAME_WARP_WITH_FG` | 1 | Warps the frame DLSS Frame Generation generates from. `0`, `off`, `false` or `no` pauses the warp while DLSS-G runs. |
+| `LARP_FRAME_WARP_WITH_FG` | 1 | Warps the frame DLSS Frame Generation generates from. `0`, `off`, `false` or `no` pauses the warp while DLSS-G runs. `each` warps every picture shown instead, the generated ones too: see [Every picture](#every-picture). |
 | `LARP_FRAME_WARP_FG_FIELD` | 1 | With DLSS-G, tags a bidirectional distortion field so generation matches the warped picture to unwarped depth and motion vectors. Forces rotation only. `0`, `off`, `false` or `no` sends the warped picture without a field. |
 | `LARP_FRAME_WARP_MAX_DEG` | 1.9 | The reach in degrees (0.5 to 15). Overrides `frame_warp_reach`. |
 | `LARP_FRAME_WARP_INPUT_DELAY_MS` | 0 | Reads mouse input this many milliseconds before the warp (0 to 50). |
@@ -63,7 +64,34 @@ The field maps both directions between the original camera and the displayed cam
 
 [NVIDIA's Reflex 2 guide](https://www.nvidia.com/en-us/geforce/news/reflex-2-the-finals-pc-latency-optimization-guide/) lists a compatibility restriction with DLSS Frame Generation. The field follows the [Streamline normalized UV example](https://github.com/NVIDIA-RTX/Streamline/blob/v2.14.16/docs/ProgrammingGuideDLSS_G.md#54-bidirectional-distortion-field-buffer-generation-code-sample). [Issue 63](https://github.com/NVIDIA-RTX/Streamline/issues/63) concerns how the plugin interprets non-unit motion scales. The combination remains experimental.
 
-None of these settings changes the title's shader cache, pipeline blobs or warm manifest. `LARP_FRAME_WARP*` variables are runtime-only for the manifest. The two helper compute shaders compile on the first active warp.
+### Every picture
+
+`LARP_FRAME_WARP_WITH_FG=each` is a separate, opt-in path. Without it nothing below runs and no present is hooked.
+
+DLSS-G gets the rendered picture, unwarped and without a distortion field. Each picture Streamline then presents, generated or rendered, is warped on the swap chain's own queue just before its present: from the camera it was drawn with (partway between two frames for a generated one) to where the input points at its own moment. The title's HUD planes and the F9/F10 panel are kept off the picture and laid over it after the warp.
+
+- Third-person views turn about what the camera circles, so the character or vehicle stays in place. The distance is learned from the camera's own movement, on foot and in any vehicle, and is kept over a cut to the same kind of camera. The first person turns about the eye.
+- The near side of the depth is grown by two texels first, which keeps the character's outline whole.
+- The turn changes by at most 6 degrees a second from one picture to the next, so a mouse stopped or turned round does not make the character jump.
+- It has its own tracker (`framewarp/track.rs`). The predictor described above is not used and not changed. The stick is predicted from a learned gain, not from the camera's rate.
+- `LARP_FRAME_WARP_ORBIT`, `LARP_FRAME_WARP_PITCH`, `LARP_FRAME_WARP_EDGE_PAD` and `LARP_FRAME_WARP_FG_FIELD` have no effect on it. `LARP_FRAME_WARP_MAX_DEG`, the reach setting and `LARP_FRAME_WARP_INPUT_DELAY_MS` do.
+
+It needs an 8-bit SDR output at the window's size. In HDR, or with a stretched picture, frames go out unwarped and F10 says so. At 3840x2160 the title presents its HUD in the picture, so the HUD is warped with it. If a picture's place among its frame's pictures is not known for sure, it is shown unwarped with its HUD.
+
+| Variable | Default | Effect |
+| --- | --- | --- |
+| `LARP_FRAME_WARP_EACH_ORBIT` | 1 | `0` turns every picture about the eye. `own` turns only the rendered pictures about what the camera circles. |
+| `LARP_FRAME_WARP_EACH_ARM` | 1 | `0` takes the distance from the older estimates only (a figure standing, a vehicle left alone by the hand). |
+| `LARP_FRAME_WARP_EACH_ON_FOOT` | 0.68 | The share of the reach given on foot (0.1 to 1). |
+| `LARP_FRAME_WARP_EACH_ATTACK` | 6 | Degrees a second the turn may change by. `0` does not limit it. |
+| `LARP_FRAME_WARP_EACH_DEPTH_GROW` | 2 | Texels the near depth is grown by (0 to 4). |
+| `LARP_FRAME_WARP_BACKEND` | nvidia | `reproject` warps with a plain turn of the picture instead of NVIDIA's runtime. It is not Reflex 2 and only for testing this path without the DLL. |
+| `LARP_FRAME_WARP_PRESENTS` | unset | Logs the first presents seen under Streamline's proxy, up to this many. |
+| `LARP_FRAME_WARP_EACH_ORDER` | 0 | Reads the pictures of this many frames back and logs how far each is from the rendered one. `LARP_FRAME_WARP_EACH_DUMP=<folder>` also writes them there. |
+
+Every five seconds the log says what was warped (`frame warp, each picture: the last seconds`).
+
+None of these settings changes the title's shader cache, pipeline blobs or warm manifest. `LARP_FRAME_WARP*` variables are runtime-only for the manifest. The helper compute shaders compile on the first active warp.
 
 ## Verification
 
