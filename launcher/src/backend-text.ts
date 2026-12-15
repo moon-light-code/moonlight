@@ -71,8 +71,14 @@ export function backendText(source: string): string {
   if (/^Could not read a valid header from .*\. Check the game folder and verify the executable\.$/.test(source)) {
     return t('Check the game folder and verify the executable.')
   }
-  if (source.endsWith(' · AMD Radeon (Experimental)')) {
-    return source.replace(/AMD Radeon \(Experimental\)$/, () => t('AMD Radeon (Experimental)'))
+  // PC Setup may report more than one missing capability for the same adapter.
+  const gpuNotes = [
+    'AMD Radeon (Experimental)',
+    'This GPU reports no mesh shaders. Parts of the world may be invisible.',
+    'This GPU lacks DXR 1.1. Some surfaces may appear dark.',
+  ]
+  if (gpuNotes.some(note => source.endsWith(' · ' + note))) {
+    return source.split(' · ').map(part => gpuNotes.includes(part) ? t(part) : part).join(' · ')
   }
   const download = /^Could not download (.+)\. (HTTP error (\d{3})\.|Certificate verification failed\.|Connection timed out\.|DNS lookup failed\.|Connection failed\.|Network request failed\.)$/.exec(source)
   if (download) {

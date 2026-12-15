@@ -319,6 +319,8 @@ export default {
   "2 levels down": "2 Stufen niedriger",
   "360° RS": "Rechter Stick 360°",
   "AMD FSR inserts 1 generated frame (2×) on any GPU.": "AMD FSR fügt auf jeder GPU 1 Zwischenbild ein (2×).",
+  "This GPU lacks DXR 1.1. Some surfaces may appear dark.": "Diese GPU unterstützt DXR 1.1 nicht. Manche Oberflächen können dunkel erscheinen.",
+  "This GPU reports no mesh shaders. Parts of the world may be invisible.": "Diese GPU meldet keine Unterstützung für Mesh-Shader. Teile der Spielwelt können unsichtbar sein.",
   "AMD Radeon (Experimental)": "AMD Radeon (experimentell)",
   "AMD support is experimental.": "Die AMD-Unterstützung ist experimentell.",
   "Accent": "Akzentfarbe",

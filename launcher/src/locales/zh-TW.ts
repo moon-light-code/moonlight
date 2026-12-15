@@ -323,6 +323,8 @@ export default {
   "A frame rate the title keeps beside the cap; no reader of it was found.": "遊戲與影格率上限一同儲存的另一個影格率值，尚未發現讀取此值的程式碼。",
   "A second sharpening strength, of the advanced part; no reader of it was found.": "進階設定中的另一項銳化強度，尚未發現讀取此值的程式碼。",
   "AMD FSR inserts 1 generated frame (2×) on any GPU.": "AMD FSR 可在任何顯示卡上使用，每兩個影格之間插入一格（2×）。",
+  "This GPU lacks DXR 1.1. Some surfaces may appear dark.": "此 GPU 不支援 DXR 1.1。部分表面可能會顯得很暗。",
+  "This GPU reports no mesh shaders. Parts of the world may be invisible.": "此 GPU 回報不支援網格著色器。部分遊戲場景可能無法顯示。",
   "AMD Radeon (Experimental)": "AMD Radeon（實驗性）",
   "AMD support is experimental.": "對 AMD 顯示卡的支援仍在實驗階段。",
   "Accent": "強調色",

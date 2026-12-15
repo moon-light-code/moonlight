@@ -318,6 +318,8 @@ export default {
   "A frame rate the title keeps beside the cap; no reader of it was found.": "Une fréquence d’images que le jeu conserve à côté du plafond ; aucun lecteur n’a été trouvé.",
   "A second sharpening strength, of the advanced part; no reader of it was found.": "Une seconde intensité de netteté, de la partie avancée ; aucun lecteur n’a été trouvé.",
   "AMD FSR inserts 1 generated frame (2×) on any GPU.": "AMD FSR insère une image générée (2×) sur tous les GPU.",
+  "This GPU lacks DXR 1.1. Some surfaces may appear dark.": "Ce GPU ne prend pas en charge DXR 1.1. Certaines surfaces peuvent paraître sombres.",
+  "This GPU reports no mesh shaders. Parts of the world may be invisible.": "Ce GPU indique qu’il ne prend pas en charge les mesh shaders. Des parties du monde peuvent être invisibles.",
   "AMD Radeon (Experimental)": "AMD Radeon (expérimental)",
   "AMD support is experimental.": "La prise en charge d’AMD est expérimentale.",
   "Accent": "Accent",

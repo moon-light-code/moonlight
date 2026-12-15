@@ -319,6 +319,8 @@ export default {
   "2 levels down": "2 seviye düşür",
   "360° RS": "360° sağ çubuk",
   "AMD FSR inserts 1 generated frame (2×) on any GPU.": "AMD FSR, tüm GPU'larda iki kare arasına 1 kare ekler (2×).",
+  "This GPU lacks DXR 1.1. Some surfaces may appear dark.": "Bu GPU, DXR 1.1 desteğine sahip değil. Bazı yüzeyler karanlık görünebilir.",
+  "This GPU reports no mesh shaders. Parts of the world may be invisible.": "Bu GPU, mesh shader desteği olmadığını bildiriyor. Oyun dünyasının bazı bölümleri görünmeyebilir.",
   "AMD Radeon (Experimental)": "AMD Radeon (Deneysel)",
   "AMD support is experimental.": "AMD desteği deneysel aşamada.",
   "Accent": "Vurgu",

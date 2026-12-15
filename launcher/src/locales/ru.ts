@@ -314,6 +314,8 @@ export default {
   "A frame rate the title keeps beside the cap; no reader of it was found.": "Частота кадров, которую игра хранит отдельно от ограничения. Использование параметра не обнаружено.",
   "A second sharpening strength, of the advanced part; no reader of it was found.": "Дополнительная интенсивность повышения резкости. Использование параметра не обнаружено.",
   "AMD FSR inserts 1 generated frame (2×) on any GPU.": "AMD FSR добавляет один промежуточный кадр (2×) на любой видеокарте.",
+  "This GPU lacks DXR 1.1. Some surfaces may appear dark.": "Видеокарта не поддерживает DXR 1.1. Некоторые поверхности могут выглядеть тёмными.",
+  "This GPU reports no mesh shaders. Parts of the world may be invisible.": "Видеокарта сообщает об отсутствии поддержки сеточных шейдеров. Часть игрового мира может быть невидима.",
   "AMD Radeon (Experimental)": "AMD Radeon (экспериментально)",
   "AMD support is experimental.": "Поддержка видеокарт AMD пока экспериментальная.",
   "Accent": "Акцент",

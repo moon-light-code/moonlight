@@ -319,6 +319,8 @@ export default {
   "A frame rate the title keeps beside the cap; no reader of it was found.": "프레임 상한 외에 게임이 유지하려는 목표 FPS 값입니다 (현재 읽는 코드는 미확인).",
   "A second sharpening strength, of the advanced part; no reader of it was found.": "고급 그래픽 파트의 보조 선명도 값입니다 (현재 읽는 코드는 미확인).",
   "AMD FSR inserts 1 generated frame (2×) on any GPU.": "AMD FSR은 모든 GPU에서 프레임 사이마다 새 프레임을 하나씩 생성합니다(2×).",
+  "This GPU lacks DXR 1.1. Some surfaces may appear dark.": "이 GPU는 DXR 1.1을 지원하지 않습니다. 일부 표면이 어둡게 보일 수 있습니다.",
+  "This GPU reports no mesh shaders. Parts of the world may be invisible.": "이 GPU는 메시 셰이더를 지원하지 않는 것으로 보고됩니다. 게임 세계의 일부가 보이지 않을 수 있습니다.",
   "AMD Radeon (Experimental)": "AMD Radeon(실험적)",
   "AMD support is experimental.": "AMD 그래픽 카드 지원은 아직 실험 단계입니다.",
   "Accent": "강조색",

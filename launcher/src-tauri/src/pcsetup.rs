@@ -239,6 +239,10 @@ pub(crate) struct Facts {
     #[cfg(windows)]
     pub(crate) vendor: u32,
     pub(crate) vram_gb: f64,
+    #[cfg(windows)]
+    pub(crate) mesh_shaders: Option<bool>,
+    #[cfg(windows)]
+    pub(crate) dxr_1_1: Option<bool>,
     /// NVIDIA's driver version (e.g. 572.16), from the user-mode driver version.
     #[cfg(windows)]
     pub(crate) nvidia_driver: Option<(u32, u32)>,

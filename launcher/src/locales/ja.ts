@@ -9,6 +9,8 @@ export default {
   "Read the Windows SDK license": "Windows SDK のライセンスを読む",
   "Review previous settings": "以前の設定を確認",
   "Review the previous settings before saving or playing.": "保存またはプレイする前に、以前の設定を確認してください。",
+  "This GPU reports no mesh shaders. Parts of the world may be invisible.": "この GPU はメッシュシェーダーに対応していないと報告しています。ワールドの一部が表示されない場合があります。",
+  "This GPU lacks DXR 1.1. Some surfaces may appear dark.": "この GPU は DXR 1.1 に対応していません。一部の表面が暗く表示される場合があります。",
   "This skips the import and keeps the original file. Cancel to decide later.": "インポートをスキップし、元のファイルを残します。あとで決める場合はキャンセルしてください。",
   "Unchanged by preset · {0}": "プリセットで変更されない · {0}",
   "PC checks needing attention · {0} · Runtimes pending · {1}": "対応が必要な PC チェック · {0} 件 · 未完了のランタイム · {1} 件",

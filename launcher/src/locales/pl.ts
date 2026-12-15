@@ -319,6 +319,8 @@ export default {
   "2 levels down": "O 2 poziomy niżej",
   "360° RS": "Prawy drążek 360°",
   "AMD FSR inserts 1 generated frame (2×) on any GPU.": "AMD FSR generuje jedną dodatkową klatkę (2×) na dowolnej karcie graficznej.",
+  "This GPU lacks DXR 1.1. Some surfaces may appear dark.": "Ten układ graficzny nie obsługuje DXR 1.1. Niektóre powierzchnie mogą wyglądać na ciemne.",
+  "This GPU reports no mesh shaders. Parts of the world may be invisible.": "Ten układ graficzny zgłasza brak obsługi shaderów siatki. Części świata gry mogą być niewidoczne.",
   "AMD Radeon (Experimental)": "AMD Radeon (obsługa eksperymentalna)",
   "AMD support is experimental.": "Obsługa kart AMD jest eksperymentalna.",
   "Accent": "Akcent",

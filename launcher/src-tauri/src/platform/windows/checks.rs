@@ -81,6 +81,58 @@ pub(crate) fn elevated_powershell(script: &str) -> Result<()> {
     }
     Ok(())
 }
+fn tier_support(
+    mesh: Option<windows::Win32::Graphics::Direct3D12::D3D12_MESH_SHADER_TIER>,
+    dxr: Option<windows::Win32::Graphics::Direct3D12::D3D12_RAYTRACING_TIER>,
+) -> (Option<bool>, Option<bool>) {
+    use windows::Win32::Graphics::Direct3D12::*;
+
+    // Match larp-gpu's rt::make_ready: inline ray queries need tier 1.1.
+    (
+        mesh.map(|tier| tier != D3D12_MESH_SHADER_TIER_NOT_SUPPORTED),
+        dxr.map(|tier| tier.0 >= D3D12_RAYTRACING_TIER_1_1.0),
+    )
+}
+
+fn gpu_support(
+    adapter: &windows::Win32::Graphics::Dxgi::IDXGIAdapter1,
+) -> (Option<bool>, Option<bool>) {
+    use windows::Win32::Graphics::{Direct3D::D3D_FEATURE_LEVEL_12_0, Direct3D12::*};
+
+    // Test the same adapter we name in PC Setup. The runner may use a
+    // different Agility SDK, so don't infer shader model support here.
+    let mut device: Option<ID3D12Device> = None;
+    let mut mesh = D3D12_FEATURE_DATA_D3D12_OPTIONS7::default();
+    let mut dxr = D3D12_FEATURE_DATA_D3D12_OPTIONS5::default();
+    // SAFETY: the adapter stays live and both output buffers have the types
+    // and sizes required by their respective Direct3D calls.
+    unsafe {
+        if D3D12CreateDevice(adapter, D3D_FEATURE_LEVEL_12_0, &mut device).is_err() {
+            return (None, None);
+        }
+        let Some(device) = device else {
+            return (None, None);
+        };
+        let mesh_tier = device
+            .CheckFeatureSupport(
+                D3D12_FEATURE_D3D12_OPTIONS7,
+                (&raw mut mesh).cast(),
+                size_of_val(&mesh) as u32,
+            )
+            .ok()
+            .map(|_| mesh.MeshShaderTier);
+        let dxr_tier = device
+            .CheckFeatureSupport(
+                D3D12_FEATURE_D3D12_OPTIONS5,
+                (&raw mut dxr).cast(),
+                size_of_val(&dxr) as u32,
+            )
+            .ok()
+            .map(|_| dxr.RaytracingTier);
+        tier_support(mesh_tier, dxr_tier)
+    }
+}
+
 #[cfg(windows)]
 pub(crate) fn facts() -> Facts {
     use windows::Win32::{
@@ -128,6 +180,7 @@ pub(crate) fn facts() -> Facts {
                     .trim_end_matches('\0')
                     .to_owned();
                 facts.vendor = desc.VendorId;
+                (facts.mesh_shaders, facts.dxr_1_1) = gpu_support(adapter);
                 facts.vram_gb = desc.DedicatedVideoMemory as f64 / (1u64 << 30) as f64;
                 if desc.VendorId == 0x10de
                     && let Ok(umd) = adapter.CheckInterfaceSupport(&IDXGIDevice::IID)
@@ -172,15 +225,131 @@ pub(crate) fn check_gpu(facts: &Facts) -> Check {
         return Check::new("gpu", title, Status::Info, "Could not be read.");
     }
     let vram = format!("{} · {:.0} GB VRAM", facts.gpu, facts.vram_gb);
-    match facts.vendor {
-        0x10de => Check::new("gpu", title, Status::Ok, vram),
-        0x1002 => Check::new(
-            "gpu",
-            title,
-            Status::Info,
-            format!("{vram} · AMD Radeon (Experimental)"),
-        ),
-        _ => Check::new("gpu", title, Status::Warn, vram),
+    let mut check = if facts.mesh_shaders == Some(false) {
+        let warning = "This GPU reports no mesh shaders. Parts of the world may be invisible.";
+        Check::new("gpu", title, Status::Warn, format!("{vram} · {warning}"))
+    } else {
+        match facts.vendor {
+            0x10de => Check::new("gpu", title, Status::Ok, vram),
+            0x1002 => Check::new(
+                "gpu",
+                title,
+                Status::Info,
+                format!("{vram} · AMD Radeon (Experimental)"),
+            ),
+            _ => Check::new("gpu", title, Status::Warn, vram),
+        }
+    };
+    if facts.dxr_1_1 == Some(false) {
+        check.status = Status::Warn;
+        check.detail.push_str(" · ");
+        check
+            .detail
+            .push_str("This GPU lacks DXR 1.1. Some surfaces may appear dark.");
+    }
+    check
+}
+
+#[cfg(test)]
+mod capability_tests {
+    use super::*;
+
+    #[test]
+    fn missing_mesh_shaders_warn_regardless_of_gpu_name_or_memory() {
+        for vendor in [0x1002, 0x10de, 0x8086] {
+            let mut facts = Facts {
+                gpu: "Test adapter".into(),
+                vendor,
+                vram_gb: 16.,
+                mesh_shaders: Some(false),
+                ..Facts::default()
+            };
+            let check = check_gpu(&facts);
+            assert_eq!(check.status, Status::Warn);
+            assert!(check.detail.contains("mesh shaders"));
+            assert!(check.detail.contains("Test adapter"));
+            assert!(check.fix.is_none());
+            for support in [None, Some(true)] {
+                facts.mesh_shaders = support;
+                assert!(!check_gpu(&facts).detail.contains("mesh shaders"));
+            }
+        }
+    }
+
+    #[test]
+    fn mesh_and_dxr_tiers_are_independent_and_require_successful_queries() {
+        use windows::Win32::Graphics::Direct3D12::*;
+
+        assert_eq!(tier_support(None, None), (None, None));
+        assert_eq!(
+            tier_support(None, Some(D3D12_RAYTRACING_TIER_NOT_SUPPORTED)),
+            (None, Some(false))
+        );
+        assert_eq!(
+            tier_support(None, Some(D3D12_RAYTRACING_TIER_1_0)),
+            (None, Some(false))
+        );
+        assert_eq!(
+            tier_support(None, Some(D3D12_RAYTRACING_TIER_1_1)),
+            (None, Some(true))
+        );
+        assert_eq!(
+            tier_support(Some(D3D12_MESH_SHADER_TIER_NOT_SUPPORTED), None),
+            (Some(false), None)
+        );
+        assert_eq!(
+            tier_support(
+                Some(D3D12_MESH_SHADER_TIER_1),
+                Some(D3D12_RAYTRACING_TIER_1_0)
+            ),
+            (Some(true), Some(false))
+        );
+    }
+
+    #[test]
+    fn only_a_known_dxr_shortfall_appends_a_warning_to_the_gpu_check() {
+        for vendor in [0x1002, 0x10de, 0x8086] {
+            for mesh_shaders in [None, Some(false), Some(true)] {
+                let mut facts = Facts {
+                    gpu: "Test adapter".into(),
+                    vendor,
+                    vram_gb: 16.,
+                    mesh_shaders,
+                    ..Facts::default()
+                };
+                let unknown = check_gpu(&facts);
+                assert!(!unknown.detail.contains("DXR"));
+                facts.dxr_1_1 = Some(true);
+                let supported = check_gpu(&facts);
+                assert_eq!(
+                    (supported.status, &supported.detail),
+                    (unknown.status, &unknown.detail)
+                );
+                facts.dxr_1_1 = Some(false);
+                let warning = check_gpu(&facts);
+                assert_eq!(warning.status, Status::Warn);
+                assert_eq!(
+                    warning.detail,
+                    format!(
+                        "{} · This GPU lacks DXR 1.1. Some surfaces may appear dark.",
+                        unknown.detail
+                    )
+                );
+                assert!(warning.fix.is_none());
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "requires a hardware D3D12 adapter with OPTIONS7 and OPTIONS5 queries"]
+    fn reads_mesh_shader_and_dxr_tiers_from_the_pc_setup_adapter() {
+        let facts = facts();
+        eprintln!(
+            "{} mesh shader support {:?}, DXR 1.1 support {:?}",
+            facts.gpu, facts.mesh_shaders, facts.dxr_1_1
+        );
+        assert!(facts.mesh_shaders.is_some());
+        assert!(facts.dxr_1_1.is_some());
     }
 }
 
