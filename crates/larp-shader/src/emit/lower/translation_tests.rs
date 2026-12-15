@@ -365,3 +365,46 @@ fn array_lod_reads_only_spatial_vgprs() {
         }
     }
 }
+
+#[test]
+fn heap_load_guard_switch_defaults_on_and_turns_off_with_zero() {
+    for (value, on) in [
+        (None, true),
+        (Some(""), true),
+        (Some("1"), true),
+        (Some("on"), true),
+        (Some("0"), false),
+        (Some(" 0 "), false),
+        (Some("off"), false),
+        (Some("OFF"), false),
+        (Some("false"), false),
+        (Some("no"), false),
+    ] {
+        assert_eq!(super::heap_load_guard_switch(value), on, "value={value:?}");
+    }
+}
+
+#[test]
+fn heap_load_guard_covers_only_unknown_raw_reads_and_follows_the_switch() {
+    let decide = |raw, uav, known, amd: bool, value: Option<&str>| {
+        super::guards_heap_load(raw, uav, known, || amd && super::heap_load_guard_switch(value))
+    };
+    // On an AMD host the default guards an unknown raw read, and 0 drops it.
+    assert!(decide(true, false, false, true, None));
+    assert!(!decide(true, false, false, true, Some("0")));
+    // NVIDIA and other hosts never get it, whatever the switch says.
+    assert!(!decide(true, false, false, false, None));
+    assert!(!decide(true, false, false, false, Some("1")));
+    // Typed views, UAV access and known resources keep their paths on AMD too.
+    for (raw, uav, known) in [(false, false, false), (true, true, false), (true, false, true)] {
+        assert!(!decide(raw, uav, known, true, None), "raw={raw} uav={uav} known={known}");
+    }
+    // The host check is only asked for a load the guard could cover.
+    assert!(!super::guards_heap_load(false, false, false, || panic!("typed view")));
+}
+
+#[test]
+fn heap_load_guard_switch_is_part_of_the_shader_cache_key() {
+    // It changes the translated code, so it must invalidate cached translations.
+    assert!(crate::SWITCHES.contains(&"LARP_AMD_HEAP_LOAD_GUARD"));
+}
