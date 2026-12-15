@@ -259,9 +259,11 @@ pub(crate) fn host_list<'a>(this: This) -> Option<&'a crate::host::HostList> {
 
 /// All parts in recording order. Queue planning and synchronous execution
 /// finish using the returned references before the title can reset the list.
-pub(crate) fn host_lists_of<'a>(this: This) -> Vec<&'a crate::host::HostList> {
+/// Keep short snapshots inline and release the recording lock before
+/// inspecting deferred work. Longer lists spill without dropping parts.
+pub(crate) fn host_lists_of<'a>(this: This) -> smallvec::SmallVec<[&'a crate::host::HostList; 4]> {
     if this.is_null() {
-        return Vec::new();
+        return smallvec::SmallVec::new();
     }
     let mut list = locked_recording(this);
     list.borrowed = true;

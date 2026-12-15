@@ -255,7 +255,14 @@ struct Prefix {
 
 impl Prefix {
     fn take(&mut self, summaries: &[Summary]) {
-        let writes = || summaries.iter().flat_map(|s| s.writes.iter().copied());
+        self.take_with(summaries, std::iter::empty);
+    }
+
+    fn take_with<I>(&mut self, summaries: &[Summary], extra: impl Fn() -> I)
+    where
+        I: Iterator<Item = (usize, usize, usize)>,
+    {
+        let writes = || summaries.iter().flat_map(|s| s.writes.iter().copied()).chain(extra());
         super::join_ranges(&mut self.written, writes().map(|(_, a, b)| (a, b)));
         super::join_copy_ranges(&mut self.by_copy, writes());
         super::join_ranges(
@@ -318,9 +325,8 @@ struct Plan {
     summaries: Vec<Summary>,
 }
 
-/// Fast zero-allocation lower-bound weight estimate for `lists` so small
-/// submissions (~85%+ of calls) skip `FastSet`, `line()` locking/cloning,
-/// and per-list `Summary` heap allocations completely.
+/// Lower bound for skipping the full plan on small submissions. Up to
+/// four host parts per title list fit inline in `host_lists_of`.
 fn quick_weight(lists: &[This], threshold: u64) -> u64 {
     use super::Step;
     let mut total = 0u64;
@@ -359,20 +365,21 @@ fn plan_with(lists: &[This], threshold: u64) -> Plan {
         add(CUT_TWICE, 1);
         return Plan { cuts: Cuts::Fallback, hosts: Vec::new(), summaries: Vec::new() };
     }
-    let hosts: Vec<Vec<&super::HostList>> = lists.iter().map(|&l| crate::list::host_lists_of(l)).collect();
-    let counts: Vec<usize> = hosts.iter().map(Vec::len).collect();
     let (written, by_copy) = {
         let line = super::line();
         (line.written.clone(), line.by_copy.clone())
     };
     let mut textures = TextureWrites::new();
-    let sums: Vec<Summary> = lists.iter().zip(&hosts).map(|(&list, hosts)| {
-        let mut summary = summary(hosts, Some((&written, &by_copy)), &mut textures);
-        // Keep setup syncs in the first group because they order the whole
-        // submission behind earlier work on the other queue.
+    let mut counts = Vec::with_capacity(lists.len());
+    let mut sums = Vec::with_capacity(lists.len());
+    for &list in lists {
+        let hosts = crate::list::host_lists_of(list);
+        let mut summary = summary(&hosts, Some((&written, &by_copy)), &mut textures);
+        // Setup syncs order the whole submission behind work on the other queue.
         summary.run |= crate::list::has_setup_sync(list);
-        summary
-    }).collect();
+        counts.push(hosts.len());
+        sums.push(summary);
+    }
     // Check at the last planning step under host.submitted, after releasing
     // line and every deferred lock. Never hold the registry across submit.
     let cuts = cut_bounds_with(&sums, parts(), threshold, || {
@@ -402,6 +409,9 @@ fn cut_bounds_with(
         add(SMALL, 1);
         return Cuts::Fallback;
     }
+    // Precompute the last list with `run == true` so CUT_RUN rejections skip
+    // building/sorting `prefix` completely.
+    let last_run = sums.iter().rposition(|s| s.run);
     // The remaining cut count is also the shift for the next target:
     // one quarter then one half for three groups, just half for two.
     let mut remaining = groups - 1;
@@ -417,6 +427,14 @@ fn cut_bounds_with(
             break;
         }
         if weight < total >> remaining {
+            continue;
+        }
+        if last_run.is_some_and(|r| r >= j) {
+            add(CUT_RUN, 1);
+            tries += 1;
+            if tries >= MAX_TRIES {
+                break;
+            }
             continue;
         }
         prefix.take(&sums[covered..j]);
@@ -466,8 +484,11 @@ struct Call {
     last_sent: Option<(usize, u64)>,
     /// Live: when each group was sent.
     sends: Vec<Instant>,
-    /// The submission under way: its start, and each run's preparation's end.
+    /// The submission under way: its start, and first/last run preparation end.
     begun: Option<Instant>,
+    first_prepared: Option<Instant>,
+    last_prepared: Option<Instant>,
+    /// Report only: every run's preparation end (stays empty in `LIVE` mode).
     prepared: Vec<Instant>,
 }
 
@@ -538,6 +559,8 @@ pub(crate) fn execute(host: &super::Host, lists: &[This], queue: usize) -> bool 
                     last_sent: None,
                     sends: Vec::new(),
                     begun: None,
+                    first_prepared: None,
+                    last_prepared: None,
                     prepared: Vec::new(),
                 })
             });
@@ -557,6 +580,8 @@ pub(crate) fn execute(host: &super::Host, lists: &[This], queue: usize) -> bool 
             last_sent: None,
             sends: Vec::new(),
             begun: None,
+            first_prepared: None,
+            last_prepared: None,
             prepared: Vec::new(),
         })
     });
@@ -590,7 +615,11 @@ pub(super) fn begin() {
     CALL.with(|c| {
         if let Some(call) = c.borrow_mut().as_mut() {
             call.begun = Some(Instant::now());
-            call.prepared.clear();
+            call.first_prepared = None;
+            call.last_prepared = None;
+            if call.mode == REPORT {
+                call.prepared.clear();
+            }
         }
     });
 }
@@ -602,7 +631,14 @@ pub(super) fn prepared() {
     }
     CALL.with(|c| {
         if let Some(call) = c.borrow_mut().as_mut() {
-            call.prepared.push(Instant::now());
+            let now = Instant::now();
+            if call.first_prepared.is_none() {
+                call.first_prepared = Some(now);
+            }
+            call.last_prepared = Some(now);
+            if call.mode == REPORT {
+                call.prepared.push(now);
+            }
         }
     });
 }
@@ -636,8 +672,8 @@ pub(super) fn sent(sent: &super::Sent, runs: usize) {
         let Some(call) = c.as_mut() else { return };
         let now = Instant::now();
         if let Some(begun) = call.begun.take() {
-            let outside = match (call.prepared.first(), call.prepared.last()) {
-                (Some(&first), Some(&last)) => first.duration_since(begun) + now.duration_since(last),
+            let outside = match (call.first_prepared.take(), call.last_prepared.take()) {
+                (Some(first), Some(last)) => first.duration_since(begun) + now.duration_since(last),
                 _ => now.duration_since(begun),
             };
             add(SUBMITS, 1);
@@ -681,20 +717,18 @@ pub(super) fn sent(sent: &super::Sent, runs: usize) {
             return;
         }
         // Check against this group's actual write ranges, including
-        // the card copies that preparation added.
+        // the card copies that preparation added, in a single sort/merge pass
+        // without allocating an intermediate `Vec`.
         let mut p = Prefix::default();
-        p.take(&call.summaries[call.bounds[g]..end]);
-        let more: Vec<(usize, usize, usize)> = back
-            .iter()
-            .flat_map(|(s, r)| {
-                let o = std::sync::Arc::as_ptr(s) as usize;
-                r.iter().map(move |&(a, b)| (o, a, b))
-            })
-            .chain(backs.iter().map(|&(a, b)| (0, a, b)))
-            .chain(super::closed_in_line(closed))
-            .collect();
-        super::join_ranges(&mut p.written, more.iter().map(|&(_, a, b)| (a, b)));
-        super::join_copy_ranges(&mut p.by_copy, more);
+        p.take_with(&call.summaries[call.bounds[g]..end], || {
+            back.iter()
+                .flat_map(|(s, r)| {
+                    let o = std::sync::Arc::as_ptr(s) as usize;
+                    r.iter().map(move |&(a, b)| (o, a, b))
+                })
+                .chain(backs.iter().map(|&(a, b)| (0, a, b)))
+                .chain(super::closed_in_line(closed))
+        });
         if let Some(why) = rest_reason(&p, rest) {
             add(DEP_UNSENT, 1);
             said("sent_with_unsent_dependency", format_args!("group {g} of {}: {}", call.bounds.len() - 1, reason_name(why)));
@@ -837,6 +871,43 @@ mod tests {
         }
         let read = Summary { reads: vec![(1, 35, 45, K_REFRESH), (0, 40, 50, K_HOST)], ..Summary::default() };
         assert_eq!(rest_reason(&prefix, &[read]), None);
+    }
+
+    #[test]
+    fn actual_writes_join_planned_ranges_without_losing_owners() {
+        let mut p = Prefix::default();
+        let planned = Summary {
+            reads: vec![(0, 60, 70, K_HOST)],
+            writes: vec![(1, 10, 20), (1, 30, 40)],
+            ..Summary::default()
+        };
+        p.take_with(&[planned], || [(1, 20, 30), (2, 15, 25), (0, 40, 50)].into_iter());
+        assert_eq!(p.written, [(10, 50)]);
+        assert_eq!(p.by_copy, [(0, 40, 50), (1, 10, 40), (2, 15, 25)]);
+        assert_eq!(p.read, [(60, 70)]);
+        assert!(meets_other(&p, 1, 15, 25));
+        assert!(!meets_other(&p, 1, 25, 30));
+    }
+
+    #[test]
+    fn cut_run_short_circuit_preserves_prefix_coverage_for_later_cuts() {
+        // List 0 writes [100, 120); list 1 has `run: true` (blocks cut at j=1);
+        // list 2 reads [105, 115) (must STILL be rejected against list 0 at j=2
+        // even though j=1 skipped `prefix.take`).
+        let blocked = [
+            Summary { weight: 100, writes: vec![(1, 100, 120)], ..Summary::default() },
+            Summary { weight: 100, run: true, ..Summary::default() },
+            Summary { weight: 100, reads: vec![(0, 105, 115, K_HOST)], ..Summary::default() },
+        ];
+        assert_eq!(cut_bounds(&blocked, 3), [0, 3]);
+
+        // Without the conflict in list 2, cutting at j=2 (after `last_run = 1`) succeeds.
+        let allowed = [
+            Summary { weight: 100, writes: vec![(1, 100, 120)], ..Summary::default() },
+            Summary { weight: 100, run: true, ..Summary::default() },
+            Summary { weight: 100, reads: vec![(0, 200, 220, K_HOST)], ..Summary::default() },
+        ];
+        assert_eq!(cut_bounds(&allowed, 3), [0, 2, 3]);
     }
 }
 
