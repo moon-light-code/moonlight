@@ -12326,7 +12326,7 @@ impl Host {
                     }
                     .unwrap_or_else(|e| fail(format_args!("no heap for a thread's target views ({e})")))
                 };
-                let rtvs = heap(D3D12_DESCRIPTOR_HEAP_TYPE_RTV, RTV_CACHE_SLOTS as u32 + TARGET_SLOTS);
+                let rtvs = heap(D3D12_DESCRIPTOR_HEAP_TYPE_RTV, RTV_CACHE_SLOTS as u32 + TARGET_SLOTS + 1);
                 let dsvs = heap(D3D12_DESCRIPTOR_HEAP_TYPE_DSV, DSV_CACHE_SLOTS as u32 + 1);
                 // SAFETY: plain queries of live heaps; start handles never change.
                 let (rtv_start, dsv_start) = unsafe {
@@ -12352,6 +12352,20 @@ impl Host {
                 views.epoch = current;
             }
             f(views)
+        })
+    }
+
+    /// Presentation surfaces can die without HostTexture cache invalidation.
+    /// Record the bind or clear before the next transient view on this thread.
+    pub(crate) fn transient_rtv(&self, resource: &ID3D12Resource) -> D3D12_CPU_DESCRIPTOR_HANDLE {
+        self.with_target_views(|views| {
+            let index = RTV_CACHE_SLOTS + TARGET_SLOTS as usize;
+            let handle = D3D12_CPU_DESCRIPTOR_HANDLE {
+                ptr: views.rtv_start + index * self.rtv_size as usize,
+            };
+            // SAFETY: dedicated final CPU slot, live target, default view.
+            unsafe { self.device.CreateRenderTargetView(resource, None, handle) };
+            handle
         })
     }
 
@@ -15439,6 +15453,8 @@ pub(crate) fn present_params() -> (u32, DXGI_PRESENT) {
 }
 
 struct Presenter {
+    // Detach callbacks before releasing the swap chain.
+    fsr_proxy: Option<crate::fsrfg::Proxy>,
     swap_chain: IDXGISwapChain3,
     width: u32,
     height: u32,
@@ -16186,6 +16202,9 @@ impl Host {
             // Advance the target-view epoch strictly before `ResizeBuffers`
             // releases the old back buffers (`self.presenter` is locked).
             invalidate_target_views();
+            if let Some(proxy) = &mut p.fsr_proxy && !proxy.disable() {
+                return None;
+            }
             crate::dlssfg::before_resize();
             crate::framewarp::before_resize();
             // SAFETY: no back buffer is held; every submission was waited for.
@@ -16236,7 +16255,10 @@ impl Host {
         let laid: Vec<crate::dlssfg::Over> = over.iter().map(|plane| (plane.0, plane.1)).collect();
         let xefg = crate::xefg::presents();
         let dlssfg_t0 = std::time::Instant::now();
-        let dlssfg_presented = !xefg && crate::dlssfg::present(self, &p.swap_chain, shown, &laid, size, size, format, read_now);
+        let dlssfg_presented = !xefg && crate::dlssfg::present(self, &p.swap_chain, shown, &laid, size, size, format, read_now, p.fsr_proxy.as_mut());
+        if !dlssfg_presented && let Some(proxy) = &mut p.fsr_proxy && !proxy.disable() {
+            return None;
+        }
         note_hitch_us(HITCH_DLSSFG, dlssfg_t0.elapsed().as_micros() as u64);
         if dlssfg_presented {
             p.meter.frame(p.hwnd);
@@ -16492,10 +16514,16 @@ impl Host {
                 Flags: swap_chain_flags().0 as u32,
                 ..Default::default()
             };
+            let mut fsr_proxy = None;
             let swap_chain = if let Some(intel) =
                 crate::xefg::swap_chain(&factory, &self.device, &self.queues[crate::queues::GRAPHICS], hwnd, &desc)
             {
                 intel
+            } else if let Some((chain, proxy)) = crate::fsrfg::Proxy::create(
+                larp_shader::emit::host_is_amd(), &factory, &self.queues[crate::queues::GRAPHICS], hwnd, &desc,
+            ) {
+                fsr_proxy = Some(proxy);
+                chain
             } else {
                 factory
                     .CreateSwapChainForHwnd(&self.queues[crate::queues::GRAPHICS], hwnd, &desc, None, None)?
@@ -16560,6 +16588,7 @@ impl Host {
             );
             self.log_video_memory("right after the swap chain is made");
             Ok(Presenter {
+                fsr_proxy,
                 swap_chain,
                 width,
                 height,

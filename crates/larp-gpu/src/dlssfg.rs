@@ -81,7 +81,7 @@ use std::time::{Duration, Instant};
 use windows::Win32::Graphics::Direct3D12::{
     D3D12_COMMAND_LIST_TYPE_DIRECT, D3D12_FENCE_FLAG_NONE, D3D12_HEAP_FLAG_NONE, D3D12_HEAP_PROPERTIES,
     D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_DESC, D3D12_RESOURCE_DIMENSION_TEXTURE2D,
-    D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_FLAG_NONE,
+    D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET, D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_FLAG_NONE,
     D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
     D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_RENDER_TARGET,
     D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATES, ID3D12CommandAllocator, ID3D12Fence,
@@ -1145,7 +1145,7 @@ struct Made {
 
 /// FSR's context, AMD's runtime's, and what it was made for.
 struct Feature {
-    context: crate::fsrfg::Context,
+    context: Arc<crate::fsrfg::Context>,
     made_for: Made,
 }
 
@@ -1159,6 +1159,7 @@ enum Shown {
 /// Everything the presenting side has, under one lock: the thread that
 /// presents the title's frames and [`pacer`] take turns.
 struct Presenting {
+    proxy_ui: Option<(ID3D12Resource, [u32; 2], i32)>,
     swap_chain: IDXGISwapChain3,
     /// The size and format of the swap chain's buffers.
     window: ([u32; 2], DXGI_FORMAT),
@@ -1198,11 +1199,24 @@ static PRESENTING: Mutex<Option<Presenting>> = Mutex::new(None);
 /// Told when [`Presenting::waiting`] gains a picture.
 static WAITING: Condvar = Condvar::new();
 
+const PROXY_UI_REST: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATES(
+    D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE.0 | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE.0,
+);
+
+fn output_count(proxy: bool, each: u32) -> usize {
+    if proxy { 0 } else { each as usize }
+}
+
+fn separate_ui(enabled: bool, whole: bool, planes: usize) -> bool {
+    enabled && whole && planes != 0
+}
+
 impl Presenting {
     fn new(host: &Host, swap_chain: &IDXGISwapChain3, window: ([u32; 2], DXGI_FORMAT)) -> Option<Presenting> {
         // SAFETY: plain object creation.
         let fence = unsafe { host.device.CreateFence::<ID3D12Fence>(0, D3D12_FENCE_FLAG_NONE) }.ok()?;
         Some(Presenting {
+            proxy_ui: None,
             swap_chain: swap_chain.clone(),
             window,
             fence,
@@ -1293,8 +1307,30 @@ impl Presenting {
 
     /// Shows one of our pictures: put into the swap chain's buffer on a
     /// list of ours, with the planes over it, then presented.
+    fn proxy_ui_for(&mut self, size: [u32; 2], format: DXGI_FORMAT) -> Option<ID3D12Resource> {
+        if let Some((tex, s, f)) = self.proxy_ui.as_ref() && *s == size && *f == format.0 {
+            return Some(tex.clone());
+        }
+        let desc = D3D12_RESOURCE_DESC {
+            Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D, Width: u64::from(size[0]), Height: size[1],
+            DepthOrArraySize: 1, MipLevels: 1, Format: format,
+            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            Flags: D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET, ..Default::default()
+        };
+        let tex = texture(&desc, PROXY_UI_REST)?;
+        if let Some((old, _, _)) = self.proxy_ui.replace((tex.clone(), size, format.0)) {
+            self.retire(Box::new(old));
+        }
+        Some(tex)
+    }
+
+
     fn show(&mut self, host: &Host, shown: Shown) {
-        let Some(pictures) = self.pictures.clone() else { return };
+        self.show_frame(host, shown, None);
+    }
+
+    fn show_frame(&mut self, host: &Host, shown: Shown, mut proxy: Option<&mut crate::fsrfg::Proxy>) -> bool {
+        let Some(pictures) = self.pictures.clone() else { return false };
         let source = match shown {
             Shown::Kept => &pictures.kept,
             Shown::Generated(i) => &pictures.generated[i],
@@ -1304,10 +1340,16 @@ impl Presenting {
             let index = self.swap_chain.GetCurrentBackBufferIndex();
             self.swap_chain.GetBuffer::<ID3D12Resource>(index)
         };
-        let Ok(back) = back else { return };
+        let Ok(back) = back else { return false };
         let (size, format) = self.window;
         // Copied where it has the window's size, drawn stretched where not.
         let whole = [pictures.made_for.0, pictures.made_for.1] == size;
+        let ui = if proxy.is_some() && separate_ui(crate::fsrfg::proxy_ui_enabled(), whole, pictures.over.len()) {
+            self.proxy_ui_for(size, format)
+        } else {
+            None
+        };
+        let mut separate = false;
         // The layer's panel over the picture, if one shows: its buffer.
         let mut panel = None;
         let ran = self.run(host, |list| {
@@ -1327,7 +1369,22 @@ impl Presenting {
                     to(&mut state, D3D12_RESOURCE_STATE_COPY_DEST);
                     list.CopyResource(&back, source);
                 }
-                if !whole || !pictures.over.is_empty() {
+                if let Some(target) = &ui {
+                    list.ResourceBarrier(&[transition(target, PROXY_UI_REST, D3D12_RESOURCE_STATE_RENDER_TARGET)]);
+                    // The first plane overwrites every pixel, including transparent ones.
+                    let drawn = pictures.over.iter().enumerate().all(|(i, (plane, viewed))| {
+                        crate::planes::record(host, list, target, size, format, plane, *viewed, i != 0)
+                    });
+                    separate = drawn && proxy.as_deref_mut().is_some_and(|p| p.register_ui(Some(target)));
+                    let mut end = D3D12_RESOURCE_STATE_RENDER_TARGET;
+                    if separate && crate::overlay::shown() {
+                        list.ResourceBarrier(&[transition(target, end, D3D12_RESOURCE_STATE_COPY_DEST)]);
+                        end = D3D12_RESOURCE_STATE_COPY_DEST;
+                        panel = crate::overlay::record(host, list, target, format, size[0], size[1]);
+                    }
+                    list.ResourceBarrier(&[transition(target, end, PROXY_UI_REST)]);
+                }
+                if !separate && (!whole || !pictures.over.is_empty()) {
                     to(&mut state, D3D12_RESOURCE_STATE_RENDER_TARGET);
                     if !whole {
                         crate::planes::record(host, list, &back, size, format, source, DXGI_FORMAT(pictures.made_for.2), false);
@@ -1336,7 +1393,7 @@ impl Presenting {
                         crate::planes::record(host, list, &back, size, format, plane, *viewed, true);
                     }
                 }
-                if crate::overlay::shown() {
+                if !separate && crate::overlay::shown() {
                     to(&mut state, D3D12_RESOURCE_STATE_COPY_DEST);
                     panel = crate::overlay::record(host, list, &back, format, size[0], size[1]);
                 }
@@ -1347,17 +1404,24 @@ impl Presenting {
             // Until that list has run (or at once, if it did not).
             self.retire(Box::new(panel));
         }
-        if ran {
-            self.present();
+        if !ran {
+            return false;
         }
-    }
-
-    fn present(&self) {
+        // Never present a stale interface on top of a blended fallback.
+        if !separate && let Some(active) = proxy.as_deref_mut() && !active.register_ui(None) {
+            return false;
+        }
         let _zone = larp_tracy::zone!("frame generation: swap chain Present");
-        let (sync_interval, flags) = crate::host::present_params();
+        let (sync_interval, flags) = if proxy.is_some() {
+            (0, crate::host::present_flags())
+        } else {
+            crate::host::present_params()
+        };
         // SAFETY: our swap chain, whose current buffer a list on the queue writes.
-        crate::host::presented(unsafe { self.swap_chain.Present(sync_interval, flags) });
+        let result = unsafe { self.swap_chain.Present(sync_interval, flags) };
+        crate::host::presented(result);
         PRESENTED.fetch_add(1, Relaxed);
+        result.is_ok()
     }
 
     /// The title's next frame is here: of what still waits, the generated
@@ -1464,7 +1528,7 @@ fn make_feature(made: Made) -> Option<Feature> {
         card_memory_mb = context.memory / (1 << 20),
         "FSR frame generation: context made"
     );
-    Some(Feature { context, made_for: made })
+    Some(Feature { context: Arc::new(context), made_for: made })
 }
 
 /// A plane the title lays over its picture (a title texture's host copy)
@@ -1578,12 +1642,18 @@ pub(crate) fn present(
     window: [u32; 2],
     format: DXGI_FORMAT,
     plain: bool,
+    mut proxy: Option<&mut crate::fsrfg::Proxy>,
 ) -> bool {
     if crate::xefg::presents() {
         // Intel's swap chain generates (`crate::xefg`): one generator at a time.
         return false;
     }
     let target = wanted();
+    if target != (Generator::Fsr, 1) || format != windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_R8G8B8A8_UNORM {
+        if let Some(active) = proxy.take() && !active.disable() {
+            return false;
+        }
+    }
     // DLSS: Streamline generates, presents and paces.
     if target.0 == Generator::Dlss {
         {
@@ -1688,7 +1758,7 @@ pub(crate) fn present(
     if p.refused == Some(wanted) {
         return aside(p, failed);
     }
-    let Some(pictures) = p.pictures_for(size, format, each as usize, over) else {
+    let Some(pictures) = p.pictures_for(size, format, output_count(proxy.is_some(), each), over) else {
         give_up(generator, format_args!("no textures for the generated frames"));
         return aside(p, failed);
     };
@@ -1735,14 +1805,16 @@ pub(crate) fn present(
                     .iter()
                     .map(|g| transition(g, PICTURE_REST, D3D12_RESOURCE_STATE_UNORDERED_ACCESS))
                     .collect();
-                list.ResourceBarrier(&to_write);
+                if !to_write.is_empty() {
+                    list.ResourceBarrier(&to_write);
+                }
                 let [right, up, forward, position] = view.axes();
                 let frame = crate::fsrfg::Frame {
                     swap_chain,
                     depth: &inputs.copies.depth,
                     vectors: &inputs.copies.vectors,
                     picture: &pictures.kept,
-                    output: &pictures.generated[0],
+                    output: pictures.generated.first(),
                     size,
                     format,
                     render: inputs.render,
@@ -1757,13 +1829,19 @@ pub(crate) fn present(
                     right,
                     forward,
                 };
-                failure = feature.context.generate(list, &frame).err();
+                failure = match proxy.as_deref_mut() {
+                    Some(active) => active.arm(&feature.context)
+                        .and_then(|_| feature.context.generate(list, &frame, true)),
+                    None => feature.context.generate(list, &frame, false),
+                }.err();
                 let to_show: Vec<_> = pictures
                     .generated
                     .iter()
                     .map(|g| transition(g, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, PICTURE_REST))
                     .collect();
-                list.ResourceBarrier(&to_show);
+                if !to_show.is_empty() {
+                    list.ResourceBarrier(&to_show);
+                }
             }
             list.ResourceBarrier(&[transition(&pictures.kept, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, PICTURE_REST)]);
         }
@@ -1804,6 +1882,9 @@ pub(crate) fn present(
                 give_up(generator, format_args!("{FAILURES_TO_GIVE_UP} generations failed in a row, the last: {why}"));
             }
         }
+        if let Some(active) = proxy && !active.disable() {
+            return false;
+        }
         // The title's picture is in ours: shown from there, once.
         p.anew = true;
         p.earlier = None;
@@ -1814,6 +1895,13 @@ pub(crate) fn present(
     p.anew = false;
     p.earlier = Some(view);
     RESETS.fetch_add(u64::from(reset), Relaxed);
+    if proxy.is_some() {
+        // AMD schedules the interpolated picture. Do not wake the manual pacer.
+        if !p.show_frame(host, Shown::Kept, proxy) {
+            return aside(p, failed);
+        }
+        return true;
+    }
     GENERATED[generator.index()].fetch_add(u64::from(each), Relaxed);
     // The first generated frame now; the others and the title's own at
     // even steps of its frame time.
@@ -2695,4 +2783,163 @@ mod tests {
         assert_eq!(copy_slot(&pool, |&key| key == last), Some(CopySlot::Reuse(last)));
         assert_eq!(copy_slot(&pool, |&key| key == 0), Some(CopySlot::Replace(last)));
     }
+}
+
+/// Count successful dispatches separately from application Present calls.
+pub(crate) fn proxy_result(ok: bool) {
+    let counters = if ok { &GENERATED } else { &FAILED };
+    counters[Generator::Fsr.index()].fetch_add(1, Relaxed);
+}
+
+#[test]
+fn proxy_uses_runtime_outputs_and_only_separates_full_size_planes() {
+    assert_eq!(output_count(true, 1), 0);
+    assert_eq!(output_count(false, 1), 1);
+    assert_eq!(output_count(false, 3), 3);
+    assert!(!separate_ui(true, true, 0));
+    assert!(!separate_ui(false, true, 1));
+    assert!(!separate_ui(true, false, 1));
+    assert!(separate_ui(true, true, 1));
+    assert!(separate_ui(true, true, 2));
+}
+
+/// Run in an isolated test process. No game inputs or visible window.
+#[test]
+#[ignore = "requires native AMD, LARP_FSR_PROXY=1 and signed FidelityFX binaries under LARP_FSR_PATH"]
+fn proxy_dispatches_synthetic_frames_with_and_without_ui() {
+    use windows::Win32::Graphics::{Direct3D12::*, Dxgi::{*, Common::*}};
+    use windows::Win32::UI::WindowsAndMessaging::*;
+    use windows::core::w;
+    use crate::fsrfg::{Context, Frame, Proxy, flags};
+
+    let host = crate::host::host().unwrap();
+    assert!(host.is_amd());
+    println!("{}", crate::ffx::prepare().unwrap());
+    let device = &host.device;
+    let format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    let size = [1280, 720];
+    let sample = DXGI_SAMPLE_DESC { Count: 1, Quality: 0 };
+    let make = |fmt| texture(&D3D12_RESOURCE_DESC {
+        Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+        Width: size[0] as u64, Height: size[1], DepthOrArraySize: 1, MipLevels: 1,
+        Format: fmt, SampleDesc: sample, Flags: D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
+        ..Default::default()
+    }, D3D12_RESOURCE_STATE_RENDER_TARGET).unwrap();
+    let depth = make(DXGI_FORMAT_R32_FLOAT);
+    let motion = make(DXGI_FORMAT_R16G16_FLOAT);
+    let base = make(format);
+    let top = make(format);
+    let context = Arc::new(Context::make(size, format, size, flags(false, false, false, format)).unwrap());
+    println!("FG provider {}", context.provider);
+    let index = Generator::Fsr.index();
+    let baseline = GENERATED[index].load(Relaxed);
+    let errors = FAILED[index].load(Relaxed);
+    // SAFETY: hidden STATIC window on this thread. Release all per-frame
+    // references after the queue fence and drain callbacks before teardown.
+    unsafe {
+        let hwnd = CreateWindowExW(WS_EX_NOACTIVATE, w!("STATIC"), w!(""), WS_POPUP,
+            0, 0, 1280, 720, None, None, None, None).unwrap();
+        let factory: IDXGIFactory2 = CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0)).unwrap();
+        let queue: ID3D12CommandQueue = device.CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC::default()).unwrap();
+        let desc = DXGI_SWAP_CHAIN_DESC1 {
+            Width: size[0], Height: size[1], Format: format, SampleDesc: sample,
+            BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT, BufferCount: 3,
+            SwapEffect: DXGI_SWAP_EFFECT_FLIP_DISCARD, ..Default::default()
+        };
+        let (chain, mut proxy) = Proxy::create(true, &factory, &queue, hwnd, &desc).expect("FidelityFX swap chain");
+        let fence: ID3D12Fence = device.CreateFence(0, D3D12_FENCE_FLAG_NONE).unwrap();
+        let mut presenting = Presenting::new(host, &chain, (size, format)).unwrap();
+        let ui = presenting.proxy_ui_for(size, format).unwrap();
+        let first = chain.GetLastPresentCount().unwrap();
+        for n in 0..6u64 {
+            let allocator: ID3D12CommandAllocator = device.CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT).unwrap();
+            let list: ID3D12GraphicsCommandList =
+                device.CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, &allocator, None).unwrap();
+            if n == 0 {
+                for (resource, color, state) in [
+                    (&depth, [0.5; 4], INPUT_REST),
+                    (&motion, [0.0; 4], INPUT_REST),
+                    (&base, [0.5, 0.0, 0.0, 0.5], D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
+                    (&top, [0.0, 0.25, 0.0, 0.25], D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
+                ] {
+                    list.ClearRenderTargetView(host.transient_rtv(resource), &color, None);
+                    list.ResourceBarrier(&[transition(resource, D3D12_RESOURCE_STATE_RENDER_TARGET, state)]);
+                }
+            }
+            let back: ID3D12Resource = chain.GetBuffer(chain.GetCurrentBackBufferIndex()).unwrap();
+            list.ResourceBarrier(&[transition(&back, D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_RENDER_TARGET)]);
+            list.ClearRenderTargetView(host.transient_rtv(&back), &[n as f32 * 0.1, 0.0, 0.25, 1.0], None);
+            list.ResourceBarrier(&[transition(&back, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PRESENT)]);
+            let frame = Frame {
+                swap_chain: chain.as_raw(), depth: &depth, vectors: &motion, picture: &back, output: None,
+                size, format, render: size, jitter: [0.0; 2], vectors_scale: [1280.0, 720.0],
+                planes: [0.1, 1000.0], fov: 1.0, frame_ms: 16.67, reset: n == 0,
+                position: [0.0; 3], right: [1.0, 0.0, 0.0], up: [0.0, 1.0, 0.0], forward: [0.0, 0.0, 1.0],
+            };
+            proxy.arm(&context).unwrap();
+            context.generate(&list, &frame, true).unwrap();
+            let has_ui = (2..4).contains(&n);
+            let pixels = has_ui.then(|| {
+                let rt = D3D12_RESOURCE_STATE_RENDER_TARGET;
+                let copy = D3D12_RESOURCE_STATE_COPY_SOURCE;
+                list.ResourceBarrier(&[transition(&ui, PROXY_UI_REST, rt)]);
+                if n == 3 {
+                    let srv = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+                    list.ResourceBarrier(&[transition(&base, srv, rt)]);
+                    list.ClearRenderTargetView(host.transient_rtv(&base), &[0.0; 4], None);
+                    list.ResourceBarrier(&[transition(&base, rt, srv)]);
+                }
+                assert!(crate::planes::record(host, &list, &ui, size, format, &base, format, false));
+                if n == 2 {
+                    assert!(crate::planes::record(host, &list, &ui, size, format, &top, format, true));
+                }
+                list.ResourceBarrier(&[transition(&ui, rt, copy)]);
+                let read = crate::capture::read_back(device, &list, &ui).unwrap();
+                list.ResourceBarrier(&[transition(&ui, copy, PROXY_UI_REST)]);
+                read
+            });
+            list.Close().unwrap();
+            queue.ExecuteCommandLists(&[Some(list.cast().unwrap())]);
+            assert!(proxy.register_ui(has_ui.then_some(&ui)));
+            chain.Present(0, DXGI_PRESENT(0)).ok().unwrap();
+            queue.Signal(&fence, n + 1).unwrap();
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while fence.GetCompletedValue() < n + 1 {
+                assert!(Instant::now() < deadline);
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            assert_eq!(fence.GetCompletedValue(), n + 1);
+            if let Some((buffer, layout)) = pixels {
+                let mut ptr = std::ptr::null_mut();
+                buffer.Map(0, None, Some(&mut ptr)).unwrap();
+                let expected = if n == 2 { [96, 64, 0, 160] } else { [0; 4] };
+                for y in 0..size[1] {
+                    let offset = layout.Offset + u64::from(y) * u64::from(layout.Footprint.RowPitch);
+                    let row = std::slice::from_raw_parts(ptr.cast::<[u8; 4]>().add(offset as usize / 4), size[0] as usize);
+                    assert!(row.iter().all(|pixel| *pixel == expected), "row {y}, first pixel {:?}", row[0]);
+                }
+                buffer.Unmap(0, Some(&D3D12_RANGE::default()));
+                println!("HUD checked {size:?} RGBA {expected:?}");
+            }
+            println!("frame {n}, UI {has_ui}, callbacks {}", GENERATED[index].load(Relaxed) - baseline);
+        }
+        assert!(proxy.disable());
+        let count = chain.GetLastPresentCount().unwrap().wrapping_sub(first);
+        // The proxy forwards this to the real DXGI chain. Counts submissions,
+        // not display scanouts or their spacing.
+        println!("DXGI Present count after six sources: {count}");
+        assert_eq!(count, 12);
+        chain.ResizeBuffers(3, 960, 540, format, DXGI_SWAP_CHAIN_FLAG(0)).unwrap();
+        let resized = chain.GetDesc1().unwrap();
+        assert_eq!((resized.Width, resized.Height), (960, 540));
+        let next = presenting.proxy_ui_for([960, 540], format).unwrap();
+        assert_eq!((next.GetDesc().Width, next.GetDesc().Height), (960, 540));
+        drop(presenting);
+        drop(proxy);
+        drop(chain);
+        DestroyWindow(hwnd).unwrap();
+        device.GetDeviceRemovedReason().unwrap();
+    }
+    assert_eq!(FAILED[index].load(Relaxed), errors);
+    assert_eq!(GENERATED[index].load(Relaxed) - baseline, 6);
 }
