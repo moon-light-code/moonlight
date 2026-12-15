@@ -1876,6 +1876,18 @@ pub(crate) fn hardware_host_attempted() -> bool {
     HOST.get().is_some()
 }
 
+/// Identity of the selected adapter for native D3D12's pipeline cache.
+/// A cache lookup must never create a device or change the offline host.
+pub(crate) fn pipeline_cache_adapter() -> Option<(u32, u32, Option<u64>)> {
+    let adapter = HOST.get()?.as_ref().ok()?.adapter.as_ref()?;
+    // SAFETY: plain queries on the adapter retained by the live device.
+    unsafe {
+        let desc = adapter.GetDesc1().ok()?;
+        let driver = adapter.CheckInterfaceSupport(&IDXGIDevice::IID).ok().map(|v| v as u64);
+        Some((desc.VendorId, desc.DeviceId, driver))
+    }
+}
+
 /// Offline translation may apply replacements without ever creating a GPU.
 pub(crate) fn shadow_od() -> bool {
     HOST.get().and_then(|h| h.as_ref().ok()).is_some_and(|host| host.shadow_od)

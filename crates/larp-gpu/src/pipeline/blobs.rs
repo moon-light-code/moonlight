@@ -13,7 +13,7 @@
 //! it had compiled (two runs compiled the same 2,500 one after
 //! the other).
 //!
-//! - An entry is `blobs/<first two hex digits>/<the rest>` beside the
+//! - An entry is `<host folder>/<first two hex digits>/<the rest>` beside the
 //!   library's file: a header of ours (a tag, the blob's length and a hash
 //!   of it), then the host's blob. A file that is short, of another tag or
 //!   whose hash does not match is counted as damaged and taken as absent.
@@ -56,7 +56,7 @@ use std::time::{Duration, Instant};
 
 use windows::Win32::Graphics::Direct3D12::*;
 
-/// The cache's folder for pipelines: the entries in `blobs/` under it, the
+/// The cache's folder for pipelines: the host's blob folder under it, the
 /// lists of the title's creations (`super::created`) beside them.
 static DIR: OnceLock<PathBuf> = OnceLock::new();
 
@@ -71,26 +71,105 @@ pub(crate) fn dir() -> Option<&'static PathBuf> {
     DIR.get()
 }
 
-/// The entries' folder: one of its own with the GPU capture library in
-/// the process, which the host takes no other run's pipelines with
-/// (`crate::pix`), and under vkd3d-proton one for each host the blobs are
-/// made for ([`vkd3d_host`]).
-fn entries() -> Option<&'static Path> {
-    static ENTRIES: OnceLock<PathBuf> = OnceLock::new();
+struct EntryFolder {
+    path: PathBuf,
+    allow_skips: bool,
+    // Legacy blobs have no host identity. Only D3D12 can approve one.
+    legacy: Option<PathBuf>,
+}
+
+impl EntryFolder {
+    fn known(path: PathBuf) -> Self {
+        Self { path, allow_skips: true, legacy: None }
+    }
+
+    fn hint_dir(&self) -> Option<&Path> {
+        self.allow_skips.then_some(self.path.as_path())
+    }
+}
+
+static ENTRIES: OnceLock<EntryFolder> = OnceLock::new();
+
+/// Keep PIX and vkd3d-proton's existing folders. Native D3D12 blobs
+/// depend on both the adapter and the user-mode driver version.
+fn entry_folder() -> Option<&'static EntryFolder> {
     let dir = DIR.get()?;
-    Some(
-        ENTRIES
-            .get_or_init(|| {
-                if crate::pix::capturing() {
-                    dir.join("blobs-pix")
-                } else if let Some(host) = vkd3d_host() {
-                    dir.join(format!("blobs-{host}"))
-                } else {
-                    dir.join("blobs")
-                }
+    if let Some(folder) = ENTRIES.get() {
+        return Some(folder);
+    }
+    if crate::pix::capturing() {
+        return Some(ENTRIES.get_or_init(|| EntryFolder::known(dir.join("blobs-pix"))));
+    }
+    if crate::host::on_wine() {
+        return Some(ENTRIES.get_or_init(|| {
+            EntryFolder::known(match vkd3d_host() {
+                Some(host) => dir.join(format!("blobs-{host}")),
+                None => dir.join("blobs"),
             })
-            .as_path(),
+        }));
+    }
+    native_entries(
+        dir,
+        &ENTRIES,
+        std::env::var("LARP_SCOPED_PSO_CACHE").ok().as_deref(),
+        crate::host::pipeline_cache_adapter,
     )
+}
+
+// A legacy file must pass D3D12 creation before it can count as a scoped
+// warm-up hit. On a populated cache this can mean minutes of extra work.
+// Keep the shared v0.7.1 path unless the user opts into that migration.
+fn native_entries<'a>(
+    dir: &Path,
+    cache: &'a OnceLock<EntryFolder>,
+    scoped: Option<&str>,
+    adapter: impl FnOnce() -> Option<(u32, u32, Option<u64>)>,
+) -> Option<&'a EntryFolder> {
+    if scoped.map(str::trim) == Some("1") {
+        windows_entries(dir, cache, adapter())
+    } else {
+        Some(cache.get_or_init(|| EntryFolder::known(dir.join("blobs"))))
+    }
+}
+
+fn windows_entries<'a>(
+    dir: &Path,
+    cache: &'a OnceLock<EntryFolder>,
+    adapter: Option<(u32, u32, Option<u64>)>,
+) -> Option<&'a EntryFolder> {
+    // A lookup before device selection must leave the choice open.
+    let (vendor, device, driver) = adapter?;
+    Some(cache.get_or_init(|| {
+        let Some(v) = driver.filter(|&v| v != 0) else {
+            // Still let D3D12 load or reject the blob on every creation.
+            tracing::warn!(vendor, device, "pipeline blobs: driver version unavailable, checking blobs with D3D12");
+            return EntryFolder {
+                path: dir.join(format!("blobs-{vendor:04x}-{device:04x}-unknown")),
+                allow_skips: false,
+                legacy: None,
+            };
+        };
+        // The old shared `blobs/` has no reliable identity. Leave it intact.
+        let folder = format!(
+            "blobs-{vendor:04x}-{device:04x}-{}.{}.{}.{}",
+            v >> 48,
+            (v >> 32) & 0xffff,
+            (v >> 16) & 0xffff,
+            v & 0xffff
+        );
+        tracing::info!(%folder, "pipeline blobs: using adapter and driver cache");
+        let legacy = dir.join("blobs");
+        EntryFolder {
+            path: dir.join(folder),
+            allow_skips: true,
+            legacy: legacy.is_dir().then_some(legacy),
+        }
+    }))
+}
+
+/// Reading and writing blobs always goes through D3D12.
+fn entries() -> Option<&'static Path> {
+    Some(&entry_folder()?.path)
 }
 
 /// Under vkd3d-proton, what it takes a cached blob by, as 16 hex digits:
@@ -475,9 +554,9 @@ pub(crate) fn take_last_name() -> Option<String> {
     LAST_NAME.with(|name| name.borrow_mut().take())
 }
 
-/// The folder this run's blobs are kept in, if a cache folder is configured.
+/// Only a known host can use the manifest or skip creation during warm-up.
 pub(crate) fn entries_dir() -> Option<&'static Path> {
-    entries()
+    entry_folder()?.hint_dir()
 }
 
 /// `make`'s result and whether it was passed over: with `warming`, a
@@ -514,23 +593,67 @@ fn pass_over_if_on_disk(kind: &str, name: &str) -> bool {
     false
 }
 
+/// A manifest hit in the existing index needs neither a text name nor
+/// the writer queue's lock. A miss must still go through [`on_disk`]:
+/// a writer may have moved the blob from the queue to the index in between.
+pub(super) fn manifest_on_disk(key: &[u8; 16]) -> bool {
+    entries_dir().is_some() && manifest_candidate(DISK_INDEX.get(), key, on_disk)
+}
+
+fn manifest_candidate(index: Option<&DiskIndex>, key: &[u8; 16], fallback: impl FnOnce(&str) -> bool) -> bool {
+    index.is_some_and(|index| index.contains(key)) || fallback(&super::manifest::to_hex(key))
+}
+
 /// Whether the entry named `name` is queued for the writer or on disk at
 /// its full header's length (a damaged one is found when it is read).
 pub(crate) fn on_disk(name: &str) -> bool {
+    let Some(dir) = entries_dir() else { return false };
     if QUEUED.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|q| q.contains_key(name)) {
         return true;
     }
-    let Some(dir) = entries() else { return false };
     if let Some(key) = parse_hex(name) {
         return disk_index(dir).contains(&key);
     }
     std::fs::metadata(path_of(dir, name)).is_ok_and(|m| m.is_file() && m.len() > HEADER as u64)
 }
 
+/// The synchronous creation call borrows the payload. Only the writer's
+/// queue shares it. Keep a validated file in its original allocation.
+enum Blob {
+    Queued(Arc<[u8]>),
+    File(Vec<u8>),
+    Legacy(Vec<u8>),
+}
+
+impl Blob {
+    fn from_file(bytes: Vec<u8>) -> Option<Self> {
+        validated_payload(&bytes)?;
+        Some(Self::File(bytes))
+    }
+
+    // Keep an old entry out of the warm index until the live driver
+    // accepts it for this exact pipeline. A refusal takes the usual
+    // uncached creation path and leaves the shared folder untouched.
+    fn load<T, E>(&self, create: impl FnOnce(&[u8]) -> Result<T, E>, promote: impl FnOnce(Arc<[u8]>)) -> Result<T, E> {
+        let pso = create(self.payload())?;
+        if matches!(self, Self::Legacy(_)) {
+            promote(Arc::from(self.payload()));
+        }
+        Ok(pso)
+    }
+
+    fn payload(&self) -> &[u8] {
+        match self {
+            Self::Queued(bytes) => bytes,
+            Self::File(bytes) | Self::Legacy(bytes) => &bytes[HEADER..],
+        }
+    }
+}
+
 /// What [`read`] found for a pipeline.
 enum Found {
     /// The host's blob.
-    Blob(Arc<[u8]>),
+    Blob(Blob),
     /// No entry.
     Absent,
     /// An entry that is short, of another tag or whose hash does not match.
@@ -540,20 +663,29 @@ enum Found {
 /// The entry named `name`: still in the writer's queue, or on disk.
 fn read(name: &str) -> Found {
     if let Some(blob) = QUEUED.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|q| q.get(name)) {
-        return Found::Blob(blob.clone());
+        return Found::Blob(Blob::Queued(Arc::clone(blob)));
     }
-    let Some(dir) = entries() else { return Found::Absent };
+    let Some(folder) = entry_folder() else { return Found::Absent };
     let _zone = larp_tracy::zone!("pipeline blob: read");
     let began = Instant::now();
-    let bytes = std::fs::read(path_of(dir, name));
-    let found = match bytes {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Found::Absent,
-        Err(_) => Found::Damaged,
-        Ok(bytes) => validated_payload(&bytes)
-            .map_or(Found::Damaged, |payload| Found::Blob(Arc::from(payload))),
-    };
+    let found = read_file(folder, name);
     COUNTS.read.add(began.elapsed());
     found
+}
+
+fn read_file(folder: &EntryFolder, name: &str) -> Found {
+    match std::fs::read(path_of(&folder.path, name)) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let Some(dir) = &folder.legacy else { return Found::Absent };
+            let Ok(bytes) = std::fs::read(path_of(dir, name)) else { return Found::Absent };
+            if validated_payload(&bytes).is_none() {
+                return Found::Damaged;
+            }
+            Found::Blob(Blob::Legacy(bytes))
+        }
+        Err(_) => Found::Damaged,
+        Ok(bytes) => Blob::from_file(bytes).map_or(Found::Damaged, Found::Blob),
+    }
 }
 
 /// The offline preparation hint needs a valid payload, not just a filename.
@@ -561,7 +693,7 @@ fn read(name: &str) -> Found {
 pub(super) fn valid_payload(name: &str) -> bool {
     // Check the file in place without building a second, resident PSO.
     use std::io::Read;
-    let Some(dir) = entries() else { return false };
+    let Some(dir) = entries_dir() else { return false };
     let Ok(mut file) = std::fs::File::open(path_of(dir, name)) else { return false };
     let mut header = [0u8; HEADER];
     if file.read_exact(&mut header).is_err() || &header[..8] != TAG {
@@ -734,15 +866,19 @@ pub(super) fn pipeline(
     let began = Instant::now();
     let (found, replace) = match read(name) {
         Found::Blob(blob) => {
+            let payload = blob.payload();
             let created = Instant::now();
-            let made = {
-                let _call = call("load", name);
-                create(Attempt { name, cached: Some(&blob) })
-            };
+            let made = blob.load(
+                |bytes| {
+                    let _call = call("load", name);
+                    create(Attempt { name, cached: Some(bytes) })
+                },
+                |accepted| queue(name, accepted, false),
+            );
             match made {
                 Ok(pso) => {
                     COUNTS.with_blob[kind].add(created.elapsed());
-                    COUNTS.blob_bytes[kind].fetch_add(blob.len() as u64, Relaxed);
+                    COUNTS.blob_bytes[kind].fetch_add(payload.len() as u64, Relaxed);
                     LOADED.fetch_add(1, Relaxed);
                     crate::host::trail(|| {
                         format!(
@@ -801,7 +937,7 @@ pub(super) fn pipeline(
             began.elapsed().as_secs_f64() * 1e3
         )
     });
-    if DIR.get().is_none() {
+    if entries().is_none() {
         return Ok(pso);
     }
     let asked = Instant::now();
@@ -1329,6 +1465,146 @@ pub(crate) fn report() {
 mod tests {
     use super::*;
 
+    const DRIVER: u64 = (32 << 48) | (16 << 16) | 2140;
+
+    #[test]
+    fn native_cache_migration_requires_explicit_opt_in() {
+        let root = Path::new("pipelines");
+        for value in [None, Some("0"), Some(""), Some("invalid")] {
+            let cache = OnceLock::new();
+            let folder = native_entries(root, &cache, value, || panic!("unexpected adapter query"))
+                .unwrap();
+            assert_eq!(folder.hint_dir(), Some(root.join("blobs").as_path()));
+            assert!(folder.legacy.is_none());
+        }
+        let cache = OnceLock::new();
+        assert!(native_entries(root, &cache, Some("1"), || None).is_none());
+        assert!(cache.get().is_none());
+        let folder = native_entries(root, &cache, Some(" 1 "), || {
+            Some((0x10de, 0x2705, Some(DRIVER)))
+        })
+        .unwrap();
+        assert_eq!(folder.path, root.join("blobs-10de-2705-32.0.16.2140"));
+    }
+
+    #[test]
+    #[ignore = "requires a native Windows D3D12 hardware adapter, run separately with --exact"]
+    fn windows_cache_identity_matches_the_live_device() {
+        use windows::Win32::Graphics::Dxgi::*;
+        use windows::core::Interface as _;
+
+        assert!(!crate::host::on_wine());
+        assert!(crate::host::pipeline_cache_adapter().is_none());
+        let host = crate::host::offline_host().expect("D3D12 hardware adapter");
+        let identity = crate::host::pipeline_cache_adapter().expect("selected adapter");
+        // SAFETY: resolve the live device's LUID through an independent factory.
+        let (desc, driver) = unsafe {
+            let factory = CreateDXGIFactory2::<IDXGIFactory4>(DXGI_CREATE_FACTORY_FLAGS(0)).unwrap();
+            let adapter = factory.EnumAdapterByLuid::<IDXGIAdapter3>(host.device.GetAdapterLuid()).unwrap();
+            (adapter.GetDesc1().unwrap(), adapter.CheckInterfaceSupport(&IDXGIDevice::IID).ok())
+        };
+        assert_eq!(identity, (desc.VendorId, desc.DeviceId, driver.map(|v| v as u64)));
+        let cache = OnceLock::new();
+        let folder = windows_entries(Path::new("pipelines"), &cache, Some(identity)).unwrap();
+        assert_eq!(folder.hint_dir().is_some(), driver.is_some_and(|v| v != 0));
+        println!("D3D12 pipeline cache folder {}", folder.path.display());
+    }
+
+    #[test]
+    fn windows_cache_waits_for_the_adapter_and_checks_unknown_drivers_on_load() {
+        let root = Path::new("pipelines");
+        for driver in [None, Some(0)] {
+            let cache = OnceLock::new();
+            assert!(windows_entries(root, &cache, None).is_none());
+            assert!(cache.get().is_none());
+            let folder = windows_entries(root, &cache, Some((0x10de, 0x2705, driver))).unwrap();
+            assert_eq!(folder.path, root.join("blobs-10de-2705-unknown"));
+            assert!(folder.hint_dir().is_none());
+            assert!(folder.legacy.is_none());
+        }
+    }
+
+    #[test]
+    fn windows_cache_separates_drivers_and_adapters_from_the_old_shared_folder() -> std::io::Result<()> {
+        let root = std::env::temp_dir().join(format!("larp-blob-adapter-{}", std::process::id()));
+        std::fs::create_dir(&root)?;
+        let legacy = root.join("blobs");
+        std::fs::create_dir(&legacy)?;
+        let folder = |vendor, device, driver| {
+            let cache = OnceLock::new();
+            let folder = windows_entries(&root, &cache, Some((vendor, device, Some(driver)))).unwrap();
+            folder.hint_dir().unwrap().to_path_buf()
+        };
+        let current = || folder(0x10de, 0x2705, DRIVER);
+        let scoped = root.join("blobs-10de-2705-32.0.16.2140");
+        let name = "00000000000000000000000000000001";
+        let key = parse_hex(name).unwrap();
+        let file = path_of(&legacy, name);
+        std::fs::create_dir(file.parent().unwrap())?;
+        let bytes = [header(b"legacy").as_slice(), b"legacy"].concat();
+        std::fs::write(&file, &bytes)?;
+
+        assert_eq!(current(), scoped);
+        let default_cache = OnceLock::new();
+        let shared = native_entries(&root, &default_cache, None, || {
+            Some((0x10de, 0x2705, Some(DRIVER)))
+        })
+        .unwrap();
+        assert!(DiskIndex::scan(shared.hint_dir().unwrap()).contains(&key));
+        assert!(!scoped.exists());
+        assert!(!DiskIndex::scan(&current()).contains(&key));
+        assert_ne!(folder(0x10de, 0x2705, DRIVER + 1), scoped);
+        assert_ne!(folder(0x10de, 0x2706, DRIVER), scoped);
+        assert_ne!(folder(0x1002, 0x2705, DRIVER), scoped);
+
+        assert_eq!(std::fs::read(&file)?, bytes);
+
+        std::fs::remove_file(&file)?;
+        std::fs::remove_dir(file.parent().unwrap())?;
+        std::fs::remove_dir(legacy)?;
+        std::fs::remove_dir(root)
+    }
+
+    #[test]
+    fn legacy_entries_require_driver_acceptance_and_never_override_scoped_files() -> std::io::Result<()> {
+        let root = std::env::temp_dir().join(format!("larp-legacy-{}", std::process::id()));
+        let name = "00000000000000000000000000000001";
+        let old = path_of(&root.join("blobs"), name);
+        std::fs::create_dir_all(old.parent().unwrap())?;
+        let cache = OnceLock::new();
+        let folder = windows_entries(&root, &cache, Some((0x10de, 0x2705, Some(DRIVER)))).unwrap();
+        let scoped = path_of(&folder.path, name);
+        let encoded = |x: &[u8]| [header(x).as_slice(), x].concat();
+        std::fs::write(&old, encoded(b"old"))?;
+        let Found::Blob(blob) = read_file(folder, name) else { panic!("legacy miss") };
+        assert_eq!(blob.load(|_| Err::<(), _>("driver"), |_| panic!("refused")), Err("driver"));
+        assert!(!scoped.exists());
+        std::fs::create_dir_all(scoped.parent().unwrap())?;
+        let mut promoted = None;
+        let accepted = blob.load(
+            |bytes| {
+                assert_eq!(bytes, b"old");
+                Ok::<_, ()>(())
+            },
+            |bytes| promoted = Some(bytes),
+        );
+        assert!(accepted.is_ok());
+        assert_eq!(promoted.as_deref(), Some(b"old".as_slice()));
+        assert_eq!(std::fs::read(&old)?, encoded(b"old"));
+        std::fs::write(&old, b"broken")?;
+        assert!(matches!(read_file(folder, name), Found::Damaged));
+        std::fs::write(&scoped, encoded(b"new"))?;
+        let Found::Blob(blob) = read_file(folder, name) else { panic!("scoped miss") };
+        assert_eq!(blob.payload(), b"new");
+        blob.load(|_| Ok::<_, ()>(()), |_| panic!("already scoped")).unwrap();
+        for path in [old, scoped] {
+            std::fs::remove_file(&path)?;
+            std::fs::remove_dir(path.parent().unwrap())?;
+            std::fs::remove_dir(path.parent().unwrap().parent().unwrap())?;
+        }
+        std::fs::remove_dir(root)
+    }
+
     #[test]
     fn cache_summary_reads_cumulative_counters_without_resetting() {
         let counts = Counts::new();
@@ -1400,6 +1676,52 @@ mod tests {
     }
 
     #[test]
+    fn cached_payload_borrows_the_validated_file_or_shared_writer_bytes() {
+        let payload = b"compiled pipeline";
+        let file = [header(payload).as_slice(), payload.as_slice()].concat();
+        let ptr = file[HEADER..].as_ptr();
+        let blob = Blob::from_file(file).unwrap();
+        assert_eq!(blob.payload(), payload);
+        assert_eq!(blob.payload().as_ptr(), ptr);
+
+        let shared: Arc<[u8]> = Arc::from(payload.as_slice());
+        let queued = Blob::Queued(Arc::clone(&shared));
+        assert_eq!(queued.payload().as_ptr(), shared.as_ptr());
+        drop(shared);
+        assert_eq!(queued.payload(), payload);
+
+        let mut damaged = [header(payload).as_slice(), payload.as_slice()].concat();
+        for at in [0, TAG.len(), HEADER - 1, HEADER] {
+            damaged[at] ^= 1;
+            assert!(Blob::from_file(damaged.clone()).is_none());
+            damaged[at] ^= 1;
+        }
+        damaged.truncate(damaged.len() - 1);
+        assert!(Blob::from_file(damaged).is_none());
+        assert!(Blob::from_file(header(b"").to_vec()).is_none());
+    }
+
+    #[test]
+    fn manifest_hits_use_the_binary_index_and_misses_recheck_the_queue_and_disk() {
+        let name = "01ef23456789abcdef0123456789abcf";
+        let key = parse_hex(name).unwrap();
+        let index = DiskIndex(std::array::from_fn(|_| RwLock::new(HashSet::new())));
+        // Before the scan, or with a queued blob only, use the normal lookup.
+        assert!(manifest_candidate(None, &key, |candidate| candidate == name));
+        assert!(manifest_candidate(Some(&index), &key, |candidate| candidate == name));
+        assert!(!manifest_candidate(Some(&index), &key, |_| false));
+
+        // The writer finished after our first probe and left the queue.
+        assert!(manifest_candidate(Some(&index), &key, |candidate| {
+            index.insert(key);
+            index.contains(&parse_hex(candidate).unwrap())
+        }));
+        assert!(manifest_candidate(Some(&index), &key, |_| panic!("unnecessary queue lookup")));
+        index.remove(&key);
+        assert!(!manifest_candidate(Some(&index), &key, |_| false));
+    }
+
+    #[test]
     fn scan_uses_metadata_and_load_validates_payload() -> std::io::Result<()> {
         let root = std::env::temp_dir().join(format!("larp-blob-scan-{}", std::process::id()));
         std::fs::create_dir(&root)?;
@@ -1444,6 +1766,8 @@ mod tests {
     fn flush_waits_for_writes_on_every_shard() -> std::io::Result<()> {
         let root = std::env::temp_dir().join(format!("larp-blob-writers-{}", std::process::id()));
         std::fs::create_dir(&root)?;
+        // Exercise the real writers without requiring a graphics device.
+        ENTRIES.get_or_init(|| EntryFolder::known(root.join("blobs-test")));
         use_pipeline_cache(root.clone());
         let dir = entries().expect("pipeline cache has an entries directory");
         assert!(dir.starts_with(&root));
@@ -1466,7 +1790,10 @@ mod tests {
                 name.as_bytes()
             };
             assert_eq!(validated_payload(&bytes), Some(expected));
+            let Found::Blob(blob) = read(name) else { panic!("missing completed blob") };
+            assert_eq!(blob.payload(), expected);
             assert!(on_disk(name));
+            assert!(manifest_on_disk(&parse_hex(name).unwrap()));
             assert!(valid_payload(name));
             if name == last {
                 // A stale index entry or a file with the right length is not enough.
@@ -1474,9 +1801,11 @@ mod tests {
                 damaged[HEADER] ^= 1;
                 std::fs::write(&path, damaged)?;
                 assert!(!valid_payload(name));
+                assert!(matches!(read(name), Found::Damaged));
             }
             std::fs::remove_file(path)?;
             assert!(!valid_payload(name));
+            assert!(matches!(read(name), Found::Absent));
         }
         std::fs::remove_dir(dir.join("00"))?;
         std::fs::remove_dir(dir)?;
