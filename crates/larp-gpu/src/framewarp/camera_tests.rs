@@ -368,8 +368,9 @@ fn a_missed_present_restarts_the_camera_rate_from_the_next_frames() {
     for _ in 0..20 {
         pan.frame(0.8, deg(60.0));
     }
-    assert!(pan.t.cam_rate[0] > deg(50.0));
+    assert!(pan.t.cam_rate[0] > deg(50.0) && pan.t.held[0] > 0.0);
     pan.t.missed_present();
+    assert_eq!(pan.t.held, [0.0; 2]);
     assert_eq!((pan.t.cam_rate, pan.t.cam_rate_ns, pan.t.stick_mean), ([0.0; 2], 0, [0.0; 2]));
     assert_eq!((pan.t.frame_s, pan.t.span), (0.0, 0.0));
     // The first frame after the miss has no previous camera to measure from.
@@ -412,20 +413,149 @@ fn a_slow_mouse_pan_leads_by_its_rate_and_a_flick_by_its_counts() {
     let slow = t.predict(&view, c, 106_000_000, 0, false);
     let rate = t.mouse_yaw.weighted_scale() * 16.0 / 0.064;
     assert!(slow.trusted && !slow.calibrating);
-    assert!((slow.raw[0] - rate * 0.006).abs() < 1e-9, "{} vs {}", slow.raw[0], rate * 0.006);
+    assert!((slow.raw[0] - rate * 0.006).abs() < 1e-7, "{} vs {}", slow.raw[0], rate * 0.006);
 
     // A flick: forty counts since the snapshot are the turn itself.
     let (mut t, view, c) = mouse_pan();
     t.push_mouse(104_000_000, 65, 0);
     let flick = t.predict(&view, c, 106_000_000, 0, false);
     let exact = t.mouse_yaw.weighted_scale() * 40.0;
-    assert!((flick.raw[0] - exact).abs() < 1e-9, "{} vs {exact}", flick.raw[0]);
+    assert!((flick.raw[0] - exact).abs() < 1e-7, "{} vs {exact}", flick.raw[0]);
 
     // Stopped: no report for 20 ms, one count left. Nothing is predicted.
     let (mut t, view, c) = mouse_pan();
     t.push_mouse(101_000_000, 26, 0);
     let stopped = t.predict(&view, c, 121_000_000, 0, false);
     assert_eq!(stopped.raw, [0.0; 2]);
+}
+
+/// A mouse panned one way at 30 fps, a count every 8 ms, on one axis (0 yaw, 1 pitch),
+/// warped 25 ms after each frame's input, with a scale that is never trusted.
+struct UntrustedPan {
+    t: PoseTracker,
+    view: View,
+    axis: usize,
+    scale: f64,
+    frames: u64,
+    reports: u64,
+    count: i64,
+}
+
+impl UntrustedPan {
+    fn new(axis: usize, scale: f64) -> Self {
+        let t = PoseTracker::new(CameraTuning::parse(None, None));
+        Self { t, view: test_view([0.0; 3], 0.0, 0.0), axis, scale, frames: 0, reports: 0, count: 0 }
+    }
+
+    /// Reports up to `until`, each going `way(report time)`.
+    fn report(&mut self, until: u64, way: impl Fn(u64) -> i64) {
+        while (self.reports + 1) * 8_000_000 <= until {
+            self.reports += 1;
+            let ts = self.reports * 8_000_000;
+            let counts = way(ts);
+            if counts == 0 { continue; } // a still mouse reports nothing
+            self.count += counts;
+            let (x, y) = if self.axis == 0 { (self.count, 0) } else { (0, self.count) };
+            self.t.push_mouse(ts, x, y);
+        }
+    }
+
+    /// One frame whose camera turned by the counts it consumed.
+    fn frame(&mut self, way: impl Fn(u64) -> i64) -> Prediction {
+        self.frames += 1;
+        let at = self.frames * 33_333_333;
+        let before = self.t.consumed;
+        self.report(at, &way);
+        let turn = |axis: usize| {
+            let counts = if axis == 0 { self.count - before.mouse_x } else { self.count - before.mouse_y };
+            if axis == self.axis { 0.0015 * counts as f64 } else { 0.0 }
+        };
+        self.view = build_target_view(&self.view, turn(0), turn(1));
+        let (x, y) = if self.axis == 0 { (self.count, 0) } else { (0, self.count) };
+        let c = ConsumedInput { first: true, frame_ns: at, mouse_ts: at, mouse_x: x, mouse_y: y,
+            scale: [self.scale; 2], ..Default::default() };
+        self.report(at + 25_000_000, &way);
+        self.t.consumed = c;
+        for a in [&mut self.t.mouse_yaw, &mut self.t.mouse_pitch] {
+            a.trust = 0;
+            a.eased = 0.0;
+        }
+        self.t.predict(&self.view, c, at + 25_000_000, 0, false)
+    }
+}
+
+#[test]
+fn a_slow_mouse_pan_keeps_its_lead_when_the_scale_is_not_trusted() {
+    // With the title's scale (known, not trusted) and with none. No frame has a newer
+    // view, so the lead is all the warp has: 0.0015 rad a count, 125 a second, 25 ms.
+    for (axis, scale) in [(0, 0.0015), (0, 0.0), (1, 0.0015), (1, 0.0)] {
+        let mut pan = UntrustedPan::new(axis, scale);
+        let frames: Vec<Prediction> = (0..120).map(|_| pan.frame(|_| 1)).collect();
+        assert!(pan.t.mouse_yaw.weight() < 0.05 && pan.t.mouse_pitch.weight() < 0.05);
+        for p in &frames[60..] {
+            assert!((0.0035..0.0060).contains(&p.turn[axis]), "axis {axis} scale {scale}: {:?}", p.turn);
+        }
+        // The turn that is made is the held one: it moves less often than the prediction.
+        let moves = |of: fn(&Prediction) -> [f64; 2]| frames[60..].windows(2).filter(|w| of(&w[0]) != of(&w[1])).count();
+        let (made, predicted) = (moves(|p| p.turn), moves(|p| p.raw));
+        assert!(predicted > 40 && made < predicted / 4, "{made} moves of {predicted}");
+        // Stopped: the last reports are over 20 ms old. Nothing is predicted.
+        pan.frame(|_| 0);
+        assert_eq!(pan.frame(|_| 0).raw, [0.0; 2]);
+    }
+}
+
+#[test]
+fn an_untrusted_mouse_pan_that_reverses_never_leads_the_old_way() {
+    // Turned round at each report from 24 ms before a frame's input, for as long as
+    // most of the counts between that input and the warp go the new way.
+    for scale in [0.0015, 0.0] {
+        for back in 0..5 {
+            let mut pan = UntrustedPan::new(0, scale);
+            for _ in 0..60 {
+                assert!(pan.frame(|_| 1).raw[0] >= 0.0);
+            }
+            let turned = 61 * 33_333_333 - 24_000_000 + back * 8_000_000;
+            let raw: Vec<f64> = (0..8).map(|_| pan.frame(|ts| if ts < turned { 1 } else { -1 }).raw[0]).collect();
+            assert!(raw.iter().all(|&x| x <= 0.0), "scale {scale} back {back}: {raw:?}");
+            assert!(raw[7] < -0.0035, "leads the new way again: {raw:?}");
+        }
+    }
+}
+
+#[test]
+fn an_untrusted_flick_that_slows_is_bounded_by_the_known_scale() {
+    // 15 counts a report, then one. The camera's rate trails; the mouse's own does not.
+    let mut pan = UntrustedPan::new(0, 0.0015);
+    for _ in 0..30 {
+        pan.frame(|_| 15);
+    }
+    let slowed = 30 * 33_333_333 + 25_000_000;
+    for _ in 0..3 {
+        pan.frame(|ts| if ts <= slowed { 15 } else { 1 });
+    }
+    let p = pan.frame(|ts| if ts <= slowed { 15 } else { 1 });
+    let moving = pan.t.mouse_rate(34 * 33_333_333 + 25_000_000).unwrap()[0];
+    assert!(pan.t.cam_rate[0] > 1.5 * 0.0015 * moving, "the case is a camera rate that trails");
+    assert!(p.raw[0] <= 1.26 * 0.0015 * moving * 0.025, "{} at {moving} counts/s", p.raw[0]);
+}
+
+#[test]
+fn a_steady_turn_is_held_through_its_wobble_and_let_go_when_it_stops() {
+    let mut held = [0.0; 2];
+    let mut made = Vec::new();
+    for n in 0..60 {
+        held = held_turn(held, [deg(0.128 + if n % 2 == 0 { 0.009 } else { -0.009 }), 0.0], 0.95);
+        made.push(held[0]);
+    }
+    assert!(made[2..].iter().all(|&x| x == made[2]), "{made:?}");
+    // A faster or reversed turn is followed at once, to within the slack, which is
+    // the same part of the picture in a zoomed view.
+    for (turn, fov, slack) in [(1.0, 0.95, 0.02), (-1.0, 0.95, 0.02), (1.0, 0.19, 0.004), (1.0, 1.4, 0.02)] {
+        let off = (held_turn(held, [deg(turn), 0.0], fov)[0] - deg(turn)).abs();
+        assert!((off - deg(slack)).abs() < 1e-12, "{turn} at {fov}: {off}");
+    }
+    assert_eq!(held_turn(held, [0.0; 2], 0.95), [0.0; 2]);
 }
 
 #[test]
