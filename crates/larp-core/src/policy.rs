@@ -166,6 +166,29 @@ mod tests {
         ensure_outside_repo(&other.join("cache")).unwrap();
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn a_directory_junction_into_the_tree_is_refused() {
+        let scratch = Scratch::new("junction");
+        let junction = scratch.0.join("repo");
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
+        let result = std::process::Command::new("cmd.exe")
+            .args(["/c", "mklink", "/J"])
+            .arg(&junction)
+            .arg(root.canonicalize().unwrap())
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "could not create test junction: {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+
+        assert!(inside(&junction.join("crates/larp-core/src/policy.rs")));
+        assert!(inside(&junction.join("not-created/cache")));
+        std::fs::remove_dir(junction).unwrap();
+    }
+
     #[cfg(unix)]
     #[test]
     fn links_after_a_missing_directory_still_resolve_to_the_marked_tree() {
