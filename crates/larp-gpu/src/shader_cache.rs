@@ -276,12 +276,26 @@ fn hash_source_normalized(hash: &mut blake3::Hasher, source: &str) {
 // Shared by the translation cache and the warm pipeline manifest.
 // Include the *effective* kill policy, which varies by Radeon generation
 // even when the environment is identical (vodka-rdna 48f5910).
+/// On an AMD host: the effective `LARP_PLAIN_INTS` when it differs from what native
+/// Windows gives for the same `env`, else `None` (nothing to add to the key).
+fn plain_ints_key(wine: bool, env: Option<&str>) -> Option<bool> {
+    let plain = larp_shader::emit::plain_ints_default(true, wine, env);
+    (plain != larp_shader::emit::plain_ints_default(true, false, env)).then_some(plain)
+}
+
 pub(crate) fn hash_amd_settings(hash: &mut blake3::Hasher) {
     if larp_shader::emit::host_is_amd() {
         hash.update(b"amd");
         // RDNA 2 needs per-lane descriptor indices in one additional program,
         // even if a kill-policy override makes both generations look identical.
         hash.update(&[larp_shader::emit::host_is_rdna2() as u8]);
+        // The effective LARP_PLAIN_INTS, only where its Wine default (#2402) differs from
+        // native Windows, so native AMD keys stay as they were.
+        let env = std::env::var("LARP_PLAIN_INTS").ok();
+        if let Some(plain) = plain_ints_key(larp_shader::emit::host_on_wine(), env.as_deref()) {
+            hash.update(b"LARP_PLAIN_INTS=");
+            hash.update(&[plain as u8]);
+        }
         if let Some(value) = larp_shader::emit::kills_go_on_key() {
             hash.update(b"LARP_KILLS_GO_ON=");
             hash.update(value.as_bytes());
@@ -994,6 +1008,17 @@ fn decode(key: &CacheKey, bytes: &[u8]) -> Option<HostShader> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn plain_ints_key_changes_only_where_wine_flips_the_default() {
+        for env in [None, Some("1"), Some("0"), Some("")] {
+            assert_eq!(super::plain_ints_key(false, env), None, "native {env:?}");
+        }
+        assert_eq!(super::plain_ints_key(true, None), Some(false));
+        assert_eq!(super::plain_ints_key(true, Some("")), Some(false));
+        assert_eq!(super::plain_ints_key(true, Some("1")), None);
+        assert_eq!(super::plain_ints_key(true, Some("0")), None);
+    }
+
     use super::*;
 
     #[test]
