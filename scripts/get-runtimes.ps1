@@ -33,9 +33,9 @@ if ($Help) {
 }
 
 function New-RuntimeFile {
-    param([string]$Name, [string]$Sha256, [string]$Source = $Name)
+    param([string]$Name, [string]$Sha256, [string]$Source = $Name, [string]$Signer)
 
-    @{ Name = $Name; Sha256 = $Sha256; Source = $Source }
+    @{ Name = $Name; Sha256 = $Sha256; Source = $Source; Signer = $Signer }
 }
 
 $dlss = 'https://github.com/NVIDIA/DLSS/raw/9981c6350dc58c0ce21f024fd65e31e851c31689'
@@ -138,7 +138,7 @@ $runtimes = @{
         Files = @(
             (New-RuntimeFile 'libxess.dll' '251659DD84A3E84DE67C886A4186E01F3ECA49B00641906FE38BB6B807E5D5B7' 'bin/libxess.dll')
             (New-RuntimeFile 'libxess_fg.dll' 'EC5E0C65E075570C6EDE72618BB666D0BE0C2E10B2EA9762C0FE8CB8E375AB27' 'bin/libxess_fg.dll')
-            (New-RuntimeFile 'libxell.dll' 'D2030DCD694FDA8F2EC7E044B13E6DB8F0B56D4BA9113A5EFAD334E3F3DED8C7' 'bin/libxell.dll')
+            (New-RuntimeFile 'libxell.dll' 'D2030DCD694FDA8F2EC7E044B13E6DB8F0B56D4BA9113A5EFAD334E3F3DED8C7' 'bin/libxell.dll' -Signer 'Microsoft Windows Hardware Compatibility Publisher')
             (New-RuntimeFile 'LICENSE.txt' '784BE42C39A4A4D03CF85D88E15E59D75828FCA773CE45B8DBFFFBD7EAF208DF' 'LICENSE.txt')
         )
     }
@@ -221,7 +221,8 @@ try {
         $runtime = $runtimes[$component]
         $folder = if ($runtime.Folder) { Join-Path $Destination $runtime.Folder } else { $Destination }
         $missing = @($runtime.Files | Where-Object {
-            Get-VerificationError (Join-Path $folder $_.Name) $_.Sha256 $runtime.Signer
+            $publisher = if ($_.Signer) { $_.Signer } else { $runtime.Signer }
+            Get-VerificationError (Join-Path $folder $_.Name) $_.Sha256 $publisher
         })
         if ($missing.Count -eq 0) {
             Write-Host "$($runtime.Label) is already verified in '$folder'."
@@ -253,7 +254,8 @@ try {
                 } else {
                     Save-UpstreamFile "$($runtime.Base)/$($file.Source)" $stagedFile
                 }
-                $problem = Get-VerificationError $stagedFile $file.Sha256 $runtime.Signer
+                $publisher = if ($file.Signer) { $file.Signer } else { $runtime.Signer }
+                $problem = Get-VerificationError $stagedFile $file.Sha256 $publisher
                 if ($problem) { throw "$($file.Name) failed verification: $problem." }
             }
 
