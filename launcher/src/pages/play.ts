@@ -143,8 +143,9 @@ function playHeading(): [string, string] {
 }
 
 function renderFactsBarInner(): string {
-  const { recommended, pending } = selectedRuntimes()
+  const { recommended, pending, reviewNr } = selectedRuntimes()
   const checked = state.runtimesChecked && !!recommended.length
+  const nr = checked && !pending.length && reviewNr
   const problems = state.setupChecks.filter(check => check.status === 'bad' || check.status === 'warn').length
   const gameProblem = state.setupChecks.some(check => check.id === 'gamefiles' && check.status === 'bad')
   const preparing = state.process?.active && state.process.kind === 'shaders'
@@ -155,9 +156,10 @@ function renderFactsBarInner(): string {
     </button>`
   return [
     fact('game', gameProblem ? 'warn' : 'ok', t('Game folder'), `data-jump-settings="game" data-focus-path="gameDir" title="${esc(state.config.paths.gameDir)}"`),
-    fact('runtimes', !checked ? 'hollow' : pending.length ? 'warn' : 'ok',
-      !checked ? t('Runtimes') : pending.length ? t('Runtimes · {0} pending', pending.length) : t('Runtimes verified'),
-      'data-tab="Runtimes"'),
+    fact('runtimes', !checked ? 'hollow' : pending.length || nr ? 'warn' : 'ok',
+      !checked ? t('Runtimes') : pending.length ? t('Runtimes · {0} pending', pending.length)
+        : nr ? t('Check DLSS 5 runtime') : t('Runtimes verified'),
+      nr ? `data-tab="Runtimes" data-review-runtime="${esc(nr)}"` : 'data-tab="Runtimes"'),
     fact('shaders', preparing ? 'live' : ready ? 'ok' : 'hollow',
       preparing ? t('Shaders · Preparing') : ready ? t('Shaders ready') : t('Shaders · Not checked'),
       preparing || ready ? 'data-tab="Logs"' : 'popovertarget="launch-menu"'),

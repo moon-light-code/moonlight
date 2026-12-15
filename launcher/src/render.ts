@@ -120,12 +120,26 @@ function isIntelGpu(): boolean {
   return vendor(state.hardware) === 'intel'
 }
 
+// The game can use a signed NGX model on older cards as well. Only flag
+// local packages for review. The actual adapter and NGX caps are known at launch.
+function neuralRuntimeToReview(): string | undefined {
+  if (!state.runtimesChecked || state.hardwarePending || state.runtimeLoading ||
+      settingValue('neural_rendering') !== 'on' || getFieldDimState('neural_rendering_scale').disabled) return
+  const signed = state.packages.find(pkg => pkg.id === 'dlss-nr')
+  if (signed?.status === 'Verified') return
+  const blackwell = /\bBlackwell\b|\bGeForce\s+RTX\s+50/i.test(state.hardware?.gpu ?? '')
+  const model = blackwell ? signed : state.packages.find(pkg => pkg.id === 'dlss-nr-compat')
+  if (model && model.status !== 'Verified') return model.id
+}
+
 function selectedRuntimes() {
-  return runtimePlan(state.packages, state.hardware, {
+  const plan = runtimePlan(state.packages, state.hardware, {
     upscaler: settingValue('upscaler'), generator: settingValue('frame_generator'),
     generation: settingValue('frame_generation'), rr: settingValue('ray_reconstruction'),
     int8: state.config.launch.dlssInt8 !== 'off', unlocker: state.config.launch.useMfgUnlocker,
   }, state.boot?.platform?.agility)
+  // NR packages are explicit-install only. Never add them to plan.pending.
+  return { ...plan, reviewNr: neuralRuntimeToReview() }
 }
 
 function frameGenerationOptions(): SegmentedOption[] {

@@ -4,11 +4,11 @@ import test from 'node:test'
 import ts from 'typescript'
 import { launcherScript, statements } from './launcher-source.mjs'
 import { friendlyDescriptions, segmentedTitleControls, titleSwitchOff } from '../src/controls.ts'
-import { vendor } from '../src/runtimePlan.ts'
+import { runtimePlan, vendor } from '../src/runtimePlan.ts'
 
 // Evaluate the real launcher handlers without booting Tauri (same pattern as rollback.test.mjs).
 const names = [
-  'saveTitleSetting', 'formatChoiceLabel', 'settingValue', 'frameGenerationOptions', 'isNvidiaGpu', 'isIntelGpu', 'neuralRenderingGpu',
+  'saveTitleSetting', 'formatChoiceLabel', 'settingValue', 'frameGenerationOptions', 'isNvidiaGpu', 'isIntelGpu', 'neuralRenderingGpu', 'neuralRuntimeToReview', 'selectedRuntimes',
   'generatorSelect', 'detectHardware', 'compactGpuName', 'getFieldDimState', 'presetOverrides', 'renderQuickGraphicsInner', 'renderTitleSettingRow', 'refreshSettings',
 ]
 const variables = ['TITLE_CASE']
@@ -29,7 +29,7 @@ function launcher(hardware, saved) {
       ['hdr', { label: 'HDR' }], ['display_mode', { label: 'Display mode' }], ['texture_detail', { label: 'Texture detail' }],
     ]),
     friendlyDescriptions, segmentedTitleControls, titleSwitchOff, t: text => text, flashes: [],
-    vendor, hardware, hardwarePending: true,
+    runtimePlan, vendor, hardware, hardwarePending: true,
     flushSettingWrites(message) {
       state.flashes.push(message)
       state.batch = { ...state.pendingSettingWrites }
@@ -351,4 +351,33 @@ test('Frame Warp is an NVIDIA switch that can always be turned off', () => {
       assert.equal(app.getFieldDimState('frame_warp_reach').disabled, true)
     }
   }
+})
+
+test('NR review honours platform, GPU and package state without scheduling an install', () => {
+  const s = launcher({ ...nvidia, gpu: 'NVIDIA GeForce RTX 4070' }, { upscaler: 'dlss', neural_rendering: 'on' })
+  const signed = { id: 'dlss-nr', status: 'Missing' }
+  const compat = { id: 'dlss-nr-compat', status: 'Missing' }
+  Object.assign(s, {
+    config: { launch: { dlssInt8: 'off' } }, boot: { platform: { runnerChoices: [] } },
+    hardwarePending: false, runtimesChecked: true, packages: [{ id: 'dlss', status: 'Verified' }, signed, compat],
+  })
+  const review = () => s.selectedRuntimes().reviewNr
+  assert.equal(review(), compat.id)
+  assert.equal(s.selectedRuntimes().pending.length, 0)
+  assert.deepEqual(s.selectedRuntimes().optional, [signed, compat])
+  signed.status = 'Verified'
+  assert.equal(review(), undefined)
+  signed.status = 'Missing'
+  compat.status = 'Verified'
+  assert.equal(review(), undefined)
+  s.hardware.gpu = 'NVIDIA GeForce RTX 5070'
+  assert.equal(review(), signed.id)
+  s.runtimeLoading = true
+  assert.equal(review(), undefined)
+  s.runtimeLoading = false
+  s.values.neural_rendering = 'off'
+  assert.equal(review(), undefined)
+  s.values.neural_rendering = 'on'
+  s.boot.platform.runnerChoices.push('wine')
+  assert.equal(review(), undefined)
 })

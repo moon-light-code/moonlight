@@ -1340,6 +1340,7 @@ export default {
   "Preset": "إعداد مسبق",
   "Press F9 in game for the performance overlay.": "اضغط F9 داخل اللعبة لعرض مؤشرات الأداء.",
   "Reflex and MFG-Unlocker on": "تم تفعيل Reflex وMFG-Unlocker",
+  "Check DLSS 5 runtime": "تحقق من ملف تشغيل DLSS 5",
   "Runtimes verified": "تم التحقق من مكونات التشغيل",
   "Shaders ready": "المظللات جاهزة",
   "Shaders · Preparing": "المظللات · جارٍ التجهيز",

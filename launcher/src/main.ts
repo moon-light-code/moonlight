@@ -138,6 +138,9 @@ function wireEvents(): void {
       } else if (button.dataset.tab) {
         state.capturingBind = null
         selectTab(button.dataset.tab, button.getAttribute('role') !== 'tab')
+        if (button.dataset.reviewRuntime) {
+          el('package-' + button.dataset.reviewRuntime)?.closest('.runtime-row')?.scrollIntoView({ block: 'center' })
+        }
       } else if (button.dataset.onboard) {
         await runFirstRunAction(button, pickPath, launchProcess)
       } else if (button.dataset.shortcut) {

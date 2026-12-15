@@ -1340,6 +1340,7 @@ export default {
   "Preset": "Ön ayar",
   "Press F9 in game for the performance overlay.": "Performans göstergesi için oyunda F9'a basın.",
   "Reflex and MFG-Unlocker on": "Reflex ve MFG-Unlocker açık",
+  "Check DLSS 5 runtime": "DLSS 5 çalışma zamanını kontrol et",
   "Runtimes verified": "Bileşenler doğrulandı",
   "Shaders ready": "Shader'lar hazır",
   "Shaders · Preparing": "Shader'lar · Hazırlanıyor",

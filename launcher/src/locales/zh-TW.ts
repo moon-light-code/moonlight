@@ -1577,6 +1577,7 @@ export default {
   "Preset": "畫質預設",
   "Press F9 in game for the performance overlay.": "在遊戲中按 F9 顯示效能覆蓋層。",
   "Reflex and MFG-Unlocker on": "已開啟 Reflex 和 MFG-Unlocker",
+  "Check DLSS 5 runtime": "檢查 DLSS 5 執行階段",
   "Runtimes verified": "執行環境已驗證",
   "Shaders ready": "著色器已就緒",
   "Shaders · Preparing": "著色器 · 正在預先編譯",

@@ -1277,6 +1277,7 @@ export default {
   "Prepare shaders only": "シェーダーの準備のみ",
   "Preset": "プリセット",
   "Reflex and MFG-Unlocker on": "Reflex と MFG-Unlocker がオン",
+  "Check DLSS 5 runtime": "DLSS 5 ランタイムを確認",
   "Runtimes verified": "ランタイム検証済み",
   "Shaders ready": "シェーダー準備完了",
   "Shaders · Preparing": "シェーダー · 準備中",

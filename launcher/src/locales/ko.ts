@@ -1553,6 +1553,7 @@ export default {
   "Preset": "프리셋",
   "Press F9 in game for the performance overlay.": "게임에서 F9를 눌러 성능 오버레이를 표시하세요.",
   "Reflex and MFG-Unlocker on": "Reflex 및 MFG-Unlocker 켜짐",
+  "Check DLSS 5 runtime": "DLSS 5 런타임 확인",
   "Runtimes verified": "런타임 검증 완료",
   "Shaders ready": "셰이더 준비 완료",
   "Shaders · Preparing": "셰이더 · 준비 중",

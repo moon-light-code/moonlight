@@ -1579,6 +1579,7 @@ export default {
   "Preset": "Préréglage",
   "Press F9 in game for the performance overlay.": "En jeu, appuyez sur F9 pour afficher les performances.",
   "Reflex and MFG-Unlocker on": "Reflex et MFG-Unlocker activés",
+  "Check DLSS 5 runtime": "Vérifier le composant DLSS 5",
   "Runtimes verified": "Composants vérifiés",
   "Shaders ready": "Shaders prêts",
   "Shaders · Preparing": "Shaders · Préparation en cours",

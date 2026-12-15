@@ -279,3 +279,18 @@ test('N05 presets describe, write and match the effective values with pinned fra
     assert.match(feedback.at(-1), /2×/)
   }
 })
+
+test('NR package review replaces verified and preserves pending and unchecked states', () => {
+  const s = fixture()
+  const plan = { recommended: [{}], pending: [], reviewNr: 'dlss-nr' }
+  s.selectedRuntimes = () => plan
+  assert.doesNotMatch(s.renderFactsBarInner(), /Check DLSS 5 runtime/)
+  s.runtimesChecked = true
+  const html = s.renderFactsBarInner()
+  assert.match(html, /Check DLSS 5 runtime/)
+  assert.match(html, /data-review-runtime="dlss-nr"/)
+  assert.doesNotMatch(html, /Runtimes verified/)
+  plan.pending.push({})
+  assert.match(s.renderFactsBarInner(), /Runtimes · 1 pending/)
+  assert.doesNotMatch(s.renderFactsBarInner(), /data-review-runtime/)
+})

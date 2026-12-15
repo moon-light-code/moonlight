@@ -1537,6 +1537,7 @@ export default {
   "Preset": "预设",
   "Press F9 in game for the performance overlay.": "在游戏中按 F9 打开性能监控面板。",
   "Reflex and MFG-Unlocker on": "已开启 Reflex 和 MFG-Unlocker",
+  "Check DLSS 5 runtime": "检查 DLSS 5 运行库",
   "Runtimes verified": "运行库已校验",
   "Shaders ready": "着色器已就绪",
   "Shaders · Preparing": "着色器 · 正在准备",

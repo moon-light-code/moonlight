@@ -1592,6 +1592,7 @@ export default {
   "Preset": "Профиль",
   "Press F9 in game for the performance overlay.": "Нажмите F9 в игре, чтобы открыть панель производительности.",
   "Reflex and MFG-Unlocker on": "Reflex и MFG-Unlocker включены",
+  "Check DLSS 5 runtime": "Проверить компонент DLSS 5",
   "Runtimes verified": "Компоненты проверены",
   "Shaders ready": "Шейдеры готовы",
   "Shaders · Preparing": "Шейдеры · Подготовка",
