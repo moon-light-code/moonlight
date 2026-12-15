@@ -138,7 +138,7 @@ pub use lower::{
     set_host_nvidia, promote_bindings_enabled, root_budget_guard, with_promote_cbvs_disabled,
 };
 pub use lower::{bvh_fences_enabled, coherent_views_enabled, heap_first_lane_enabled, host_is_amd, set_host_amd};
-pub use lower::{host_is_rdna2, set_host_rdna2};
+pub use lower::{host_is_rdna2, host_is_wine, set_host_rdna2, set_host_wine};
 pub use rect::rect_list_gs;
 pub use shader::{
     BYTES_IN_HEAP, CONSTANTS_IN_HEAP, CONSTANTS_REACH, MEMORY_FAULTS, MEMORY_PAGES,
@@ -821,8 +821,16 @@ pub fn no_live_quads() -> bool {
     match std::env::var("LARP_NO_LIVE_QUADS").ok().as_deref().map(str::trim) {
         Some("1") => true,
         Some("0") => false,
-        _ => lower::host_is_amd(),
+        _ => no_live_quads_default(
+            lower::host_is_amd(),
+            lower::host_is_rdna2(),
+            lower::host_is_wine(),
+        ),
     }
+}
+
+fn no_live_quads_default(amd: bool, rdna2: bool, wine: bool) -> bool {
+    amd && !(rdna2 && wine)
 }
 
 /// [from larp #3535] `LARP_KILLS_GO_ON`: of the pixel programs [`no_live_quads`] takes, those
@@ -2373,5 +2381,19 @@ mod paired_retry_tests {
         }));
         let result = paired_or_refused(Ok(host_shader()), paired, 0x1234, false);
         assert!(matches!(result, Ok(shader) if shader.stage == HwStage::Cs));
+    }
+}
+
+#[cfg(test)]
+mod no_live_quads_tests {
+    use super::no_live_quads_default;
+
+    #[test]
+    fn rdna2_under_wine_uses_native_live_quads_while_windows_amd_keeps_workaround() {
+        assert!(!no_live_quads_default(false, false, false));
+        assert!(no_live_quads_default(true, false, false));
+        assert!(no_live_quads_default(true, true, false));
+        assert!(no_live_quads_default(true, false, true));
+        assert!(!no_live_quads_default(true, true, true));
     }
 }

@@ -277,14 +277,34 @@ fn hash_source_normalized(hash: &mut blake3::Hasher, source: &str) {
 // Include the *effective* kill policy, which varies by Radeon generation
 // even when the environment is identical (vodka-rdna 48f5910).
 pub(crate) fn hash_amd_settings(hash: &mut blake3::Hasher) {
-    if larp_shader::emit::host_is_amd() {
+    hash_amd_settings_with(
+        hash,
+        larp_shader::emit::host_is_amd(),
+        larp_shader::emit::host_is_rdna2(),
+        larp_shader::emit::no_live_quads(),
+        larp_shader::emit::kills_go_on_key().as_deref(),
+    );
+}
+
+fn hash_amd_settings_with(
+    hash: &mut blake3::Hasher,
+    amd: bool,
+    rdna2: bool,
+    no_live_quads: bool,
+    kills_go_on: Option<&str>,
+) {
+    if amd {
         hash.update(b"amd");
         // RDNA 2 needs per-lane descriptor indices in one additional program,
         // even if a kill-policy override makes both generations look identical.
-        hash.update(&[larp_shader::emit::host_is_rdna2() as u8]);
-        if let Some(value) = larp_shader::emit::kills_go_on_key() {
+        hash.update(&[rdna2 as u8]);
+        if let Some(value) = kills_go_on {
             hash.update(b"LARP_KILLS_GO_ON=");
             hash.update(value.as_bytes());
+            hash.update(&[0]);
+        }
+        if !no_live_quads {
+            hash.update(b"LARP_NO_LIVE_QUADS=0");
             hash.update(&[0]);
         }
     }
@@ -1386,5 +1406,20 @@ mod tests {
         };
         assert_eq!(decode(&key, &encode(&key, &plain)).as_ref(), Some(&plain));
         assert!(!plain.has_promotions());
+    }
+
+    #[test]
+    fn amd_settings_hash_preserves_windows_key_and_separates_native_live_quads() {
+        let digest = |amd, rdna2, no_live_quads, kills| {
+            let mut h = blake3::Hasher::new();
+            hash_amd_settings_with(&mut h, amd, rdna2, no_live_quads, kills);
+            *h.finalize().as_bytes()
+        };
+        let mut legacy = blake3::Hasher::new();
+        legacy.update(b"amd");
+        legacy.update(&[1u8]);
+        assert_eq!(digest(true, true, true, None), *legacy.finalize().as_bytes());
+        assert_ne!(digest(true, true, true, None), digest(true, true, false, None));
+        assert_eq!(digest(false, false, false, None), *blake3::Hasher::new().finalize().as_bytes());
     }
 }

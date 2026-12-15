@@ -2872,11 +2872,28 @@ impl GlassPolicy {
         amd: bool,
         read: impl FnOnce() -> Result<String, std::env::VarError>,
     ) -> bool {
+        self.skip_with(
+            hash,
+            amd,
+            larp_shader::emit::host_is_rdna2(),
+            larp_shader::emit::host_is_wine(),
+            read,
+        )
+    }
+
+    fn skip_with(
+        &self,
+        hash: &str,
+        amd: bool,
+        rdna2: bool,
+        wine: bool,
+        read: impl FnOnce() -> Result<String, std::env::VarError>,
+    ) -> bool {
         if !amd || !hash.eq_ignore_ascii_case("cad3ecfdcdcf2a7d") {
             return false;
         }
         let device = self.device.load(Ordering::Relaxed);
-        let safe = glass_safe_device(device);
+        let safe = glass_safe_device(device) || (rdna2 && wine);
         // Report what this process actually received on the first glass decision (#1142).
         let asked = self.asked.get_or_init(|| {
             let (asked, setting) = glass_override(read());
@@ -3566,6 +3583,21 @@ mod tests {
                 assert_eq!(policy.skip(glass, true, || value), skip);
                 assert_eq!(policy.skip("cad3ecfdcdcf2a7d", true, || panic!("read twice")), skip);
             }
+        }
+    }
+
+    #[test]
+    fn glass_prepass_compiles_on_rdna2_under_wine_unless_overridden() {
+        let glass = "cad3ecfdcdcf2a7d";
+        for (rdna2, wine, env, expected_skip) in [
+            (true, true, Err(std::env::VarError::NotPresent), false),
+            (true, true, Ok("0".into()), true),
+            (true, false, Err(std::env::VarError::NotPresent), true),
+            (false, true, Err(std::env::VarError::NotPresent), true),
+        ] {
+            let policy = GlassPolicy::default();
+            policy.device.store(0x73BF, Ordering::Relaxed);
+            assert_eq!(policy.skip_with(glass, true, rdna2, wine, || env), expected_skip);
         }
     }
 
