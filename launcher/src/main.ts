@@ -96,6 +96,7 @@ import './mods.css'
 import './theme.css'
 import './style.css'
 import './shell.css'
+import './desktop.css'
 
 function wireEvents(): void {
   app.addEventListener('click', async event => {

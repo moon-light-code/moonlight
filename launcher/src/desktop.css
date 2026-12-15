@@ -1,0 +1,209 @@
+/* A common leading edge for page headings, labels and section dividers. */
+:root {
+  --gutter: clamp(20px, 3.2vw, 40px);
+  --selected-ink: color-mix(in srgb, var(--accent) 72%, var(--fg));
+  --r: 6px;
+  --r-in: 4px;
+}
+:root[data-theme="ember"] {
+  --frame: color-mix(in srgb, var(--bg) 78%, #191c28);
+  --page: color-mix(in srgb, var(--bg-elevated) 74%, #1b2030);
+  --raise: color-mix(in srgb, var(--surface) 74%, #353c4d);
+  --raise-hi: color-mix(in srgb, var(--surface-hover) 70%, #40465a);
+  --well: color-mix(in srgb, var(--bg) 75%, #222638);
+}
+
+/* Keep the whole rail available in short windows. The launch controls
+   stay outside the scroller, on the same axis as the setting values. */
+.app-frame {
+  display: grid;
+  grid-template:
+    "caption caption" var(--titlebar-height)
+    "nav workspace" minmax(0, 1fr)
+    "nav actions" var(--footer-height) / var(--rail-width) minmax(0, 1fr);
+}
+.titlebar { grid-area: caption; }
+.win-btn { color: var(--fg-muted); }
+.shell { display: contents; }
+.rail { grid-area: nav; border-inline-end: 1px solid var(--line); }
+.workspace { grid-area: workspace; border-radius: 0; }
+.actionbar {
+  grid-area: actions;
+  background: var(--page);
+  padding-inline: var(--gutter);
+  min-width: 0;
+}
+#launch-menu { inset-inline-end: var(--gutter); }
+#update-menu { bottom: 72px; }
+.launch-group .btn-launch { min-width: 164px; }
+.btn.primary:hover:not(:disabled), .notice, .callout, .update-banner { box-shadow: none; }
+.canvas-inner { padding: 24px var(--gutter) 16px; margin-inline: auto; }
+.page-title { font-size: 26px; font-weight: 720; letter-spacing: -.02em; }
+
+/* Keep the attribution visible without a second large title. */
+.rail-nav { padding-block-start: 16px; }
+.rail-footer .wordmark {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 0 12px;
+  color: var(--fg-muted);
+}
+.rail-footer .wordmark-name { font-size: 13px; color: inherit; }
+.rail-footer .wordmark-by {
+  color: inherit;
+  background: transparent;
+  padding: 0;
+  font-weight: 550;
+  letter-spacing: .04em;
+  font-size: 10px;
+}
+.nav-item { padding-inline: 12px; gap: 12px; font-size: 14px; font-weight: 550; }
+.nav-item > svg { width: 18px; height: 18px; }
+.rail-nav .nav-item[aria-selected="true"] { color: var(--selected-ink); background: var(--accent-soft); }
+.rail-link, .rail-link.kofi { background: transparent; color: var(--fg); }
+.rail-link:hover, .rail-link.kofi:hover { background: var(--raise); }
+.rail-link-icon {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  background: var(--link-bg);
+  color: var(--link-fg);
+}
+.rail-link:hover .rail-link-icon { background: var(--link-hi); }
+.rail-link-icon svg, .rail-link.kofi .rail-link-icon svg { width: 18px; height: 18px; }
+.rail-link-text strong { font-weight: 600; }
+.rail-link-text small { color: var(--fg-muted); font-weight: 500; }
+.rail-footer { border-top: 1px solid var(--line); padding-top: 12px; }
+.rail-update-btn:not(.has-update):not(:hover) { background: transparent; }
+.rail-update-ver { font-weight: 600; }
+.rail-update-label { white-space: normal; overflow-wrap: anywhere; line-height: 1.25; }
+
+/* The embedded wordmark must stay readable in both layout directions.
+   Keep the page heading available to assistive technology. */
+@media (min-height: 521px) and (forced-colors: none) {
+  .page-head:has(.play-cover) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 20px;
+    margin-block: -24px 8px;
+  }
+  .page-head:has(.play-cover)::before {
+    content: "";
+    width: calc(100% + 2 * var(--gutter));
+    flex: none;
+    aspect-ratio: 5 / 1;
+    margin-inline: calc(-1 * var(--gutter));
+    margin-bottom: 8px;
+    background: url(./coast.webp) center 68% / cover no-repeat;
+  }
+  .play-cover {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .play-cover + .page-meta {
+    margin-block: 0;
+    margin-inline-end: auto;
+    font-size: 13px;
+    font-weight: 600;
+  }
+}
+.facts-bar { gap: 4px 16px; margin-top: 0; }
+.fact-item { min-height: 28px; padding: 4px 0; font-size: 13px; }
+.fact-item.clickable:hover { text-decoration: underline; text-underline-offset: 4px; }
+.fact-item .dot { width: 6px; height: 6px; flex: none; }
+.fact-item:has(.warn) { color: var(--warn); }
+
+/* A flat list of preferences. State belongs to the selected option only. */
+.quick-card .section-head { min-height: 40px; padding: 0; flex-wrap: wrap; gap: 4px 12px; }
+.quick-card .section-title, .card-title {
+  font-size: 16px;
+  font-weight: 680;
+  color: var(--fg);
+  letter-spacing: 0;
+  text-transform: none;
+}
+.quick-card .link-btn { font-weight: 550; }
+.quick-item { min-height: 52px; }
+.quick-item:last-child, .settings-group .setting-row:last-child { border-bottom: 0; }
+.quick-label, .setting-label, .runtime-title { font-size: 14px; font-weight: 600; }
+.quick-hint, .setting-desc { font-size: 13px; line-height: 1.45; }
+.quick-pair .select-wrap:has(#quick-upscaler-mode) { width: 212px; }
+.segmented { background: transparent; padding: 0; gap: 2px; }
+.seg-btn { min-height: 32px; padding-inline: 10px; font-weight: 550; }
+.seg-btn[aria-checked="true"] {
+  background: var(--accent-soft);
+  color: var(--selected-ink);
+  font-weight: 680;
+}
+.input, .select-native { font-weight: 540; background: var(--raise); }
+.input::placeholder, .select-chevron { color: var(--fg-muted); opacity: 1; }
+.input:hover:enabled, .select-native:hover:enabled { background: var(--raise-hi); }
+.settings-sections button { min-height: 34px; font-size: 13px; font-weight: 550; }
+.settings-sections button[aria-selected="true"] { color: var(--fg); font-weight: 700; }
+.settings-sections small { margin-inline-start: 4px; }
+.settings-tools .btn:not(:hover):not([aria-pressed="true"]) { background: transparent; }
+.settings-tools b, .settings-sections b { color: var(--selected-ink); }
+
+/* System uses a hardware summary followed by a single list, with a
+   quieter heading for the recommended / optional subgroups. */
+.system-hardware, .saves-page .save-current, .mod-folder, .setup-pc-note {
+  padding-inline: 0;
+  background: transparent;
+  border-radius: 0;
+}
+.system-hardware { padding-block: 4px 12px; gap: 16px; }
+.system-hardware dd { font-size: 15px; font-weight: 620; }
+.system-page > section, #runtime-section { margin-block-start: 8px; }
+#runtime-section > .card-head { border-bottom: 0; padding-block-end: 0; }
+#runtime-section section .card-title { font-size: 13px; font-weight: 600; color: var(--fg-muted); }
+#runtime-section .runtime-title-line .dot:not(.live) { display: none; }
+#runtime-section .runtime-detail, #runtime-section .runtime-files-note { padding-inline-start: 0; margin-inline-start: 0; }
+#runtime-section .component-status { font-weight: 550; }
+#runtime-section .runtime-row .component-status[data-status="Verified"] { color: var(--fg-muted); }
+#runtime-section .component-status[data-status="Missing"] { color: var(--fg-muted); }
+#runtime-section .runtime-actions .btn:not(.primary):not(:hover) { background: transparent; }
+.runtime-row .runtime-actions .component-more { font-size: 20px; }
+.mod-row { padding-inline: 0; }
+.mod-warning { border: 0; color: var(--warn); }
+
+@media (max-width: 980px) {
+  .rail-update-btn { padding-inline: 6px; gap: 4px; }
+  .rail-update-label { font-size: 12px; }
+  .quick-item .quick-copy { flex-basis: 140px; }
+  .quick-pair .seg-btn { padding-inline: 7px; }
+  html[dir="rtl"] .quick-pair .select-wrap:has(#quick-upscaler-mode) { width: 232px; }
+}
+@media (max-width: 820px) {
+  .nav-item, .rail-link { padding: 0; }
+  .rail-footer .wordmark { display: none; }
+}
+@container rail (max-height: 480px) {
+  .rail-nav { padding-block-start: 4px; }
+  .rail-link, .rail-update-btn { min-height: 36px; }
+  .rail-links { margin-bottom: 0; }
+  .rail-link-text small { display: none; }
+}
+@media (max-height: 680px) {
+  .quick-item { min-height: 50px; }
+  .canvas-inner { padding-block-end: 6px; }
+  .quick-card .section-head { min-height: 32px; }
+  .page-head:has(.play-cover)::before { aspect-ratio: 5.4 / 1; margin-bottom: 6px; }
+}
+@media (max-height: 520px) {
+  .canvas-inner { padding-block: 12px; }
+  .page-head { margin-bottom: 8px; }
+  .page-title { font-size: 22px; }
+}
+@media (forced-colors: active) {
+  .nav-item[aria-selected="true"] { outline: 2px solid Highlight; outline-offset: -2px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .nav-item, .seg-btn, .rail-link, .switch-track, .switch-track::after { transition: none; }
+}
