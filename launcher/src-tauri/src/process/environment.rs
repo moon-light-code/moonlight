@@ -57,6 +57,17 @@ pub(super) fn overlay_theme_env(theme: &config::Theme) -> String {
     parts.join(";")
 }
 
+/// The language the overlay draws its own menu in, taken from the launcher's
+/// `language` setting. `auto` is resolved to the system display language so the
+/// overlay and the launcher never disagree; anything but Simplified Chinese
+/// leaves the overlay English.
+pub(super) fn overlay_language(config: &Config) -> String {
+    match config.language.as_str() {
+        "" | "auto" => crate::config::system_language().unwrap_or_else(|| "en".into()),
+        other => other.to_owned(),
+    }
+}
+
 /// The `LARP_*` variables `prepare_command` sets (or leaves unset on purpose) from the
 /// launcher's settings. The settings page's own launch keys (`SETTINGS` entries with an `env`,
 /// such as `LARP_RESOLUTION`) are managed too, through [`is_managed_larp_env`].
@@ -73,6 +84,7 @@ pub(super) const MANAGED_LARP_ENV_KEYS: &[&str] = &[
     "LARP_STREAMLINE_DIR",
     "LARP_MNK_BINDINGS",
     "LARP_OVERLAY_THEME",
+    "LARP_UI_LANG",
     "LARP_XESS_FG",
     "LARP_MFG_UNLOCKER",
     "LARP_DLSS_PRESET",
@@ -261,6 +273,10 @@ pub(super) fn build(
             child.env("LARP_MNK_BINDINGS", bindings);
         }
         child.env("LARP_OVERLAY_THEME", overlay_theme_env(&config.theme));
+        // The overlay follows the launcher's language. "System default" is read
+        // as the Windows display language; only Simplified Chinese turns the
+        // Chinese overlay on, every other answer keeps the English one.
+        child.env("LARP_UI_LANG", overlay_language(config));
     }
 
     // Balanced looks up Play's warm manifest before checking previously drawn shaders.
