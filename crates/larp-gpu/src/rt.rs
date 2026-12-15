@@ -79,6 +79,15 @@
 //! (`shader_replace`, `positions` in its `.views`) reads both through root UAVs
 //! ([`SLOT_POOL`], [`SLOT_INSTANCES`]).
 //!
+//! In a `diagnostics` build the debug report splits same-call reuse by decoder.
+//! Packed refit counts use the final BLAS build flags. Output bytes sum the
+//! aligned slots of actual dispatches on those refits. No bytes are cached for
+//! reuse across calls. These counts include recordings a caller later abandons.
+//! With `LARP_CARD_TIMES=1`, compare the two decoder passes on the same route.
+//! Their queue times include full builds and only cover lists that land. A
+//! missed decoder boundary suppresses both times on that queue for the report.
+//! Repeated addresses alone cannot prove reuse is safe.
+//!
 //! **Memory where it is used.** The blocks of the title's structure memory and the positions'
 //! pool are named by addresses that must not change, and are used in a small part of their
 //! size: each is a reserved buffer whose memory is mapped chunk by chunk where it is used
@@ -668,9 +677,6 @@ const C_DECODED: usize = 12;
 /// Geometries of vertex format 16 decoded, and their vertices.
 const C_POSITIONS: usize = 13;
 const C_POSITION_VERTICES: usize = 14;
-/// Decoder dispatches saved by sharing the preceding result in the same call.
-#[cfg(feature = "diagnostics")]
-static DECODES_REUSED: AtomicU64 = AtomicU64::new(0);
 /// The title's build, rehydrate and copy calls.
 const C_CALL_BUILDS: usize = 15;
 const C_CALL_REHYDRATES: usize = 16;
@@ -742,9 +748,25 @@ const C_SCRATCH_UNALIGNED: usize = 51;
 const C_UPDATE_RESIZED: usize = 52;
 /// Compaction requests made as full-size clones for NVIDIA under Wine.
 const C_COMPACT_WHOLE: usize = 53;
+// Recorded work, including command lists that might never be submitted (#1986).
+#[cfg(feature = "diagnostics")]
+const C_INDEX_REUSED: usize = C_COMPACT_WHOLE + 1;
+#[cfg(feature = "diagnostics")]
+const C_POSITION_REUSED: usize = C_INDEX_REUSED + 1;
+#[cfg(feature = "diagnostics")]
+const C_PACKED_REFITS: usize = C_POSITION_REUSED + 1;
+#[cfg(feature = "diagnostics")]
+const C_REFIT_DECODED: usize = C_PACKED_REFITS + 1;
+#[cfg(feature = "diagnostics")]
+const C_REFIT_REUSED: usize = C_REFIT_DECODED + 1;
+#[cfg(feature = "diagnostics")]
+const C_REFIT_BYTES: usize = C_REFIT_REUSED + 1;
 /// Refusals of a build by [`Refusal`], from here; then prebuilds answered 0, by [`Refusal`],
 /// from [`C_PREBUILD_ZERO`].
-const C_REFUSED: usize = 54;
+#[cfg(feature = "diagnostics")]
+const C_REFUSED: usize = C_REFIT_BYTES + 1;
+#[cfg(not(feature = "diagnostics"))]
+const C_REFUSED: usize = C_COMPACT_WHOLE + 1;
 /// Structure buffers made before streamed memory's range was reserved that meet it
 /// ([`window_opened`]; a total, not a count since the last report).
 static MET_AT_OPEN: AtomicU64 = AtomicU64::new(0);
@@ -3242,6 +3264,8 @@ struct Job {
     geometries: Vec<D3D12_RAYTRACING_GEOMETRY_DESC>,
     /// Bottom level: packed index buffers to decode (geometry, source, triangles, corner swap, ib bytes).
     decodes: Vec<(usize, (u64, u64), u32, bool, u32)>,
+    #[cfg(feature = "diagnostics")]
+    index_work: IndexWork,
     /// Bottom level: quantised positions (vertex format 16) to decode (geometry, source of the
     /// header and vertices, vertices, stride).
     positions: Vec<(usize, (u64, u64), u32, u32)>,
@@ -3766,6 +3790,8 @@ fn job(dest: u64, inputs: u64) -> Option<Job> {
         count,
         geometries: Vec::new(),
         decodes: Vec::new(),
+        #[cfg(feature = "diagnostics")]
+        index_work: IndexWork::default(),
         positions: Vec::new(),
         transforms: Vec::new(),
         instances: None,
@@ -4656,21 +4682,62 @@ mod indexed_table_tests {
 /// Never carry this across calls: even an in-place refit can change the bytes
 /// behind the same address, and other lists may run in a different order.
 #[derive(Default)]
-struct LastDecode<const N: usize>(Option<(u64, [u32; N], u64)>);
+struct LastDecode<const N: usize> {
+    last: Option<(u64, [u32; N], u64)>,
+    #[cfg(feature = "diagnostics")]
+    reused: u64,
+}
 
 impl<const N: usize> LastDecode<N> {
     fn output(&mut self, source: u64, constants: [u32; N], next: u64, dispatch: impl FnOnce()) -> u64 {
-        if let Some((old, params, output)) = self.0
+        if let Some((old, params, output)) = self.last
             && old == source
             && params == constants
         {
             #[cfg(feature = "diagnostics")]
-            DECODES_REUSED.fetch_add(1, Ordering::Relaxed);
+            {
+                self.reused += 1;
+            }
             return output;
         }
         dispatch();
-        self.0 = Some((source, constants, next));
+        self.last = Some((source, constants, next));
         next
+    }
+}
+
+#[cfg(feature = "diagnostics")]
+pub(crate) const INDEX_DECODE_ZONE: &str = "layer: packed index decoding";
+#[cfg(feature = "diagnostics")]
+pub(crate) const POSITION_DECODE_ZONE: &str = "layer: quantised position decoding";
+
+/// Packed index outputs dispatched for one job. No addresses or contents
+/// survive the recording call. A shared result still reserves its output slot.
+#[cfg(feature = "diagnostics")]
+#[derive(Default)]
+struct IndexWork {
+    dispatches: u64,
+    reused: u64,
+    bytes: u64,
+}
+
+#[cfg(feature = "diagnostics")]
+impl IndexWork {
+    fn dispatch(&mut self, triangles: u32) {
+        self.dispatches += 1;
+        self.bytes += decoded_indices(triangles);
+    }
+
+    // Use the recorded flags, after any promotion to a full build. Only
+    // bottom levels have packed geometries. This does not prove input stability.
+    fn count_refit(&self, counts: &[AtomicU64], flags: u32) {
+        if flags & PERFORM_UPDATE == 0 || (self.dispatches == 0 && self.reused == 0) {
+            return;
+        }
+        counts[C_PACKED_REFITS].fetch_add(1, Ordering::Relaxed);
+        counts[C_REFIT_DECODED].fetch_add(self.dispatches, Ordering::Relaxed);
+        counts[C_REFIT_REUSED].fetch_add(self.reused, Ordering::Relaxed);
+        counts[C_REFIT_BYTES].fetch_add(self.bytes, Ordering::Relaxed);
     }
 }
 
@@ -4848,9 +4915,13 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
         let mut at = 0u64;
         let mut indices = LastDecode::default();
         if jobs.iter().any(|j| !j.decodes.is_empty()) {
+            #[cfg(feature = "diagnostics")]
+            crate::cardzones::own(l, INDEX_DECODE_ZONE);
             ready.decode.bind(l);
         }
         for job in &mut jobs {
+            #[cfg(feature = "diagnostics")]
+            let reused_before = indices.reused;
             for &(g, (source, bias), triangles, swap, ib_bytes) in &job.decodes {
                 // SAFETY: geometry() produces only triangle descriptions.
                 let vertex_count = unsafe { job.geometries[g].Anonymous.Triangles.VertexCount };
@@ -4864,12 +4935,21 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
                         l.list.Dispatch(triangles.div_ceil(2).div_ceil(64).max(1), 1, 1);
                     }
                     C[C_DECODED].fetch_add(1, Ordering::Relaxed);
+                    #[cfg(feature = "diagnostics")]
+                    job.index_work.dispatch(triangles);
                 });
                 job.geometries[g].Anonymous.Triangles.IndexBuffer = gpu;
                 at += decoded_indices(triangles);
             }
+            #[cfg(feature = "diagnostics")]
+            {
+                // A zero-byte batch skips this loop. Only actual hits count.
+                job.index_work.reused = indices.reused - reused_before;
+            }
         }
         if jobs.iter().any(|j| !j.positions.is_empty()) {
+            #[cfg(feature = "diagnostics")]
+            crate::cardzones::own(l, POSITION_DECODE_ZONE);
             ready.positions.bind(l);
         }
         let mut positions = LastDecode::default();
@@ -4889,6 +4969,16 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
                 });
                 job.geometries[g].Anonymous.Triangles.VertexBuffer.StartAddress = gpu;
                 at += (u64::from(vertices) * 12).next_multiple_of(256);
+            }
+        }
+        #[cfg(feature = "diagnostics")]
+        {
+            crate::cardzones::own(l, "layer: ray-tracing input preparation");
+            if indices.reused != 0 {
+                C[C_INDEX_REUSED].fetch_add(indices.reused, Ordering::Relaxed);
+            }
+            if positions.reused != 0 {
+                C[C_POSITION_REUSED].fetch_add(positions.reused, Ordering::Relaxed);
             }
         }
         passes = true;
@@ -5321,6 +5411,12 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
                 InfoType: D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_COMPACTED_SIZE,
             });
             l4.BuildRaytracingAccelerationStructure(desc, info.as_ref().map(std::slice::from_ref));
+            #[cfg(feature = "diagnostics")]
+            {
+                jobs[*k]
+                    .index_work
+                    .count_refit(&C, desc.Inputs.Flags.0 as u32);
+            }
         }
         // Also order the shared position/instance pool, counters, title scratch
         // and later title writes to inputs read here, including on rehydrate.
@@ -5482,6 +5578,88 @@ mod build_batch_tests {
         let mut refit = LastDecode::default();
         assert_eq!(refit.output(0x1000, params, 0xa000, || calls += 1), 0xa000);
         assert_eq!(calls, 3);
+    }
+
+    #[cfg(feature = "diagnostics")]
+    #[test]
+    fn decoder_reuse_is_local_to_each_pass_and_recording() {
+        let mut decoded = Vec::new();
+        // Abandon the first recording, then build and refit after rewriting the same source.
+        for contents in [1, 2, 3] {
+            let mut indices = LastDecode::default();
+            let mut positions = LastDecode::default();
+            let params = [43, 0, 0, 128, 1024];
+            indices.output(0x1000, params, 0x8000, || decoded.push(contents));
+            indices.output(0x1000, params, 0x8200, || panic!("duplicate index decode"));
+            for next in [0x8400, 0x8500, 0x8600] {
+                positions.output(0x2000, [16, 12, 0, 0], next, || {});
+            }
+            assert_eq!((indices.reused, positions.reused), (1, 2));
+        }
+        assert_eq!(decoded, [1, 2, 3]);
+    }
+
+    #[test]
+    fn decoder_counters_fit_between_compaction_and_refusals() {
+        #[cfg(feature = "diagnostics")]
+        assert_eq!(
+            [
+                super::C_INDEX_REUSED,
+                super::C_POSITION_REUSED,
+                super::C_PACKED_REFITS,
+                super::C_REFIT_DECODED,
+                super::C_REFIT_REUSED,
+                super::C_REFIT_BYTES,
+                super::C_REFUSED,
+            ],
+            std::array::from_fn(|i| super::C_COMPACT_WHOLE + 1 + i),
+        );
+        #[cfg(not(feature = "diagnostics"))]
+        assert_eq!(super::C_REFUSED, super::C_COMPACT_WHOLE + 1);
+    }
+
+    #[cfg(feature = "diagnostics")]
+    #[test]
+    fn packed_refits_count_only_dispatched_output_slots() {
+        use super::{IndexWork, PERFORM_UPDATE, resolved_build_flags};
+        use std::sync::atomic::{AtomicU64, Ordering};
+        let counts = [const { AtomicU64::new(0) }; super::C_REFUSED];
+        let read = || {
+            [
+                super::C_PACKED_REFITS,
+                super::C_REFIT_DECODED,
+                super::C_REFIT_REUSED,
+                super::C_REFIT_BYTES,
+            ]
+            .map(|i| counts[i].load(Ordering::Relaxed))
+        };
+        let source = Some((false, true, 1, 7));
+        let resolve = |sig| resolved_build_flags(1 | PERFORM_UPDATE, source, false, sig, false);
+        let mut indices = LastDecode::default();
+        let mut work = IndexWork::default();
+        for (triangles, next) in [(1, 0x8000), (43, 0x8100), (43, 0x8300)] {
+            indices.output(0x1000, [triangles, 0, 0, 128, 1024], next, || {
+                work.dispatch(triangles)
+            });
+        }
+        work.reused = indices.reused;
+        work.count_refit(&counts, 1);
+        work.count_refit(&counts, resolve(8)); // Layout change promotes the update to a full build.
+        // A zero-byte batch skips decoding even with packed geometries.
+        assert_eq!(super::decoded_indices(0), 0);
+        IndexWork::default().count_refit(&counts, resolve(7));
+        assert_eq!(read(), [0; 4]);
+        work.count_refit(&counts, resolve(7));
+        assert_eq!(read(), [1, 2, 1, 256 + 512]);
+
+        let mut shared = IndexWork::default();
+        let reused_before = indices.reused;
+        indices.output(0x1000, [43, 0, 0, 128, 1024], 0x8500, || {
+            shared.dispatch(43)
+        });
+        shared.reused = indices.reused - reused_before;
+        shared.count_refit(&counts, resolve(7));
+        assert_eq!(read(), [2, 2, 2, 256 + 512]);
     }
 
     #[test]
@@ -7136,7 +7314,18 @@ pub(crate) fn report(frames: f64) {
         lp(L_NO_GEOMETRY),
         lp(L_UNREADABLE),
         lp(L_TAKEN),
-        DECODES_REUSED.swap(0, Ordering::Relaxed) as f64 / frames,
+        per(C_INDEX_REUSED) + per(C_POSITION_REUSED),
+    );
+    tracing::debug!(
+        "  host ray tracing, recorded per frame: packed index reuses {:.2}, position reuses {:.2}; \
+         BLAS refits with packed indices {:.2}, index dispatches on those refits {:.2}, \
+         reuses {:.2}, aligned dispatch output {:.0} bytes",
+        per(C_INDEX_REUSED),
+        per(C_POSITION_REUSED),
+        per(C_PACKED_REFITS),
+        per(C_REFIT_DECODED),
+        per(C_REFIT_REUSED),
+        per(C_REFIT_BYTES),
     );
     {
         let (leases, leased, slabs, slab_bytes, own) = slab_counts();
