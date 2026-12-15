@@ -56,6 +56,7 @@ const MODEL_TYPE_VEHICLE: u8 = 5;
 const VEH_MODEL_TYPE_OFF: u64 = 0x1dc;
 const VEH_TYPE_AIRCRAFT_MASK: u32 = 0x62;
 const VEH_TYPE_BOAT_MASK: u32 = 0x0e00;
+const VEH_TYPE_BICYCLE: u32 = 8;
 
 const PED_COMP_STRIDE: usize = 0x0abb_eecc;
 const PED_COMP_MAP: usize = 0x0abb_eed8;
@@ -127,6 +128,9 @@ pub enum Seat {
     BoatDriver,
     AircraftPilot,
     Passenger,
+    /// Riding a bicycle, which is pedalled with the on-foot controls (A and the
+    /// left stick) and has no throttle on RT.
+    Bicycle,
 }
 
 static BASE: AtomicUsize = AtomicUsize::new(0);
@@ -675,6 +679,7 @@ fn classify_driver_seat(veh_type: Option<u32>) -> Seat {
     match veh_type {
         Some(t) if t <= 31 && (VEH_TYPE_AIRCRAFT_MASK >> t) & 1 != 0 => Seat::AircraftPilot,
         Some(t) if t <= 31 && (VEH_TYPE_BOAT_MASK >> t) & 1 != 0 => Seat::BoatDriver,
+        Some(VEH_TYPE_BICYCLE) => Seat::Bicycle,
         _ => Seat::Driver,
     }
 }
@@ -776,9 +781,10 @@ mod tests {
         for boat in [9, 10, 11] {
             assert_eq!(classify_driver_seat(Some(boat)), Seat::BoatDriver);
         }
-        for land in [0, 2, 7, 8, 12, 13] {
+        for land in [0, 2, 7, 12, 13] {
             assert_eq!(classify_driver_seat(Some(land)), Seat::Driver);
         }
+        assert_eq!(classify_driver_seat(Some(8)), Seat::Bicycle);
         assert_eq!(classify_driver_seat(None), Seat::Driver);
         assert_eq!(classify_driver_seat(Some(99)), Seat::Driver);
     }

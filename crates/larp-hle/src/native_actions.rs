@@ -723,7 +723,7 @@ unsafe extern "C" fn input_update(_regs: *mut Regs) {
             && matches!(seat, Seat::Driver | Seat::BoatDriver))).then_some(seat);
         let vehicle_aim_seat = (cfg.enabled
             && crate::vehicle::keyboard_driving()
-            && matches!(seat, Seat::Driver | Seat::BoatDriver | Seat::Passenger))
+            && matches!(seat, Seat::Driver | Seat::BoatDriver | Seat::Bicycle | Seat::Passenger))
             .then_some(seat);
 
         if cfg.enabled {

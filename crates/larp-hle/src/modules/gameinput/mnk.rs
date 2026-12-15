@@ -2361,6 +2361,12 @@ fn eval_pad(
         };
     }
 
+    // A bicycle has no throttle: W stays on the left stick and the sprint key
+    // taps A to pedal, as on foot. Only its brake is the vehicles' LT.
+    if in_world && seat == Seat::Bicycle {
+        left_trigger = left_trigger.max(move_down);
+    }
+
     // UI input and explicit physical chords bypass gameplay remapping.
     buttons |= ui_pad.buttons;
     left_trigger = left_trigger.max(ui_pad.left_trigger);
@@ -3852,6 +3858,34 @@ mod tests {
             assert_eq!(control_seat(driver, false, false, StickContext::Idle), Seat::None);
             assert_eq!(control_seat(driver, true, true, StickContext::Idle), Seat::None);
         }
+    }
+
+    /// #2653: W sent RT, which a bicycle ignores, until F5 forced on-foot mode.
+    #[test]
+    fn bicycles_pedal_with_the_on_foot_keys_and_keep_the_brake() {
+        let b = stock_bindings();
+        let ride = |seat, vk: u8, sprint| {
+            eval_pad(
+                &b, |key| key == vk, &[ks(vk)], seat, false, false,
+                UiMode::None, PadState::default(), sprint, [0.0; 2], GameplayControls::default(),
+            )
+        };
+        let seat = control_seat(Seat::Bicycle, true, false, StickContext::Idle);
+        assert_eq!(seat, Seat::Bicycle);
+
+        let forward = ride(seat, b'W', A);
+        assert_eq!((forward.left_y, forward.right_trigger), (1.0, 0.0));
+        assert_eq!(forward.buttons & A, A, "the sprint key pedals");
+        assert_eq!(ride(seat, b'S', 0).left_trigger, 1.0);
+        assert_eq!(ride(seat, b'A', 0).left_x, -1.0);
+
+        // Forward is what F5 (the workaround) sends; a car still gets its throttle.
+        let forced = control_seat(Seat::Bicycle, true, true, StickContext::Idle);
+        assert_eq!(forced, Seat::None);
+        assert_eq!(ride(forced, b'W', A), forward);
+        assert_eq!(ride(Seat::Driver, b'W', 0).right_trigger, 1.0);
+        // Keyboard driving off leaves every vehicle on the plain pad mapping.
+        assert_eq!(control_seat(Seat::Bicycle, false, false, StickContext::Idle), Seat::None);
     }
 
     #[test]
