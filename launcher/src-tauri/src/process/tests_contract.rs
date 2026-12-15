@@ -17,6 +17,9 @@ fn fixture(root: &Path) -> Config {
             data_dir: root.join("profile"),
             ..Default::default()
         },
+        // Explicit so the overlay language the launcher hands down is the same
+        // on every machine the tests run on.
+        language: "en".into(),
         ..Default::default()
     }
 }
@@ -66,6 +69,7 @@ fn play() -> Env {
         ("LARP_LAZY_PIPELINES", "0"),
         ("LARP_MNK_BINDINGS", "@/game $ 雪/bindings.ini"),
         ("LARP_OVERLAY_THEME", "ember"),
+        ("LARP_UI_LANG", "en"),
         ("LARP_PERF_OVERLAY", "0"),
         ("LARP_SUBRENDER_WORKERS", "8"),
     ]);
@@ -231,6 +235,7 @@ fn configured_play_and_balanced_have_distinct_environment_contracts() {
         ("LARP_MNK_BINDINGS", "@/custom.ini"),
         ("LARP_NO_TEARING", "1"),
         ("LARP_OVERLAY_THEME", "ember;accent=#abcdef"),
+        ("LARP_UI_LANG", "en"),
         ("LARP_OWNED", "9PN4LLBR8RCH,9PLVSSH8849X"),
         ("LARP_PERF_OVERLAY", "1"),
         ("LARP_SUBRENDER_WORKERS", "5"),
@@ -457,7 +462,7 @@ fn explicit_profile_and_play_probe_have_different_guards_and_environments() {
 // Independent snapshot, including launch settings supplied by the shared title schema.
 const MANAGED: &str = "
     LOG GAME_DIR CACHE_DIR SHADER_REPLACE DATA_DIR DLSS_PATH FSR_PATH XESS_PATH
-    STREAMLINE_DIR MNK_BINDINGS OVERLAY_THEME XESS_FG MFG_UNLOCKER DLSS_PRESET
+    STREAMLINE_DIR MNK_BINDINGS OVERLAY_THEME UI_LANG XESS_FG MFG_UNLOCKER DLSS_PRESET
     DLSS_INT8 DLSS_INT8_DIR OWNED RT SUBRENDER_WORKERS LAZY_PIPELINES PERF_OVERLAY
     HIDE_PIPELINE_BANNER GAME_LANGUAGE ULTRAWIDE MODS_DIR NO_TEARING VSYNC ASYNC_COMPUTE
     WEATHER_FIX DS_TRIGGERS DS_HAPTICS DS_TRIGGER_STRENGTH DS_LIGHTBAR MIP_BIAS
@@ -604,4 +609,18 @@ fn process_status_and_batched_log_payloads() {
             {"source": "stderr", "text": "warning"}
         ])
     );
+}
+
+#[test]
+fn overlay_language_follows_the_launcher_setting() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut config = fixture(temp.path());
+    config.language = "zh-CN".into();
+    assert_eq!(overlay_language(&config), "zh-CN");
+    config.language = "zh-TW".into();
+    assert_eq!(overlay_language(&config), "zh-TW");
+    // "System default" resolves to the display language, and nothing else.
+    config.language = "auto".into();
+    let resolved = crate::config::system_language().unwrap_or_else(|| "en".to_string());
+    assert_eq!(overlay_language(&config), resolved);
 }
