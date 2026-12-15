@@ -298,7 +298,6 @@ thread_local! {
 }
 
 struct File {
-    generation: u64,
     file: std::fs::File,
     // FILE_SHARE_READ excludes writers for this open. Keep the length off
     // the workers' hot path along with the store's file identity.
@@ -313,13 +312,14 @@ struct File {
     /// What the decoded-result store knows it by (`None`: its size and
     /// time could not be read; nothing of it is stored).
     id: Option<store::FileId>,
+    // Drop the handles before reclaiming decoded blocks for this open.
+    generation: inflate_cache::Generation,
 }
 
 impl File {
     fn new(file: std::fs::File, id: Option<store::FileId>) -> Self {
-        static NEXT_OPEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         Self {
-            generation: NEXT_OPEN.fetch_add(1, Ordering::Relaxed),
+            generation: inflate_cache::Generation::new(),
             length: file.metadata().ok().map(|m| m.len()),
             file,
             slots: OnceLock::new(),
