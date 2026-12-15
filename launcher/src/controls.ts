@@ -224,6 +224,12 @@ export const launchFields: LaunchFieldMeta[] = [
     control: 'toggle',
   },
   {
+    key: 'vibrationFollowsInput',
+    label: 'Vibration Follows Input',
+    description: 'Mutes controller vibration while you use keyboard and mouse. Resumes on controller input.',
+    control: 'toggle',
+  },
+  {
     key: 'asyncCompute',
     label: 'Async Compute Queue',
     description: 'Can improve smoothness. Turn off if your graphics driver crashes.',
@@ -517,7 +523,7 @@ export const upscalingTabFields: string[] = [
 ]
 
 /** Game & everyday paths tab (launch preference + core user directories). */
-export const gameTabLaunchFields: string[] = ['gameLanguage', 'autoMinimize', 'skipIntro', 'weatherFix', 'rainFix', 'rain_fix']
+export const gameTabLaunchFields: string[] = ['gameLanguage', 'autoMinimize', 'skipIntro', 'weatherFix', 'rainFix', 'rain_fix', 'vibrationFollowsInput', 'vibration_follows_input']
 export const gameTabPathKeys: (keyof Paths)[] = ['gameDir', 'larpExe', 'dataDir', 'cacheDir', 'bindings']
 
 /** Advanced tuning fields moved cleanly out of everyday tabs. */
@@ -547,6 +553,7 @@ export const advancedOverrideFields: string[] = ['mfgUnlocker', 'ultimateEdition
 /** Friendly player-facing description overrides for common settings.ini fields. */
 export const friendlyDescriptions: Record<string, string> = {
   rain_fix: 'Auto follows the launcher toggle. On or Off overrides it and is saved by F10.',
+  vibration_follows_input: 'Auto follows the launcher toggle. On or Off overrides it and is saved by F10.',
   display_mode: 'Press Alt+Enter to switch between windowed and borderless.',
   hdr: 'Turn on HDR in your display settings first.',
   resolution: '',

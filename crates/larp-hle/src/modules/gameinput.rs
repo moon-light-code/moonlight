@@ -226,6 +226,13 @@ pub fn shutdown() {
 
 pub(crate) fn note_input(input: LastInput) {
     LAST_INPUT.store(input.code(), Ordering::Relaxed);
+    feedback::set_input_muted(input == LastInput::KeyboardMouse);
+}
+
+/// F10's vibration-follows-input choice, re-applied to the device last
+/// used: off unmutes at once.
+pub(crate) fn vibration_follows_changed() {
+    feedback::set_input_muted(last_input() == Some(LastInput::KeyboardMouse));
 }
 
 /// The kind of device the player used last; `None` until any input is seen.
