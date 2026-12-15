@@ -989,6 +989,7 @@ extern "system" fn hook_update_dynamic() {
 
         let mut release_reason: Option<&'static str> = None;
         let mut sync_target: Option<i32> = None;
+        let mut pace_ok = false;
 
         if let Ok(mut wd) = watchdog().lock() {
             let elapsed_sec = wd
@@ -1022,6 +1023,16 @@ extern "system" fn hook_update_dynamic() {
                 }
                 wd.last_story_rank = story_min_rank;
             }
+
+            // The weather pace (`LARP_WEATHER_PACE`): only the game's own schedule, in free roam, with the clock running.
+            pace_ok = clock_running
+                && on_mission == 0
+                && active_presets == 0
+                && force_type < 0
+                && frozen == 0
+                && over_type == -1
+                && !release_in_flight
+                && !script_trans_active;
 
             // Fix 6: Monotonic season reconciliation (never demotes subseasons).
             if PENDING_SEASON_SYNC.load(Ordering::Acquire) {
@@ -1079,12 +1090,184 @@ extern "system" fn hook_update_dynamic() {
             }
         }
 
+        pace_tick(t, &clk, pace_ok);
         if let Some(target_rank) = sync_target {
             sync_season_on_game_thread(t, target_rank);
         }
         if let Some(why) = release_reason {
             release_weather_lock_on_game_thread(t, why);
         }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Weather pace
+// ---------------------------------------------------------------------------
+
+/// The title the weather type table below was traced on (1.0.2.1).
+const PACE_IMAGE: &str = "b99f876b74d4a77f03af5f878223b27bd647b5c35a79d5decd9f716504239e93";
+const PACE_TYPE_COUNT: usize = 0x0AB4_5E80;
+const PACE_TYPES_PTR: usize = 0x0AB4_5EB8;
+const PACE_PREV_TYPE_IDX: usize = 0x0AB4_6190;
+const PACE_NEXT_TYPE_IDX: usize = 0x0AB4_6194;
+/// A weather type's record: its size, and where it names its kind (a pointer
+/// to the kind's name hash; the base types, below 17, are named by their own).
+const PACE_TYPE_STRIDE: usize = 0x38;
+const PACE_TYPE_KIND: usize = 0x30;
+const PACE_FIRST_CYCLE_TYPE: usize = 17;
+/// A step of the game's clock longer than this (game seconds) is a skip
+/// (a sleep, a loaded save), not time that passed.
+const PACE_MAX_STEP_SEC: i64 = 300;
+/// The most the schedule may be owed (game seconds): a long storm is not
+/// followed by more than this much catching up.
+const PACE_MAX_OWED_SEC: f64 = 6.0 * 3600.0;
+/// The most a calm spell is hurried: this much schedule on top of each second.
+const PACE_MAX_EXTRA: f64 = 2.0;
+
+/// The calm kinds (lowercase names, as the game hashes them): only these are
+/// shortened. Rain, storms, fog, overcast and the rest keep their length.
+const PACE_CALM: &[&str] =
+    &["extrasunny", "sunny", "clear", "clearing", "scatteredclouds", "scattered_clouds", "clouds", "neutral"];
+
+static PACE_ARMED: AtomicBool = AtomicBool::new(false);
+
+#[derive(Default)]
+struct PaceState {
+    last_epoch: Option<i64>,
+    owed_sec: f64,
+    given_sec: f64,
+    seen: Option<(i32, i32, bool)>,
+}
+
+static PACE: OnceLock<Mutex<PaceState>> = OnceLock::new();
+
+fn pace_joaat(name: &str) -> u32 {
+    let mut h: u32 = 0;
+    for b in name.bytes() {
+        h = h.wrapping_add(u32::from(b.to_ascii_lowercase()));
+        h = h.wrapping_add(h << 10);
+        h ^= h >> 6;
+    }
+    h = h.wrapping_add(h << 3);
+    h ^= h >> 11;
+    h.wrapping_add(h << 15)
+}
+
+/// `LARP_WEATHER_PACE` (above 1, at most 3; `1.35` is 35% more changes): how
+/// much faster the game's weather schedule runs than its clock, in free roam.
+/// The day and night keep their length. The extra is given only in calm
+/// weather (clear, sunny, light clouds), so those spells are the ones that get
+/// shorter and rain, storms and fog last as long as they did;
+/// `LARP_WEATHER_PACE_ALL=1` gives it in every weather instead.
+fn pace_factor() -> Option<f64> {
+    static FACTOR: OnceLock<Option<f64>> = OnceLock::new();
+    *FACTOR.get_or_init(|| {
+        let text = std::env::var("LARP_WEATHER_PACE").ok()?;
+        match text.trim().parse::<f64>() {
+            Ok(f) if f > 1.0 && f <= 3.0 => Some(f),
+            Ok(f) => {
+                if f != 1.0 {
+                    tracing::warn!("weather pace: LARP_WEATHER_PACE={f} is not above 1 and at most 3; left off");
+                    println!("weather        pace left off: LARP_WEATHER_PACE={f} is not above 1 and at most 3");
+                }
+                None
+            }
+            Err(e) => {
+                tracing::warn!("weather pace: LARP_WEATHER_PACE={text:?} is not a number ({e}); left off");
+                println!("weather        pace left off: LARP_WEATHER_PACE={text:?} is not a number ({e})");
+                None
+            }
+        }
+    })
+}
+
+fn pace_all() -> bool {
+    static ALL: OnceLock<bool> = OnceLock::new();
+    *ALL.get_or_init(|| parse_enabled(std::env::var("LARP_WEATHER_PACE_ALL").ok().as_deref()))
+}
+
+/// The kind (name hash) of weather type `idx`, if the table has it.
+unsafe fn pace_kind(t: &At, idx: i32) -> Option<u32> {
+    let table = unsafe { get::<usize>(t.g(PACE_TYPES_PTR)) };
+    let count = unsafe { get::<u32>(t.g(PACE_TYPE_COUNT)) } as usize;
+    let idx = usize::try_from(idx).ok()?;
+    if table == 0 || idx >= count.min(512) {
+        return None;
+    }
+    let rec = table + idx * PACE_TYPE_STRIDE;
+    let named = unsafe { get::<usize>(rec + PACE_TYPE_KIND) };
+    if named != 0 {
+        return Some(unsafe { get::<u32>(named) });
+    }
+    (idx < PACE_FIRST_CYCLE_TYPE).then(|| unsafe { get::<u32>(rec) })
+}
+
+/// Whether the sky is calm: the type it comes from, and the one it goes to
+/// (when there is one), are both calm kinds.
+unsafe fn pace_calm(t: &At, prev: i32, next: i32) -> bool {
+    static CALM: OnceLock<Vec<u32>> = OnceLock::new();
+    let calm = CALM.get_or_init(|| PACE_CALM.iter().map(|n| pace_joaat(n)).collect());
+    let is_calm = |idx: i32| unsafe { pace_kind(t, idx) }.is_some_and(|k| calm.contains(&k));
+    is_calm(prev) && (next < 0 || is_calm(next))
+}
+
+/// One step of the weather pace, on the title's thread after its weather
+/// update. `ok`: free roam, the game's own schedule, the clock running.
+unsafe fn pace_tick(t: &At, clk: &DateTime, ok: bool) {
+    if !PACE_ARMED.load(Ordering::Acquire) {
+        return;
+    }
+    let Some(factor) = pace_factor() else { return };
+    let mut p = match PACE.get_or_init(|| Mutex::new(PaceState::default())).lock() {
+        Ok(p) => p,
+        Err(e) => {
+            tracing::warn!("weather pace: its state was left locked by a panic ({e}); carrying on with it");
+            e.into_inner()
+        }
+    };
+    let now_sec = i64::from(unsafe { t.epoch_seconds(clk, 1970) });
+    let step = p.last_epoch.map(|prev| now_sec - prev);
+    p.last_epoch = Some(now_sec);
+    let Some(step) = step else { return };
+    if !ok || step <= 0 || step > PACE_MAX_STEP_SEC {
+        return;
+    }
+    let prev = unsafe { get::<i32>(t.g(PACE_PREV_TYPE_IDX)) };
+    let next = unsafe { get::<i32>(t.g(PACE_NEXT_TYPE_IDX)) };
+    let calm = pace_all() || unsafe { pace_calm(t, prev, next) };
+    if p.seen != Some((prev, next, calm)) {
+        p.seen = Some((prev, next, calm));
+        let prev_kind = unsafe { pace_kind(t, prev) }.unwrap_or(0);
+        let next_kind = unsafe { pace_kind(t, next) }.unwrap_or(0);
+        tracing::info!(
+            prev,
+            next,
+            prev_kind = format_args!("{prev_kind:#010x}"),
+            next_kind = format_args!("{next_kind:#010x}"),
+            hurried = calm,
+            owed_min = format_args!("{:.1}", p.owed_sec / 60.0),
+            given_min = format_args!("{:.1}", p.given_sec / 60.0),
+            "weather pace: the sky changed"
+        );
+    }
+    p.owed_sec = (p.owed_sec + step as f64 * (factor - 1.0)).min(PACE_MAX_OWED_SEC);
+    if !calm {
+        return;
+    }
+    let give = p.owed_sec.min(step as f64 * PACE_MAX_EXTRA);
+    p.owed_sec -= give;
+    p.given_sec += give;
+    // The schedule is read at the clock plus these two: the game's own shift.
+    let g = &t.w.globals;
+    let mut off = f64::from(unsafe { get::<f32>(t.g(g.time_offset)) }) + give / 86_400.0;
+    let mut days = unsafe { get::<i32>(t.g(g.day_offset)) };
+    while off >= 1.0 {
+        off -= 1.0;
+        days = days.saturating_add(1);
+    }
+    unsafe {
+        put::<f32>(t.g(g.time_offset), off as f32);
+        put::<i32>(t.g(g.day_offset), days);
     }
 }
 
@@ -1279,6 +1462,17 @@ pub fn install(blake3_hex: &str, base: usize) {
             // Publish `AT` ONLY after all 11 hooks succeed atomically.
             let _ = AT.set(At { w, base });
             tracing::info!("weather: dynamic weather & season fixes installed ({placed}/11 hooks)");
+            if let Some(factor) = pace_factor() {
+                if blake3_hex.eq_ignore_ascii_case(PACE_IMAGE) {
+                    PACE_ARMED.store(true, Ordering::Release);
+                    let how = if pace_all() { "in every weather" } else { "calm spells shortened, the rest keep their length" };
+                    tracing::info!("weather pace: the schedule runs {factor}x in free roam ({how})");
+                    println!("weather        pace {factor}x ({how})");
+                } else {
+                    tracing::warn!("weather pace: not traced for this build of the title; left off");
+                    println!("weather        pace left off: not traced for this build of the title");
+                }
+            }
         }
         Err(why) => {
             tracing::warn!("weather: {why}; weather fix left disabled");
