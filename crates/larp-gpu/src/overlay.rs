@@ -174,6 +174,40 @@ pub fn panel_scale() -> u32 {
     PANEL_PERCENT.load(Ordering::Relaxed)
 }
 
+/// Screen corner where the F9 performance panel is placed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u32)]
+pub enum PanelCorner {
+    #[default]
+    TopLeft = 0,
+    TopRight = 1,
+    BottomLeft = 2,
+    BottomRight = 3,
+}
+
+impl PanelCorner {
+    pub fn from_u32(value: u32) -> Self {
+        match value {
+            1 => Self::TopRight,
+            2 => Self::BottomLeft,
+            3 => Self::BottomRight,
+            _ => Self::TopLeft,
+        }
+    }
+}
+
+static PANEL_CORNER: AtomicU32 = AtomicU32::new(0);
+
+/// Move the F9 panel to `corner` on its next present.
+pub fn ask_panel_corner(corner: PanelCorner) {
+    PANEL_CORNER.store(corner as u32, Ordering::Relaxed);
+}
+
+/// The current F9 panel corner.
+pub fn panel_corner() -> PanelCorner {
+    PanelCorner::from_u32(PANEL_CORNER.load(Ordering::Relaxed))
+}
+
 /// Shows `panel` in the middle of the top from the next present on, in
 /// place of the one shown there.
 pub(crate) fn show_at_top(panel: Panel) {
@@ -1014,7 +1048,7 @@ mod copy {
         }
         let (x, y) = match place {
             Place::Middle => ((width - f.Width) / 2, (height - f.Height) / 2),
-            Place::Corner => (inset, inset),
+            Place::Corner => corner_xy(super::panel_corner(), width, height, f.Width, f.Height, inset),
             Place::Top => ((width - f.Width) / 2, inset),
         };
         let from = D3D12_TEXTURE_COPY_LOCATION {
@@ -1036,9 +1070,20 @@ mod copy {
         Some(buffer.clone())
     }
 
+    fn corner_xy(corner: super::PanelCorner, width: u32, height: u32, panel_w: u32, panel_h: u32, inset: u32) -> (u32, u32) {
+        match corner {
+            super::PanelCorner::TopLeft => (inset, inset),
+            super::PanelCorner::TopRight => (width.saturating_sub(panel_w + inset), inset),
+            super::PanelCorner::BottomLeft => (inset, height.saturating_sub(panel_h + inset)),
+            super::PanelCorner::BottomRight => {
+                (width.saturating_sub(panel_w + inset), height.saturating_sub(panel_h + inset))
+            }
+        }
+    }
+
     #[cfg(test)]
     mod panel_scale_tests {
-        use super::super::{Band, Row, Span, Tone, ask_panel_scale, panel_scale};
+        use super::super::{Band, PanelCorner, Row, Span, Tone, ask_panel_corner, ask_panel_scale, panel_corner, panel_scale};
         use super::*;
 
         #[test]
@@ -1094,6 +1139,18 @@ mod copy {
             }
             assert!(fit(1280, 720, 192, None).is_none());
             assert!(fit(640, 360, 96, Some(200)).is_none());
+        }
+
+        #[test]
+        fn corner_xy_places_panel_in_each_corner_with_inset() {
+            assert_eq!(corner_xy(PanelCorner::TopLeft, 2560, 1440, 300, 200, 16), (16, 16));
+            assert_eq!(corner_xy(PanelCorner::TopRight, 2560, 1440, 300, 200, 16), (2244, 16));
+            assert_eq!(corner_xy(PanelCorner::BottomLeft, 2560, 1440, 300, 200, 16), (16, 1224));
+            assert_eq!(corner_xy(PanelCorner::BottomRight, 2560, 1440, 300, 200, 16), (2244, 1224));
+            ask_panel_corner(PanelCorner::TopRight);
+            assert_eq!(panel_corner(), PanelCorner::TopRight);
+            ask_panel_corner(PanelCorner::TopLeft);
+            assert_eq!(panel_corner(), PanelCorner::TopLeft);
         }
     }
 }

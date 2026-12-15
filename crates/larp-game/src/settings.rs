@@ -86,6 +86,8 @@ pub enum Target {
     TrafficDensity,
     /// F9 performance overlay size relative to the monitor's text scale.
     PanelScale,
+    /// F9 performance overlay corner on the screen.
+    PanelCorner,
 }
 
 impl Target {
@@ -113,6 +115,7 @@ impl Target {
             Target::DisplayMode => Some("borderless"),
             Target::Hdr => Some("off"),
             Target::DrawScale | Target::CrowdDensity | Target::TrafficDensity | Target::PanelScale => Some("100%"),
+            Target::PanelCorner => Some("top_left"),
         }
     }
 
@@ -140,7 +143,8 @@ impl Target {
             | Target::Hdr
             | Target::CrowdDensity
             | Target::TrafficDensity
-            | Target::PanelScale => false,
+            | Target::PanelScale
+            | Target::PanelCorner => false,
         }
     }
 }
@@ -346,6 +350,12 @@ const PANEL_SCALES: &[Choice] = &[
     c("125%", 1.25),
     c("150%", 1.50),
     c("200%", 2.0),
+];
+const PANEL_CORNERS: &[Choice] = &[
+    c("top_left", 0.0),
+    c("top_right", 1.0),
+    c("bottom_left", 2.0),
+    c("bottom_right", 3.0),
 ];
 
 const DENSITY_SCALE: &[Choice] = &[
@@ -802,6 +812,16 @@ pub const SETTINGS: &[Setting] = &[
         when: When::Now,
         env: Some("LARP_PANEL_SCALE"),
     },
+    Setting {
+        key: "panel_corner",
+        page: Page::Picture,
+        label: "Performance overlay corner",
+        about: "Which corner of the screen shows the F9 performance overlay.",
+        target: Target::PanelCorner,
+        choices: PANEL_CORNERS,
+        when: When::Now,
+        env: Some("LARP_PANEL_CORNER"),
+    },
     untested("desired_fps", "Desired frame rate", "A frame rate the title keeps beside the cap; no reader of it was found.", 0x49c, Kind::U32, &[c("30", 30.0), c("40", 40.0), c("60", 60.0)], When::Now),
     untested("directional_shadow_quality", "Sun shadow quality", "Quality of the sun's shadows.", 0x4a0, Kind::I32, QUALITY, When::Reset),
     untested("global_illumination_quality", "Global illumination quality", "Quality of the global illumination.", 0x4a8, Kind::I32, QUALITY, When::Reset),
@@ -973,6 +993,20 @@ mod tests {
             assert_eq!(choice.text, format!("{percent}%"));
             assert_eq!(choice.value, f64::from(percent) / 100.0);
         }
+    }
+
+    #[test]
+    fn panel_corner_is_a_live_picture_setting() {
+        let def = SETTINGS.iter().find(|s| s.key == "panel_corner").unwrap();
+        assert_eq!(def.page, Page::Picture);
+        assert_eq!(def.target, Target::PanelCorner);
+        assert_eq!(def.target.layer_default(), Some("top_left"));
+        assert!(!def.target.in_block() && !def.at_launch() && !def.ini_only());
+        assert_eq!(def.when, When::Now);
+        assert_eq!(def.env, Some("LARP_PANEL_CORNER"));
+        assert!(def.label.len() < 32 && lines(def.about, 74) <= 2);
+        let texts: Vec<&str> = def.choices.iter().map(|c| c.text).collect();
+        assert_eq!(texts, ["top_left", "top_right", "bottom_left", "bottom_right"]);
     }
 
     #[test]
