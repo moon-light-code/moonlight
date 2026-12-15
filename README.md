@@ -138,6 +138,12 @@ Use the top row of number keys. Release the number to keep that pressure, then r
 
 - **Live hotkeys:** `F5` Force On-Foot toggle · `F6` cursor lock/unlock · `F7` First-Person View · `F8` cycle vehicle camera auto-center (`auto` 1.5 s / `off` / `on`) · `[` / `]` live AimSensitivity · `F9` performance HUD · `F10` settings & live Controls · `Alt+Enter` borderless fullscreen toggle.
 
+### TrueKeys
+
+[TrueKeys](https://github.com/FiveNine/truekeys) (GPL-3.0) is built into `vodka.exe` as an alternative keyboard & mouse layer. Turn it on under **Settings → Mouse & Keyboard Bindings**: VODKA then keeps its own keyboard & mouse mode off (without editing `bindings.ini`), writes TrueKeys' default bindings and keycap library to `truekeys\` beside `vodka.exe` on first use, and gives the keyboard to TrueKeys. Your bindings are in `truekeys\truekeys.ini`.
+
+A controller keeps working alongside it. While the pad is the device in use, TrueKeys hands the pad's controls and button prompts back to the game; using the keyboard returns the keycap prompts. Nothing is written into the game folder.
+
 ### Post-Processing & Screen Effects
 
 In **Settings → Graphics → Post-Processing & Screen Effects** (also in `settings.ini` and the in-game `F10` menu), you can toggle:
@@ -273,6 +279,7 @@ VODKA is licensed under **GPL-3.0-or-later**. Third-party source retains its ups
 - **[VGLALALA](https://github.com/VGLALALA/vodka-rdna/pull/63)** identified five pixel shaders for the optional Radeon discard workaround.
 - **[geektechniquestudios](https://github.com/larpcity/larp/pull/2998)** developed the fog tile bounds fix, ported to VODKA by **[rinsrevenge](https://github.com/skuza-oss/vodka/pull/404)**.
 - **Darner**, by TrustNo1 and contributors, provided mouse and keyboard bindings, 1:1 mouse look, map and menu hooks, and post-processing shader/hook strips (`depth_of_field`, `vignette`, `aim_vignette`, `dark_edges`, originally by way of VIda and ZiZc3's VI-Patch) ported from `v2026.12.04.01`. Darner also provided the benchmark baseline. [Darner](https://git.gtahub.st/TrustNo1/Darner).
+- **TrueKeys**, by FiveNine and contributors (GPL-3.0), provides native keyboard & mouse controls with keycap prompts, built in from `third-party/truekeys`. [FiveNine/truekeys](https://github.com/FiveNine/truekeys).
 - **larp (CNF build)** and its contributors provided the direct source base for this fork. [CNF-larp-GTA-6](https://github.com/roystonfernz21/CNF-larp-GTA-6).
 - **Community Enhanced larp** (`gamingwithhomie/larp`) and its contributors provided several ported correctness, stability, performance, and screen-effect toggles (save recovery, indirect-record validation, BC7 dictionary decoding, GPU buffer sync/readback, `Wait32BitValueX` mask, Chapter 1 hang fix, upload deduplication, VRAM/RT/query optimizations, and PR #591 screen-effect wiring). [gamingwithhomie/larp](https://github.com/gamingwithhomie/larp).
 - **VI-Ultrawide**, by outcome, provides ultrawide and any-resolution support with a scaled HUD (v0.1.9, built in as `crates/larp-ultrawide`). [outcome/VI-Ultrawide](https://github.com/outcome/VI-Ultrawide).

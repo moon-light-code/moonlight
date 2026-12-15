@@ -378,6 +378,38 @@ fn play_and_the_keybinds_tab_use_the_same_default_bindings_file() {
 }
 
 #[test]
+fn play_sets_truekeys_environment_only_when_enabled() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let game = root.join("game");
+    fs::create_dir_all(&game).unwrap();
+    fs::write(game.join(GAME_EXE), b"exe").unwrap();
+    let mut config = Config {
+        paths: config::Paths {
+            game_dir: game,
+            larp_exe: root.join("vodka.exe"),
+            data_dir: root.join("data"),
+            cache_dir: root.join("cache"),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let env = |child: &Command, name: &str| {
+        child
+            .get_envs()
+            .find(|(key, _)| key.eq_ignore_ascii_case(name))
+            .and_then(|(_, value)| value.map(|v| v.to_owned()))
+    };
+    config.integrations.truekeys = true;
+    let child = prepare_command(&config, root, Kind::Play).unwrap();
+    assert_eq!(env(&child, "LARP_TRUEKEYS"), Some("1".into()));
+    assert_ne!(env(&child, "LARP_MOUSE_RAW_THREAD"), Some("1".into()));
+    config.integrations.truekeys = false;
+    let child = prepare_command(&config, root, Kind::Play).unwrap();
+    assert_eq!(env(&child, "LARP_TRUEKEYS"), None);
+}
+
+#[test]
 fn play_sets_dlss_int8_environment_only_when_enabled() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().join("launcher");
@@ -467,7 +499,8 @@ fn mfg_unlocker_auto_resolves_and_requires_streamline() {
 }
 
 /// These overrides pass through unless the user explicitly selects a mode.
-const OPTIONAL_OVERRIDES: &[&str] = &["LARP_D3D12_DRED", "LARP_DUALSENSE", "LARP_DS_SDL"];
+const OPTIONAL_OVERRIDES: &[&str] =
+    &["LARP_D3D12_DRED", "LARP_DUALSENSE", "LARP_DS_SDL", "LARP_MOUSE_RAW_THREAD"];
 
 /// Every `"LARP_*"` key literal in `prepare_command`'s source, so a key added there later
 /// without adding it to [`MANAGED_LARP_ENV_KEYS`] fails this test.

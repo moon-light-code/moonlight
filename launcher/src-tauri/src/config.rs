@@ -161,6 +161,20 @@ impl Default for LaunchOptions {
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Integrations {
+    /// TrueKeys drives keyboard & mouse: VODKA's own mode stays off and its
+    /// prompts add only the controller looks.
+    pub truekeys: bool,
+}
+
+impl Default for Integrations {
+    fn default() -> Self {
+        Self { truekeys: true }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(default)]
 pub struct Theme {
     pub preset: String,
@@ -197,6 +211,7 @@ pub struct Config {
     pub(crate) linux: crate::platform::Options,
     pub paths: Paths,
     pub launch: LaunchOptions,
+    pub integrations: Integrations,
     pub theme: Theme,
     #[serde(default = "default_language")]
     pub language: String,
@@ -211,6 +226,7 @@ impl Default for Config {
             linux: Default::default(),
             paths: Paths::default(),
             launch: LaunchOptions::default(),
+            integrations: Integrations::default(),
             theme: Theme::default(),
             language: default_language(),
             remember_window_state: true,

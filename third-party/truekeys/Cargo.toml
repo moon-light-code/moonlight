@@ -1,0 +1,15 @@
+# TrueKeys (https://github.com/FiveNine/truekeys) as VODKA builds it.
+# VODKA's workspace excludes this folder; the crates keep their own workspace
+# so their manifests stay close to upstream.
+[workspace]
+resolver = "2"
+members = ["crates/host", "crates/controls", "crates/runtime"]
+
+[workspace.package]
+version = "0.4.4"
+edition = "2021"
+license = "GPL-3.0-only"
+publish = false
+
+[profile.release]
+opt-level = 2

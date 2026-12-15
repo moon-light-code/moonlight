@@ -113,11 +113,16 @@ export interface PlatformFacts {
   messages: [string, string][]
 }
 
+export interface Integrations {
+  truekeys: boolean
+}
+
 export interface Config {
   linux?: LinuxOptions
   rememberWindowState: boolean
   paths: Paths
   launch: LaunchOptions
+  integrations: Integrations
   theme: Theme
   language: Language
 }

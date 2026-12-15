@@ -1,0 +1,14 @@
+[package]
+name = "truekeys-host"
+description = "Windows plumbing for the keyboard & mouse runtime: functions found at run time, files, log, allocator, call-site redirects."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# Test builds only: every hook goes through a jump stub in the game image, as when the DLL is
+# loaded out of a call's reach (hook.rs reach).
+force-stubs = []
+# Linked into VODKA's runtime: std is present, so no_std's restrictions are lifted.
+vodka = []

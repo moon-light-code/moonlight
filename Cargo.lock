@@ -311,6 +311,7 @@ dependencies = [
  "larp-tracy",
  "opus-pure",
  "tracing",
+ "truekeys-runtime",
  "windows",
  "windows-sys",
  "zlib-rs",
@@ -714,6 +715,25 @@ checksum = "08f4b6d2481c5e266e9def4c10e1680dbdfdd69523ed555a83d6675953a2785e"
 dependencies = [
  "cc",
  "windows-targets",
+]
+
+[[package]]
+name = "truekeys-controls"
+version = "0.4.4"
+dependencies = [
+ "truekeys-host",
+]
+
+[[package]]
+name = "truekeys-host"
+version = "0.4.4"
+
+[[package]]
+name = "truekeys-runtime"
+version = "0.4.4"
+dependencies = [
+ "truekeys-controls",
+ "truekeys-host",
 ]
 
 [[package]]

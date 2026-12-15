@@ -8,6 +8,7 @@ pub mod prompts;
 pub mod settings;
 pub mod sgd5;
 pub mod subrender;
+pub mod truekeys;
 
 /// A single machine-code patch within a known build image.
 #[derive(Debug, Clone, Copy)]
@@ -27,6 +28,8 @@ pub struct KnownBuild {
     pub blake3: &'static str,
     /// Checked offsets for the button prompt hook.
     pub key_prompts: prompts::HookOffsets,
+    /// TrueKeys' addresses, when it supports this build too.
+    pub truekeys: Option<truekeys::Offsets>,
     /// Spatial reflection and shadow denoisers replaced by DLSS Ray Reconstruction.
     pub denoiser_filters: &'static [CodePatch],
     /// Temporal reflection and GI history, disabled only by LARP_TITLE_DENOISERS=0.
@@ -84,6 +87,22 @@ pub const KNOWN_BUILDS: &[KnownBuild] = &[KnownBuild {
             write: &[0x0f, 0x1f, 0x00],
         },
     ],
+    // From TrueKeys' sources (GPL-3.0), which support this same build.
+    truekeys: Some(truekeys::Offsets {
+        import_dir: [0x0679_1AB4, 0x564],
+        icon_resolve: truekeys::PromptHook {
+            original: 0x05B6_C900,
+            calls: &[0x01BE_3E06, 0x01BE_4755],
+        },
+        button_icon: truekeys::PromptHook {
+            original: 0x01B4_E7C0,
+            calls: &[0x01B4_E61F, 0x01B4_E791],
+        },
+        action_icons: truekeys::PromptHook {
+            original: 0x022D_97D0,
+            calls: &[0x0227_2103, 0x0227_220E],
+        },
+    }),
 }];
 
 /// Looks up a build by the BLAKE3 hash of its executable.

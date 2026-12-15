@@ -564,6 +564,9 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
     case 'refresh-runtimes':
       await refreshRuntimes()
       break
+    case 'open-truekeys':
+      await invoke('open_truekeys_folder', { config: state.config })
+      break
     case 'copy-runtime-dir': {
       const dir = larpRootDir()
       if (!dir) break

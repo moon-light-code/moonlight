@@ -1283,6 +1283,12 @@ fn store() -> Option<&'static LiveStore> {
     static STORE: OnceLock<Option<LiveStore>> = OnceLock::new();
     STORE
         .get_or_init(|| {
+            // TrueKeys, built in, drives keyboard & mouse. VODKA's own mode
+            // stays off without editing the user's bindings file.
+            if crate::truekeys::active() {
+                tracing::info!("mouse and keyboard: off (TrueKeys drives them)");
+                return None;
+            }
             if std::env::var("LARP_MNK")
                 .ok()
                 .and_then(|v| flag(&v))

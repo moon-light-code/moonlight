@@ -27,7 +27,8 @@ pub fn run(
     let original = std::fs::read(exe).with_context(|| format!("reading {}", exe.display()))?;
     let mut prepared = larp_loader::prepare(&original)?;
     let hash = prepared.original_hash.to_hex();
-    match larp_game::identify(&hash) {
+    let build = larp_game::identify(&hash);
+    match build {
         Some(build) => println!("build          {} ({hash})", build.label),
         None => println!("build          unknown ({hash})"),
     }
@@ -165,6 +166,10 @@ pub fn run(
         }
         SleepInhibitGuard
     };
+    // TrueKeys, built into this runtime: its controls and prompts start on
+    // the mapped image, before the title runs.
+    larp_hle::truekeys::configure(build.and_then(|build| build.truekeys));
+    larp_hle::truekeys::start(image.base());
     // On-screen button prompts (PC keyboard key caps, PlayStation, or stock Xbox):
     //   LARP_PROMPTS env var overrides; otherwise `Prompts` in `bindings.ini`
     //   (`auto` selects PC keyboard key caps whenever `bindings.ini` is active).
@@ -191,10 +196,18 @@ pub fn run(
                 PromptMode::Xbox => SelectedPrompts::Off,
             },
         };
-        if mnk::enabled() {
+        // TrueKeys brings its own keycap prompts: VODKA leaves the key caps to
+        // it and adds only the PlayStation symbols for a PlayStation pad.
+        let truekeys = larp_hle::truekeys::active();
+        if mnk::enabled() && !truekeys {
             larp_game::prompts::use_bound_keys(mnk::bound_keys());
         }
-        if let Some(b) = larp_game::identify(&hash) {
+        if truekeys {
+            // TrueKeys draws every prompt, and leaves the game's own when the
+            // pad is in use (third-party/truekeys/VODKA.md). A hook of ours
+            // here would only rewrite the movie it serves.
+            println!("prompts        TrueKeys draws the prompts");
+        } else if let Some(b) = larp_game::identify(&hash) {
             match selected {
                 SelectedPrompts::Auto => {
                     let at_start = if larp_hle::modules::gameinput::playstation::connected() {

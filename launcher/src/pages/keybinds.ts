@@ -301,6 +301,37 @@ function renderBindingSwitch(key: keyof Bindings, label: string, description = '
     </div>`
 }
 
+function renderTrueKeysSection(): string {
+  const on = state.config.integrations.truekeys
+  return `
+    ${on ? `<div class="callout" role="note">
+      <div class="callout-body">
+        <span class="callout-icon">${icons.info}</span>
+        <p class="callout-text">${tx("TrueKeys is on. VODKA's keyboard & mouse bindings below are not used; edit TrueKeys' bindings in truekeys.ini.")}</p>
+      </div>
+    </div>` : ''}
+    <div class="adv-section">
+      <h3 class="adv-section-title">${tx('TrueKeys')}</h3>
+      <div class="flat-rows">
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-label-row"><label class="setting-label" for="tk-bool-truekeys">${tx('Use TrueKeys for keyboard & mouse')}</label></div>
+            <p class="setting-desc">${tx("TrueKeys drives keyboard and mouse. VODKA's own keyboard & mouse mode stays off while it is on; controller prompts and controls still follow the pad.")}</p>
+          </div>
+          <div class="setting-control-cell">${renderSwitch('tk-bool', 'truekeys', 'Use TrueKeys for keyboard & mouse', on)}</div>
+        </div>
+        <div class="setting-row">
+          <div class="setting-info">
+            <p class="setting-desc">${tx("TrueKeys' bindings and logs are in its folder beside vodka.exe.")}</p>
+          </div>
+          <div class="setting-control-cell">
+            <button type="button" class="btn sm" data-action="open-truekeys">${icons.folder}<span>${tx('Open TrueKeys folder')}</span></button>
+          </div>
+        </div>
+      </div>
+    </div>`
+}
+
 function renderKeybindsTab(): string {
   if (state.bindingsLoading && !state.bindingsState) {
     return `<div class="empty-state">${tx('Loading bindings.ini…')}</div>`
@@ -400,6 +431,7 @@ function renderKeybindsTab(): string {
     .join('')
 
   return `
+    ${renderTrueKeysSection()}
     <div class="kb-toolbar">
       <div class="kb-toolbar-meta">
         <span id="kb-toolbar-path" class="kb-toolbar-path" title="${esc(state.bindingsSource?.path ?? '')}">${esc(state.bindingsSource?.path || 'bindings.ini')}${state.bindingsSource?.digest ? '' : tx(' (will be created on edit)')}</span>
@@ -537,7 +569,11 @@ function handleBindingClick(button: HTMLButtonElement): boolean {
 }
 
 function handleBindingChange(target: HTMLInputElement | HTMLSelectElement): boolean {
-  if (target.dataset.kbBool && state.bindingsState) {
+  if (target.dataset.tkBool && target instanceof HTMLInputElement) {
+    state.config.integrations.truekeys = target.checked
+    void saveConfig()
+    views.drawSettingsTabContent()
+  } else if (target.dataset.kbBool && state.bindingsState) {
     const key = target.dataset.kbBool as
       | 'nativeAim'
       | 'invertY'

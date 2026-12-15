@@ -71,6 +71,7 @@ fn empty_config_has_the_windows_wire_defaults() {
     let defaults: serde_json::Value = serde_json::from_str(
         r#"{
         "language": "auto",
+        "integrations": {"truekeys": true},
         "rememberWindowState": true,
         "theme": {"preset": "ember", "colors": {}},
         "paths": {

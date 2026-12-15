@@ -1,0 +1,17 @@
+[package]
+name = "truekeys-controls"
+description = "Keyboard & mouse controls: each key sends the game's own control actions, per player state."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "truekeys_controls"
+
+[features]
+# Linked into VODKA's runtime (see ../../VODKA.md).
+vodka = ["truekeys-host/vodka"]
+
+[dependencies]
+truekeys-host = { path = "../host" }

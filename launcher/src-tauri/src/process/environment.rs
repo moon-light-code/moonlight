@@ -79,6 +79,7 @@ pub(super) const MANAGED_LARP_ENV_KEYS: &[&str] = &[
     "LARP_DLSS_INT8",
     "LARP_DLSS_INT8_DIR",
     "LARP_OWNED",
+    "LARP_TRUEKEYS",
     "LARP_RT",
     "LARP_SUBRENDER_WORKERS",
     "LARP_LAZY_PIPELINES",
@@ -165,6 +166,14 @@ pub(super) fn build(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     child.env("LARP_LOG", "info").env("NO_COLOR", "1");
+    if kind == Kind::Play && config.integrations.truekeys {
+        // TrueKeys reads the mouse from the game window's WM_INPUT (#250),
+        // and VODKA's own keyboard & mouse mode yields to it.
+        if std::env::var_os("LARP_MOUSE_RAW_THREAD").is_none() {
+            child.env("LARP_MOUSE_RAW_THREAD", "0");
+        }
+        child.env("LARP_TRUEKEYS", "1");
+    }
     if kind == Kind::Profile {
         return Ok(child);
     }

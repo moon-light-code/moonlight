@@ -1,0 +1,31 @@
+[package]
+name = "truekeys-runtime"
+description = "The keyboard & mouse plug-in's runtime, linked into the user's own copy of the game by the patcher."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "truekeys_runtime"
+# rlib only: VODKA links it into vodka.exe instead of shipping a stand-in DLL
+# (a cdylib here would lack the CRT that vodka.exe brings).
+crate-type = ["rlib"]
+
+[features]
+# VODKA's own runtime links this crate: std's allocator and panic handling
+# are used, and the plug-in starts from VODKA (see VODKA.md).
+vodka = ["truekeys-host/vodka", "truekeys-controls/vodka"]
+# Build the runtime as a stand-in for the game's FidelityFX loader DLL (`amd_fidelityfx_loader_xbox.dll`):
+# the host maps it like the game's other DLLs, its DllMain starts truekeys on the unmodified game
+# exe, and its exports go on to the original (renamed `amd_fidelityfx_loader_xbox_original.dll`).
+standin = []
+# The same for PengVIn, a native Linux host that serves the FidelityFX loader itself: a stand-in for
+# `vcruntime140_1.dll` (original renamed `vcruntime140_1_original.dll`). Elsewhere it only forwards.
+pengvin = []
+# Test builds only: every hook through a jump stub (truekeys-host force-stubs).
+force-stubs = ["truekeys-host/force-stubs"]
+
+[dependencies]
+truekeys-host = { path = "../host" }
+truekeys-controls = { path = "../controls" }

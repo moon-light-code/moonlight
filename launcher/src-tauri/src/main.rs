@@ -613,6 +613,15 @@ fn open_directory(path: &Path) -> Result<()> {
 }
 
 #[tauri::command]
+fn open_truekeys_folder(state: State<'_, Launcher>, config: Config) -> Reply<()> {
+    let dir = runtime_root(&state, &config).join("truekeys");
+    reply((|| {
+        fs::create_dir_all(&dir)?;
+        open_directory(&dir)
+    })())
+}
+
+#[tauri::command]
 fn open_logs(state: State<'_, Launcher>) -> Reply<()> {
     let logs = state.base.join("logs");
     if !logs.is_dir() {
@@ -722,6 +731,7 @@ fn main() {
             install_update,
             open_logs,
             open_cache,
+            open_truekeys_folder,
             list_mods,
             check_mods_dir,
             toggle_mod,

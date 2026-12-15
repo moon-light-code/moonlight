@@ -72,6 +72,11 @@
 - **Proton/Wine watchdog diagnostics (`#1889`):** Add opt-in `LARP_TITLE_WATCHDOG=lock-retry` backoff and semaphore diagnostics.
 - **RDNA review:** Reviewed [vodka-rdna](https://github.com/VGLALALA/vodka-rdna) through `v1.4.1-pre.2` (`20b03d55`) and confirmed existing VRAM pressure and ray-tracing lifetime changes remain covered. Thanks to `@ddxsuperman` (VGLALALA).
 
+## Unreleased
+
+### Controls and launcher
+- Build [TrueKeys](https://github.com/FiveNine/truekeys) into the runtime as an alternative keyboard & mouse layer (Settings → Mouse & Keyboard Bindings). While it is on, VODKA's own keyboard mode is off without editing `bindings.ini`, its bindings and keycap prompts come from `truekeys\truekeys.ini`, and controller input and prompts still follow the pad (#305).
+
 ## 0.7.2 - Launcher redesign, shader performance, memory use and ray tracing stability
 
 **Upgrading from v0.7.1 on Windows?** Run `VODKA-Setup.exe` or extract the full `vodka-win64.zip`, including `shader-replace/`. The v0.7.1 updater skips the new shader binding files. If you already used it, v0.7.2 automatically uses translated shaders for incomplete replacements. Install the full package to restore all four optimized shaders.
