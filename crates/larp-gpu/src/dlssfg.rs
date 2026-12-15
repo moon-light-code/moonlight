@@ -327,7 +327,14 @@ pub fn status() -> String {
     if generator == Generator::Dlss {
         return dlss_status(asked, most, active.then(|| SL_PRESENTS.load(Relaxed)));
     }
-    let mut said = if active {
+    let mut said = if generator == Generator::Fsr && crate::fsrfg::swapchain_active() {
+        let ver = crate::fsrfg::swapchain_provider().unwrap_or_else(fsr_version);
+        if crate::fsrfg::swapchain_generating_now() {
+            format!("FSR generates {count} to each frame ({}x), by {ver} (replacement swap chain).", count + 1)
+        } else {
+            format!("FSR ({ver}, replacement swap chain): waiting for upscaler frames.")
+        }
+    } else if active {
         format!("FSR generates {count} to each frame ({}x), by {}.", count + 1, fsr_version())
     } else {
         format!("{}: taken at the title's next present.", generator.name())
@@ -372,6 +379,14 @@ pub(crate) fn dlss_wanted() -> bool {
     !crate::xefg::on() && {
         let (generator, count) = wanted();
         generator == Generator::Dlss && count != 0
+    }
+}
+
+/// Whether FSR Frame Generation is currently requested.
+pub(crate) fn fsr_wanted() -> bool {
+    !crate::xefg::on() && {
+        let (generator, count) = wanted();
+        generator == Generator::Fsr && count != 0
     }
 }
 
@@ -506,6 +521,7 @@ pub(crate) struct Dispatched {
     pub planes: [f32; 2],
     pub fov: f32,
     pub depth_inverted: bool,
+    pub depth_infinite: bool,
     pub vectors_jittered: bool,
     pub vectors_at_output: bool,
 }
@@ -530,6 +546,7 @@ struct Inputs {
     planes: [f32; 2],
     fov: f32,
     depth_inverted: bool,
+    depth_infinite: bool,
     vectors_jittered: bool,
     vectors_at_output: bool,
     camera: Option<Camera>,
@@ -681,7 +698,12 @@ fn input_copies(depth: &ID3D12Resource, vectors: &ID3D12Resource) -> Option<Arc<
 }
 
 fn wants_inputs() -> bool {
-    generated_each() != 0 || crate::xefg::presents() || crate::framewarp::wants_inputs() || crate::dlss::nr::epoch() != 0
+    generated_each() != 0
+        || crate::xefg::presents()
+        || crate::framewarp::wants_inputs()
+        || crate::dlss::nr::epoch() != 0
+        // AMD's replacement swap chain generates from these copies too.
+        || crate::fsrfg::swapchain_generating()
 }
 
 // CopyResource reads every mip, slice and plane. The submitted layout alone
@@ -773,6 +795,7 @@ pub(crate) fn dispatched(list: &HostList, title_list: This, d: &Dispatched) {
         planes: d.planes,
         fov: d.fov,
         depth_inverted: d.depth_inverted,
+        depth_infinite: d.depth_infinite,
         vectors_jittered: d.vectors_jittered,
         vectors_at_output: d.vectors_at_output,
         camera: CAMERA_SOURCE.get().and_then(|read| read()),
@@ -996,6 +1019,44 @@ pub(crate) fn take_streamline_warped() -> Option<ID3D12Resource> {
 
 /// The state our input copies rest in between lists.
 pub(crate) const XEFG_INPUT_STATE: D3D12_RESOURCE_STATES = INPUT_REST;
+
+/// What AMD's FidelityFX replacement swapchain ([`crate::fsrfg`]) takes of the frame the title presents next.
+pub(crate) struct FsrfgInputs {
+    pub(crate) depth: ID3D12Resource,
+    pub(crate) vectors: ID3D12Resource,
+    pub(crate) render: [u32; 2],
+    pub(crate) vectors_scale: [f32; 2],
+    pub(crate) jitter: [f32; 2],
+    pub(crate) reset: bool,
+    pub(crate) planes: [f32; 2],
+    pub(crate) fov: f32,
+    pub(crate) depth_inverted: bool,
+    pub(crate) depth_infinite: bool,
+    pub(crate) vectors_jittered: bool,
+    pub(crate) vectors_at_output: bool,
+    pub(crate) axes: Option<[[f32; 3]; 4]>,
+}
+
+/// Takes the last submitted frame's inputs for AMD's FidelityFX replacement swapchain.
+pub(crate) fn take_for_fsrfg() -> Option<FsrfgInputs> {
+    let i = take_submitted()?;
+    let axes = i.camera.as_ref().and_then(|c| View::of(c, &i)).map(|v| v.axes());
+    Some(FsrfgInputs {
+        depth: i.copies.depth.clone(),
+        vectors: i.copies.vectors.clone(),
+        render: i.render,
+        vectors_scale: i.vectors_scale,
+        jitter: i.jitter,
+        reset: i.reset,
+        planes: i.planes,
+        fov: i.fov,
+        depth_inverted: i.depth_inverted,
+        depth_infinite: i.depth_infinite,
+        vectors_jittered: i.vectors_jittered,
+        vectors_at_output: i.vectors_at_output,
+        axes,
+    })
+}
 
 type M4 = [[f64; 4]; 4];
 
@@ -1579,8 +1640,8 @@ pub(crate) fn present(
     format: DXGI_FORMAT,
     plain: bool,
 ) -> bool {
-    if crate::xefg::presents() {
-        // Intel's swap chain generates (`crate::xefg`): one generator at a time.
+    if crate::xefg::presents() || crate::fsrfg::swapchain_active() {
+        // Intel's or AMD's replacement swap chain generates and paces itself: one generator at a time.
         return false;
     }
     let target = wanted();
@@ -1680,10 +1741,17 @@ pub(crate) fn present(
     }
     let failed = &FAILED[generator.index()];
     let picture = (size[0], size[1], format.0);
+    let max_render = [size[0].max(inputs.render[0]), size[1].max(inputs.render[1])];
     let wanted = Made {
         picture,
-        render: inputs.render,
-        flags: crate::fsrfg::flags(inputs.depth_inverted, inputs.vectors_jittered, inputs.vectors_at_output, format),
+        render: max_render,
+        flags: crate::fsrfg::flags(
+            inputs.depth_inverted,
+            inputs.depth_infinite,
+            inputs.vectors_jittered,
+            inputs.vectors_at_output,
+            format,
+        ),
     };
     if p.refused == Some(wanted) {
         return aside(p, failed);
@@ -2358,6 +2426,7 @@ fn streamline_frame(
 /// The swap chain's buffers are about to be made again: nothing of ours
 /// waits to be shown, and no list of ours that names a buffer still runs.
 pub(crate) fn before_resize() {
+    crate::fsrfg::before_resize();
     if crate::streamline::active() && SL_EACH.load(Relaxed) != 0 {
         // Off for the resize (DLSS-G presents on a thread of its own while
         // on); the next frame with inputs turns it on again.

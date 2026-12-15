@@ -709,10 +709,12 @@ mod sampler {
             // was given while frame generation runs.
             let each = crate::dlssfg::generated_each();
             let xess = crate::xefg::status().map(|(_, shown_each)| shown_each);
+            let fsr_sc_mult = crate::fsrfg::swapchain_generating_now().then_some(2u32);
+            let proxy_mult = xess.or(fsr_sc_mult);
             let shown = match (self.presents.front(), self.presents.back()) {
-                (Some(&(t0, c0)), Some(&(t1, c1))) if (each > 0 || xess.is_some()) && t1 > t0 => {
+                (Some(&(t0, c0)), Some(&(t1, c1))) if (each > 0 || proxy_mult.is_some()) && t1 > t0 => {
                     let rate = (c1 - c0) as f64 / t1.duration_since(t0).as_secs_f64();
-                    Some(match xess {
+                    Some(match proxy_mult {
                         Some(shown_each) => rate * f64::from(shown_each),
                         None => rate,
                     })

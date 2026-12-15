@@ -99,6 +99,8 @@ Choose **Performance overlay size** in **Graphics** or **F10 → Picture** to re
 
 FSR is also available for both upscaler and frame generator (`frame_generator = fsr`, `frame_generation = 2x`). The benchmark figures below count native rendered frames with frame generation disabled.
 
+On AMD cards, FSR frame generation presents through AMD's FidelityFX replacement swap chain, which paces the generated frames with the driver. It is made only when FSR is the frame generator and frame generation is on when the game starts; other cards, DLSS and XeSS frame generation, and frame generation off keep the plain swap chain. Switching to FSR during a run takes effect at the next start. Set `LARP_FSR_SWAPCHAIN=0` to present through the plain swap chain instead, `LARP_FSR_BUFFERS` (2–8, default 3) to change its back buffer count, and `LARP_FSR_FG_ASYNC=1` to let it generate on an async compute queue.
+
 ### PC Setup
 
 The launcher's **PC Setup** page checks the usual causes of crashes and low frame rates: pagefile, NVIDIA shader cache profile, which GPU runs `vodka.exe` on PCs with two GPUs, hardware-accelerated GPU scheduling, driver version, game files, controller remappers, overlays, RAM and disk space, plus settings for your card's VRAM. **Apply all recommended** fixes them in one go (pagefile and GPU scheduling ask for administrator approval and a restart). Coming from LarpCity? The same page finds your LarpCity saves and imports them, backing up VODKA's own saves first.

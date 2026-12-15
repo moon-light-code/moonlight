@@ -74,6 +74,14 @@ pub(crate) const GRAPHICS: usize = 0;
 /// The host queue of the title's compute queues.
 pub(crate) const COMPUTE: usize = 1;
 
+/// Whether `LARP_ASYNC_COMPUTE` leaves async compute on (the default).
+fn async_compute_asked() -> bool {
+    !matches!(
+        std::env::var("LARP_ASYNC_COMPUTE").ok().as_deref().map(str::trim),
+        Some("0" | "off" | "false" | "no" | "OFF" | "FALSE" | "NO")
+    )
+}
+
 /// The type of host queue [`COMPUTE`]. A second direct queue takes the
 /// host lists as they are made (all direct) and every resource state the
 /// layer moves textures to. A compute queue (`D3D12_COMMAND_LIST_TYPE_COMPUTE`)
@@ -89,11 +97,7 @@ pub(crate) fn async_compute() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
         // Default ON in VODKA (benchmarked +14.2% city 1% lows, faster load); opt out via `LARP_ASYNC_COMPUTE=0`/`off`.
-        let on = !one()
-            && match std::env::var("LARP_ASYNC_COMPUTE").ok().as_deref().map(str::trim) {
-                Some("0" | "off" | "false" | "no" | "OFF" | "FALSE" | "NO") => false,
-                _ => true,
-            };
+        let on = !one() && async_compute_asked();
         if on {
             tracing::info!("host queues: true async compute queue enabled (LARP_ASYNC_COMPUTE=1)");
         }
@@ -127,13 +131,26 @@ pub(crate) fn for_kind(kind: u32) -> usize {
 
 /// `LARP_ONE_QUEUE=1`: the title's compute queues' submissions run on
 /// the graphics host queue too, in the order they are submitted, to tell
-/// whether a fault needs the two queues.
+/// whether a fault needs the two queues. On AMD GPUs, defaults to on when
+/// async compute is disabled so we never create a second `DIRECT` queue
+/// (two concurrent `DIRECT` queues hang RDNA 4 with `0x887A0006`, while
+/// `DIRECT` + `COMPUTE` and single `DIRECT` both work; `LARP_ONE_QUEUE=0`
+/// opts out).
 fn one() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
-        let on = std::env::var_os("LARP_ONE_QUEUE").is_some_and(|v| v == "1");
+        let amd_no_dual_direct = larp_shader::emit::host_is_amd() && !async_compute_asked();
+        let on = match std::env::var("LARP_ONE_QUEUE").ok().as_deref().map(str::trim) {
+            Some("1" | "on" | "true" | "yes" | "ON" | "TRUE" | "YES") => true,
+            Some("0" | "off" | "false" | "no" | "OFF" | "FALSE" | "NO") => false,
+            _ => amd_no_dual_direct,
+        };
         if on {
-            tracing::info!("host queues: one (LARP_ONE_QUEUE=1); the title's compute queues' submissions run on the graphics host queue");
+            if amd_no_dual_direct && std::env::var_os("LARP_ONE_QUEUE").is_none() {
+                tracing::info!("host queues: one (AMD: avoiding second DIRECT queue when async compute is off; LARP_ONE_QUEUE=0 opts out)");
+            } else {
+                tracing::info!("host queues: one (LARP_ONE_QUEUE=1); the title's compute queues' submissions run on the graphics host queue");
+            }
         }
         on
     })
