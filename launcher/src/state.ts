@@ -103,6 +103,8 @@ class LauncherState {
   modsRequest = 0
   setupChecks: SetupCheck[] = []
   setupLoading = false
+  setupRefreshQueued = false
+  setupRefreshPromise: Promise<void> | undefined
   setupRevision = 0
   passedChecksOpen = false
   setupBusy: string | null = null

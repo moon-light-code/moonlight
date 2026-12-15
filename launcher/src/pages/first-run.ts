@@ -21,7 +21,7 @@ type PickPath = (key: SetupPath) => Promise<boolean | undefined>
 type Prepare = (kind: 'shaders') => Promise<void>
 
 let saves: { destination: string; result: ImportResult | null } | undefined
-let pathError: { key: SetupPath; message: string } | undefined
+let pathError: { key: SetupPath; path: string; message: string } | undefined
 let importError: { destination: string; message: string } | undefined
 let prepareError: string | undefined
 let selectedSource: string | undefined
@@ -106,7 +106,7 @@ function pathStep(key: SetupPath, current: boolean): string {
   const file = game && facts?.pickers.some(([id, type]) => id === key && type === 'fileOrDirectory')
   const path = (game && state.config.linux?.gameFile) || state.config.paths[key]
   const title = file ? t('Choose your game folder or file') : game ? t('Choose your game folder') : done ? t('VODKA core found') : t('VODKA core')
-  const error = pathError?.key === key ? pathError.message : check.state === 'error' ? check.detail : ''
+  const error = pathError?.key === key && pathError.path === path ? pathError.message : check.state === 'error' ? check.detail : ''
   const detail = done
     ? `<small><bdi dir="ltr" class="save-path">${esc(path)}</bdi>${check.version ? ' · ' + tx('Version {0}', check.version) : ''}</small>`
     : checking ? `<small>${tx('Checking…')}</small>`
@@ -261,6 +261,7 @@ export async function runFirstRunAction(button: HTMLButtonElement, pick: PickPat
   const action = button.dataset.onboard
   if (!action || state.tab !== 'Play' || setupBlocked(action)) return
   if (action === 'gameDir' || action === 'larpExe') {
+    const beforePath = (action === 'gameDir' && state.config.linux?.gameFile) || state.config.paths[action]
     pathError = undefined
     state.setupBusy = 'setup-path'
     views.updateChrome()
@@ -268,10 +269,10 @@ export async function runFirstRunAction(button: HTMLButtonElement, pick: PickPat
       const before = state.notice
       if (await pick(action) === false) {
         const message = takeStepError(before)
-        if (message) pathError = { key: action, message }
+        if (message) pathError = { key: action, path: beforePath, message }
       }
     } catch (error) {
-      pathError = { key: action, message: String(error) }
+      pathError = { key: action, path: beforePath, message: String(error) }
     } finally {
       state.setupBusy = null
       const next = state.ready

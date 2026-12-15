@@ -218,17 +218,25 @@ async function installRuntimeIds(ids: string[]): Promise<void> {
   setNotice()
   views.updateChrome()
 
+  const larpExe = state.config.paths.larpExe
   try {
-    const larpExe = state.config.paths.larpExe
     for (const id of ids) {
+      if (larpExe !== state.config.paths.larpExe) return
       state.runtimeProgress = { id, message: t('Installing {0}…', id), bytes: 0, total: null }
       views.updateChrome()
       drawRuntimeProgress()
-      state.packages = await invoke<Package[]>('install_runtimes', { larpExe, id })
+      const packages = await invoke<Package[]>('install_runtimes', { larpExe, id })
+      if (larpExe !== state.config.paths.larpExe) return
+      // Supersede any concurrent refreshRuntimes() started while this install was in flight.
+      state.runtimeRequest++
+      state.runtimeLoading = false
+      state.packages = packages
     }
+    if (larpExe !== state.config.paths.larpExe) return
     state.runtimesChecked = true
     setNotice(t('Runtime installation complete.'))
   } catch (error) {
+    if (larpExe !== state.config.paths.larpExe) return
     setNotice(error, true)
     await refreshRuntimes(false)
   } finally {
@@ -261,7 +269,7 @@ async function runRuntimeAction(act: string, id?: string): Promise<void> {
       filters: [{ name: t('Runtime files'), extensions: ['dll', 'zip', 'nupkg', 'txt'] }],
     })
     files = Array.isArray(selection) ? selection : selection ? [selection] : []
-    if (!files.length || state.runtimeBusy || state.setupBusy || state.updateInstalling || isBusyProcess()) return
+    if (!files.length || state.runtimeBusy || state.setupBusy || state.updateInstalling || isBusyProcess() || !state.config.paths.larpExe) return
   }
 
   state.runtimeBusy = true
@@ -277,15 +285,21 @@ async function runRuntimeAction(act: string, id?: string): Promise<void> {
   drawRuntimeProgress()
   setNotice()
 
+  const larpExe = state.config.paths.larpExe
   try {
-    const larpExe = state.config.paths.larpExe
-    state.packages =
+    const packages =
       act === 'import'
         ? await invoke<Package[]>('import_runtime', { larpExe, id, files })
         : await invoke<Package[]>('install_runtimes', { larpExe, id: act })
+    if (larpExe !== state.config.paths.larpExe) return
+    // Supersede any concurrent refreshRuntimes() started while this action was in flight.
+    state.runtimeRequest++
+    state.runtimeLoading = false
+    state.packages = packages
     state.runtimesChecked = true
     setNotice(act === 'import' ? t('Verified and imported runtime files.') : t('Runtime installation complete.'))
   } catch (error) {
+    if (larpExe !== state.config.paths.larpExe) return
     setNotice(error, true)
     await refreshRuntimes(false)
   } finally {
@@ -319,29 +333,43 @@ function recommendedPreset(): { console: string; texture: string } | null {
 }
 
 async function refreshPcChecks(): Promise<void> {
-  if (state.setupLoading) return
+  if (state.setupLoading) {
+    state.setupRefreshQueued = true
+    return state.setupRefreshPromise
+  }
   state.setupLoading = true
   if (state.tab === 'System') views.renderPane()
-  try {
-    const revision = state.setupRevision
-    const snapshot = JSON.stringify(state.config)
-    const checks = await invoke<SetupCheck[]>('pc_checks', {
-      config: state.config,
-      console: state.config.launch.console,
-      texture: settingValue('texture_detail'),
-    })
-    if (snapshot === JSON.stringify(state.config) && revision === state.setupRevision) {
-      state.setupChecks = checks
-      if (state.config.linux) setupReport.current = undefined
+  const run = (async () => {
+    try {
+      let attempts = 0
+      do {
+        state.setupRefreshQueued = false
+        attempts++
+        const revision = state.setupRevision
+        const snapshot = JSON.stringify(state.config)
+        const checks = await invoke<SetupCheck[]>('pc_checks', {
+          config: state.config,
+          console: state.config.launch.console,
+          texture: settingValue('texture_detail'),
+        })
+        if (snapshot === JSON.stringify(state.config) && revision === state.setupRevision) {
+          state.setupChecks = checks
+          if (state.config.linux) setupReport.current = undefined
+        }
+      } while (state.setupRefreshQueued && attempts < 3)
+    } catch (error) {
+      setNotice(error, true)
+    } finally {
+      state.setupRefreshQueued = false
+      state.setupRefreshPromise = undefined
+      state.setupLoading = false
+      if (state.tab === 'System') views.renderPane()
+      else if (state.boot?.platform?.runnerChoices.length) views.updateChrome()
+      updateSetupBadge()
     }
-  } catch (error) {
-    setNotice(error, true)
-  } finally {
-    state.setupLoading = false
-    if (state.tab === 'System') views.renderPane()
-    else if (state.boot?.platform?.runnerChoices.length) views.updateChrome()
-    updateSetupBadge()
-  }
+  })()
+  state.setupRefreshPromise = run
+  return run
 }
 
 function updateSetupBadge(): void {

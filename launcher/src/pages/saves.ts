@@ -52,6 +52,7 @@ async function refreshSaveSources(): Promise<void> {
     const others = sources.filter(src => src.dataDir !== dataDir)
     state.saveSources = others
     if (extra && !others.some(src => src.chosen)) {
+      if (state.savesExtra === extra) state.savesExtra = null
       setNotice(t('No saves found in that folder. Choose another install or a backup folder.'), true)
       state.saveSourcesNotice = state.notice
     } else {

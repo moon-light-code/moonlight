@@ -72,12 +72,19 @@ async function chooseModFolder(clear: boolean): Promise<void> {
   catch (error) { state.config.paths.modsDir = old; throw error }
 }
 
+let renderedLocked: boolean | undefined
+
 function renderModsPage(): string {
-  return renderMods(state.mods, state.config.paths.modsDir, state.config.launch.disableNativeMods, modsLocked())
+  renderedLocked = modsLocked()
+  return renderMods(state.mods, state.config.paths.modsDir, state.config.launch.disableNativeMods, renderedLocked)
+}
+
+function updateModsPage(): void {
+  if (renderedLocked !== modsLocked()) views.renderPane()
 }
 
 const modsPage: Page = {
-  render: renderModsPage, restoreFocus: true,
+  render: renderModsPage, update: updateModsPage, restoreFocus: true,
 }
 
 async function runModAction(name: string, triggerBtn?: HTMLButtonElement): Promise<void> {

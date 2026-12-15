@@ -136,6 +136,10 @@ async function savePath(key: keyof Paths | 'mfgUnlocker', value: string, edit?: 
     // Without a chosen file, the bindings file follows the game and data folders.
     const reloadBindings = key === 'bindings' || key === 'gameDir' ||
       (key === 'dataDir' && state.config.paths.bindings !== state.bindingsSource?.path)
+    const prevBindingsState = state.bindingsState
+    const prevBindingsSource = state.bindingsSource
+    const prevSavesExtra = state.savesExtra
+    let mutatedOptimistically = false
     const invalidateBindings = () => {
       state.bindingsRevision++
       state.bindingsState = undefined
@@ -144,9 +148,15 @@ async function savePath(key: keyof Paths | 'mfgUnlocker', value: string, edit?: 
       state.capturingBind = null
     }
     if (reloadBindings && key !== 'gameDir') invalidateBindings()
-    if (key === 'mfgUnlocker') state.config.launch.mfgUnlocker = value
-    else if (!edit && key !== 'larpExe' && key !== 'gameDir') state.config.paths[key] = value
+    if (key === 'mfgUnlocker') {
+      state.config.launch.mfgUnlocker = value
+      mutatedOptimistically = true
+    } else if (!edit && key !== 'larpExe' && key !== 'gameDir') {
+      state.config.paths[key] = value
+      mutatedOptimistically = true
+    }
     if (key === 'dataDir') {
+      state.savesExtra = null
       state.saveSourcesRequest++
       state.saveSources = null
       if (state.tab === 'Saves') {
@@ -173,7 +183,30 @@ async function savePath(key: keyof Paths | 'mfgUnlocker', value: string, edit?: 
     } else if (key === 'larpExe' || key === 'gameDir') {
       await saveConfig(label, { key, value, gameFile })
       if (key === 'gameDir') invalidateBindings()
-    } else await saveConfig(label)
+    } else {
+      try {
+        await saveConfig(label)
+      } catch (error) {
+        if (mutatedOptimistically) {
+          if (key === 'mfgUnlocker') state.config.launch.mfgUnlocker = previous
+          else state.config.paths[key] = previous
+          if (reloadBindings) {
+            state.bindingsState = prevBindingsState
+            state.bindingsSource = prevBindingsSource
+          }
+          if (key === 'dataDir') {
+            state.savesExtra = prevSavesExtra
+            state.saveSourcesRequest++
+            state.saveSources = null
+            if (state.tab === 'Saves') {
+              views.renderPane()
+              void refreshSaveSources()
+            }
+          }
+        }
+        throw error
+      }
+    }
     saved = true
     if (edit && (edit !== state.cacheEdit || revision !== state.updateRevision)) return false
 

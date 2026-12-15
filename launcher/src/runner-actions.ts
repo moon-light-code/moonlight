@@ -95,7 +95,10 @@ async function commitRunner(key: string, value: string): Promise<void> {
     state.setupBusy = null
     setupReport.editing = undefined
     if (!path) restoreRunnerField(key)
-    if (saved && path && field) field.title = value || field.getAttribute('placeholder') || ''
+    if (saved && path && field) {
+      if ('value' in field) (field as HTMLInputElement).value = value
+      field.title = value || field.getAttribute('placeholder') || ''
+    }
     if (saved && key === 'runner' && (state.tab === 'Play' || state.tab === 'System')) {
       const focused = document.activeElement === field
       views.renderPane()
