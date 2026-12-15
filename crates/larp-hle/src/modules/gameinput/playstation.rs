@@ -961,8 +961,23 @@ pub(super) fn rumble_report_with_lightbar(
     triggers: Triggers,
     lightbar: Option<[u8; 3]>,
 ) -> Vec<u8> {
+    encode_report(pad, bluetooth, length, (low, high), triggers, lightbar, true)
+}
+
+// SDL 3.4.22 HIDAPI_DriverPS5_UpdateEffects: the v2 emulation bit is in
+// enableBits3, not enableBits1. Stop by clearing both rumble selectors.
+fn encode_report(
+    pad: Sony,
+    bluetooth: bool,
+    length: usize,
+    speeds: (u16, u16),
+    triggers: Triggers,
+    lightbar: Option<[u8; 3]>,
+    enhanced: bool,
+) -> Vec<u8> {
+    let (low, high) = speeds;
     let (low, high) = ((low >> 8) as u8, (high >> 8) as u8);
-    let min_usb = if pad == Sony::DualSense && lightbar.is_some() {
+    let min_usb = if pad == Sony::DualSense {
         48
     } else {
         32
@@ -1000,6 +1015,20 @@ pub(super) fn rumble_report_with_lightbar(
         Sony::DualSense => common + 2,
         Sony::DualShock4 => common + 3,
     };
+    // Only old firmware needs the legacy half-strength encoding.
+    let (low, high) = if pad == Sony::DualSense && !enhanced {
+        (low >> 1, high >> 1)
+    } else {
+        (low, high)
+    };
+    if pad == Sony::DualSense {
+        if low == 0 && high == 0 {
+            r[common] = 0;
+        } else if enhanced {
+            r[common] = 0x02;
+            r[common + 38] |= 0x04;
+        }
+    }
     r[motors] = high;
     r[motors + 1] = low;
     match pad {
@@ -1042,6 +1071,20 @@ pub(super) fn rumble_report_with_lightbar(
         r[74..].copy_from_slice(&crc.to_le_bytes());
         r.resize(length.max(78), 0);
     }
+    r
+}
+
+// Prime emulation on the zero -> moving edge without touching LEDs or triggers.
+fn rumble_start(bluetooth: bool, length: usize) -> Vec<u8> {
+    if !bluetooth {
+        let mut r = vec![0; length.max(48)];
+        r[..2].copy_from_slice(&[2, 2]);
+        return r;
+    }
+    let mut r = vec![0; length.max(78)];
+    r[..4].copy_from_slice(&[0x31, 0, 0x10, 0x02]);
+    let crc = crc32(&[&[0xa2], &r[..74]]);
+    r[74..78].copy_from_slice(&crc.to_le_bytes());
     r
 }
 
@@ -1703,6 +1746,53 @@ mod host {
         bluetooth: bool,
     }
 
+    // Keep polling input while output is failing. Retry the latest state
+    // rather than queueing stale effects. Shutdown writes bypass this gate.
+    #[derive(Default)]
+    struct OutputRetry {
+        retry_at: Option<Instant>,
+    }
+
+    impl OutputRetry {
+        fn ready(&self, now: Instant) -> bool {
+            self.retry_at.is_none_or(|at| now >= at)
+        }
+
+        // Return true only on the first failure of an outage.
+        fn failed(&mut self, now: Instant) -> bool {
+            self.retry_at.replace(now + Duration::from_millis(50)).is_none()
+        }
+    }
+
+    #[test]
+    fn output_retry_limits_failures_and_resets_on_recovery() {
+        let mut retry = OutputRetry::default();
+        let now = Instant::now();
+        let at = |ms| now + Duration::from_millis(ms);
+        assert!(retry.ready(now));
+        assert!(retry.failed(now));
+        assert!(!retry.ready(at(49)));
+        assert!(retry.ready(at(50)));
+        assert!(!retry.failed(at(50)));
+        assert!(!retry.ready(at(99)));
+        assert!(retry.ready(at(100)));
+        retry = OutputRetry::default();
+        assert!(retry.ready(at(100)));
+        assert!(retry.failed(at(100)));
+    }
+
+    fn enhanced_rumble(firmware: u16) -> bool {
+        firmware == 0 || firmware >= 0x0224
+    }
+
+    #[test]
+    fn dualsense_firmware_boundary_and_unknown_fallback() {
+        assert!(enhanced_rumble(0));
+        assert!(!enhanced_rumble(0x0223));
+        assert!(enhanced_rumble(0x0224));
+        assert!(enhanced_rumble(0x0630));
+    }
+
     /// Reads reports until the pad goes away, then forgets it. Between
     /// reports it sends the pad the motor speeds the title asked for, when
     /// they changed: here rather than on the title's thread, which a write
@@ -1745,7 +1835,21 @@ mod host {
             right: [0xFF; 11],
         };
         let mut sent_lightbar: Option<[u8; 3]> = None;
-        let mut write_failed = false;
+        let mut retry = OutputRetry::default();
+        // SDL HIDAPI PS5 uses bytes 44..46 of feature 0x20. Firmware may
+        // be unavailable over Bluetooth; follow SDL's fallback in that case.
+        let enhanced = if kind == Sony::DualSense {
+            let fw = if reports.feature.len() >= 46 && feature(handle, 0x20, &mut reports.feature) {
+                u16::from_le_bytes([reports.feature[44], reports.feature[45]])
+            } else {
+                0
+            };
+            let v2 = enhanced_rumble(fw);
+            tracing::info!(fw, v2, bluetooth, "DualSense rumble mode");
+            v2
+        } else {
+            false
+        };
         // Clear any leftover adaptive-trigger resistance from a previous
         // session before the title sets new effects (#1285).
         release_adaptive_triggers(handle, wrote, kind, bluetooth, reports.output);
@@ -1763,23 +1867,30 @@ mod host {
             if (wanted != sent || wanted_triggers != sent_triggers || need_lightbar)
                 && reports.output > 0
                 && !wrote.is_null()
+                && retry.ready(Instant::now())
             {
                 let outgoing_triggers = resolve_trigger_transition(sent_triggers, wanted_triggers);
-                sent = wanted;
-                sent_triggers = wanted_triggers;
-                sent_lightbar = lightbar;
-                let report = rumble_report_with_lightbar(
+                let start = kind == Sony::DualSense
+                    && (sent.0 >> 8, sent.1 >> 8) == (0, 0)
+                    && (wanted.0 >> 8, wanted.1 >> 8) != (0, 0);
+                if start {
+                    let _ = write(handle, wrote, &super::rumble_start(bluetooth, reports.output));
+                }
+                let report = super::encode_report(
                     kind,
                     bluetooth,
                     reports.output,
-                    wanted.0,
-                    wanted.1,
+                    wanted,
                     outgoing_triggers,
                     lightbar,
+                    enhanced,
                 );
-                if !write(handle, wrote, &report) && !write_failed && !RELEASING.load(Ordering::Acquire)
-                {
-                    write_failed = true;
+                if write(handle, wrote, &report) {
+                    sent = wanted;
+                    sent_triggers = wanted_triggers;
+                    sent_lightbar = lightbar;
+                    retry = OutputRetry::default();
+                } else if retry.failed(Instant::now()) && !RELEASING.load(Ordering::Acquire) {
                     tracing::info!(
                         pad = kind.name(),
                         bluetooth,
@@ -2341,10 +2452,90 @@ mod tests {
     }
 
     #[test]
+    fn dualsense_v2_preserves_motor_levels_and_trigger_payload() {
+        let mut triggers = Triggers::default();
+        triggers.right = encode_multi_position(0x21, [2; 10], 0);
+        for level in 0..=255u16 {
+            let report = rumble_report(
+                Sony::DualSense,
+                true,
+                78,
+                level << 8,
+                (255 - level) << 8,
+                triggers,
+            );
+            assert_eq!((report[6], report[5]), (level as u8, (255 - level) as u8));
+            assert_eq!(&report[13..24], &triggers.right);
+            assert_eq!(report[3], 0x02 | 0x04);
+            assert_eq!(report[41], 0x04);
+        }
+    }
+
+    #[test]
+    fn dualsense_rumble_start_run_stop_and_legacy() {
+        let start = rumble_start(true, 547);
+        let usb = rumble_start(false, 48);
+        assert_eq!(&usb[..4], &[2, 2, 0, 0]);
+        let run_usb = encode_report(
+            Sony::DualSense,
+            false,
+            48,
+            (32768, 16384),
+            Triggers::default(),
+            None,
+            true,
+        );
+        assert_eq!(
+            (run_usb[1], run_usb[39], run_usb[4], run_usb[3]),
+            (2, 4, 128, 64)
+        );
+        assert_eq!(start[3], 2);
+        let t = Triggers::default();
+        let run = encode_report(
+            Sony::DualSense,
+            true,
+            547,
+            (32768, 16384),
+            t,
+            Some([1, 2, 3]),
+            true,
+        );
+        assert_eq!((run[3], run[41], run[6], run[5]), (2, 6, 128, 64));
+        let stop = encode_report(Sony::DualSense, true, 547, (0, 0), t, None, true);
+        assert_eq!((stop[3], stop[41], stop[6], stop[5]), (0, 0, 0, 0));
+        let old = encode_report(Sony::DualSense, true, 547, (32768, 16384), t, None, false);
+        assert_eq!((old[3], old[41], old[6], old[5]), (3, 0, 64, 32));
+        for r in [start, run, stop, old] {
+            assert_eq!(&r[74..78], &crc32(&[&[0xa2], &r[..74]]).to_le_bytes());
+        }
+    }
+
+    // Use only entry points that also exist before the rumble fix, so the
+    // regression reproduces as a failed assertion on the parent revision.
+    #[test]
+    fn dualsense_rumble_selectors_follow_motor_state_on_both_transports() {
+        for (bluetooth, len, base) in [(false, 48, 1), (true, 547, 3)] {
+            let selectors = |r: &[u8]| (r[base] & 0x03, r[base + 38] & 0x04);
+            let report = |low, high| {
+                rumble_report(Sony::DualSense, bluetooth, len, low, high, Triggers::default())
+            };
+            assert_eq!(selectors(&report(0, 0)), (0, 0));
+            assert_eq!(selectors(&report(0x0100, 0)), (2, 4));
+            assert_eq!(selectors(&report(0, 0x0100)), (2, 4));
+            assert_eq!(selectors(&report(0xff, 0xff)), (0, 0));
+            for reset in [false, true] {
+                let release = release_report(Sony::DualSense, bluetooth, len, reset);
+                assert_eq!(selectors(&release), (0, 0));
+                assert_eq!(release[base] & 0x0c, 0x0c);
+            }
+        }
+    }
+
+    #[test]
     fn rumble_reports_put_the_motors_where_sony_reads_them() {
         let r = rumble_report(Sony::DualSense, false, 48, 0xFF00, 0x8000, Triggers::default());
         assert_eq!(r.len(), 48);
-        assert_eq!(&r[..5], &[0x02, 0x03, 0x00, 0x80, 0xFF]);
+        assert_eq!(&r[..5], &[0x02, 0x02, 0x00, 0x80, 0xFF]);
         let r = rumble_report(Sony::DualShock4, false, 32, 0x1000, 0x2000, Triggers::default());
         assert_eq!(r.len(), 32);
         assert_eq!(&r[..6], &[0x05, 0x01, 0x00, 0x00, 0x20, 0x10]);
@@ -2360,7 +2551,7 @@ mod tests {
             }
         }
         let r = rumble_report(Sony::DualSense, true, 547, 0xFFFF, 0, Triggers::default());
-        assert_eq!(&r[..7], &[0x31, 0x00, 0x10, 0x03, 0x00, 0x00, 0xFF]);
+        assert_eq!(&r[..7], &[0x31, 0x00, 0x10, 0x02, 0x00, 0x00, 0xFF]);
         let r = rumble_report(Sony::DualShock4, true, 547, 0xFFFF, 0, Triggers::default());
         assert_eq!(&r[..8], &[0x11, 0xC0, 0x00, 0x01, 0x00, 0x00, 0x00, 0xFF]);
     }
@@ -2372,14 +2563,14 @@ mod tests {
             left: [0x03, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20],
         };
         let r = rumble_report(Sony::DualSense, false, 48, 0, 0, triggers);
-        assert_eq!(r[1], 0x03 | 0x04 | 0x08);
+        assert_eq!(r[1], 0x04 | 0x08);
         assert_eq!(&r[11..22], &triggers.right);
         assert_eq!(&r[22..33], &triggers.left);
 
         // Bluetooth moves the shared part three bytes in, so the effects do
         // too.
         let r = rumble_report(Sony::DualSense, true, 547, 0, 0, triggers);
-        assert_eq!(r[3], 0x03 | 0x04 | 0x08);
+        assert_eq!(r[3], 0x04 | 0x08);
         assert_eq!(&r[13..24], &triggers.right);
         assert_eq!(&r[24..35], &triggers.left);
 
@@ -2551,7 +2742,7 @@ mod tests {
     fn exit_release_report_releases_both_triggers_and_stops_motors() {
         let usb = release_report(Sony::DualSense, false, 48, false);
         assert_eq!(usb[0], 0x02);
-        assert_eq!(usb[1], 0x03 | 0x04 | 0x08);
+        assert_eq!(usb[1], 0x04 | 0x08);
         assert_eq!(usb[2] & 0x04, 0); // lightbar untouched
         assert_eq!((usb[3], usb[4]), (0, 0)); // motors off
         assert_eq!(&usb[11..22], &effect_off()); // R2 off (0x05)
@@ -2559,7 +2750,7 @@ mod tests {
 
         let bt = release_report(Sony::DualSense, true, 547, true);
         assert_eq!(bt[0], 0x31);
-        assert_eq!(bt[3], 0x03 | 0x04 | 0x08);
+        assert_eq!(bt[3], 0x04 | 0x08);
         assert_eq!(bt[4] & 0x04, 0x04); // lightbar reset requested
         assert_eq!((bt[5], bt[6]), (0, 0));
         assert_eq!(&bt[13..24], &effect_off());
