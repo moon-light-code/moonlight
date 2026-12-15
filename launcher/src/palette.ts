@@ -241,13 +241,20 @@ export function resolveEffectiveTokens(theme: Theme): Record<string, string> {
   return resolved
 }
 
+function linearChannel(hex: string): number {
+  const value = Number.parseInt(hex, 16) / 255
+  return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4
+}
+
 export function contrastInkForHex(hex: string): string {
   const clean = hex.replace('#', '')
-  const r = Number.parseInt(clean.slice(0, 2), 16)
-  const g = Number.parseInt(clean.slice(2, 4), 16)
-  const b = Number.parseInt(clean.slice(4, 6), 16)
-  const luminance = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255
-  return luminance > 0.54 ? '#0c0c0c' : '#ffffff'
+  const r = linearChannel(clean.slice(0, 2))
+  const g = linearChannel(clean.slice(2, 4))
+  const b = linearChannel(clean.slice(4, 6))
+  const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b
+  const blackContrast = (luminance + 0.05) / 0.05
+  const whiteContrast = 1.05 / (luminance + 0.05)
+  return blackContrast >= whiteContrast ? '#000000' : '#ffffff'
 }
 
 export function applyThemeToDocument(theme: Theme): void {
