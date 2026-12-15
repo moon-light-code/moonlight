@@ -258,7 +258,7 @@ fn blend(a: [u8; 3], b: [u8; 3], t: f32) -> [u8; 3] {
 
 fn parse_hex_rgb(value: &str) -> Option<[u8; 3]> {
     let hex = value.trim().strip_prefix('#').unwrap_or(value.trim());
-    if hex.len() != 6 {
+    if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
     let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
@@ -1158,5 +1158,17 @@ mod theme_tests {
         assert_eq!(custom.accent, [0xff, 0x55, 0x00]);
         assert_eq!(custom.ok, [0x00, 0xff, 0x88]);
         assert_eq!(custom.fg, OverlayPalette::OBSIDIAN.fg);
+    }
+
+    #[test]
+    fn overlay_palette_ignores_malformed_hex_values() {
+        // Six bytes but not six hex digits: multi-byte text must not panic on a
+        // char boundary, and signed pairs must not be read as colour channels.
+        let spec = "accent=a\u{e9}\u{e9}b;bg=+f+f+f;fg=-1-1-1;ok=#00ff88";
+        let p = OverlayPalette::parse(spec);
+        assert_eq!(p.accent, OverlayPalette::EMBER.accent);
+        assert_eq!(p.bg, OverlayPalette::EMBER.bg);
+        assert_eq!(p.fg, OverlayPalette::EMBER.fg);
+        assert_eq!(p.ok, [0x00, 0xff, 0x88]);
     }
 }
