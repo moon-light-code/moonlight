@@ -612,6 +612,15 @@ static UNSUBMITTED: AtomicU64 = AtomicU64::new(0);
 static FEATURES: AtomicU64 = AtomicU64::new(0);
 static COPIES_MADE: AtomicU64 = AtomicU64::new(0);
 
+/// Whether the planes over the picture still match those copies were made
+/// for, without collecting the current planes' keys.
+fn same_over(
+    made_for: &[((u64, u32, i32), DXGI_FORMAT)],
+    now: impl ExactSizeIterator<Item = ((u64, u32, i32), DXGI_FORMAT)>,
+) -> bool {
+    made_for.len() == now.len() && made_for.iter().copied().eq(now)
+}
+
 fn describe(texture: &ID3D12Resource) -> (D3D12_RESOURCE_DESC, (u64, u32, i32)) {
     // SAFETY: a live resource.
     let desc = unsafe { texture.GetDesc() };
@@ -1128,8 +1137,8 @@ struct Pictures {
     generated: Vec<ID3D12Resource>,
     over: Vec<(ID3D12Resource, DXGI_FORMAT)>,
     made_for: (u32, u32, i32),
-    /// Width, height and format of each of the title's planes over it.
-    over_for: Vec<(u64, u32, i32)>,
+    /// Resource dimensions and format, and the format used to view each plane.
+    over_for: Vec<((u64, u32, i32), DXGI_FORMAT)>,
 }
 
 /// What FSR's context is made for: one is made again when any of it
@@ -1390,9 +1399,10 @@ impl Presenting {
     /// generated ones, and our copies for the planes `over` it.
     fn pictures_for(&mut self, size: [u32; 2], format: DXGI_FORMAT, count: usize, over: &[Over]) -> Option<Arc<Pictures>> {
         let key = (size[0], size[1], format.0);
-        let (over_descs, over_for): (Vec<_>, Vec<_>) = over.iter().map(|plane| describe(&plane.0.texture)).unzip();
-        if let Some(p) =
-            self.pictures.as_ref().filter(|p| p.made_for == key && p.generated.len() == count && p.over_for == over_for)
+        if let Some(p) = &self.pictures
+            && p.made_for == key
+            && p.generated.len() == count
+            && same_over(&p.over_for, over.iter().map(|(plane, viewed)| (describe(&plane.texture).1, *viewed)))
         {
             return Some(p.clone());
         }
@@ -1411,13 +1421,14 @@ impl Presenting {
         let generated = (0..count).map(|_| texture(&desc, PICTURE_REST)).collect::<Option<Vec<_>>>()?;
         // As the title's, less what only its own use needs: a copy is
         // written by copies and read by the draw.
-        let over = over_descs
-            .into_iter()
-            .zip(over)
-            .map(|(mut desc, plane)| {
+        let mut over_for = Vec::with_capacity(over.len());
+        let over = over.iter()
+            .map(|(plane, viewed)| {
+                let (mut desc, key) = describe(&plane.texture);
+                over_for.push((key, *viewed));
                 desc.Alignment = 0;
                 desc.Flags = D3D12_RESOURCE_FLAG_NONE;
-                Some((texture(&desc, OVER_REST)?, plane.1))
+                Some((texture(&desc, OVER_REST)?, *viewed))
             })
             .collect::<Option<Vec<_>>>()?;
         let made = Arc::new(Pictures { kept, generated, over, made_for: key, over_for });
@@ -1730,19 +1741,20 @@ pub(crate) fn present(
                 D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
             )]);
             if let Some(feature) = &feature {
-                let to_write: Vec<_> = pictures
-                    .generated
-                    .iter()
-                    .map(|g| transition(g, PICTURE_REST, D3D12_RESOURCE_STATE_UNORDERED_ACCESS))
-                    .collect();
-                list.ResourceBarrier(&to_write);
+                // FSR writes one generated frame per dispatch (fsrfg's
+                // OUTPUTS); any other generated textures are never written
+                // and stay in PICTURE_REST, so only this one is transitioned.
+                // Revisit with multi-output FSR.
+                debug_assert_eq!(crate::fsrfg::OUTPUTS, 1);
+                let output = &pictures.generated[0];
+                list.ResourceBarrier(&[transition(output, PICTURE_REST, D3D12_RESOURCE_STATE_UNORDERED_ACCESS)]);
                 let [right, up, forward, position] = view.axes();
                 let frame = crate::fsrfg::Frame {
                     swap_chain,
                     depth: &inputs.copies.depth,
                     vectors: &inputs.copies.vectors,
                     picture: &pictures.kept,
-                    output: &pictures.generated[0],
+                    output,
                     size,
                     format,
                     render: inputs.render,
@@ -1758,12 +1770,7 @@ pub(crate) fn present(
                     forward,
                 };
                 failure = feature.context.generate(list, &frame).err();
-                let to_show: Vec<_> = pictures
-                    .generated
-                    .iter()
-                    .map(|g| transition(g, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, PICTURE_REST))
-                    .collect();
-                list.ResourceBarrier(&to_show);
+                list.ResourceBarrier(&[transition(output, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, PICTURE_REST)]);
             }
             list.ResourceBarrier(&[transition(&pictures.kept, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, PICTURE_REST)]);
         }
@@ -2453,6 +2460,19 @@ pub(crate) fn report(frames: f64) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn overlay_copies_follow_plane_count_size_and_viewed_format() {
+        use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB};
+        let a = ((1920, 1080, 28), DXGI_FORMAT_R8G8B8A8_UNORM);
+        let made = [a];
+        assert!(super::same_over(&made, [a].into_iter()));
+        assert!(super::same_over(&[], [].into_iter()));
+        assert!(!super::same_over(&made, [].into_iter()));
+        assert!(!super::same_over(&made, [a, a].into_iter()));
+        assert!(!super::same_over(&made, [((1920, 1080, 28), DXGI_FORMAT_R8G8B8A8_UNORM_SRGB)].into_iter()));
+        assert!(!super::same_over(&made, [((2560, 1080, 28), DXGI_FORMAT_R8G8B8A8_UNORM)].into_iter()));
+    }
+
     use super::{Arc, AtomicBool, COPY_SLOTS, CopySlot, continuous_interval, copy_slot, dlss_status, recent_presents};
 
     #[test]

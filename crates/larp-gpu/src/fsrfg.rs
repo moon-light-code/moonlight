@@ -38,6 +38,10 @@ use windows::core::Interface;
 use crate::ffx::{self, Header, OK, Resource};
 
 /// `FfxApiCreateContextFramegenerationFlags`.
+/// Generated frames written per dispatch: only `outputs[0]`. The present
+/// path in dlssfg transitions only `generated[0]` on this assumption.
+pub(crate) const OUTPUTS: usize = 1;
+
 const MOTION_VECTORS_AT_OUTPUT: u32 = 1 << 1;
 const MOTION_VECTORS_JITTERED: u32 = 1 << 2;
 const DEPTH_INVERTED: u32 = 1 << 3;
@@ -434,7 +438,7 @@ impl Context {
             list: list.as_raw(),
             picture: ffx::resource(f.picture, ffx::STATE_COMPUTE_READ),
             outputs,
-            count: 1,
+            count: OUTPUTS as u32,
             reset: f.reset,
             transfer,
             luminance,
