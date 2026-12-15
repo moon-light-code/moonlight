@@ -2157,32 +2157,27 @@ fn readers_into<T, A: smallvec::Array<Item = Arc<Generation<T>>>>(
     }
 }
 
-/// The distinct title addresses of a dispatch's heap slots: the first 32
-/// inline (a frame's views of top levels are few), the rest in a set.
-#[derive(Default)]
-struct Titles {
-    inline: [u64; 32],
-    len: usize,
-    spill: crate::host::FastSet<u64>,
-}
-
-impl Titles {
-    /// True the first time `title` is inserted.
-    fn insert(&mut self, title: u64) -> bool {
-        if self.inline[..self.len].contains(&title) {
+/// Visit each title in slot order once. Keep the first 32 addresses inline
+/// and use a set only for later addresses.
+fn distinct_titles(slots: &[SlotSeen]) -> impl Iterator<Item = u64> + '_ {
+    let mut inline = [0; 32];
+    let mut len = 0;
+    let mut spill = crate::host::FastSet::default();
+    slots.iter().map(|slot| slot.title).filter(move |&title| {
+        if inline[..len].contains(&title) {
             return false;
         }
-        if self.len < self.inline.len() {
-            self.inline[self.len] = title;
-            self.len += 1;
+        if len < inline.len() {
+            inline[len] = title;
+            len += 1;
             return true;
         }
-        self.spill.insert(title)
-    }
-
-    fn iter(&self) -> impl Iterator<Item = u64> + '_ {
-        self.inline[..self.len].iter().copied().chain(self.spill.iter().copied())
-    }
+        if spill.is_empty() {
+            // Many slots can share a title. Bound the initial reservation.
+            spill.reserve((slots.len() - len).min(inline.len()));
+        }
+        spill.insert(title)
+    })
 }
 
 /// The record at `at` ends, as the title gives the memory there back (counted: a structure
@@ -3049,12 +3044,8 @@ fn slot_owners(
         std::mem::replace(slots, read_slots(heap.as_ref()))
     };
     if let Some(m) = guard.as_ref() {
-        let mut titles = Titles::default();
-        for slot in slots.iter() {
-            titles.insert(slot.title);
-        }
         let built = heap.as_ref().map(|h| &h.built);
-        for title in titles.iter() {
+        for title in distinct_titles(slots) {
             if let Some(s) = m.get(&title).filter(|s| s.top) {
                 let g = built.and_then(|b| b.get(&title)).and_then(|shown| shown.generation.as_ref());
                 readers_into(s, g, held);
@@ -7887,9 +7878,10 @@ mod triangles_shader_tests {
 #[cfg(test)]
 mod cpu_overhaul_tests {
     use super::{
-        AcceptedBuild, COPY_ACCESS, DestBatch, HEAP_SLOTS, ListAccess, LiveCache, PostCopyBarriers, PublishedInto,
-        Recordings, SLOTS_EPOCH, Shown, SlotNow, Structure, Titles, Versions, heap_slots_mut, map, map_read,
-        publish_builds, readers_into, slot_owners, slots_snapshot, still_previous,
+        AcceptedBuild, COPY_ACCESS, DestBatch, HEAP_SLOTS, ListAccess, LiveCache, PostCopyBarriers,
+        PublishedInto, Recordings, SLOTS_EPOCH, Shown, SlotNow, SlotSeen, Structure, Versions,
+        distinct_titles, heap_slots_mut, map, map_read, publish_builds, readers_into, slot_owners,
+        slots_snapshot, still_previous,
     };
     use std::collections::BTreeMap;
     use std::sync::Arc;
@@ -7912,16 +7904,25 @@ mod cpu_overhaul_tests {
 
     #[test]
     fn titles_deduplicate_inline_and_past_the_inline_window() {
-        let mut t = Titles::default();
-        for i in 0..40u64 {
-            assert!(t.insert(i * 0x100));
+        for count in [0u64, 1, 31, 32, 33, 40, 64, 65, 256] {
+            let titles: Vec<_> = (0..count)
+                .map(|i| if i == 1 { u64::MAX } else { i << 32 })
+                .collect();
+            let slots: Vec<_> = titles
+                .iter()
+                .chain(titles.iter().rev())
+                .enumerate()
+                .map(|(i, &title)| SlotSeen {
+                    handle: i as u64,
+                    title,
+                    now: None,
+                })
+                .collect();
+            assert!(
+                distinct_titles(&slots).eq(titles),
+                "{count} distinct titles"
+            );
         }
-        for i in 0..40u64 {
-            assert!(!t.insert(i * 0x100), "a repeat of {i}");
-        }
-        let mut all: Vec<_> = t.iter().collect();
-        all.sort_unstable();
-        assert_eq!(all, (0..40u64).map(|i| i * 0x100).collect::<Vec<_>>());
     }
 
     /// The batched readers keep the newest, every other outstanding
