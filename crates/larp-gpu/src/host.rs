@@ -1740,7 +1740,11 @@ pub(crate) const HITCH_REFLEX: usize = 6;
 pub(crate) const HITCH_FRAME_WAIT: usize = 7;
 pub(crate) const HITCH_HEAPFEED: usize = 8;
 pub(crate) const HITCH_PSO_WAIT: usize = 9;
-static HITCH_US: [std::sync::atomic::AtomicU64; 10] = [const { std::sync::atomic::AtomicU64::new(0) }; 10];
+pub(crate) const HITCH_FG_LOCK: usize = 10;
+pub(crate) const HITCH_FG_SUBMIT: usize = 11;
+pub(crate) const HITCH_FG_PRESENT: usize = 12;
+const HITCH_SLOTS: usize = HITCH_FG_PRESENT + 1;
+static HITCH_US: [AtomicU64; HITCH_SLOTS] = [const { AtomicU64::new(0) }; HITCH_SLOTS];
 static HITCH_DRAWN_PREV: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 #[inline]
@@ -1748,6 +1752,17 @@ pub(crate) fn note_hitch_us(slot: usize, us: u64) {
     if us > 0 && hitch_threshold_us() != 0 {
         HITCH_US[slot].fetch_add(us, Ordering::Relaxed);
     }
+}
+
+#[inline]
+pub(crate) fn time_hitch<T>(slot: usize, work: impl FnOnce() -> T) -> T {
+    if hitch_threshold_us() == 0 {
+        return work();
+    }
+    let start = std::time::Instant::now();
+    let result = work();
+    note_hitch_us(slot, start.elapsed().as_micros() as u64);
+    result
 }
 
 fn hitch_threshold_us() -> u64 {
@@ -15642,12 +15657,16 @@ impl Meter {
     /// Counts a presented frame.
     fn frame(&mut self, hwnd: HWND) {
         let now = std::time::Instant::now();
-        let h_us = HITCH_US.each_ref().map(|c| c.swap(0, Ordering::Relaxed));
+        let thresh = hitch_threshold_us();
+        let h_us = if thresh == 0 {
+            [0; HITCH_SLOTS]
+        } else {
+            HITCH_US.each_ref().map(|c| c.swap(0, Ordering::Relaxed))
+        };
         #[cfg(feature = "diagnostics")]
         let fence_waits = crate::fence::waits::drain();
         let drawn_now = crate::draw::drawn();
         let frame_draws = drawn_now.saturating_sub(HITCH_DRAWN_PREV.swap(drawn_now, Ordering::Relaxed));
-        let thresh = hitch_threshold_us();
         let [copies, back] = if thresh != 0 {
             [
                 self.prep_copies.sample(PREPARING.each_ref().map(|v| v.load(Ordering::Relaxed))),
@@ -15678,6 +15697,9 @@ impl Meter {
                     copies_mb = format_args!("{:.2}", copies[1] as f64 / 1e6),
                     copyback_ms = format_args!("{:.1}", back[0] as f64 / 1e3),
                     copyback_mb = format_args!("{:.2}", back[1] as f64 / 1e6),
+                    fg_lock_ms = format_args!("{:.1}", h_us[HITCH_FG_LOCK] as f64 / 1e3),
+                    fg_submit_ms = format_args!("{:.1}", h_us[HITCH_FG_SUBMIT] as f64 / 1e3),
+                    fg_present_ms = format_args!("{:.1}", h_us[HITCH_FG_PRESENT] as f64 / 1e3),
                     draws = frame_draws,
                     making = crate::pipeline::making(),
                     "hitch: frame interval exceeded threshold"

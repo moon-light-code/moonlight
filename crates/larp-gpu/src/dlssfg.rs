@@ -91,7 +91,9 @@ use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT, DXGI_SAMPLE_DESC};
 use windows::Win32::Graphics::Dxgi::IDXGISwapChain3;
 use windows::core::Interface;
 
-use crate::host::{Host, HostList, transition};
+use crate::host::{
+    HITCH_FG_LOCK, HITCH_FG_PRESENT, HITCH_FG_SUBMIT, Host, HostList, time_hitch, transition,
+};
 use crate::object::This;
 
 /// The most frames generated to one of the title's (a 4x rate).
@@ -1278,7 +1280,10 @@ impl Presenting {
         }
         // The queue may have accepted the list before signaling failed.
         // Its resources cannot be reclaimed without a completion fence.
-        if let Err(error) = host.run_own(&own.list, &self.fence, self.sent + 1) {
+        let submitted = time_hitch(HITCH_FG_SUBMIT, || {
+            host.run_own(&own.list, &self.fence, self.sent + 1)
+        });
+        if let Err(error) = submitted {
             crate::host::fail(format_args!("frame generation: a submitted list could not be tracked ({error})"));
         }
         self.sent += 1;
@@ -1356,7 +1361,10 @@ impl Presenting {
         let _zone = larp_tracy::zone!("frame generation: swap chain Present");
         let (sync_interval, flags) = crate::host::present_params();
         // SAFETY: our swap chain, whose current buffer a list on the queue writes.
-        crate::host::presented(unsafe { self.swap_chain.Present(sync_interval, flags) });
+        let result = time_hitch(HITCH_FG_PRESENT, || unsafe {
+            self.swap_chain.Present(sync_interval, flags)
+        });
+        crate::host::presented(result);
         PRESENTED.fetch_add(1, Relaxed);
     }
 
@@ -1589,7 +1597,7 @@ pub(crate) fn present(
     if target.0 == Generator::Dlss {
         {
             // The layer's own generation (FSR's) goes off first.
-            let mut presenting = held(&PRESENTING);
+            let mut presenting = time_hitch(HITCH_FG_LOCK, || held(&PRESENTING));
             if running() == Some(Generator::Fsr) {
                 switch(&mut presenting, host, swap_chain, (window, format), (Generator::Fsr, 0));
             } else {
@@ -1604,7 +1612,7 @@ pub(crate) fn present(
     } else if crate::streamline::active() && let Some(side) = held(&SL_SIDE).as_mut() {
         side.reap();
     }
-    let mut presenting = held(&PRESENTING);
+    let mut presenting = time_hitch(HITCH_FG_LOCK, || held(&PRESENTING));
     if target.1 == 0 && generated_each() == 0 {
         drop_finished(&mut presenting);
         return false;
@@ -1971,7 +1979,7 @@ fn streamline_frame(
     let inputs = take_submitted();
     let frame = crate::reflex::presenting_frame();
     let mut earlier = held(&SL_EARLIER);
-    let mut side = held(&SL_SIDE);
+    let mut side = time_hitch(HITCH_FG_LOCK, || held(&SL_SIDE));
     if let Some(p) = side.as_mut() {
         p.reap();
     }
