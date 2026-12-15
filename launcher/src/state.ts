@@ -36,6 +36,7 @@ class LauncherState {
   hardware: Hardware | undefined
   hardwarePending = true
   values: Values = {}
+  migratedPerfOverlay = false
   definitions = new Map<string, Definition>()
   process: DiagnosticStatus | undefined
   starting = false

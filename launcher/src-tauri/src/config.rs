@@ -94,7 +94,10 @@ pub struct LaunchOptions {
     pub subrender_workers: u8,
     pub lazy_pipelines: bool,
     pub prepare_mode: String,
-    pub perf_overlay: bool,
+    /// The old on/off switch, replaced by the `perf_overlay` setting: read
+    /// once to carry an enabled overlay into settings.ini, then dropped.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub perf_overlay: Option<bool>,
     pub hide_pipeline_banner: bool,
     pub auto_minimize: bool,
     pub game_language: String,
@@ -136,7 +139,7 @@ impl Default for LaunchOptions {
             subrender_workers: 0,
             lazy_pipelines: false,
             prepare_mode: "full".into(),
-            perf_overlay: false,
+            perf_overlay: None,
             hide_pipeline_banner: false,
             auto_minimize: true,
             game_language: "auto".into(),

@@ -90,6 +90,8 @@ pub enum Target {
     PanelScale,
     /// Live override of the launcher rain fix. Default follows LARP_RAIN_FIX.
     RainFix,
+    /// What the F9 performance overlay shows (`larp_gpu::overlay::perf`).
+    PerfOverlay,
 }
 
 impl Target {
@@ -119,6 +121,7 @@ impl Target {
             Target::Hdr => Some("off"),
             Target::RainFix => Some("launcher"),
             Target::DrawScale | Target::CrowdDensity | Target::TrafficDensity | Target::PanelScale => Some("100%"),
+            Target::PerfOverlay => Some("off"),
         }
     }
 
@@ -148,7 +151,8 @@ impl Target {
             | Target::CrowdDensity
             | Target::TrafficDensity
             | Target::PanelScale
-            | Target::RainFix => false,
+            | Target::RainFix
+            | Target::PerfOverlay => false,
         }
     }
 }
@@ -355,6 +359,11 @@ const PANEL_SCALES: &[Choice] = &[
     c("125%", 1.25),
     c("150%", 1.50),
     c("200%", 2.0),
+];
+const PERF_OVERLAY_TYPES: &[Choice] = &[
+    c("off", 0.0),
+    c("simple", 1.0),
+    c("full", 2.0),
 ];
 
 const DENSITY_SCALE: &[Choice] = &[
@@ -822,6 +831,16 @@ pub const SETTINGS: &[Setting] = &[
         env: None,
     },
     Setting {
+        key: "perf_overlay",
+        page: Page::Picture,
+        label: "Performance overlay type",
+        about: "What the F9 performance overlay shows: off, a compact figure, or the full panel. F9 cycles it while playing.",
+        target: Target::PerfOverlay,
+        choices: PERF_OVERLAY_TYPES,
+        when: When::Now,
+        env: Some("LARP_PERF_OVERLAY"),
+    },
+    Setting {
         key: "panel_scale",
         page: Page::Picture,
         label: "Performance overlay size",
@@ -1053,6 +1072,20 @@ mod tests {
             assert_eq!(choice.text.parse::<f64>().unwrap(), choice.value);
         }
         assert!(SETTINGS.iter().all(|s| !s.ini_only()));
+    }
+
+    #[test]
+    fn perf_overlay_type_is_a_live_picture_setting() {
+        let def = SETTINGS.iter().find(|s| s.key == "perf_overlay").unwrap();
+        assert_eq!(def.page, Page::Picture);
+        assert_eq!(def.target, Target::PerfOverlay);
+        assert_eq!(def.target.layer_default(), Some("off"));
+        assert!(!def.target.in_block() && !def.at_launch() && !def.ini_only());
+        assert_eq!(def.when, When::Now);
+        assert_eq!(def.env, Some("LARP_PERF_OVERLAY"));
+        assert!(def.label.len() < 32 && lines(def.about, 74) <= 2);
+        let choices: Vec<_> = def.choices.iter().map(|c| (c.text, c.value)).collect();
+        assert_eq!(choices, [("off", 0.0), ("simple", 1.0), ("full", 2.0)]);
     }
 
     #[test]

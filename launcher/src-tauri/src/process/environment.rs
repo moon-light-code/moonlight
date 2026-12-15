@@ -82,7 +82,6 @@ pub(super) const MANAGED_LARP_ENV_KEYS: &[&str] = &[
     "LARP_RT",
     "LARP_SUBRENDER_WORKERS",
     "LARP_LAZY_PIPELINES",
-    "LARP_PERF_OVERLAY",
     "LARP_HIDE_PIPELINE_BANNER",
     "LARP_GAME_LANGUAGE",
     "LARP_ULTRAWIDE",
@@ -101,11 +100,19 @@ pub(super) const MANAGED_LARP_ENV_KEYS: &[&str] = &[
     "LARP_DSTORAGE_CACHE_GB",
 ];
 
+/// The settings variables the launcher leaves to the user: the overlay type
+/// is saved in settings.ini, and an inherited value overrides it for one run.
+#[cfg(windows)]
+const USER_OVERRIDE_LARP_ENV: &[&str] = &["LARP_PERF_OVERLAY"];
+
 /// A `LARP_*` variable (its name in upper case) the launcher owns: cleared before each launch
 /// so a value from an earlier run or the launcher's own environment cannot leak into this one.
 /// Any other `LARP_*` variable is a user's diagnostic or tuning override and passes through.
 #[cfg(windows)]
 pub(crate) fn is_managed_larp_env(upper_name: &str) -> bool {
+    if USER_OVERRIDE_LARP_ENV.contains(&upper_name) {
+        return false;
+    }
     MANAGED_LARP_ENV_KEYS.contains(&upper_name)
         || SETTINGS
             .iter()
@@ -414,10 +421,6 @@ pub(super) fn build(
         .env(
             "LARP_LAZY_PIPELINES",
             if launch.lazy_pipelines { "1" } else { "0" },
-        )
-        .env(
-            "LARP_PERF_OVERLAY",
-            if launch.perf_overlay { "1" } else { "0" },
         );
     if launch.hide_pipeline_banner {
         child.env("LARP_HIDE_PIPELINE_BANNER", "1");

@@ -98,12 +98,6 @@ export const launchFields: LaunchFieldMeta[] = [
     control: 'toggle',
   },
   {
-    key: 'perfOverlay',
-    label: 'Performance Overlay',
-    description: 'Press F9 to show FPS, frame time and video memory use.',
-    control: 'toggle',
-  },
-  {
     key: 'hidePipelineBanner',
     label: 'Hide compilation progress',
     description: 'Hides the progress bar. Compilation continues in the background.',
@@ -477,7 +471,7 @@ export const graphicsTabFields: string[] = [
   'vsync',
   'frame_rate',
   'gamma',
-  'perfOverlay',
+  'perf_overlay',
   'panel_scale',
   'hidePipelineBanner',
 ]
@@ -574,6 +568,7 @@ export const friendlyDescriptions: Record<string, string> = {
   crowd_density: 'Fewer pedestrians can improve FPS in busy areas.',
   traffic_density: 'Fewer vehicles can improve FPS in busy areas.',
   panel_scale: 'Size of the F9 performance overlay. Smaller covers less of the HUD.',
+  perf_overlay: 'Type of the F9 performance overlay: simple keeps the frame rate and 1% low; full adds the graph, GPU, CPU and memory rows.',
   gamma: '',
   scaling_mode: 'Sets the render resolution when upscaling is off.',
   taa: 'Smooths jagged edges over several frames.',

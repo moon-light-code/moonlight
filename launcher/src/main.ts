@@ -175,7 +175,7 @@ function wireEvents(): void {
           await changePath('mfgUnlocker', '')
         } else {
           const defVal = state.boot.defaultLaunch[key as keyof LaunchOptions]
-          setLaunchOptionValue(key as keyof LaunchOptions, defVal)
+          setLaunchOptionValue(key as keyof LaunchOptions, defVal ?? null)
         }
       } else if (button.dataset.logFilter) {
         state.logFilter = button.dataset.logFilter as LogFilter
