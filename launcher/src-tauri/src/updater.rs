@@ -265,6 +265,8 @@ fn allowed_update_url(url: &str) -> bool {
             | "release-assets.githubusercontent.com"
             | "uploads.github.com"
             | "git.gtahub.st"
+            // git.gtahub.st redirects release asset downloads (302) to lucia.st (#2490).
+            | "lucia.st"
     )
 }
 
@@ -1441,6 +1443,11 @@ mod tests {
         assert!(allowed_update_url(
             "https://git.gtahub.st/attachments/0b5a598c-ceb8-453a-b96b-795148bcf850"
         ));
+        assert!(allowed_update_url(
+            "https://lucia.st/git/skuza/vodka/v0.7.3/14258/SHA256SUMS.txt"
+        ));
+        assert!(!allowed_update_url("http://lucia.st/git/skuza/vodka/v0.7.3/SHA256SUMS.txt"));
+        assert!(!allowed_update_url("https://lucia.st.evil.example/x.zip"));
         assert!(!allowed_update_url("https://git.gtahub.st.evil.example/x.zip"));
         assert!(!allowed_update_url("https://evil.example.com/vodka-win64.zip"));
     }
