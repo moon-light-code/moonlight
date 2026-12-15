@@ -462,6 +462,7 @@ export default {
   "Choose Classic in the game’s controller settings to match these keys.": "請在遊戲的手把設定中選擇「經典」，以配合這組按鍵。",
   "Choose Folder": "選擇資料夾",
   "Choose Quality for detail, Performance for speed or DLAA for native resolution.": "想保留細節選「畫質」，追求流暢選「效能」，使用原生解析度選 DLAA。",
+  "DLAA can increase video memory pressure on this GPU. Try Quality if the game stutters.": "DLAA 可能增加此 GPU 的視訊記憶體壓力。遊戲卡頓時，請試用品質模式。",
   "Choose a dedicated mods folder.": "請選擇模組專用的資料夾。",
   "Choose a folder outside the LARP source tree": "請選擇 LARP 原始碼目錄以外的資料夾",
   "Choose an absolute path": "請選擇絕對路徑",

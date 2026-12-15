@@ -440,6 +440,7 @@ export default {
   "Choose Classic in the game’s controller settings to match these keys.": "Bu tuşları kullanmak için oyunun kontrolcü ayarlarında Klasik düzeni seçin.",
   "Choose Folder": "Klasör seç",
   "Choose Quality for detail, Performance for speed or DLAA for native resolution.": "Ayrıntı için Kalite, hız için Performans, doğal çözünürlük için DLAA seçin.",
+  "DLAA can increase video memory pressure on this GPU. Try Quality if the game stutters.": "DLAA bu GPU’nun video belleği üzerindeki yükü artırabilir. Oyun takılıyorsa Kalite modunu deneyin.",
   "Choose a dedicated mods folder.": "Yalnızca modlar için kullanılacak bir klasör seçin.",
   "Choose your game folder": "Oyun klasörünüzü seçin",
   "Chosen folder": "Seçilen klasör",

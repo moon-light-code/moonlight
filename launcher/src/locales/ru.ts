@@ -454,6 +454,7 @@ export default {
   "Choose Classic in the game’s controller settings to match these keys.": "Чтобы клавиши работали как указано, выберите «Классический» в настройках геймпада в игре.",
   "Choose Folder": "Выбрать папку",
   "Choose Quality for detail, Performance for speed or DLAA for native resolution.": "Выберите «Качество» для детализации, «Производительность» для высокого FPS или DLAA для исходного разрешения.",
+  "DLAA can increase video memory pressure on this GPU. Try Quality if the game stutters.": "DLAA может увеличить нагрузку на видеопамять этой видеокарты. Если игра подтормаживает, попробуйте режим «Качество».",
   "Choose a console": "Выберите профиль консоли",
   "Choose a dedicated mods folder.": "Выберите отдельную папку для модов.",
   "Choose a folder outside the LARP source tree": "Выберите папку вне дерева исходного кода LARP",

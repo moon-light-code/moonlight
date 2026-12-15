@@ -756,6 +756,11 @@ export function allowsNative(profile: string, resolution: string, upscaler: stri
     && seriesSNative.has(outputSize(profile, resolution))
 }
 
+export function lowVramDlaa(vramBytes: number | null | undefined, nvidia: boolean, upscaler: string, mode: string): boolean {
+  return vramBytes != null && vramBytes > 0 && vramBytes <= 8 * 2 ** 30
+    && nvidia && (upscaler === 'dlss' || upscaler === 'default') && mode === 'native'
+}
+
 const renderScales = new Map([
   ['default', 0.5], ['native', 1], ['ultra quality', 0.77], ['quality', 2 / 3],
   ['balanced', 0.58], ['performance', 0.5], ['ultra performance', 1 / 3],

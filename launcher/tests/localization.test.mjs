@@ -6,6 +6,7 @@ import { runInNewContext } from 'node:vm'
 import ts from 'typescript'
 import { launcherScript, modules, statements } from './launcher-source.mjs'
 import {
+  lowVramDlaa,
   upscalingTabFields, titleSwitchOff,
   launchFields, dualsenseFields, advancedEngineFields, graphicsTabFields, friendlyDescriptions, allowsNative, renderDimensions, segmentedTitleControls,
   advancedGroups, runtimeHighlights, keybindGroups, sprintModeOptions, promptStyleOptions, autoCenterOptions, autoPadLayoutControl, pathsReady,
@@ -54,6 +55,29 @@ test('Game Default labels only the upscaler and preserves the saved off value', 
   assert.equal(button('upscaler').label, 'Game Default (TAAU)')
   assert.equal(button('reflex').label, 'Off')
   assert.equal(renderDimensions('series-s', 'default', 'native', button('upscaler').value, true), '')
+})
+
+test('the 8 GiB DLAA hint follows only active native DLSS on NVIDIA', async () => {
+  const gib = 2 ** 30
+  for (const upscaler of ['dlss', 'default']) {
+    assert.ok(lowVramDlaa(8 * gib, true, upscaler, 'native'))
+    assert.ok(lowVramDlaa(6 * gib, true, upscaler, 'native'))
+  }
+  for (const input of [
+    [8 * gib + 1, true, 'dlss', 'native'],
+    [undefined, true, 'dlss', 'native'],
+    [0, true, 'dlss', 'native'],
+    [8 * gib, true, 'dlss', 'quality'],
+    [8 * gib, true, 'off', 'native'],
+    [8 * gib, true, 'fsr', 'native'],
+    [8 * gib, false, 'default', 'native'],
+  ]) assert.equal(lowVramDlaa(...input), false, JSON.stringify(input))
+  const text = 'DLAA can increase video memory pressure on this GPU. Try Quality if the game stutters.'
+  for (const code of languages) {
+    await setLanguage(code, null)
+    assert.notEqual(t(text), text, code)
+  }
+  await setLanguage('en', null)
 })
 
 test('Series S native mode matches supported DLSS output sizes', () => {

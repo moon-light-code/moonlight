@@ -454,6 +454,7 @@ export default {
   "Choose Classic in the game’s controller settings to match these keys.": "请在游戏的手柄设置中选择「经典」，以匹配这些按键。",
   "Choose Folder": "选择文件夹",
   "Choose Quality for detail, Performance for speed or DLAA for native resolution.": "想保留细节选「质量」，追求流畅选「性能」，使用原生分辨率选 DLAA。",
+  "DLAA can increase video memory pressure on this GPU. Try Quality if the game stutters.": "DLAA 可能增加此 GPU 的显存压力。游戏卡顿时，请尝试质量模式。",
   "Choose a dedicated mods folder.": "请选择一个专用的模组文件夹。",
   "Choose a folder outside the LARP source tree": "请选择 LARP 源码目录以外的文件夹",
   "Choose an absolute path": "请选择绝对路径",

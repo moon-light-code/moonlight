@@ -4,6 +4,7 @@ export default {
   "Apply FSR preset": "FSR プリセットを適用",
   "Check setup again after changing the runner or paths.": "互換レイヤーやパスを変更したら、セットアップをもう一度確認してください。",
   "Check the runner in System before playing.": "プレイする前に「システム」で互換レイヤーを確認してください。",
+  "DLAA can increase video memory pressure on this GPU. Try Quality if the game stutters.": "この GPU では DLAA によりビデオメモリの使用量が増えることがあります。ゲームがカクつく場合は「品質」をお試しください。",
   "Downloading and installing shader compiler…": "シェーダーコンパイラーをダウンロードしてインストールしています…",
   "Fix the runner setup and check again before playing.": "互換レイヤーの設定を修正し、プレイする前にもう一度確認してください。",
   "Read the Windows SDK license": "Windows SDK のライセンスを読む",

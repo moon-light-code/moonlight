@@ -440,6 +440,7 @@ export default {
   "Choose Classic in the game’s controller settings to match these keys.": "Aby klawisze działały zgodnie z opisem, wybierz klasyczny układ sterowania w ustawieniach kontrolera w grze.",
   "Choose Folder": "Wybierz folder",
   "Choose Quality for detail, Performance for speed or DLAA for native resolution.": "Wybierz Jakość, by zobaczyć więcej szczegółów, Wydajność, by zwiększyć płynność, lub DLAA, by grać w natywnej rozdzielczości.",
+  "DLAA can increase video memory pressure on this GPU. Try Quality if the game stutters.": "DLAA może bardziej obciążyć pamięć tej karty graficznej. Jeśli gra się zacina, spróbuj trybu Jakość.",
   "Choose a dedicated mods folder.": "Wybierz osobny folder na mody.",
   "Choose your game folder": "Wybierz folder gry",
   "Chosen folder": "Wybrany folder",

@@ -458,6 +458,7 @@ export default {
   "Choose Classic in the game’s controller settings to match these keys.": "Pour utiliser ces touches, choisissez « Classique » dans les paramètres de la manette en jeu.",
   "Choose Folder": "Choisir le dossier",
   "Choose Quality for detail, Performance for speed or DLAA for native resolution.": "Choisissez « Qualité » pour les détails, « Performances » pour la fluidité ou DLAA pour la résolution native.",
+  "DLAA can increase video memory pressure on this GPU. Try Quality if the game stutters.": "Le DLAA peut solliciter davantage la mémoire de ce GPU. Essaie le mode Qualité si le jeu saccade.",
   "Choose a dedicated mods folder.": "Choisissez un dossier réservé aux mods.",
   "Choose a folder outside the LARP source tree": "Choisissez un dossier en dehors de l’arborescence source de LARP",
   "Choose an absolute path": "Choisissez un chemin absolu",

@@ -456,6 +456,7 @@ export default {
   "Choose Classic in the game’s controller settings to match these keys.": "이 키 설정을 사용하려면 게임 내 컨트롤러 설정에서 클래식(Classic)을 선택하세요.",
   "Choose Folder": "폴더 선택",
   "Choose Quality for detail, Performance for speed or DLAA for native resolution.": "화질을 중시하면 ‘품질’, 속도를 중시하면 ‘성능’, 기본 해상도를 그대로 쓰려면 DLAA를 선택하세요.",
+  "DLAA can increase video memory pressure on this GPU. Try Quality if the game stutters.": "DLAA는 이 GPU의 비디오 메모리 부담을 늘릴 수 있습니다. 게임이 끊기면 품질 모드를 사용해 보세요.",
   "Choose a dedicated mods folder.": "모드 전용 폴더를 선택하세요.",
   "Choose a folder outside the LARP source tree": "LARP 소스 트리 바깥의 폴더를 선택하세요",
   "Choose an absolute path": "절대 경로를 선택하세요",
