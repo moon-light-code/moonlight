@@ -7,6 +7,7 @@ import { setLanguage, t } from './i18n'
 import { type ModChange } from './mods'
 import { firstRunProcessChanged, runFirstRunAction } from './pages/first-run'
 import { editShortcut, setWindowPreference } from './pages/settings-launcher-rows'
+import { chooseGameIcon } from './pages/settings/game-icon'
 import {
   commitCapturedKey,
   domKeyToToken,
@@ -142,6 +143,8 @@ function wireEvents(): void {
         await runFirstRunAction(button, pickPath, launchProcess)
       } else if (button.dataset.shortcut) {
         await editShortcut(button.dataset.shortcut, flushPendingWrites)
+      } else if (button.dataset.gameIcon) {
+        await chooseGameIcon()
       } else if (button.dataset.action) {
         await runAction(button.dataset.action, button)
         if (button.dataset.action.startsWith('setup-') && state.firstRunPending && state.tab === 'Play') renderPane()

@@ -397,7 +397,7 @@ function requiredMessages() {
   const rules = read('../src-tauri/src/process/crash.rs').split('#[cfg(test)]')[0]
   for (const [, message] of rules.matchAll(/"([A-Z][^"\n]+\.)"/g)) required.add(message)
   const nativeSources = ['main', 'process', 'process/diagnose', 'runtimes', 'pcsetup', 'pcsetup/shaders',
-    'platform/windows/checks', 'save_import']
+    'platform/windows/checks', 'save_import', 'game_icon']
     .map(name => read('../src-tauri/src/' + name + '.rs')).join('\n')
   for (const message of [
     "The driver's shader heap is raised for vodka.exe (fewer 0x887A0005 device resets).",
@@ -409,6 +409,8 @@ function requiredMessages() {
     "Stop the current operation before importing saves.",
     "Choose a save folder separate from the current VODKA saves.",
     "Backup already exists. Please retry the import.",
+    "Choose a PNG, JPEG, WebP, BMP or ICO image.",
+    "This image is too large. Choose one up to 32 MB and 8192 × 8192 pixels.",
     "AMD shader compiler crashed (0xC0000005). Update your Radeon driver. If it happens again, share launcher.log.",
     "Crash (0xC0000005 in AMD shader compiler): Update your AMD Radeon driver, try Series S, and share launcher.log if the crash repeats.",
   ]) {

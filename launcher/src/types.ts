@@ -140,6 +140,7 @@ export interface Bootstrap {
   systemLanguage: string | null
   config: Config
   configPath: string
+  gameIcon: string | null
   defaultLaunch: LaunchOptions
   singleKeyActions: string[]
   definitions: Definition[]

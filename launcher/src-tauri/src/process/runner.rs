@@ -123,11 +123,12 @@ impl Runner {
         let vendor = crate::hardware::detect().vendor_id;
         let nvidia = configure_for_vendor(&mut config, kind, vendor)?;
         self.check_cancelled()?;
-        let first = planned(&ctx, &config, &root, kind, false)?;
+        let mut first = planned(&ctx, &config, &root, kind, false)?;
         self.check_cancelled()?;
         if kind == Kind::Play {
             let changes = ctx.settings_changes(&config, changes);
             settings::save(&config.paths.data_dir, &changes)?;
+            crate::game_icon::apply(&mut first, base);
         }
         let logs = base.join("logs");
         fs::create_dir_all(&logs)?;

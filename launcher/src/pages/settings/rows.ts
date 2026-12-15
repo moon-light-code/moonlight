@@ -13,6 +13,7 @@ import { state } from '../../state'
 import { esc } from '../../ui'
 import { renderKeybindsTab } from '../keybinds'
 import { renderLauncherRows } from '../settings-launcher-rows'
+import { renderGameIconRow } from './game-icon'
 import { renderDlssRuntimeCallouts, renderUpscalingPreset } from './presets'
 import type { Section } from './sections'
 
@@ -109,6 +110,7 @@ function gameRows(): string {
         </div>
       </div>
       ${renderLauncherRows()}
+      ${renderGameIconRow()}
       ${state.boot?.platform?.runnerChoices.length ? renderPins() : ''}
       ${gameTabLaunchFields.map(renderFieldByKey).join('')}
     </div>`

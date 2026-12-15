@@ -9,6 +9,7 @@ import { state } from '../../state'
 import { views } from '../../views'
 import { persistBindings } from '../keybinds'
 import { bindingChanged, resetBinding } from './bindings'
+import { resetGameIcon } from './game-icon'
 import { settingsSections, type Section } from './sections'
 
 export function changedSettings(sections: Section[]): Set<string> {
@@ -28,6 +29,8 @@ export function changedSettings(sections: Section[]): Set<string> {
         if (readUiScale() !== 'auto') changed.add(key)
       } else if (key === 'rememberWindowState') {
         if (state.config.rememberWindowState === false) changed.add(key)
+      } else if (key === 'gameIcon') {
+        if (state.boot.gameIcon) changed.add(key)
       } else if (key === 'bindings' || key === 'shaderReplace') {
         // Required install paths have no factory value. Optional overrides do.
         if (state.config.paths[key]) changed.add(key)
@@ -102,6 +105,7 @@ export async function resetActiveSettingsTab(hooks: ResetHooks): Promise<void> {
 export async function resetSetting(key: string, hooks: ResetHooks): Promise<void> {
   if (key.startsWith('runner-')) return resetOverrides([key])
   if (key === 'language') return hooks.changeLanguage('auto')
+  if (key === 'gameIcon') return resetGameIcon()
   if (key === 'bindings' || key === 'shaderReplace') {
     await hooks.changePath(key, '')
     return

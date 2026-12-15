@@ -1227,8 +1227,14 @@ html[dir="rtl"] .select-native[data-option="resolution"]:has(option:checked:not(
   min-width: 0;
 }
 
-.setting-control-cell .revert-btn {
+.setting-control-cell .revert-btn,
+.game-icon {
   flex: none;
+}
+
+.game-icon {
+  width: 40px;
+  height: 40px;
 }
 
 .setting-info,

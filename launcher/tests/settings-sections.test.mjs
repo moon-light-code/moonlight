@@ -4,7 +4,7 @@ import { registerHooks } from 'node:module'
 import test from 'node:test'
 import { runInNewContext } from 'node:vm'
 import ts from 'typescript'
-import { launcherScript, statements } from './launcher-source.mjs'
+import { launcherScript, modules, statements } from './launcher-source.mjs'
 import { launchFields, pathFields, percentageKeys, percentageSlider } from '../src/controls.ts'
 import { setLanguage, t } from '../src/i18n.ts'
 import {
@@ -39,7 +39,7 @@ test('each editable launcher, title, path and binding setting has exactly one se
     ...[...launchFields, ...pathFields, ...definitions].map(f => f.key),
     ...actions, ...Object.keys(bindingDefaults),
     'theme', 'palette', 'language', 'uiScale', 'version', 'importSaves', 'driverProfile',
-    'rememberWindowState', 'desktopShortcut',
+    'rememberWindowState', 'desktopShortcut', 'gameIcon',
   ]
   const keys = sections.flatMap(s => s.keys)
   assert.equal(keys.length, new Set(keys).size)
@@ -201,4 +201,38 @@ test('section reset requires confirmation, cannot run through filters and only r
   assert.deepEqual(calls, [{ frame_rate: 'default' }, 'config'])
   assert.deepEqual(changed(), ['bindings', 'bvh_quality', 'draw_scale', 'invertY'])
   assert.equal(state.config.launch.console, 'series-s')
+})
+
+test('the game icon is chosen, kept after a failure or a cancelled dialog, and reset like any other setting', async () => {
+  const { state, changed } = resetFixture()
+  const file = modules.find(module => module.fileName === 'pages/settings/game-icon.ts')
+  let picked = null
+  const calls = []
+  const page = {
+    boot: state.boot, t,
+    open: async () => picked, esc: String, tx: String, flashSaved() {}, refreshSettingsViewPreservingFocus() {},
+    setNotice: text => { page.notice = text },
+    setGameIcon: async path => {
+      calls.push(path)
+      if (path === 'bad.txt') throw 'Choose a PNG, JPEG, WebP, BMP or ICO image.'
+      return 'data:image/png;base64,AAAA'
+    },
+    clearGameIcon: async () => { calls.push('clear') },
+  }
+  runInNewContext(launcherScript([...file.statements].filter(node => !ts.isImportDeclaration(node))
+    .map(node => node.getText().replace(/^export /, '')).join('\n')), page)
+  await page.chooseGameIcon()
+  assert.deepEqual(calls, [])
+  assert.ok(!changed().includes('gameIcon'))
+  assert.ok(!page.renderGameIconRow().includes('<img'))
+  for (picked of ['logo.png', 'bad.txt']) {
+    await page.chooseGameIcon()
+    assert.ok(changed().includes('gameIcon'))
+    assert.ok(page.renderGameIconRow().includes('src="data:image/png;base64,AAAA"'))
+  }
+  assert.equal(page.notice, 'Choose a PNG, JPEG, WebP, BMP or ICO image.')
+  await page.resetGameIcon()
+  assert.deepEqual(calls, ['logo.png', 'bad.txt', 'clear'])
+  assert.equal(page.notice, undefined)
+  assert.ok(!changed().includes('gameIcon'))
 })

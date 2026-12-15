@@ -81,6 +81,9 @@ pub extern "system" fn CreateWindowExW(
         )
     };
     hook(hwnd);
+    if !hwnd.is_null() && parent.is_null() {
+        larp_gpu::window_icon::apply(hwnd);
+    }
     hwnd
 }
 
@@ -107,6 +110,9 @@ pub extern "system" fn CreateWindowExA(
         )
     };
     hook(hwnd);
+    if !hwnd.is_null() && parent.is_null() {
+        larp_gpu::window_icon::apply(hwnd);
+    }
     hwnd
 }
 

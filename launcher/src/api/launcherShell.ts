@@ -36,3 +36,12 @@ export function createDesktopShortcut(): Promise<CreateShortcutResult> {
 export function removeDesktopShortcut(): Promise<RemoveShortcutResult> {
   return invoke<RemoveShortcutResult>('remove_desktop_shortcut')
 }
+
+/** Converts and saves the image at `path`. Resolves to a preview as a data URL. */
+export function setGameIcon(path: string): Promise<string> {
+  return invoke<string>('set_game_icon', { path })
+}
+
+export function clearGameIcon(): Promise<void> {
+  return invoke<void>('clear_game_icon')
+}
