@@ -519,6 +519,22 @@ mod tests {
     }
 
     #[test]
+    fn a_branch_into_an_instruction_payload_is_rejected() {
+        // The three-word VOP3 instruction starts at byte 0. The branch at
+        // byte 12 targets its third dword at byte 8.
+        let words = [0xd400_0000u32, 0x0000_00ff, 0x1234_5678, 0xbf82_fffe];
+        let code = words.map(u32::to_le_bytes).concat();
+
+        assert!(matches!(
+            decode(&code),
+            Err(ShaderError::Isa {
+                reason: "a branch lands inside an instruction",
+                ..
+            })
+        ));
+    }
+
+    #[test]
     fn first_jump_can_look_back_before_the_index_exists() {
         // The compiler's PC-relative jump skips word 5. The back edge
         // targets the prefix decoded before the first jump.
