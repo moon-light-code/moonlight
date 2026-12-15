@@ -271,6 +271,31 @@ pub fn ask_generator(which: Option<u32>) {
     );
 }
 
+/// Frames in a row DLSS-G must be paused for `no_inputs` (map, menus,
+/// full-screen interface) before the frame cap follows its output rate.
+const UNCAP_AFTER: u32 = 8;
+
+/// `LARP_FG_PAUSE_UNCAP=1` (#1040): while DLSS-G is paused because the
+/// title draws no 3D view, the frame clock runs at the generated output
+/// rate (cap times `count + 1`), restored as soon as anything else happens.
+fn pause_uncap(no_inputs: bool, count: u32) {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*ON.get_or_init(|| std::env::var("LARP_FG_PAUSE_UNCAP").as_deref() == Ok("1")) {
+        return;
+    }
+    static STREAK: AtomicU32 = AtomicU32::new(0);
+    let streak = if no_inputs { STREAK.fetch_add(1, Relaxed).saturating_add(1) } else {
+        STREAK.store(0, Relaxed);
+        0
+    };
+    crate::frame::set_output_multiplier(uncap_multiplier(streak, count));
+}
+
+/// The clock multiplier after `streak` paused (`no_inputs`) frames in a row.
+fn uncap_multiplier(streak: u32, count: u32) -> u32 {
+    if streak >= UNCAP_AFTER { count.saturating_add(1) } else { 1 }
+}
+
 /// Multiplier (`2..=4`) requested via `settings.ini` when `frame_generator = xess`
 /// (`3`) and `frame_generation` is non-zero (`1..=3` generated frames), else `0`.
 pub(crate) fn asked_xess_multiplier() -> u32 {
@@ -1987,6 +2012,7 @@ fn streamline_frame(
             tracing::info!(reason, "DLSS frame generation: paused for frame");
         }
         crate::streamline::dlssg(false, count);
+        pause_uncap(reason == "no_inputs", count);
         false
     };
     if plain {
@@ -2231,6 +2257,7 @@ fn streamline_frame(
         active
     };
     SL_WAS_ON.store(true, Relaxed);
+    pause_uncap(false, count);
     if active_count != count {
         SL_EACH.store(active_count, Relaxed);
         GENERATED_EACH.store(active_count, Relaxed);
@@ -2453,7 +2480,18 @@ pub(crate) fn report(frames: f64) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Arc, AtomicBool, COPY_SLOTS, CopySlot, continuous_interval, copy_slot, dlss_status, recent_presents};
+
+    #[test]
+    fn pause_uncap_waits_for_a_steady_pause_then_follows_the_output_rate() {
+        assert_eq!(uncap_multiplier(0, 1), 1);
+        assert_eq!(uncap_multiplier(UNCAP_AFTER - 1, 1), 1);
+        assert_eq!(uncap_multiplier(UNCAP_AFTER, 1), 2);
+        assert_eq!(uncap_multiplier(UNCAP_AFTER + 100, 3), 4);
+    }
+    use super::{
+        Arc, AtomicBool, COPY_SLOTS, CopySlot, UNCAP_AFTER, continuous_interval, copy_slot, dlss_status, recent_presents,
+        uncap_multiplier,
+    };
 
     #[test]
     fn guide_copy_brackets_queue_specific_srvs_on_the_recording_list() {

@@ -77,6 +77,10 @@ struct FrameClock {
     configured_fps: Option<u32>,
     live: Option<(Duration, u64)>,
     mip_sample: Option<mip_limits::Sample>,
+    /// The interval asked (title or cap) before any output multiplier.
+    base: Option<Duration>,
+    /// While frame generation is paused (#1040): frames per asked frame.
+    output_multiplier: u32,
 }
 
 static CLOCK: Mutex<FrameClock> = Mutex::new(FrameClock {
@@ -84,6 +88,8 @@ static CLOCK: Mutex<FrameClock> = Mutex::new(FrameClock {
     configured_fps: None,
     live: None,
     mip_sample: None,
+    base: None,
+    output_multiplier: 1,
 });
 static FRAME: AtomicU64 = AtomicU64::new(0);
 
@@ -103,6 +109,15 @@ pub fn restore_title_fps(fps: Option<u32>) {
     clock().apply(None, fps, current());
 }
 
+/// Run the clock `multiplier` times faster than asked (1 restores it), for
+/// screens where frame generation is paused (#1040, `LARP_FG_PAUSE_UNCAP`).
+pub fn set_output_multiplier(multiplier: u32) {
+    clock().set_output_multiplier(multiplier);
+}
+
+/// The shortest interval a multiplier may bring the clock to (250 FPS).
+const FASTEST: Duration = Duration::from_micros(4_000);
+
 impl FrameClock {
     fn apply(&mut self, configured: Option<u32>, title: Option<u32>, frame: u64) {
         self.configured_fps = configured;
@@ -120,9 +135,27 @@ impl FrameClock {
     }
 
     fn restart(&mut self, interval: Duration) {
+        self.base = Some(interval);
         // A new interval starts from now, after the last tick handed out.
         let first = LAST.iter().map(|t| t.load(Ordering::Relaxed)).max().unwrap_or(0);
+        let interval = multiplied(interval, self.output_multiplier);
         self.timer = Some(Clock { start: Instant::now(), interval, first });
+    }
+
+    fn set_output_multiplier(&mut self, multiplier: u32) {
+        let multiplier = multiplier.max(1);
+        if multiplier == self.output_multiplier {
+            return;
+        }
+        self.output_multiplier = multiplier;
+        if let Some(base) = self.base {
+            self.restart(base);
+            tracing::info!(
+                multiplier,
+                interval = ?multiplied(base, multiplier),
+                "frame interval: frame generation paused, cap follows its output rate (#1040)"
+            );
+        }
     }
 
     fn effective_interval_us(&self, asked_us: u32, frame: u64) -> Duration {
@@ -137,6 +170,15 @@ impl FrameClock {
             us => Duration::from_micros(u64::from(us)),
         }
     }
+}
+
+/// `interval` divided by `multiplier`, never faster than [`FASTEST`] (an
+/// interval already faster stays as asked).
+fn multiplied(interval: Duration, multiplier: u32) -> Duration {
+    if multiplier <= 1 {
+        return interval;
+    }
+    (interval / multiplier).max(FASTEST.min(interval))
 }
 
 fn clock() -> std::sync::MutexGuard<'static, FrameClock> {
@@ -419,5 +461,29 @@ mod tests {
         clock.apply(None, Some(40), 304);
         assert_eq!(clock.effective_interval_us(16_667, 304), Duration::from_millis(25));
         assert_eq!(clock.effective_interval_us(16_667, 309), SIXTIETH);
+    }
+
+    #[test]
+    fn output_multiplier_divides_the_asked_interval_and_restores_it() {
+        let mut clock = FrameClock::default();
+        clock.output_multiplier = 1;
+        clock.set_output_multiplier(2);
+        assert!(clock.timer.is_none(), "nothing asked yet: no clock started");
+        clock.restart(Duration::from_micros(33_334));
+        assert_eq!(clock.timer.as_ref().unwrap().interval, Duration::from_micros(16_667));
+        clock.set_output_multiplier(1);
+        assert_eq!(clock.timer.as_ref().unwrap().interval, Duration::from_micros(33_334));
+        clock.set_output_multiplier(2);
+        clock.apply(Some(60), None, 10);
+        assert_eq!(clock.timer.as_ref().unwrap().interval, Duration::from_nanos(8_333_500));
+        clock.set_output_multiplier(0);
+        assert_eq!(clock.timer.as_ref().unwrap().interval, SIXTIETH);
+    }
+
+    #[test]
+    fn output_multiplier_never_goes_past_the_fastest_interval() {
+        assert_eq!(multiplied(SIXTIETH, 5), FASTEST);
+        assert_eq!(multiplied(Duration::from_millis(3), 2), Duration::from_millis(3));
+        assert_eq!(multiplied(SIXTIETH, 1), SIXTIETH);
     }
 }
