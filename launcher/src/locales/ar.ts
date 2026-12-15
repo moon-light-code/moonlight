@@ -1356,5 +1356,17 @@ export default {
   "You're up to date": "لديك أحدث إصدار",
   "Your settings, saves and shader cache are kept.": "سيُحتفظ بإعداداتك وملفات الحفظ وذاكرة التخزين المؤقت للمظللات.",
   "{0} {1} + {0} FG 2×": "{0} {1} + توليد الإطارات بتقنية {0} 2×",
-  "{0} · {1} video memory": "{0} · ذاكرة الفيديو: {1}"
+  "{0} · {1} video memory": "{0} · ذاكرة الفيديو: {1}",
+  "Xbox controller vibration": "اهتزاز وحدة تحكم Xbox",
+  "Turns the DualSense touch audio into vibration on an Xbox controller's grip and trigger motors.": "يحوّل الصوت اللمسي المرسل من DualSense إلى اهتزاز في محركات المقابض والزنادات في وحدة تحكم Xbox.",
+  "Overall strength of audio-driven vibration. 1.0 is the default.": "القوة الإجمالية للاهتزاز المدفوع بالصوت. القيمة الافتراضية 1.0.",
+  "Haptic audio to Xbox vibration": "الصوت اللمسي إلى اهتزاز Xbox",
+  "Haptic vibration strength": "قوة الاهتزاز اللمسي",
+  "Grip vibration strength": "قوة اهتزاز المقابض",
+  "Trigger vibration strength": "قوة اهتزاز الزنادات",
+  "Xbox vibration translation": "ترجمة اهتزاز Xbox",
+  "Uses the game's DualSense feedback on your Xbox controller. Turn off for the default Xbox rumble.": "يستخدم استجابة DualSense من اللعبة على وحدة تحكم Xbox. أوقفه لاستخدام اهتزاز Xbox الافتراضي.",
+  "Drive for the grip vibration. 1.0 is the default and maximum.": "تشغيل اهتزاز المقابض. القيمة 1.0 هي الافتراضية والحد الأقصى.",
+  "Overall drive for the trigger vibration from audio and trigger effects. 0.5 is the default.": "التشغيل الإجمالي لاهتزاز الزناد من الصوت ومؤثرات الزناد. القيمة الافتراضية 0.5.",
+  "Turn on Haptic audio to Xbox vibration above to adjust this.": "فعّل \"الصوت اللمسي إلى اهتزاز Xbox\" أعلاه لتعديل هذا الإعداد."
 } satisfies Record<string, string>

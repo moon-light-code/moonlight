@@ -23,11 +23,14 @@ tracing.workspace = true
 larp-tracy.workspace = true
 # DualSense audio haptics (`gameinput/haptics.rs`, from larpcity/larp).
 windows = { workspace = true, features = [
+    "Foundation_Collections",
+    "Gaming_Input",
     "Win32_Foundation",
     "Win32_Media_Audio",
     "Win32_System_Com",
     "Win32_System_Com_StructuredStorage",
     "Win32_System_Variant",
+    "Win32_System_WinRT",
     "Win32_UI_Shell_PropertiesSystem",
 ] }
 windows-sys = { workspace = true, features = [

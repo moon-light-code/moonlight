@@ -261,6 +261,28 @@ unsafe extern "system" fn output_step(group: usize) -> usize {
             }
         }
     }
+    if super::probe::enabled() && feedback.enabled() {
+        let base = IMAGE.load(Ordering::Relaxed);
+        if base != 0 {
+            // SAFETY: the title's group, on its mixer thread, after the frame's mix and effects.
+            unsafe {
+                if pad_haptics_group(base) == Some(group) {
+                    super::probe::haptics_frame(group);
+                }
+            }
+        }
+    }
+    if !ACTIVE.load(Ordering::Relaxed) && super::haptic_motors::enabled() {
+        let base = IMAGE.load(Ordering::Relaxed);
+        if base != 0 {
+            // SAFETY: the title's group, on its mixer thread, after the frame's mix and effects.
+            unsafe {
+                if pad_haptics_group(base) == Some(group) {
+                    motor_feed(group, feedback);
+                }
+            }
+        }
+    }
     let original = TRAMPOLINE.load(Ordering::Relaxed);
     // SAFETY: our trampoline executes the displaced prologue and jumps back.
     unsafe { std::mem::transmute::<usize, unsafe extern "system" fn(usize) -> usize>(original)(group) }
@@ -303,6 +325,133 @@ unsafe fn take(group: usize, feedback: super::Feedback) {
             ring.push(left, right);
         }
     }
+}
+
+#[derive(Clone, Copy, Default)]
+struct MotorFilter {
+    /// One-pole low-pass state of the mono mix (low/high band split).
+    lp: f32,
+    /// Smoothed band levels for the grips `[low, high]`.
+    grip: [f32; 2],
+    /// Smoothed stereo levels for the triggers `[left, right]`.
+    trigger: [f32; 2],
+}
+
+impl MotorFilter {
+    const fn new() -> Self {
+        Self {
+            lp: 0.0,
+            grip: [0.0; 2],
+            trigger: [0.0; 2],
+        }
+    }
+}
+
+static MOTOR_FILTER: Mutex<MotorFilter> = Mutex::new(MotorFilter::new());
+
+/// DualSense haptics audio to the host pad's ERM motors: each mixer frame's
+/// mono mix is split into a low band (left heavy grip) and a high band
+/// (right light grip); the stereo channels feed the same side's trigger
+/// share. Each RMS is mapped through the configured dB range and curve to
+/// 0..1, optionally smoothed, and published. Runs only when no DualSense
+/// output is active.
+///
+/// # Safety
+/// `group` is the title's PadHaptics group during its output step.
+unsafe fn motor_feed(group: usize, feedback: super::Feedback) {
+    if !super::haptic_motors::enabled() {
+        return;
+    }
+    let mut filter = MOTOR_FILTER
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if !feedback.enabled() {
+        *filter = MotorFilter::new();
+        super::haptic_motors::clear();
+        return;
+    }
+    // SAFETY: fields of the title's group; its buffers hold FRAME floats each.
+    let (left, right) = unsafe {
+        let channels = std::ptr::read_volatile((group + GROUP_CHANNELS) as *const u32) as usize;
+        let buffers = (group + GROUP_BUFFERS) as *const *const f32;
+        if channels == 0 || buffers.is_null() {
+            return;
+        }
+        let left = *buffers;
+        let right = if channels >= 2 { *buffers.add(1) } else { left };
+        (left, right)
+    };
+    if left.is_null() || right.is_null() {
+        return;
+    }
+    let settings = super::haptic_motors::settings();
+    let span = (settings.ceil_db - settings.floor_db).max(1.0);
+    // One-pole low-pass coefficient for the band split.
+    let a = (1.0 - (-std::f32::consts::TAU * settings.split_hz / RATE as f32).exp())
+        .clamp(0.0, 1.0);
+    // SAFETY: the group's channel buffers, FRAME floats each.
+    let (left, right) = unsafe {
+        (
+            std::slice::from_raw_parts(left, FRAME),
+            std::slice::from_raw_parts(right, FRAME),
+        )
+    };
+    let (mut low_power, mut high_power, mut left_power, mut right_power) =
+        (0.0f32, 0.0f32, 0.0f32, 0.0f32);
+    for i in 0..FRAME {
+        let l = if left[i].is_finite() { left[i] } else { 0.0 };
+        let r = if right[i].is_finite() { right[i] } else { 0.0 };
+        let x = 0.5 * (l + r);
+        filter.lp += a * (x - filter.lp);
+        let low = filter.lp;
+        let high = x - low;
+        low_power += low * low;
+        high_power += high * high;
+        left_power += l * l;
+        right_power += r * r;
+    }
+    let map = |power: f32| {
+        let rms = (power / FRAME as f32).max(0.0).sqrt();
+        let db = 20.0 * (rms + 1e-9).log10();
+        ((db - settings.floor_db) / span)
+            .clamp(0.0, 1.0)
+            .powf(settings.gamma)
+    };
+    let raw_grip = [map(low_power), map(high_power)];
+    let raw_trigger = [map(left_power), map(right_power)];
+    let frame_s = FRAME as f32 / RATE as f32;
+    let alpha_of = |ms: f32| {
+        if ms <= 0.0 {
+            1.0
+        } else {
+            1.0 - (-frame_s / (ms / 1000.0)).exp()
+        }
+    };
+    let smooth = |env: &mut [f32; 2], raw: [f32; 2], attack_ms: f32, release_ms: f32| {
+        let (attack, release) = (alpha_of(attack_ms), alpha_of(release_ms));
+        for i in 0..2 {
+            let a = if raw[i] > env[i] { attack } else { release };
+            env[i] += (raw[i] - env[i]) * a;
+            if env[i] < 1e-4 {
+                env[i] = 0.0;
+            }
+        }
+    };
+    smooth(
+        &mut filter.grip,
+        raw_grip,
+        settings.grip_attack_ms,
+        settings.grip_release_ms,
+    );
+    smooth(
+        &mut filter.trigger,
+        raw_trigger,
+        settings.trigger_attack_ms,
+        settings.trigger_release_ms,
+    );
+    let (grip, trigger) = (filter.grip, filter.trigger);
+    drop(filter);
+    super::haptic_motors::publish(grip[0], grip[1], trigger[0], trigger[1]);
 }
 
 /// Starts the WASAPI player thread and enables ring capture once (at startup
@@ -445,6 +594,10 @@ pub(super) fn clear_pending() {
     if let Some(ring) = lock().as_mut() {
         ring.clear();
     }
+    *MOTOR_FILTER
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = MotorFilter::new();
+    super::haptic_motors::clear();
 }
 
 /// Stops ring capture and signals the WASAPI player thread to stop on exit.

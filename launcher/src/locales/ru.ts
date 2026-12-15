@@ -1608,5 +1608,17 @@ export default {
   "You're up to date": "У вас последняя версия",
   "Your settings, saves and shader cache are kept.": "Настройки, сохранения и кэш шейдеров останутся на месте.",
   "{0} {1} + {0} FG 2×": "{0} «{1}» + генерация кадров {0} 2×",
-  "{0} · {1} video memory": "{0} · видеопамять: {1}"
+  "{0} · {1} video memory": "{0} · видеопамять: {1}",
+  "Xbox controller vibration": "Вибрация геймпада Xbox",
+  "Turns the DualSense touch audio into vibration on an Xbox controller's grip and trigger motors.": "Преобразует тактильное аудио DualSense в вибрацию моторов рукояток и курков геймпада Xbox.",
+  "Overall strength of audio-driven vibration. 1.0 is the default.": "Общая сила вибрации от аудио. По умолчанию 1.0.",
+  "Haptic audio to Xbox vibration": "Хаптическое аудио на вибрацию Xbox",
+  "Haptic vibration strength": "Сила хаптической вибрации",
+  "Grip vibration strength": "Сила вибрации рукояток",
+  "Trigger vibration strength": "Сила вибрации курков",
+  "Xbox vibration translation": "Перенос вибрации Xbox",
+  "Uses the game's DualSense feedback on your Xbox controller. Turn off for the default Xbox rumble.": "Использует отклик DualSense игры на геймпаде Xbox. Выключите для стандартной вибрации Xbox.",
+  "Drive for the grip vibration. 1.0 is the default and maximum.": "Привод вибрации рукояток. 1.0 — значение по умолчанию и максимум.",
+  "Overall drive for the trigger vibration from audio and trigger effects. 0.5 is the default.": "Общий привод вибрации курков от аудио и эффектов курков. По умолчанию 0.5.",
+  "Turn on Haptic audio to Xbox vibration above to adjust this.": "Включите выше «Хаптическое аудио на вибрацию Xbox», чтобы изменить этот параметр."
 } satisfies Record<string, string>

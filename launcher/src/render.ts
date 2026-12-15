@@ -225,6 +225,9 @@ function getFieldDimState(key: string): { disabled: boolean; offHint?: string } 
   if (state.config.launch.dsInput === 'sdl' && ['dsTriggers', 'dsTriggerStrength', 'dsLightbar'].includes(key)) {
     return { disabled: true }
   }
+  if (key === 'hapticMotorGain' && !state.config.launch.hapticMotors) {
+    return { disabled: true, offHint: t('Turn on Haptic audio to Xbox vibration above to adjust this.') }
+  }
   const up = settingValue('upscaler')
   const fg = settingValue('frame_generation')
   const fgOff = fg === 'default' || fg === 'off'
@@ -547,7 +550,22 @@ function renderLaunchFieldRow(field: LaunchFieldMeta): string {
   let controlHtml = ''
   let cellClass = 'setting-control-cell'
 
-  if (field.control === 'segmented' && field.choices) {
+  if (field.control === 'slider') {
+    cellClass += ' wide'
+    const min = field.min ?? 0
+    const max = field.max ?? 1
+    const numeric = Number(val)
+    const value = Number.isFinite(numeric) ? Math.min(max, Math.max(min, numeric)) : min
+    const pct = max > min ? ((value - min) / (max - min)) * 100 : 0
+    const text = value.toFixed(2)
+    controlHtml = `
+      <div class="slider-control">
+        <input type="range" id="${id}" class="slider-input" data-option="${esc(field.key)}"
+          min="${min}" max="${max}" step="0.05" value="${value}" style="--fill:${pct}%"
+          aria-label="${tx(field.label)}" aria-valuetext="${text}"${dim.disabled ? ' disabled' : ''}>
+        <span class="slider-readout" id="slider-readout-option-${esc(field.key)}">${text}</span>
+      </div>`
+  } else if (field.control === 'segmented' && field.choices) {
     controlHtml = renderSegmentedHtml(
       'option',
       field.key,
@@ -574,6 +592,7 @@ function renderLaunchFieldRow(field: LaunchFieldMeta): string {
           value="${val == null ? '' : esc(val)}"
           ${field.min != null ? `min="${field.min}"` : ''}
           ${field.max != null ? `max="${field.max}"` : ''}
+          ${field.control === 'decimal' && field.min != null ? ' required' : ''}
           step="${field.control === 'integer' ? '1' : 'any'}"
           placeholder="${esc(t(field.placeholder ?? ''))}"${dim.disabled ? ' disabled' : ''}>
         ${field.unit ? `<span class="num-unit">${esc(field.unit)}</span>` : ''}

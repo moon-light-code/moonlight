@@ -51,6 +51,9 @@ const START_WAIT: Duration = Duration::from_secs(10);
 /// the title changes it, and ends by itself should this thread stop.
 const RUMBLE_HOLD_MS: u32 = 2000;
 const RUMBLE_RESEND: Duration = Duration::from_secs(1);
+/// Fastest two merged motor outputs (title rumble + haptics audio + trigger
+/// effects) may be sent: the mixer frame is 5.3 ms, so every frame can pass.
+const OUTPUT_MIN: Duration = Duration::from_millis(4);
 /// A trigger at least this far down (of 32767) counts as down in the edge
 /// lines: half way, as XInput's 128 of 255.
 const TRIGGER_DOWN: i16 = 16384;
@@ -377,8 +380,12 @@ struct Pad {
     gamepad: Gamepad,
     name: String,
     raw: Raw,
-    /// The speeds being held, and when they were last sent.
-    rumble: Option<(Motors, Instant)>,
+    /// The title's held grip speeds (0, 0 when stopped).
+    title: (u16, u16),
+    /// Last four motor levels handed to the pad: left, right, left trigger,
+    /// right trigger.
+    sent: [u16; 4],
+    sent_at: Option<Instant>,
 }
 
 /// A pad's state as SDL gives it: our button bits, the axes.
@@ -451,6 +458,12 @@ struct Thread<'a> {
     refused: Vec<u32>,
     /// SDL refused a rumble (said once).
     rumble_refused: bool,
+    /// WinRT pads (four-motor vibration: both triggers included), by slot.
+    winrt: Vec<super::winrt_motors::Pad>,
+    /// Next WinRT rescan while none are found.
+    winrt_scan: Instant,
+    /// Warned that trace haptic triggers have no WinRT output (said once).
+    winrt_trigger_noted: bool,
 }
 
 /// The thread that owns SDL: starts it, tells `ready` how it went, then
@@ -463,6 +476,12 @@ fn run(ready: SyncSender<Result<String, String>>, shared: &Shared) {
             return;
         }
     };
+    // SAFETY: WinRT needs an apartment on this thread for the pad vibration calls.
+    unsafe {
+        let _ = windows::Win32::System::WinRT::RoInitialize(
+            windows::Win32::System::WinRT::RO_INIT_MULTITHREADED,
+        );
+    }
     let mut thread = Thread {
         api,
         shared,
@@ -470,6 +489,9 @@ fn run(ready: SyncSender<Result<String, String>>, shared: &Shared) {
         changes: [0; PADS],
         refused: Vec::new(),
         rumble_refused: false,
+        winrt: Vec::new(),
+        winrt_scan: Instant::now(),
+        winrt_trigger_noted: false,
     };
     // The first poll sees the pads there are.
     thread.tick();
@@ -511,6 +533,8 @@ impl Thread<'_> {
             unsafe { (self.api.close_gamepad)(pad.gamepad) };
             self.pads[slot] = None;
             lock(&self.shared.pads)[slot] = None;
+            self.winrt.clear();
+            self.winrt_scan = Instant::now() + Duration::from_millis(500);
         }
         self.refused.retain(|id| listed.contains(id));
         for id in listed {
@@ -541,7 +565,9 @@ impl Thread<'_> {
                 gamepad,
                 name,
                 raw,
-                rumble: None,
+                title: (0, 0),
+                sent: [0; 4],
+                sent_at: None,
             });
             self.changes[slot] = self.changes[slot].wrapping_add(1);
             lock(&self.shared.pads)[slot] = Some(Snapshot {
@@ -584,48 +610,127 @@ impl Thread<'_> {
         }
     }
 
-    /// Sends the speeds the title asked for, and again those held (a request
-    /// for an empty slot is dropped, as XInput's fails); 0, 0 stops.
+    /// Sends the merged motor output: the title's held grip speeds, plus the
+    /// haptics output stage's four levels on slot 0 (max of the two for the
+    /// grips; trigger levels are already the max of audio share and trigger
+    /// effects). WinRT sets all four motors when available; otherwise SDL
+    /// sets the two grips only.
     fn rumble(&mut self) {
+        self.scan_winrt();
         let asked = std::mem::take(&mut *lock(&self.shared.rumble));
+        let fx = super::trigger_effects::snapshot();
+        let now = Instant::now();
+        // The output stage ticks every pass: it advances the rotor model even
+        // when nothing is sent this pass.
+        let (left_pos, right_pos) = {
+            let pads = lock(&self.shared.pads);
+            pads.first()
+                .and_then(|snapshot| *snapshot)
+                .map(|snapshot| (snapshot.state.left_trigger, snapshot.state.right_trigger))
+                .unwrap_or((0.0, 0.0))
+        };
+        let fx_left = super::trigger_effects::drive(&fx, true, left_pos);
+        let fx_right = super::trigger_effects::drive(&fx, false, right_pos);
+        let haptic = super::haptic_motors::tick([fx_left, fx_right]);
         for (slot, pad) in self.pads.iter_mut().enumerate() {
             let Some(pad) = pad else {
                 continue;
             };
-            let held = pad
-                .rumble
-                .filter(|(request, sent)| {
-                    request.speeds() == (0, 0) || sent.elapsed() >= RUMBLE_RESEND
-                })
-                .map(|(request, _)| request);
-            let Some(request) = asked[slot].or(held) else {
-                continue;
-            };
-            let speeds @ (low, high) = request.speeds();
-            let stop = speeds == (0, 0);
-            // SAFETY: an open gamepad.
-            let sent = unsafe {
-                (self.api.rumble_gamepad)(
-                    pad.gamepad,
-                    low,
-                    high,
-                    if stop { 0 } else { RUMBLE_HOLD_MS },
-                )
-            };
-            if !sent && !self.rumble_refused {
-                self.rumble_refused = true;
-                tracing::warn!(
-                    slot,
-                    "host pads: SDL refused a rumble, the pad stays still: {}",
-                    self.api.error()
-                );
+            if let Some(request) = asked[slot] {
+                pad.title = request.speeds();
             }
-            pad.rumble = (!stop).then(|| (request, Instant::now()));
+            let (grip_left, grip_right, trigger_left, trigger_right) = if slot == 0 {
+                (haptic[0], haptic[1], haptic[2], haptic[3])
+            } else {
+                (0, 0, 0, 0)
+            };
+            let target = [
+                pad.title.0.max(grip_left),
+                pad.title.1.max(grip_right),
+                trigger_left,
+                trigger_right,
+            ];
+            let stopping = target == [0; 4] && pad.sent != [0; 4];
+            let changed = target != pad.sent;
+            let gap_ok = pad.sent_at.is_none_or(|t| now.duration_since(t) >= OUTPUT_MIN);
+            let due = pad.sent_at.is_none_or(|t| now.duration_since(t) >= RUMBLE_RESEND);
+            if !(stopping || (changed && gap_ok) || (due && target != [0; 4])) {
+                continue;
+            }
+            let sent = match self.winrt.get(slot) {
+                Some(winrt) => winrt.set(target),
+                None => {
+                    if slot == 0
+                        && (trigger_left != 0 || trigger_right != 0)
+                        && !self.winrt_trigger_noted
+                    {
+                        self.winrt_trigger_noted = true;
+                        tracing::warn!(
+                            "host pads: WinRT vibration not ready; haptic trigger motors have no output yet (grips still get the haptics)"
+                        );
+                    }
+                    let stop = target[0] == 0 && target[1] == 0;
+                    // SAFETY: an open gamepad.
+                    unsafe {
+                        (self.api.rumble_gamepad)(
+                            pad.gamepad,
+                            target[0],
+                            target[1],
+                            if stop { 0 } else { RUMBLE_HOLD_MS },
+                        )
+                    }
+                }
+            };
+            if !sent {
+                if self.winrt.get(slot).is_some() {
+                    tracing::warn!(
+                        slot,
+                        "host pads: WinRT vibration failed; falling back to SDL grip rumble only"
+                    );
+                    self.winrt.clear();
+                    self.winrt_scan = now + Duration::from_secs(3);
+                } else if !self.rumble_refused {
+                    self.rumble_refused = true;
+                    tracing::warn!(
+                        slot,
+                        "host pads: SDL refused a rumble, the pad stays still: {}",
+                        self.api.error()
+                    );
+                }
+                continue;
+            }
+            pad.sent = target;
+            pad.sent_at = Some(now);
         }
+    }
+
+    /// Finds the WinRT gamepad(s) once, retrying while Windows.Gaming.Input is
+    /// still initializing or no pad is there.
+    fn scan_winrt(&mut self) {
+        if !self.winrt.is_empty() {
+            return;
+        }
+        let now = Instant::now();
+        if now < self.winrt_scan {
+            return;
+        }
+        let found = super::winrt_motors::open();
+        if found.is_empty() {
+            self.winrt_scan = now + Duration::from_millis(700);
+            return;
+        }
+        tracing::info!(
+            pads = found.len(),
+            "host pads: WinRT four-motor vibration ready (trigger motors included)"
+        );
+        self.winrt = found;
     }
 
     /// Closes the pads and stops SDL.
     fn stop(&mut self) {
+        for winrt in &self.winrt {
+            winrt.set([0; 4]);
+        }
         for pad in self.pads.iter_mut().filter_map(Option::take) {
             // SAFETY: an open gamepad, closed once.
             unsafe { (self.api.close_gamepad)(pad.gamepad) };

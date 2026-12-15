@@ -113,6 +113,12 @@ pub struct LaunchOptions {
     pub ds_trigger_strength: String,
     pub ds_lightbar: String,
     pub ds_haptics: bool,
+    /// Master switch: DualSense-side feedback mapped onto an Xbox controller.
+    pub xbox_haptics: bool,
+    pub haptic_motors: bool,
+    pub haptic_motor_gain: f32,
+    pub haptic_grip_gain: f32,
+    pub haptic_trigger_gain: f32,
     pub dstorage_cache_gb: Option<u64>,
     pub use_mfg_unlocker: bool,
     pub mfg_unlocker: PathBuf,
@@ -153,6 +159,11 @@ impl Default for LaunchOptions {
             ds_trigger_strength: "strong".into(),
             ds_lightbar: "dynamic".into(),
             ds_haptics: true,
+            xbox_haptics: true,
+            haptic_motors: true,
+            haptic_motor_gain: 1.0,
+            haptic_grip_gain: 1.0,
+            haptic_trigger_gain: 0.5,
             dstorage_cache_gb: None,
             use_mfg_unlocker: true,
             mfg_unlocker: PathBuf::new(),
@@ -258,6 +269,17 @@ impl Config {
                     config.launch.rt = "hardware".into();
                     dirty = true;
                 }
+                for gain in [
+                    &mut config.launch.haptic_motor_gain,
+                    &mut config.launch.haptic_grip_gain,
+                    &mut config.launch.haptic_trigger_gain,
+                ] {
+                    let clamped = gain.clamp(0.05, 1.0);
+                    if clamped != *gain {
+                        *gain = clamped;
+                        dirty = true;
+                    }
+                }
                 if !SUPPORTED_LANGUAGES.contains(&config.language.as_str()) {
                     config.language = default_language();
                     dirty = true;
@@ -351,6 +373,18 @@ impl Config {
         ensure!(
             matches!(options.subrender_workers, 0 | 5..=8),
             "Choose Auto to match your CPU or select 5 to 8 rendering threads."
+        );
+        ensure!(
+            (0.05..=1.0).contains(&options.haptic_motor_gain),
+            "Haptic vibration strength must be between 0.05 and 1.0"
+        );
+        ensure!(
+            (0.05..=1.0).contains(&options.haptic_grip_gain),
+            "Grip vibration strength must be between 0.05 and 1.0"
+        );
+        ensure!(
+            (0.05..=1.0).contains(&options.haptic_trigger_gain),
+            "Trigger vibration strength must be between 0.05 and 1.0"
         );
         for (label, value) in [
             ("Stream budget", options.stream_budget),
@@ -536,6 +570,34 @@ pub fn migrate_core_exe(paths: &mut Paths, beside: Option<&Path>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn haptic_gains_default_and_old_configs_clamp_to_one() {
+        let config = Config::default();
+        assert_eq!(config.launch.haptic_motor_gain, 1.0);
+        assert_eq!(config.launch.haptic_grip_gain, 1.0);
+        assert_eq!(config.launch.haptic_trigger_gain, 0.5);
+        let mut too_strong = Config::default();
+        too_strong.launch.haptic_motor_gain = 1.1;
+        assert!(too_strong.validate().is_err());
+        let mut zero_grip = Config::default();
+        zero_grip.launch.haptic_grip_gain = 0.0;
+        assert!(zero_grip.validate().is_err());
+        let mut too_strong_trigger = Config::default();
+        too_strong_trigger.launch.haptic_trigger_gain = 1.1;
+        assert!(too_strong_trigger.validate().is_err());
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("launcher-config.json"),
+            r#"{"launch":{"hapticMotorGain":2.0,"hapticGripGain":3.0,"hapticTriggerGain":1.5}}"#,
+        )
+        .unwrap();
+        let loaded = Config::load(dir.path()).unwrap();
+        assert_eq!(loaded.launch.haptic_motor_gain, 1.0);
+        assert_eq!(loaded.launch.haptic_grip_gain, 1.0);
+        assert_eq!(loaded.launch.haptic_trigger_gain, 1.0);
+        loaded.validate().unwrap();
+    }
 
     #[test]
     fn runner_check_uses_both_selected_and_resolved_names() {

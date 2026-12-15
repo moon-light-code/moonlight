@@ -32,9 +32,13 @@ use super::xgameruntime::{HRESULT, S_OK};
 use crate::{HleExport, HleModule};
 
 mod feedback;
+mod haptic_motors;
 mod haptics;
 pub(crate) mod menumouse;
 pub mod mnk;
+mod probe;
+mod trigger_effects;
+mod winrt_motors;
 pub mod playstation;
 mod ps5_trigger;
 mod taps;
@@ -2367,16 +2371,17 @@ extern "system" fn set_rumble(this: *const Device, params: *const [f32; 4]) {
     if device.index != PAD {
         return;
     }
-    let feedback = Feedback::current();
-    if !feedback.enabled() {
-        return;
-    }
     let [low, high, left_trigger, right_trigger] = if params.is_null() {
         [0.0; 4]
     } else {
         // SAFETY: checked non-null; four motor levels.
         unsafe { *params }
     };
+    probe::rumble(low, high, left_trigger, right_trigger, playstation::enabled());
+    let feedback = Feedback::current();
+    if !feedback.enabled() {
+        return;
+    }
     if playstation::enabled() {
         playstation::set_levels(feedback, left_trigger, right_trigger);
     }

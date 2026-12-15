@@ -260,6 +260,16 @@ function wireEvents(): void {
       const canvas = el('canvas')
       if (canvas) canvas.scrollTop = 0
       drawSettingsTabContent()
+    } else if (target.type === 'range' && target.dataset.option) {
+      const key = target.dataset.option
+      const min = Number(target.min)
+      const max = Number(target.max)
+      const value = Number(target.value)
+      const pct = max > min ? ((value - min) / (max - min)) * 100 : 0
+      target.style.setProperty('--fill', `${pct}%`)
+      target.setAttribute('aria-valuetext', value.toFixed(2))
+      const readout = el('slider-readout-option-' + key)
+      if (readout) readout.textContent = value.toFixed(2)
     } else if (target.dataset.slider) {
       const key = target.dataset.slider
       const idx = Number.parseInt(target.value, 10)
