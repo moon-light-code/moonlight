@@ -607,7 +607,7 @@ fn cache_key(
 
 fn read_shader(path: &Path, key: &CacheKey) -> Option<HostShader> {
     let _zone = larp_tracy::zone!("shader cache: read");
-    let bytes = std::fs::read(path).ok()?;
+    let bytes = larp_pipeline::read_marking_use(path).ok()?;
     let shader = decode(key, &bytes);
     if shader.is_none() {
         // Never unlink by name. A concurrent writer may already have
