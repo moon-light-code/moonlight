@@ -536,6 +536,47 @@ fn wide(s: &std::ffi::OsStr) -> Vec<u16> {
     s.encode_wide().chain(Some(0)).collect()
 }
 
+/// Substrings of Streamline RSYNC per-frame error logs triggered under Wine
+/// when `NvAPI_D3D_SetReflexSync` returns `NVAPI_NO_IMPLEMENTATION` (-3).
+/// Streamline's `sl.dlss_g` invokes `RSYNC::setDynamicMFGParams` on every
+/// D3D12 present even in fixed-multiplier `DLSSGMode::eOn` mode, ignores the
+/// return value, and logs the failure without rate-limiting (unlike
+/// `sl.common`'s `setReflexSyncFG`, which already logs once).
+const WINE_RSYNC_SPAM_MARKERS: [&str; 2] = [
+    "RSYNC: setDynamicMFGParams failed with status",
+    "RSYNC: setReflexTiming failed with status",
+];
+
+/// Returns `true` when `text` is a known Wine/dxvk-nvapi RSYNC per-present
+/// spam line that should be logged once at info/warn level and suppressed
+/// thereafter.
+fn is_wine_rsync_spam(text: &str) -> bool {
+    WINE_RSYNC_SPAM_MARKERS.iter().any(|marker| text.contains(marker))
+}
+
+enum StreamlineLogAction {
+    Emit,
+    EmitOnceSuppressed,
+    Suppress,
+}
+
+fn classify_streamline_log(
+    kind: u32,
+    text: &str,
+    on_wine: bool,
+    noted: &std::sync::atomic::AtomicBool,
+) -> StreamlineLogAction {
+    if kind == 2 && is_wine_rsync_spam(text) && on_wine {
+        if !noted.swap(true, Relaxed) {
+            StreamlineLogAction::EmitOnceSuppressed
+        } else {
+            StreamlineLogAction::Suppress
+        }
+    } else {
+        StreamlineLogAction::Emit
+    }
+}
+
 unsafe extern "C" fn log_message(kind: u32, message: *const c_char) {
     if message.is_null() {
         return;
@@ -543,6 +584,18 @@ unsafe extern "C" fn log_message(kind: u32, message: *const c_char) {
     // SAFETY: Streamline's terminated message, for the call.
     let text = unsafe { CStr::from_ptr(message) }.to_string_lossy();
     let text = text.trim_end();
+    static WINE_RSYNC_SPAM_NOTED: std::sync::atomic::AtomicBool =
+        std::sync::atomic::AtomicBool::new(false);
+    match classify_streamline_log(kind, text, crate::host::on_wine(), &WINE_RSYNC_SPAM_NOTED) {
+        StreamlineLogAction::Suppress => return,
+        StreamlineLogAction::EmitOnceSuppressed => {
+            tracing::warn!(
+                "Streamline: {text} (suppressed on subsequent presents: Wine/dxvk-nvapi lacks NvAPI_D3D_SetReflexSync)"
+            );
+            return;
+        }
+        StreamlineLogAction::Emit => {}
+    }
     match kind {
         2 => tracing::error!("Streamline: {text}"),
         1 => tracing::warn!("Streamline: {text}"),
@@ -1349,5 +1402,23 @@ mod tests {
     fn dlssg_rearm_fails_without_streamline() {
         assert!(super::api().is_none());
         assert_eq!(super::dlssg_rearm(2), None);
+    }
+
+    #[test]
+    fn wine_rsync_spam_is_emitted_once_then_suppressed() {
+        use std::sync::atomic::AtomicBool;
+        use super::{StreamlineLogAction, classify_streamline_log};
+
+        let line = "[02-03-32][streamline][error][tid:664][1s:165ms:460us]rsync.cpp:660[setDynamicMFGParams] RSYNC: setDynamicMFGParams failed with status 1";
+        let noted = AtomicBool::new(false);
+        assert!(matches!(classify_streamline_log(2, line, true, &noted), StreamlineLogAction::EmitOnceSuppressed));
+        assert!(matches!(classify_streamline_log(2, line, true, &noted), StreamlineLogAction::Suppress));
+        let timing = "rsync.cpp:607[setReflexTiming] RSYNC: setReflexTiming failed with status 1";
+        assert!(matches!(classify_streamline_log(2, timing, true, &noted), StreamlineLogAction::Suppress));
+        // Unrelated errors still emit on Wine; native Windows never suppresses RSYNC errors.
+        let other = "generic.cpp:1408[setReflexSyncFG] failed error -3";
+        assert!(matches!(classify_streamline_log(2, other, true, &noted), StreamlineLogAction::Emit));
+        let native_noted = AtomicBool::new(false);
+        assert!(matches!(classify_streamline_log(2, line, false, &native_noted), StreamlineLogAction::Emit));
     }
 }
