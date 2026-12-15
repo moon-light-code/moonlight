@@ -1592,11 +1592,13 @@ unsafe fn bind_actions(base: usize, st: &mut EngineState, count: usize, cptr: u6
             let owner = unsafe { ((m + 0x08) as *const u64).read_unaligned() };
             let stamp = unsafe { ((m + 0x1a) as *const u8).read() };
             let active = unsafe { ((m + 0x41) as *const u8).read() } == 1;
-            if ptr_ok(owner) && (anchor.is_none() || active) {
+            // Only anchor to an active INPUT_JUMP mapping. During the loading screen the
+            // only INPUT_JUMP mappings are inactive ones from a transient context; mappings
+            // created there are never evaluated on foot (#2831), and they are created only
+            // once. Wait until the on-foot context is live instead.
+            if ptr_ok(owner) && active {
                 anchor = Some((owner, stamp));
-                if active {
-                    break;
-                }
+                break;
             }
         }
         if let Some((ctx, stamp)) = anchor {
