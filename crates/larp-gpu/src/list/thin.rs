@@ -60,7 +60,13 @@ use windows::Win32::Graphics::Direct3D12::D3D12_VIEWPORT;
 const CHUNK: usize = 384;
 
 fn chunk() -> usize {
-    CHUNK
+    static CHUNK_ENV: OnceLock<usize> = OnceLock::new();
+    *CHUNK_ENV.get_or_init(|| {
+        std::env::var("LARP_THIN_CHUNK")
+            .ok()
+            .and_then(|v| v.trim().parse::<usize>().ok())
+            .map_or(CHUNK, |n| n.clamp(32, 8192))
+    })
 }
 
 /// Translating threads with a lock of their own of each table ([`LOCKS`]);
