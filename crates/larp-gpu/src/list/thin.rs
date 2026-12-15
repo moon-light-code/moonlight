@@ -42,9 +42,8 @@
 //! ours or the title's own translate them is tried and chosen while the
 //! title runs ([`adapt`]).
 //!
-//! Translating threads: the logical processors less two, at most 8 (the
-//! best of 4, 8, 16 and 32 at a heavy spot; more contend inside
-//! translation).
+//! Translating threads: half the logical processors, at most 8 by
+//! default. See [`threads`] for overrides and single-threaded cores.
 
 use super::*;
 use std::collections::VecDeque;
@@ -1297,33 +1296,46 @@ thread_local! {
 fn fast_cores_enabled() -> bool {
     static ENABLED: OnceLock<bool> = OnceLock::new();
     *ENABLED.get_or_init(|| {
-        matches!(
-            std::env::var("LARP_THIN_CORES").ok().as_deref().map(str::trim),
-            Some("1" | "fast" | "pcores" | "FAST" | "PCORES")
-        )
+        std::env::var("LARP_THIN_CORES").ok().as_deref().is_some_and(requests_fast_cores)
     })
 }
 
+// Size the worker pool and its table shards from the same observation,
+// even if their first callers have different thread affinity masks.
 fn threads() -> usize {
-    if let Ok(raw) = std::env::var("LARP_THIN_THREADS")
-        && let Ok(n) = raw.trim().parse::<usize>()
-        && n >= 1
-    {
+    static COUNT: OnceLock<usize> = OnceLock::new();
+    *COUNT.get_or_init(configured_threads)
+}
+
+fn configured_threads() -> usize {
+    let setting = std::env::var("LARP_THIN_THREADS").ok();
+    let fast = fast_cores_enabled();
+    let logical = if fast {
+        Some(crate::host::effective_frame_threads())
+    } else {
+        std::thread::available_parallelism().ok().map(|n| n.get())
+    };
+    translator_count(setting.as_deref(), logical, |n| !fast && crate::cpucores::tune(n))
+}
+
+fn translator_count(setting: Option<&str>, logical: Option<usize>, tune: impl FnOnce(usize) -> bool) -> usize {
+    if let Some(n) = setting.and_then(|s| s.trim().parse::<usize>().ok()).filter(|&n| n >= 1) {
         return n.min(MOST_THREADS);
     }
-    // When pinned to fast/P-cores, size against the bound pool so hybrid CPUs
-    // (e.g. 6P+8E = 12 bound P-threads) do not oversubscribe their P-cores.
-    let cpus = if fast_cores_enabled() {
-        crate::host::effective_frame_threads()
-    } else {
-        std::thread::available_parallelism().map_or(8, |n| n.get())
-    };
+    if let Some(cpus) = logical && tune(cpus) {
+        // #1367: leave two cores' worth of capacity for other threads.
+        return cpus.saturating_sub(2).clamp(2, 8);
+    }
     // Empirical 6C/12T A/B benchmark (Ryzen 6C/12T city pure-CPU): 6 translators
     // hit 43.00 median FPS (23.30 ms, cpu_med 6.00 ms) vs 40.80 FPS with 10
     // (+2.20 FPS / +5.4%) because 10 translators oversubscribe 6 physical cores
     // alongside the Xbox title threads. Half logical cores (6 on 12T, 8 on 16T+)
     // keeps both title and translator threads off each other's cores.
-    (cpus / 2).clamp(2, 8)
+    (logical.unwrap_or(8) / 2).clamp(2, 8)
+}
+
+fn requests_fast_cores(value: &str) -> bool {
+    matches!(value.trim(), "1" | "fast" | "pcores" | "FAST" | "PCORES")
 }
 
 #[cfg(test)]
@@ -1712,8 +1724,7 @@ static LOCKS: [[Shard; SHARDS]; TABLES] = [const { [const { Shard(std::sync::RwL
 /// The locks a table has in use: one for each translating thread and one for
 /// the others.
 fn lanes() -> usize {
-    static LANES: OnceLock<usize> = OnceLock::new();
-    *LANES.get_or_init(|| threads().min(MOST_THREADS) + 1)
+    threads() + 1
 }
 
 thread_local! {
@@ -2691,6 +2702,31 @@ const MINE: [(usize, *const ()); 56] = [
 #[cfg(test)]
 mod scheduler_tests {
     use super::*;
+
+    #[test]
+    fn fast_core_aliases_and_table_shards_follow_worker_configuration() {
+        for setting in ["1", " fast ", "pcores", "FAST", "PCORES"] {
+            assert!(requests_fast_cores(setting));
+        }
+        for setting in ["", "0", "normal", "all", "off"] {
+            assert!(!requests_fast_cores(setting));
+        }
+        assert!((1..=MOST_THREADS).contains(&threads()));
+        assert_eq!(lanes(), threads() + 1);
+    }
+
+    #[test]
+    fn translator_sizing_keeps_overrides_and_unknown_cpu_fallback() {
+        let never = |_: usize| -> bool { panic!("explicit or unknown counts must skip topology detection") };
+        assert_eq!(translator_count(Some(" 3 "), Some(8), never), 3);
+        assert_eq!(translator_count(Some("999"), Some(8), never), MOST_THREADS);
+        assert_eq!(translator_count(None, None, never), 4);
+        for (n, original, tuned) in [(6, 3, 4), (8, 4, 6), (10, 5, 8), (16, 8, 8)] {
+            assert_eq!(translator_count(None, Some(n), |_| false), original);
+            assert_eq!(translator_count(None, Some(n), |_| true), tuned);
+        }
+        assert_eq!(translator_count(Some("0"), Some(4), |_| false), 2);
+    }
 
     #[test]
     fn normal_unthrottled_changes_only_priority() {
