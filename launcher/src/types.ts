@@ -172,6 +172,7 @@ export interface Hardware {
   vramBytes: number | null
   logicalCores: number
   os: string
+  driver: string | null
 }
 
 export interface ProcessStatus {

@@ -44,6 +44,13 @@ test('System puts failures first, keeps info visible and collapses only successf
   assert.match(s.renderHardware(), /Not reported/)
 })
 
+test('System falls back to Linux hardware detection when no driver check exists', () => {
+  const s = fixture()
+  s.setupChecks = []
+  s.hardware = { ...s.hardware, driver: 'card0 kernel nvidia 1.2.3' }
+  assert.match(s.renderHardware(), /card0 kernel nvidia 1\.2\.3/)
+})
+
 test('components group by plan and preserve each secondary action and inline progress', () => {
   const s = fixture()
   const html = s.renderRuntimes()

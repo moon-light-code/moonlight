@@ -412,7 +412,7 @@ function renderHardware(): string {
   const facts = [
     [t('Graphics'), compactGpuName(hw?.gpu)],
     [t('Video memory'), hw?.vramBytes ? formatBytes(hw.vramBytes) : unknown],
-    [t('Driver'), version || (driver?.detail ? backendText(driver.detail) : state.setupLoading ? t('Checking…') : t('Not reported'))],
+    [t('Driver'), version || (driver?.detail ? backendText(driver.detail) : hw?.driver || (state.setupLoading ? t('Checking…') : t('Not reported')))],
     [t('CPU'), hw?.logicalCores ? t('{0} threads', hw.logicalCores) : unknown],
     [t('OS'), hw?.os || unknown],
   ]
