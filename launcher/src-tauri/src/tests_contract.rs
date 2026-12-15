@@ -89,7 +89,7 @@ fn empty_config_has_the_windows_wire_defaults() {
             "weatherFix": false, "rainFix": false, "gpuCrashDiagnostics": false,
             "dsInput": "auto", "dsTriggers": true, "dsTriggerStrength": "strong",
             "dsLightbar": "dynamic", "dsHaptics": true,
-            "xboxHaptics": true, "hapticMotors": true, "hapticMotorGain": 1.0, "hapticGripGain": 1.0,
+            "xboxHaptics": false, "hapticMotors": true, "hapticMotorGain": 1.0, "hapticGripGain": 1.0,
             "hapticTriggerGain": 0.5,
             "dstorageCacheGb": null,
             "useMfgUnlocker": true, "mfgUnlocker": ""

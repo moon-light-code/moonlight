@@ -10,9 +10,11 @@
 //!   stereo envelope plus the title's adaptive-trigger effect at the current
 //!   trigger zone, max of the two, scaled down relative to the grips.
 //!
-//! `LARP_HAPTIC_MOTORS=0` disables it (on by default in this test build).
+//! `LARP_XBOX_HAPTIC=1` turns the translation on (off by default, also the
+//! launcher's "Xbox vibration translation" toggle); `LARP_HAPTIC_MOTORS=0`
+//! disables only the audio path while it is on.
 //! Tuning: `LARP_HAPTIC_MOTOR_GAIN` (master, 1.0), `LARP_HAPTIC_GRIP_GAIN`
-//! (default 3.0: extra drive for the two grips), `LARP_HAPTIC_TRIGGER_GAIN`
+//! (default 1.0: extra drive for the two grips), `LARP_HAPTIC_TRIGGER_GAIN`
 //! (default 0.5: trims the trigger motors' audio share and effects),
 //! `LARP_HAPTIC_TRIGGER_SCALE` (default 0.3: audio share to the same side's
 //! trigger), `LARP_HAPTIC_OVERDRIVE` (default 1.5, 1.0 = off),
@@ -48,18 +50,27 @@ const TAU_DOWN_US: [f32; 4] = [
 static START: LazyLock<Instant> = LazyLock::new(Instant::now);
 static LOGGED: AtomicBool = AtomicBool::new(false);
 
-fn is_off(name: &str) -> bool {
-    matches!(
-        std::env::var(name).ok().as_deref().map(str::trim),
-        Some("0" | "off" | "false" | "no")
-    )
+/// Parses a boolean switch word; `None` means the variable was unset or
+/// unrecognized, so the caller's default applies.
+fn switch_word(value: Option<&str>) -> Option<bool> {
+    match value.map(str::trim) {
+        Some("1" | "on" | "true" | "yes") => Some(true),
+        Some("0" | "off" | "false" | "no") => Some(false),
+        _ => None,
+    }
+}
+
+fn env_switch(name: &str, default: bool) -> bool {
+    switch_word(std::env::var(name).ok().as_deref()).unwrap_or(default)
 }
 
 /// Master switch for every DualSense-to-Xbox translation (`LARP_XBOX_HAPTIC`,
-/// default on). When off the host pad only gets the title's own rumble.
-static MASTER: LazyLock<bool> = LazyLock::new(|| !is_off("LARP_XBOX_HAPTIC"));
+/// opt-in: off unless set truthy). When off the host pad only gets the
+/// title's own rumble.
+static MASTER: LazyLock<bool> = LazyLock::new(|| env_switch("LARP_XBOX_HAPTIC", false));
 
-static ENABLED: LazyLock<bool> = LazyLock::new(|| !is_off("LARP_HAPTIC_MOTORS"));
+/// Audio-to-motors path switch while the master switch is on (on by default).
+static ENABLED: LazyLock<bool> = LazyLock::new(|| env_switch("LARP_HAPTIC_MOTORS", true));
 
 /// Gain and curve settings, read once.
 #[derive(Clone, Copy, Debug)]
@@ -251,6 +262,29 @@ pub(super) fn publish(low_grip: f32, high_grip: f32, trigger_left: f32, trigger_
     engine.input_stamp_us = now_us();
 }
 
+/// Grip target drive before rotor compensation.
+fn grip_drive(level: f32, gain: f32, grip_gain: f32) -> f32 {
+    (level.clamp(0.0, 1.0) * gain * grip_gain).clamp(0.0, 1.0)
+}
+
+/// Trigger target drive from the same-side audio envelope.
+fn trigger_audio_drive(level: f32, gain: f32, trigger_scale: f32, trigger_gain: f32) -> f32 {
+    (level.clamp(0.0, 1.0) * gain * trigger_scale * trigger_gain).clamp(0.0, 1.0)
+}
+
+/// Extra start-up kick for a rotor that is not yet at speed: towards
+/// `target * overdrive` while stationary, tapering to `target` at speed.
+fn overdrive_drive(target: f32, omega: f32, overdrive: f32) -> f32 {
+    let target = target.clamp(0.0, 1.0);
+    let kick = (target * overdrive.clamp(1.0, 2.5)).clamp(0.0, 1.0);
+    let boost = if kick > 1e-4 {
+        (1.0 - omega.clamp(0.0, 1.0) / kick).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    (target + (kick - target).max(0.0) * boost).clamp(0.0, 1.0)
+}
+
 /// Advances the rotor model and returns the newest four motor levels
 /// `[left grip, right grip, left trigger, right trigger]`. `fx_drive` is the
 /// title's adaptive-trigger effect drive per trigger (already scaled).
@@ -278,9 +312,9 @@ pub(super) fn tick(fx_drive: [f32; 2]) -> [u16; 4] {
         && engine.input_stamp_us != 0
         && now.saturating_sub(engine.input_stamp_us) <= (STALE_MS * 1000) as i64;
     let input = if fresh { engine.input } else { [0.0; 4] };
-    let grip = |level: f32| (level * settings.gain * settings.grip_gain).clamp(0.0, 1.0);
+    let grip = |level: f32| grip_drive(level, settings.gain, settings.grip_gain);
     let trigger_audio = |level: f32| {
-        (level * settings.gain * settings.trigger_scale * settings.trigger_gain).clamp(0.0, 1.0)
+        trigger_audio_drive(level, settings.gain, settings.trigger_scale, settings.trigger_gain)
     };
     let fx = |value: f32| if value.is_finite() { value.clamp(0.0, 1.0) } else { 0.0 };
     let base = [
@@ -294,14 +328,7 @@ pub(super) fn tick(fx_drive: [f32; 2]) -> [u16; 4] {
     //    `target * overdrive`; the faster it already spins the less it gets.
     let mut drive = [0.0f32; 4];
     for i in 0..4 {
-        let target = base[i];
-        let kick = (target * settings.overdrive).clamp(0.0, 1.0);
-        let boost = if kick > 1e-4 {
-            (1.0 - engine.rotor.omega[i] / kick).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
-        drive[i] = (target + (kick - target).max(0.0) * boost).clamp(0.0, 1.0);
+        drive[i] = overdrive_drive(base[i], engine.rotor.omega[i], settings.overdrive);
     }
 
     engine.last_drive = drive;
@@ -328,6 +355,51 @@ pub(super) fn clear() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn switches_parse_words_and_default_off_for_the_master() {
+        assert_eq!(switch_word(Some("1")), Some(true));
+        assert_eq!(switch_word(Some(" on ")), Some(true));
+        assert_eq!(switch_word(Some("true")), Some(true));
+        assert_eq!(switch_word(Some("yes")), Some(true));
+        assert_eq!(switch_word(Some("0")), Some(false));
+        assert_eq!(switch_word(Some("off")), Some(false));
+        assert_eq!(switch_word(Some("false")), Some(false));
+        assert_eq!(switch_word(Some("no")), Some(false));
+        assert_eq!(switch_word(Some("maybe")), None);
+        assert_eq!(switch_word(None), None);
+        // Unset variables take the caller's default: off for the master
+        // switch (opt-in), on for the audio path.
+        assert!(!env_switch("LARP_TEST_UNSET_MASTER_SWITCH", false));
+        assert!(env_switch("LARP_TEST_UNSET_AUDIO_SWITCH", true));
+    }
+
+    #[test]
+    fn grip_and_trigger_drives_scale_and_clamp() {
+        assert_eq!(grip_drive(0.5, 1.0, 1.0), 0.5);
+        assert_eq!(grip_drive(0.5, 1.0, 0.5), 0.25);
+        assert_eq!(grip_drive(0.8, 1.0, 1.0), 0.8);
+        assert_eq!(grip_drive(1.0, 1.0, 1.0), 1.0);
+        assert_eq!(grip_drive(-0.5, 1.0, 1.0), 0.0);
+        assert_eq!(trigger_audio_drive(1.0, 1.0, 0.3, 0.5), 0.15);
+        assert_eq!(trigger_audio_drive(0.5, 1.0, 0.3, 0.5), 0.075);
+        assert_eq!(trigger_audio_drive(0.5, 1.0, 0.0, 0.5), 0.0);
+    }
+
+    #[test]
+    fn overdrive_kicks_only_a_stationary_rotor() {
+        // Stationary: target + (kick - target) = target * overdrive, clamped.
+        assert!((overdrive_drive(0.5, 0.0, 1.5) - 0.75).abs() < 1e-6);
+        // At the kick speed the boost is gone.
+        assert!((overdrive_drive(0.5, 0.75, 1.5) - 0.5).abs() < 1e-6);
+        // Half way: halfway between target and kick.
+        assert!((overdrive_drive(0.5, 0.375, 1.5) - 0.625).abs() < 1e-6);
+        // 1.0 overdrive disables the kick entirely.
+        assert!((overdrive_drive(0.5, 0.0, 1.0) - 0.5).abs() < 1e-6);
+        // Overdrive never exceeds full power and zero stays zero.
+        assert!((overdrive_drive(0.9, 0.0, 2.0) - 1.0).abs() < 1e-6);
+        assert_eq!(overdrive_drive(0.0, 0.0, 1.5), 0.0);
+    }
 
     #[test]
     fn rotor_heavy_grip_spins_slower_than_trigger_and_coasts_down() {

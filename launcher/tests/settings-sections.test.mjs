@@ -51,6 +51,29 @@ test('each editable launcher, title, path and binding setting has exactly one se
   ].sort())
 })
 
+test('Xbox rumble translation defaults off and exposes only the three capped sliders', () => {
+  const fields = launchFields.filter(f => ['xboxHaptics', 'hapticMotors', 'hapticMotorGain', 'hapticGripGain', 'hapticTriggerGain'].includes(f.key))
+  assert.deepEqual(fields.map(f => f.key), ['xboxHaptics', 'hapticMotors', 'hapticMotorGain', 'hapticGripGain', 'hapticTriggerGain'])
+  const master = fields.find(f => f.key === 'xboxHaptics')
+  assert.equal(master.control, 'toggle')
+  assert.equal(master.label, 'Xbox vibration translation')
+  for (const [key, label] of [['hapticMotorGain', 'Haptic vibration strength'], ['hapticGripGain', 'Grip vibration strength'], ['hapticTriggerGain', 'Trigger vibration strength']]) {
+    const slider = launchFields.find(f => f.key === key)
+    assert.equal(slider.control, 'slider')
+    assert.equal(slider.label, label)
+    assert.equal(slider.min, 0.05)
+    assert.equal(slider.max, 1)
+    assert.ok(!/motor/i.test(slider.label))
+  }
+  // Hidden tuning stays environment-only.
+  for (const hidden of ['hapticOverdrive', 'hapticTriggerScale', 'hapticFloorDb', 'hapticCeilDb', 'triggerFx', 'triggerFxGain']) {
+    assert.ok(!launchFields.some(f => f.key === hidden), hidden + ' must stay hidden')
+  }
+  const config = rust('../src-tauri/src/config.rs')
+  assert.match(config, /xbox_haptics: false,/)
+  assert.match(config, /haptic_grip_gain: 1\.0,/)
+})
+
 test('Game pairs the experimental rain toggle with its live F10 override', () => {
   const game = settingsSections(definitions).find(s => s.id === 'game')
   const toggle = launchFields.find(f => f.key === 'rainFix')

@@ -63,7 +63,7 @@ fn play() -> Env {
     let mut env = shared();
     env.extend([
         ("LARP_DS_TRIGGER_STRENGTH", "strong"),
-        ("LARP_XBOX_HAPTIC", "1"),
+        ("LARP_XBOX_HAPTIC", "0"),
         ("LARP_HAPTIC_MOTORS", "1"),
         ("LARP_HAPTIC_MOTOR_GAIN", "1"),
         ("LARP_HAPTIC_GRIP_GAIN", "1"),

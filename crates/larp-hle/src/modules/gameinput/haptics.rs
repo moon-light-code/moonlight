@@ -349,6 +349,21 @@ impl MotorFilter {
 
 static MOTOR_FILTER: Mutex<MotorFilter> = Mutex::new(MotorFilter::new());
 
+/// Maps one mixer frame's sum of squares to a 0..1 band level: RMS -> dB,
+/// normalized over `floor_db..ceil_db`, then the perceptual `gamma` curve.
+fn level_from_power(
+    power: f32,
+    frames: usize,
+    floor_db: f32,
+    ceil_db: f32,
+    gamma: f32,
+) -> f32 {
+    let span = (ceil_db - floor_db).max(1.0);
+    let rms = (power / frames.max(1) as f32).max(0.0).sqrt();
+    let db = 20.0 * (rms + 1e-9).log10();
+    ((db - floor_db) / span).clamp(0.0, 1.0).powf(gamma)
+}
+
 /// DualSense haptics audio to the host pad's ERM motors: each mixer frame's
 /// mono mix is split into a low band (left heavy grip) and a high band
 /// (right light grip); the stereo channels feed the same side's trigger
@@ -385,7 +400,6 @@ unsafe fn motor_feed(group: usize, feedback: super::Feedback) {
         return;
     }
     let settings = super::haptic_motors::settings();
-    let span = (settings.ceil_db - settings.floor_db).max(1.0);
     // One-pole low-pass coefficient for the band split.
     let a = (1.0 - (-std::f32::consts::TAU * settings.split_hz / RATE as f32).exp())
         .clamp(0.0, 1.0);
@@ -411,11 +425,13 @@ unsafe fn motor_feed(group: usize, feedback: super::Feedback) {
         right_power += r * r;
     }
     let map = |power: f32| {
-        let rms = (power / FRAME as f32).max(0.0).sqrt();
-        let db = 20.0 * (rms + 1e-9).log10();
-        ((db - settings.floor_db) / span)
-            .clamp(0.0, 1.0)
-            .powf(settings.gamma)
+        level_from_power(
+            power,
+            FRAME,
+            settings.floor_db,
+            settings.ceil_db,
+            settings.gamma,
+        )
     };
     let raw_grip = [map(low_power), map(high_power)];
     let raw_trigger = [map(left_power), map(right_power)];
@@ -1067,6 +1083,23 @@ pub(super) fn install() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn band_level_maps_power_through_db_range_and_curve() {
+        // Silence maps to zero; full scale (0 dB) maps to one.
+        assert_eq!(level_from_power(0.0, 256, -90.0, 0.0, 1.6), 0.0);
+        assert!((level_from_power(256.0, 256, -90.0, 0.0, 1.6) - 1.0).abs() < 1e-6);
+        // Above full scale saturates instead of overflowing.
+        assert_eq!(level_from_power(1024.0, 256, -90.0, 0.0, 1.6), 1.0);
+        // Half-amplitude sine (-6.02 dB) with a linear curve.
+        let half = level_from_power(256.0 * 0.5 * 0.5, 256, -90.0, 0.0, 1.0);
+        assert!((half - (90.0 - 6.0206) / 90.0).abs() < 1e-3);
+        // The gamma curve lowers mid levels; below floor is zero.
+        let curved = level_from_power(256.0 * 0.25, 256, -90.0, 0.0, 1.6);
+        let linear = level_from_power(256.0 * 0.25, 256, -90.0, 0.0, 1.0);
+        assert!(curved < linear && curved > 0.0);
+        assert_eq!(level_from_power(1e-12, 256, -90.0, 0.0, 1.6), 0.0);
+    }
 
     #[test]
     fn title_slider_mutes_all_feedback_and_discards_pending_data() {

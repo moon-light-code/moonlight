@@ -95,16 +95,55 @@ pub(super) fn snapshot() -> Zones {
 /// rest, 1 fully pressed): zero at rest, else linear in the zone's strength
 /// 1-8, scaled down for resistance effects and up for vibration effects.
 pub(super) fn drive(zones: &Zones, left: bool, position: f32) -> f32 {
-    if !enabled() || !position.is_finite() || position <= 0.02 {
+    if !enabled() {
+        return 0.0;
+    }
+    let side = if left { &zones.left } else { &zones.right };
+    let gain = *GAIN * super::haptic_motors::trigger_gain();
+    zone_drive(side, position, gain)
+}
+
+/// Pure zone mapping for one trigger: selected by travel, linear in the
+/// zone's 1-8 strength, scaled down for resistance and up for vibration.
+fn zone_drive(side: &ZoneSet, position: f32, gain: f32) -> f32 {
+    if !position.is_finite() || position <= 0.02 {
         return 0.0;
     }
     let zone = ((position.clamp(0.0, 0.999) * 10.0) as usize).min(9);
-    let side = if left { &zones.left } else { &zones.right };
     let strength = side.zones[zone];
     if strength == 0 {
         return 0.0;
     }
     let scale = if side.vibration { 0.9 } else { 0.5 };
-    let trigger_gain = super::haptic_motors::trigger_gain();
-    (f32::from(strength.min(8)) / 8.0 * scale * *GAIN * trigger_gain).clamp(0.0, 1.0)
+    (f32::from(strength.min(8)) / 8.0 * scale * gain).clamp(0.0, 1.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn side(zones: [u8; 10], vibration: bool) -> ZoneSet {
+        ZoneSet { zones, vibration }
+    }
+
+    #[test]
+    fn zones_follow_travel_strength_and_effect_type() {
+        let resistance = side([2, 0, 0, 4, 0, 0, 0, 0, 0, 8], false);
+        assert_eq!(zone_drive(&resistance, 0.02, 1.0), 0.0);
+        assert_eq!(zone_drive(&resistance, f32::NAN, 1.0), 0.0);
+        assert_eq!(zone_drive(&resistance, -1.0, 1.0), 0.0);
+        // Zone 0 strength 2 at 2/8 of the resistance scale.
+        assert!((zone_drive(&resistance, 0.05, 1.0) - 0.125).abs() < 1e-6);
+        // Zero-strength zone stays silent even while pressed.
+        assert_eq!(zone_drive(&resistance, 0.15, 1.0), 0.0);
+        // Zone 3 strength 4 at 4/8 * 0.5.
+        assert!((zone_drive(&resistance, 0.35, 1.0) - 0.25).abs() < 1e-6);
+        // Zone 9 strength 8 at the full resistance scale; position clamps.
+        assert!((zone_drive(&resistance, 0.95, 1.0) - 0.5).abs() < 1e-6);
+        assert!((zone_drive(&resistance, 5.0, 1.0) - 0.5).abs() < 1e-6);
+        // Vibration effects use the higher 0.9 scale and clamp at full power.
+        let vibration = side([8, 8, 0, 0, 0, 0, 0, 0, 0, 0], true);
+        assert!((zone_drive(&vibration, 0.05, 1.0) - 0.9).abs() < 1e-6);
+        assert_eq!(zone_drive(&vibration, 0.05, 2.0), 1.0);
+    }
 }

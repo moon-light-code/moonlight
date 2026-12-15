@@ -159,7 +159,7 @@ impl Default for LaunchOptions {
             ds_trigger_strength: "strong".into(),
             ds_lightbar: "dynamic".into(),
             ds_haptics: true,
-            xbox_haptics: true,
+            xbox_haptics: false,
             haptic_motors: true,
             haptic_motor_gain: 1.0,
             haptic_grip_gain: 1.0,
@@ -574,6 +574,7 @@ mod tests {
     #[test]
     fn haptic_gains_default_and_old_configs_clamp_to_one() {
         let config = Config::default();
+        assert!(!config.launch.xbox_haptics);
         assert_eq!(config.launch.haptic_motor_gain, 1.0);
         assert_eq!(config.launch.haptic_grip_gain, 1.0);
         assert_eq!(config.launch.haptic_trigger_gain, 0.5);
