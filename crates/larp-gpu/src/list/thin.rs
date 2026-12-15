@@ -566,14 +566,18 @@ fn handoff(
 }
 
 /// Translator priority policy (`LARP_THIN_PRIORITY`):
-/// - `Demand` (default / `demand` / `auto`): steady-state `NORMAL` (0) so idle or
+/// - `AboveNormal` (default, `1` / `on` / `above` / `always`): permanently
+///   `ABOVE_NORMAL` (+1), the v0.7.2 behaviour. v0.7.3 made `Demand` the default
+///   and players on RTX 30/40/50 with 6C to 24C CPUs reported doubled frame
+///   preparation and `thin_wait_ms` hitches (#2301), so it is opt-in again.
+/// - `Demand` (`demand` / `auto`): steady-state `NORMAL` (0) so idle or
 ///   background list translation never preempts title job/recording threads on busy
 ///   6C/8C CPUs (#2091), with instant priority inheritance to `ABOVE_NORMAL` (+1)
 ///   only while translating a `required` recording for a blocked submission (or a
 ///   recording a waiter is actively blocked on).
 /// - `Normal` (`0` / `normal` / `off`): strictly `NORMAL` (0) at all times.
-/// - `NormalUnthrottled` (`normal-unthrottled`): normal priority with the default power request.
-/// - `AboveNormal` (`1` / `on` / `above` / `always`): permanently `ABOVE_NORMAL` (+1).
+/// - `NormalUnthrottled` (`normal-unthrottled`): normal priority with the power
+///   request of the default mode, to test priority separately from throttling.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PriorityMode {
     Normal,
@@ -584,14 +588,13 @@ enum PriorityMode {
 
 impl PriorityMode {
     fn parse(asked: Option<&str>) -> Self {
-        match asked.map(str::trim) {
-            Some("0" | "normal" | "off" | "NORMAL" | "OFF") => Self::Normal,
-            Some(
-                "1" | "on" | "true" | "above" | "above_normal" | "always" | "ON" | "TRUE" | "ABOVE" | "ABOVE_NORMAL"
-                | "ALWAYS",
-            ) => Self::AboveNormal,
-            Some(s) if s.eq_ignore_ascii_case("normal-unthrottled") => Self::NormalUnthrottled,
-            _ => Self::Demand,
+        // Case-insensitive, so `Normal` or `Demand` mean what the user wrote instead of
+        // silently falling through to the `AboveNormal` default.
+        match asked.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
+            Some("0" | "normal" | "off") => Self::Normal,
+            Some("normal-unthrottled") => Self::NormalUnthrottled,
+            Some("demand" | "auto") => Self::Demand,
+            _ => Self::AboveNormal,
         }
     }
 
@@ -2707,13 +2710,18 @@ mod scheduler_tests {
 
     #[test]
     fn translator_priority_preserves_the_existing_normal_overrides() {
-        for asked in [None, Some("fast"), Some("Normal"), Some(""), Some("demand"), Some("auto")] {
-            assert_eq!(priority_for(asked), 1);
-            assert_eq!(PriorityMode::parse(asked), PriorityMode::Demand);
+        for asked in ["demand", "auto", " DEMAND ", "AUTO", "Demand", "Auto"] {
+            assert_eq!(priority_for(Some(asked)), 1);
+            assert_eq!(PriorityMode::parse(Some(asked)), PriorityMode::Demand);
         }
-        for asked in ["normal", "NORMAL", " normal ", "0", "off", "OFF"] {
+        for asked in ["normal", "NORMAL", " normal ", "Normal", "0", "off", "OFF", "Off"] {
             assert_eq!(priority_for(Some(asked)), 0);
             assert_eq!(PriorityMode::parse(Some(asked)), PriorityMode::Normal);
+        }
+        // Unset and unrecognised values keep the v0.7.2 default (#2301).
+        for asked in [None, Some("fast"), Some("")] {
+            assert_eq!(priority_for(asked), 1);
+            assert_eq!(PriorityMode::parse(asked), PriorityMode::AboveNormal);
         }
         for asked in ["1", "on", "true", "above", "above_normal", "always", " ABOVE "] {
             assert_eq!(priority_for(Some(asked)), 1);
