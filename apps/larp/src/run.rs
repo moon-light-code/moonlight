@@ -317,6 +317,17 @@ pub fn run(
     crate::hooks::rain_height_range(&hash, image.base());
     crate::weather::install(&hash, image.base());
     crate::rain::install(&hash, image.base(), image.info().size_of_image as usize, crate::weather::installed());
+    // Opt-in native keyboard and mouse by action (`LARP_NATIVE_KBM=1`;
+    // VODKA keeps its mouse look, menus, and map via `larp_hle::kbm_bridge`).
+    // Each installer checks its switch and verifies build 1.0.2.1's code
+    // bytes before placing any detour.
+    // SAFETY (each): the mapped title image; no title thread runs yet.
+    unsafe { larp_hle::contextprobe::install(image.base()) };
+    unsafe { larp_hle::menumappings::install(image.base()) };
+    unsafe { larp_hle::nativekbm::install(image.base()) };
+    unsafe { larp_hle::promptroute::install(image.base()) };
+    unsafe { larp_hle::lastinput::install(image.base()) };
+    unsafe { larp_hle::playerstate::install(&hash, image.base()) };
     crate::copyback::install(&hash, image.base()).map_err(anyhow::Error::msg)?;
     crate::hooks::mip_counts(&hash, image.base());
     #[cfg(feature = "diagnostics")]

@@ -228,6 +228,8 @@ pub(crate) fn end_title(why: &'static str, then: Box<dyn FnOnce() + Send>) {
     if ENDING.swap(true, Ordering::SeqCst) {
         return;
     }
+    // The Native K&M fork's keyboard+mouse device stops before the suspend.
+    crate::nativekbm::exiting();
     let suspend = routines().clone();
     tracing::info!(routines = suspend.len(), "title: suspending ({why})");
     // Whoever comes first (the routines or the deadline) runs `then`; the

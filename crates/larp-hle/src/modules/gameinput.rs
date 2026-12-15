@@ -224,6 +224,36 @@ pub fn shutdown() {
     }
 }
 
+/// Until when (microseconds, [`now`]) a host pad's press counts as recent:
+/// `crate::lastinput` tells a real pad from the stand-in pad's echo of the
+/// keyboard and mouse by it (the Native K&M fork's input modules).
+static HOST_PAD_UNTIL: AtomicU64 = AtomicU64::new(0);
+
+/// A pad of the host (XInput, SDL or PlayStation; not the keyboard's
+/// stand-in) pressed something in the last ~0.3 s.
+pub(crate) fn host_pad_recent() -> bool {
+    now() < HOST_PAD_UNTIL.load(Ordering::Relaxed)
+}
+
+/// Whether an XInput pad is connected (the Native K&M fork's name for
+/// [`xinput_connected`]).
+pub fn xinput_pad_present() -> bool {
+    xinput_connected()
+}
+
+/// Whether a PlayStation pad (DualSense, DualSense Edge, DualShock 4) is
+/// connected over HID.
+pub fn playstation_pad_present() -> bool {
+    #[cfg(windows)]
+    {
+        playstation::connected()
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
 pub(crate) fn note_input(input: LastInput) {
     LAST_INPUT.store(input.code(), Ordering::Relaxed);
 }
@@ -1769,6 +1799,7 @@ impl Hub {
         let hid_ps_pad = hid.map(|(_, pad)| pad);
         let activity = select_host_pads(mode, &mut pads, activity, hid_ps_pad);
         if let Some(input) = activity {
+            HOST_PAD_UNTIL.fetch_max(now().saturating_add(300_000), Ordering::Relaxed);
             note_input(input);
             menumouse::on_pad_activity();
             if !HOST_PAD_USED.load(Ordering::Relaxed) {

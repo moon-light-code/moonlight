@@ -1643,3 +1643,15 @@ mod tests {
         assert_eq!(parse(def, "0.25"), Some(Some(3)));
     }
 }
+
+/// The F10 menu has the input (Vodka's `gameinput::f10_open`): asked by the
+/// Native K&M fork's input modules (`crate::kbm_bridge`) by this path.
+pub fn is_open() -> bool {
+    crate::kbm_bridge::f10_open()
+}
+
+/// As [`is_open`]: the fork asked its menu "now" apart from the poll's
+/// view; Vodka has one view.
+pub fn is_open_now() -> bool {
+    crate::kbm_bridge::f10_open()
+}

@@ -17,6 +17,18 @@ pub fn on(name: &str) -> bool {
     value_on(name, std::env::var_os(name).as_deref())
 }
 
+/// Read a switch whose unset value means something of its own: `None` when
+/// unset or blank (empty or only whitespace), else what [`on`] reads.
+pub fn tri(name: &str) -> Option<bool> {
+    value_tri(name, std::env::var_os(name).as_deref())
+}
+
+/// [`tri`] from a value already read.
+fn value_tri(name: &str, value: Option<&OsStr>) -> Option<bool> {
+    let value = value.filter(|v| !v.to_string_lossy().trim().is_empty())?;
+    Some(value_on(name, Some(value)))
+}
+
 /// Read a switch from a value already read, as [`on`] does; `name` is only
 /// for the warning.
 fn value_on(name: &str, value: Option<&OsStr>) -> bool {
@@ -78,7 +90,7 @@ fn said(value: Option<&OsStr>) -> Said<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Said, said, value_on, word_in};
+    use super::{Said, said, value_on, value_tri, word_in};
     use std::ffi::OsStr;
 
     fn said_str(value: &str) -> Said<'_> {
@@ -190,5 +202,17 @@ mod tests {
     #[test]
     fn word_with_no_words_reads_everything_as_unset() {
         assert_eq!(word_in("LARP_TEST", Some(OsStr::new("fast")), &[]), None);
+    }
+
+    #[test]
+    fn tri_reads_unset_and_blank_as_none_and_the_rest_as_on_does() {
+        let tri = |value: Option<&str>| value_tri("LARP_TEST", value.map(OsStr::new));
+        assert_eq!(tri(None), None, "unset");
+        assert_eq!(tri(Some("")), None, "empty");
+        assert_eq!(tri(Some("  ")), None, "blank");
+        assert_eq!(tri(Some("0")), Some(false));
+        assert_eq!(tri(Some(" off ")), Some(false));
+        assert_eq!(tri(Some("1")), Some(true));
+        assert_eq!(tri(Some("garbage")), Some(true), "an unknown word reads as on");
     }
 }

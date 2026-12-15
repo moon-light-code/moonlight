@@ -163,6 +163,12 @@ const RUNTIME_ONLY: &[&str] = &[
     "LARP_CONTROLS",
     "LARP_PROMPTS",
     "LARP_MNK_BINDINGS",
+    "LARP_CONTEXT_PROBE",
+    "LARP_LAST_INPUT",
+    "LARP_LEGACY_PAD_KEYS",
+    "LARP_MENU_CURSOR_DATA",
+    "LARP_MENU_MAPPINGS",
+    "LARP_PLAYER_STATE_PROBE",
     "LARP_DS_TRIGGERS",
     "LARP_DS_TRIGGER_STRENGTH",
     "LARP_DS_TRIGGER_RUMBLE",
@@ -224,7 +230,15 @@ const RUNTIME_ONLY: &[&str] = &[
     "LARP_RT_PHASE_BOOST",
 ];
 /// Nor do those with these prefixes.
-const RUNTIME_ONLY_PREFIXES: [&str; 3] = ["LARP_PRELOAD_", "LARP_LOG_", "LARP_FRAME_WARP"];
+const RUNTIME_ONLY_PREFIXES: [&str; 7] = [
+    "LARP_PRELOAD_",
+    "LARP_LOG_",
+    "LARP_FRAME_WARP",
+    "LARP_NATIVE_",
+    "LARP_KEYMAP_",
+    "LARP_ESC_",
+    "LARP_PROMPT_",
+];
 
 /// `LARP_WARM_MANIFEST`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

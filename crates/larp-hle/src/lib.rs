@@ -26,6 +26,24 @@ pub mod settings;
 pub mod spatial_fallback;
 pub mod vehicle;
 
+// Native keyboard and mouse through the title's own input mapper, ported from
+// the Native K&M larp fork (Thomas-Jefersson-Vaz/larp).
+pub mod actionnames;
+pub mod contextprobe;
+pub mod input_gates;
+pub mod input_state;
+pub mod inputnames;
+pub mod inputrules;
+pub mod kbm_bridge;
+pub mod keymap;
+pub mod lastinput;
+pub mod memcheck;
+pub mod menumappings;
+pub mod namehash;
+pub mod nativekbm;
+pub mod playerstate;
+pub mod promptroute;
+
 pub use host::HostPolicy;
 pub use registry::{HleExport, HleModule, registry};
 pub use larp_gpu::bvh;
