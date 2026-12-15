@@ -93,9 +93,150 @@ pub fn identify(blake3_hex: &str) -> Option<&'static KnownBuild> {
         .find(|b| b.blake3.eq_ignore_ascii_case(blake3_hex))
 }
 
+/// The name of the build declaration for an executable called `exe_name`:
+/// a text file beside it.
+pub fn declaration_name(exe_name: &str) -> String {
+    format!("{exe_name}.larp-build")
+}
+
+/// Why a build declaration was not used.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DeclarationError {
+    /// A `base=` or `file=` line is missing.
+    Missing(&'static str),
+    /// `file=` names another executable than the one being run.
+    OtherFile { declared: String },
+    /// `base=` is not a build this program knows.
+    UnknownBase { declared: String },
+}
+
+impl std::fmt::Display for DeclarationError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Missing(key) => write!(f, "no `{key}=` line"),
+            Self::OtherFile { declared } => {
+                write!(f, "it was written for another executable (file={declared})")
+            }
+            Self::UnknownBase { declared } => {
+                write!(f, "its base build is not a known build (base={declared})")
+            }
+        }
+    }
+}
+
+/// The known build a modified executable declares itself to be.
+///
+/// A mod that edits the title's executable on disk changes its BLAKE3, so
+/// [`identify`] no longer knows it and every per-build hook stays off. Such
+/// a mod can put a declaration beside the executable (see
+/// [`declaration_name`]) with two lines:
+///
+/// ```text
+/// base=<BLAKE3 of the known build the file was made from>
+/// file=<BLAKE3 of the modified file itself>
+/// ```
+///
+/// `text` is that file's content and `file_blake3_hex` the hash of the
+/// executable being run. The declaration counts only when `file=` is that
+/// very hash, so it never carries over to another executable, and only when
+/// `base=` is a known build. Blank lines and lines starting with `#` are
+/// skipped; the last line of a key wins.
+pub fn declared_build(
+    file_blake3_hex: &str,
+    text: &str,
+) -> Result<&'static KnownBuild, DeclarationError> {
+    let mut base = None;
+    let mut file = None;
+    for line in text.lines() {
+        let line = line.trim().trim_start_matches('\u{feff}');
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        match key.trim().to_ascii_lowercase().as_str() {
+            "base" => base = Some(value.trim()),
+            "file" => file = Some(value.trim()),
+            _ => {}
+        }
+    }
+    let base = base.ok_or(DeclarationError::Missing("base"))?;
+    let file = file.ok_or(DeclarationError::Missing("file"))?;
+    if !file.eq_ignore_ascii_case(file_blake3_hex) {
+        return Err(DeclarationError::OtherFile {
+            declared: file.to_owned(),
+        });
+    }
+    identify(base).ok_or_else(|| DeclarationError::UnknownBase {
+        declared: base.to_owned(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The hash of some modified executable: no real file.
+    const MODIFIED: &str = "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a";
+
+    #[test]
+    fn a_declaration_for_this_file_names_its_base_build() {
+        let base = KNOWN_BUILDS[0].blake3;
+        let text = format!(
+            "# made by a mod\r\nbase={base}\r\nfile = {}\r\n",
+            MODIFIED.to_uppercase()
+        );
+        let build = declared_build(MODIFIED, &text).expect("declaration accepted");
+        assert_eq!(build.blake3, base);
+    }
+
+    #[test]
+    fn a_declaration_for_another_file_is_refused() {
+        let base = KNOWN_BUILDS[0].blake3;
+        let other = "0".repeat(64);
+        let text = format!("base={base}\nfile={other}\n");
+        assert_eq!(
+            declared_build(MODIFIED, &text).unwrap_err(),
+            DeclarationError::OtherFile { declared: other }
+        );
+    }
+
+    #[test]
+    fn a_declaration_of_an_unknown_base_is_refused() {
+        let text = format!("base={MODIFIED}\nfile={MODIFIED}\n");
+        assert_eq!(
+            declared_build(MODIFIED, &text).unwrap_err(),
+            DeclarationError::UnknownBase {
+                declared: MODIFIED.to_owned()
+            }
+        );
+    }
+
+    #[test]
+    fn a_declaration_needs_both_lines() {
+        let base = KNOWN_BUILDS[0].blake3;
+        assert_eq!(
+            declared_build(MODIFIED, &format!("base={base}\n")).unwrap_err(),
+            DeclarationError::Missing("file")
+        );
+        assert_eq!(
+            declared_build(MODIFIED, &format!("file={MODIFIED}\n")).unwrap_err(),
+            DeclarationError::Missing("base")
+        );
+        assert_eq!(
+            declared_build(MODIFIED, "").unwrap_err(),
+            DeclarationError::Missing("base")
+        );
+    }
+
+    #[test]
+    fn the_declaration_sits_beside_the_executable() {
+        assert_eq!(
+            declaration_name("game_scarlett_master.exe"),
+            "game_scarlett_master.exe.larp-build"
+        );
+    }
 
     #[test]
     fn denoiser_patches_match_lengths() {

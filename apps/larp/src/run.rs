@@ -26,14 +26,27 @@ pub fn run(
     let cfg = larp_core::Config::load()?;
     let original = std::fs::read(exe).with_context(|| format!("reading {}", exe.display()))?;
     let mut prepared = larp_loader::prepare(&original)?;
-    let hash = prepared.original_hash.to_hex();
-    match larp_game::identify(&hash) {
-        Some(build) => println!("build          {} ({hash})", build.label),
-        None => println!("build          unknown ({hash})"),
+    // The file's own hash names the cached image; `hash` is the build every
+    // per-build hook is chosen by. They differ only for a modified executable
+    // that declares the known build it was made from.
+    let file_hash = prepared.original_hash.to_hex();
+    let declared = declared_build(exe, &file_hash);
+    let hash = declared.map_or_else(|| file_hash.to_string(), |build| build.blake3.to_owned());
+    match (larp_game::identify(&hash), declared) {
+        (Some(build), Some(_)) => {
+            println!(
+                "build          {} ({hash}), declared by the modified executable {file_hash}",
+                build.label
+            );
+        }
+        (Some(build), None) => println!("build          {} ({hash})", build.label),
+        (None, _) => println!("build          unknown ({hash})"),
     }
 
-    // Patch only the loader's private copy. The original hash selects the
-    // supported image, and both ends of the table must be file-backed.
+    // Patch only the loader's private copy. The build's hash selects the
+    // supported image (for a modified executable, the build it declares:
+    // `repair` then checks every entry of that file's table before it
+    // writes), and both ends of the table must be file-backed.
     if hash.as_str() == gi_ultra::BUILD {
         let start = prepared.info.rva_to_file_offset(gi_ultra::TABLE);
         let end = prepared.info.rva_to_file_offset(gi_ultra::TABLE + gi_ultra::SIZE as u32 - 1);
@@ -53,7 +66,8 @@ pub fn run(
     let image = larp_loader::load(&prepared, &images)?;
     // The title's watchdog is fed while a draw or dispatch waits for its
     // pipeline (`larp_gpu::pipeline`, "wait for every pipeline").
-    if let Some(heartbeat) = larp_loader::watchdog_heartbeat(image.base(), &prepared.original_hash) {
+    let build_hash = blake3::Hash::from_hex(&hash).unwrap_or(prepared.original_hash);
+    if let Some(heartbeat) = larp_loader::watchdog_heartbeat(image.base(), &build_hash) {
         larp_hle::modules::d3d12x::feed_watchdog_at(heartbeat);
     }
     // The program is mapped from the copy `load` wrote: the file's bytes
@@ -344,6 +358,41 @@ pub fn run(
     larp_hle::modules::lifecycle::drain_saves();
     println!("title exited with {code}");
     Ok(())
+}
+
+/// The known build the executable at `exe`, whose BLAKE3 is `file_hash`,
+/// declares itself to be in the declaration beside it
+/// (`larp_game::declared_build`); `None` when it is a known build already,
+/// has no declaration, or has one that does not hold.
+fn declared_build(exe: &Path, file_hash: &str) -> Option<&'static larp_game::KnownBuild> {
+    if larp_game::identify(file_hash).is_some() {
+        return None;
+    }
+    let name = larp_game::declaration_name(&exe.file_name()?.to_string_lossy());
+    let path = exe.with_file_name(name);
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(e) => {
+            tracing::warn!(declaration = %path.display(), "build declaration not used: it could not be read as UTF-8 text: {e}");
+            return None;
+        }
+    };
+    match larp_game::declared_build(file_hash, &text) {
+        Ok(build) => {
+            tracing::warn!(
+                declaration = %path.display(),
+                file = file_hash,
+                build = build.label,
+                "the executable is modified and declares its base build: per-build hooks are placed as for that build"
+            );
+            Some(build)
+        }
+        Err(e) => {
+            tracing::warn!(declaration = %path.display(), "build declaration not used: {e}");
+            None
+        }
+    }
 }
 
 /// The title's calls into the console's ray-tracing structure builder

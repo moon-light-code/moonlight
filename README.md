@@ -113,6 +113,8 @@ Close the game before switching mods on or off. The next launch uses the enabled
 
 For command-line use, `LARP_MODS_DIR` adds a search folder and `LARP_NO_MODS=1` disables native mods. Native loading is based on LarpCity.
 
+A mod that edits `game_scarlett_master.exe` itself changes the file's hash, so VODKA no longer recognises the build and leaves its per-build hooks off (1:1 mouse look, the DLSS and Reflex hooks and others). Such a mod can ship a `game_scarlett_master.exe.larp-build` text file beside the executable with two lines: `base=<BLAKE3 of the known build it was made from>` and `file=<BLAKE3 of the modified file>`. VODKA then treats that exact file as its base build and says so on the `build` line and in the log. A declaration written for another file, or naming an unknown base, is ignored. A file that is missing a line or is not UTF-8 text is ignored too, with a warning in the log. The mod is responsible for keeping every address VODKA hooks unchanged. `vodka.exe inspect <exe>` prints a file's BLAKE3.
+
 ### Ultrawide (built-in VI-Ultrawide)
 
 Turn on **Ultrawide** in the launcher's Graphics page (or set `LARP_ULTRAWIDE=1`) to play at your monitor's own resolution: 21:9, 32:9 or any other shape, with the HUD and menus laid out for it and the loading art fitted. It is [VI-Ultrawide](https://github.com/outcome/VI-Ultrawide) by **outcome**, built into `vodka.exe` (no `dxgi.dll` needed). Its options (a fixed `res_x`/`res_y` instead of the monitor's, `fov_scale`, `hud_scale`, `disable_upscaling`, ...) are in `ultrawide\uw-options.ini` beside `vodka.exe`, created on the first start with it on. Off by default; 16:9 players need nothing.
