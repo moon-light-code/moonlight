@@ -5399,17 +5399,14 @@ impl<'a> Lower<'a> {
             return Val::Missing("pull-model barycentrics");
         }
         // One element per interpolation mode (the console's own, if its
-        // signature declares one): DXIL allows two.
+        // signature declares one): DXIL allows two. Never reuse a declared
+        // element for a different mode; it can make one element serve two
+        // incompatible barycentric VGPR kinds.
         let bary = |e: &SigElement| e.kind == 28;
-        let id = match self
-            .s
-            .inputs
-            .iter()
-            .position(|e| bary(e) && (e.interp == mode || e.usage == 0))
-        {
+        let id = match barycentric_input_index(&self.s.inputs, mode) {
             Some(id) => id,
             None => {
-                let index = self.s.inputs.iter().filter(|e| bary(e)).count() as u32;
+                let index = self.s.inputs.iter().filter(|e| bary(e)).count();
                 if index >= 2 {
                     return Val::Missing("barycentrics of a third interpolation mode");
                 }
@@ -5417,7 +5414,7 @@ impl<'a> Lower<'a> {
                 // location -1), like other non-packed system values.
                 self.s.inputs.push(SigElement {
                     name: "SV_Barycentrics".into(),
-                    index,
+                    index: index as u32,
                     kind: 28,
                     comp: 9,
                     interp: mode,
@@ -5431,7 +5428,7 @@ impl<'a> Lower<'a> {
             }
         };
         let e = &mut self.s.inputs[id];
-        if e.col != 0 || e.cols < 3 {
+        if e.kind != 28 || e.comp != 9 || e.col != 0 || e.cols < 3 {
             return Val::Missing("a console barycentrics element without i and j");
         }
         e.row = None;
@@ -18474,6 +18471,44 @@ fn interp_mode(kind: Barycentric) -> Option<u8> {
         Barycentric::LinearSample => 7,
         Barycentric::PerspectivePullModel => return None,
     })
+}
+
+fn barycentric_input_index(inputs: &[SigElement], mode: u8) -> Option<usize> {
+    inputs
+        .iter()
+        .enumerate()
+        .find_map(|(id, e)| (e.kind == 28 && e.interp == mode).then_some(id))
+        .or_else(|| {
+            let count = inputs.iter().filter(|e| e.kind == 28).count();
+            (count < 2).then(|| {
+                inputs
+                    .iter()
+                    .enumerate()
+                    .find_map(|(id, e)| (e.kind == 28 && e.interp == 0).then_some(id))
+            })?
+        })
+}
+
+#[cfg(test)]
+#[test]
+fn barycentric_input_modes_are_not_reused() {
+    let input = |interp: u8| SigElement {
+        name: "SV_Barycentrics".into(),
+        index: 0,
+        kind: 28,
+        comp: 9,
+        interp,
+        row: None,
+        col: 0,
+        cols: 3,
+        usage: 0,
+        half: false,
+    };
+
+    assert_eq!(barycentric_input_index(&[input(2)], 2), Some(0));
+    assert_eq!(barycentric_input_index(&[input(2)], 3), None);
+    assert_eq!(barycentric_input_index(&[input(0)], 3), Some(0));
+    assert_eq!(barycentric_input_index(&[input(2), input(3)], 6), None);
 }
 
 fn operand_has_reg(op: Operand, r: Reg) -> bool {
