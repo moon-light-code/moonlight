@@ -6,7 +6,7 @@
 //!
 //! `LARP_ULTRAWIDE=1` (the launcher's Ultrawide toggle) starts the built-in
 //! VI-Ultrawide by outcome (github.com/outcome/VI-Ultrawide, crate
-//! `larp-ultrawide`), its options in `ultrawide\uw-options.ini`. Choosing 3440x1440
+//! `larp-ultrawide`), its options in `ultrawide\uw-options.ini`. Choosing an ultrawide
 //! or a 16:10 preset through `LARP_RESOLUTION` starts only the resolution,
 //! aspect and UI patches at the requested size.
 //!
@@ -151,7 +151,7 @@ pub fn ultrawide_target() -> Option<UltrawideTarget> {
 /// Starts the built-in VI-Ultrawide ([`larp_ultrawide`]) when
 /// `LARP_ULTRAWIDE=1`, its options in `ultrawide\uw-options.ini` beside the
 /// executable; or, for a Resolution the title does not list
-/// ([`unlisted_resolution`], 3440x1440 or 16:10), only its resolution, aspect and UI
+/// ([`unlisted_resolution`], ultrawide or 16:10), only its resolution, aspect and UI
 /// patches at that size, whatever the toggle says: the ini is not used
 /// then, and the back-buffer block, heaps and page pool stay this layer's
 /// (`hooks` capacities and `backbuffer_budget`, sized from that output).
@@ -190,7 +190,7 @@ pub fn start_ultrawide(game_dir: Option<&Path>) {
 }
 
 /// The Resolution option's size (`LARP_RESOLUTION`) when the title's own
-/// mode list lacks it (3440x1440 or a 16:10 preset). These sizes need
+/// mode list lacks it (an ultrawide or 16:10 preset). These sizes need
 /// [`larp_ultrawide`]'s any-resolution patches, which this then starts
 /// with that size whatever the Ultrawide toggle says.
 fn unlisted_resolution() -> Option<(u32, u32)> {

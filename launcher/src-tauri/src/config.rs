@@ -538,6 +538,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn five_k_ultrawide_resolution_round_trips_without_the_toggle() {
+        let mut config = Config::default();
+        config.launch.resolution = "5120x2160".into();
+        assert!(!config.launch.ultrawide);
+        config.validate().unwrap();
+        let saved = serde_json::to_vec(&config).unwrap();
+        let restored: Config = serde_json::from_slice(&saved).unwrap();
+        restored.validate().unwrap();
+        assert_eq!(restored, config);
+    }
+
+    #[test]
     fn runner_check_uses_both_selected_and_resolved_names() {
         let alias = Path::new("custom-runner.exe");
         let game = Path::new(GAME_EXE);
