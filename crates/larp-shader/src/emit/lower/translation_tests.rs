@@ -317,6 +317,60 @@ fn cube_gradient_sampling_clamps_the_level_only_for_image_sample_d_cl() {
 }
 
 #[test]
+fn pixel_mbcnt_wraps_only_wave32_lane_ids_on_wider_hosts() {
+    #[derive(Copy, Clone, PartialEq, Eq)]
+    enum Value {
+        Bits(u64),
+        Lane,
+        Other,
+    }
+
+    let mut native = image_program(&vop3(0x365, 0, 193, 128, 128));
+    native.stage = HwStage::Ps;
+    native.io = StageIo::Ps {
+        inputs: vec![],
+        input_addr: 0,
+        db_shader_control: 0,
+        cb_shader_mask: 0,
+        patches: vec![],
+    };
+    for (wave64, host32) in [(false, false), (true, false), (false, true), (true, true)] {
+        native.wave64 = wave64;
+        let p = ir::build(&native.code, wave64, native.vgprs).unwrap();
+        let dxil = crate::with_translation_setting(&super::TEST_HOST_WAVE32, Some(host32), || {
+            emit_program(&native, &p)
+        });
+        let mut values = Vec::new();
+        let mut wrapped = false;
+        dxil_records(&dxil, |block, code, ops| {
+            let read = |i: usize| values[values.len() - ops[i] as usize];
+            let value = match (block, code) {
+                (11, 4) => Value::Bits(ops[0] >> 1),
+                (11, 3 | 6 | 7) => Value::Other,
+                (12, 1 | 10 | 11) => return,
+                (12, 34) if read(4) == Value::Bits(111) => Value::Lane,
+                (12, 2) if ops[2] == super::Bin::And as u64 => {
+                    wrapped |= matches!(
+                        (read(0), read(1)),
+                        (Value::Lane, Value::Bits(31)) | (Value::Bits(31), Value::Lane)
+                    );
+                    Value::Other
+                }
+                (12, _) => Value::Other,
+                _ => return,
+            };
+            values.push(value);
+        });
+        assert!(values.contains(&Value::Lane));
+        assert_eq!(
+            wrapped,
+            !wave64 && !host32,
+            "wave64={wave64}, host32={host32}"
+        );
+    }
+}
+
+#[test]
 fn array_lod_reads_only_spatial_vgprs() {
     use crate::gfx10::{Fields, Operand};
 
