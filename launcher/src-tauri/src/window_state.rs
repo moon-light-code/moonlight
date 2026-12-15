@@ -252,6 +252,20 @@ pub fn open(app: &AppHandle) -> anyhow::Result<()> {
         .data_directory(webview_directory(base)?)
         .visible(false)
         .build();
+    // On some Windows 11 PCs WebView2 refuses to attach to a hidden window
+    // (HRESULT 0x80070578, "Invalid window handle", #1301). Retry once with a
+    // visible window, as v0.7.1 did. The saved placement is still applied below,
+    // so the window can briefly appear at its default position first.
+    #[cfg(windows)]
+    let webview = match webview {
+        Err(error) if app.get_webview_window("main").is_none() => {
+            eprintln!("Creating the hidden launcher window failed, retrying visible: {error}");
+            tauri::WebviewWindowBuilder::from_config(app, config)?
+                .data_directory(webview_directory(base)?)
+                .build()
+        }
+        other => other,
+    };
     #[cfg(target_os = "linux")]
     let webview = webview.map_err(|e| anyhow::anyhow!(
         "Cannot create the launcher window. Check WebKitGTK 4.1 and your desktop session. You can also use linux/run.sh. {e}"
