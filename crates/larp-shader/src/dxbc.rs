@@ -86,18 +86,35 @@ impl<'a> Container<'a> {
         if count > MAX_PARTS {
             return Err(ShaderError::Malformed("implausible part count"));
         }
+        let table_end = HEADER_SIZE
+            .checked_add(
+                count
+                    .checked_mul(4)
+                    .ok_or(ShaderError::Malformed("part table size overflow"))?,
+            )
+            .ok_or(ShaderError::Malformed("part table size overflow"))?;
+        if table_end > data.len() {
+            return Err(ShaderError::Malformed("part table out of bounds"));
+        }
         let mut parts = Vec::with_capacity(count);
         for i in 0..count {
             let offset = u32_at(data, HEADER_SIZE + 4 * i)? as usize;
-            let fourcc = FourCC(
-                data.get(offset..offset + 4)
-                    .ok_or(ShaderError::Malformed("part header out of bounds"))?
-                    .try_into()
-                    .expect("4 bytes"),
-            );
-            let size = u32_at(data, offset + 4)? as usize;
+            if offset < table_end {
+                return Err(ShaderError::Malformed("part overlaps container header"));
+            }
+            let header_end = offset
+                .checked_add(8)
+                .ok_or(ShaderError::Malformed("part header out of bounds"))?;
+            let header = data
+                .get(offset..header_end)
+                .ok_or(ShaderError::Malformed("part header out of bounds"))?;
+            let fourcc = FourCC(header[..4].try_into().expect("4 bytes"));
+            let size = u32::from_le_bytes(header[4..8].try_into().expect("4 bytes")) as usize;
+            let end = header_end
+                .checked_add(size)
+                .ok_or(ShaderError::Malformed("part data out of bounds"))?;
             let body = data
-                .get(offset + 8..offset + 8 + size)
+                .get(header_end..end)
                 .ok_or(ShaderError::Malformed("part data out of bounds"))?;
             parts.push(Part {
                 fourcc,
@@ -135,4 +152,54 @@ pub(crate) fn u64_at(data: &[u8], at: usize) -> Result<u64, ShaderError> {
     data.get(at..at + 8)
         .map(|b| u64::from_le_bytes(b.try_into().expect("8 bytes")))
         .ok_or(ShaderError::Malformed("truncated"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Container, FourCC, HEADER_SIZE};
+    use crate::ShaderError;
+
+    fn container(part_offset: u32) -> Vec<u8> {
+        let mut data = vec![0; HEADER_SIZE + 4 + 12];
+        data[..4].copy_from_slice(b"DXBC");
+        let len = data.len() as u32;
+        data[0x18..0x1c].copy_from_slice(&len.to_le_bytes());
+        data[0x1c..0x20].copy_from_slice(&1u32.to_le_bytes());
+        data[HEADER_SIZE..HEADER_SIZE + 4].copy_from_slice(&part_offset.to_le_bytes());
+        let offset = part_offset as usize;
+        if offset >= HEADER_SIZE + 4 && offset + 12 <= data.len() {
+            data[offset..offset + 4].copy_from_slice(b"DXIL");
+            data[offset + 4..offset + 8].copy_from_slice(&4u32.to_le_bytes());
+            data[offset + 8..offset + 12].copy_from_slice(b"test");
+        }
+        data
+    }
+
+    #[test]
+    fn parses_parts_after_the_offset_table() {
+        let data = container((HEADER_SIZE + 4) as u32);
+        let parsed = Container::parse(&data).unwrap();
+        assert_eq!(parsed.parts.len(), 1);
+        assert_eq!(parsed.parts[0].fourcc, FourCC::DXIL);
+        assert_eq!(parsed.parts[0].data, b"test");
+    }
+
+    #[test]
+    fn rejects_part_offsets_into_the_header_or_offset_table() {
+        for offset in [0, HEADER_SIZE as u32, (HEADER_SIZE + 3) as u32] {
+            assert!(matches!(
+                Container::parse(&container(offset)),
+                Err(ShaderError::Malformed("part overlaps container header"))
+            ));
+        }
+    }
+
+    #[test]
+    fn rejects_a_truncated_part_header() {
+        let data = container(45);
+        assert!(matches!(
+            Container::parse(&data),
+            Err(ShaderError::Malformed("part header out of bounds"))
+        ));
+    }
 }
