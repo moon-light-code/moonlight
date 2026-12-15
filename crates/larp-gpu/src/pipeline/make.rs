@@ -1528,13 +1528,15 @@ pub(crate) fn shared(p: Pending) -> Arc<Pending> {
 }
 
 /// Hands `p` to the workers unless it is queued or made, or one of its
-/// shaders is skipped (`LARP_SKIP_PIPELINES`).
+/// shaders is skipped for the whole run (`LARP_SKIP_PIPELINES`). The lens
+/// flare's pipelines are made while its switch is off, so turning it back
+/// on draws the flare at once.
 fn queue(p: &Arc<Pending>) {
     // One made and released already has its blob: its first draw makes it.
     if p.warmed.load(Ordering::Relaxed) {
         return;
     }
-    if super::skipped_shader(&p.shaders).is_none() && !p.shaders.is_empty() {
+    if super::skipped_for_run(&p.shaders).is_none() && !p.shaders.is_empty() {
         start(p, QUEUED);
     }
 }
@@ -3851,6 +3853,7 @@ mod tests {
             stage,
             hash: hash.to_owned(),
             cull: false,
+            lens_flare: false,
             container: Vec::new(),
             builder_spilled: OnceLock::new(),
             compile_started: Default::default(),
