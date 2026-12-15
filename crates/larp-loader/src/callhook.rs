@@ -180,6 +180,38 @@ pub unsafe fn hook_entry(entry: usize, prologue: &[u8], before: Before) -> Resul
     unsafe { write_code(entry, &jump) }
 }
 
+/// Makes the function at `entry`, which begins with the whole instructions
+/// `prologue` (no branch, nothing relative to their address), run
+/// `replacement` instead. Returns the address at which the original still
+/// runs, for the replacement to call: same arguments, same result.
+///
+/// # Safety
+/// As [`hook_entry`]; `replacement` has the function's signature.
+pub unsafe fn replace_entry(entry: usize, prologue: &[u8], replacement: usize) -> Result<usize> {
+    if prologue.len() < 5 {
+        bail!("a prologue of {} bytes has no room for a jump", prologue.len());
+    }
+    // SAFETY: the caller's mapped code.
+    let found = unsafe { std::slice::from_raw_parts(entry as *const u8, prologue.len()) };
+    if found != prologue {
+        bail!("bytes at {entry:#x} are {found:02x?}, expected {prologue:02x?}");
+    }
+    // The page holds the original's start with a jump to its rest, then a
+    // jump to the replacement, which can be out of `rel32` reach of the image.
+    let mut code = prologue.to_vec();
+    for to in [entry + prologue.len(), replacement] {
+        code.extend([0xFF, 0x25, 0, 0, 0, 0]); // jmp [rip]
+        code.extend((to as u64).to_le_bytes());
+    }
+    let page = place(entry, &code)?;
+    let mut jump = vec![0xE9];
+    jump.extend(rel32(entry + 5, page + prologue.len() + 14)?);
+    jump.resize(prologue.len(), 0x90);
+    // SAFETY: the caller's promise.
+    unsafe { write_code(entry, &jump)? };
+    Ok(page)
+}
+
 /// Writes `new` over the code at `at` if the bytes there are `expected`
 /// (refuses, changing nothing, otherwise; the error names what is there).
 ///
@@ -213,4 +245,55 @@ pub fn after_stub(after: After) -> Result<usize> {
     NEAR.store(stub, Ordering::Relaxed);
     made.push((after as usize, stub));
     Ok(stub)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    type Add = unsafe extern "system" fn(u64) -> u64;
+
+    /// `mov rax, rcx` and `add rax, 1`: the whole instructions the function
+    /// under test begins with. A `ret` follows them.
+    const PROLOGUE: [u8; 7] = [0x48, 0x89, 0xC8, 0x48, 0x83, 0xC0, 0x01];
+
+    /// A function of that code on an executable page of its own.
+    fn add_one() -> usize {
+        place(add_one as *const () as usize, &[&PROLOGUE[..], &[0xC3]].concat()).expect("a page for the function")
+    }
+
+    fn call(at: usize, n: u64) -> u64 {
+        // SAFETY: `at` is `add_one`'s code, or code `replace_entry` made of it.
+        unsafe { std::mem::transmute::<usize, Add>(at)(n) }
+    }
+
+    static ORIGINAL: AtomicUsize = AtomicUsize::new(0);
+
+    extern "system" fn doubled(n: u64) -> u64 {
+        call(ORIGINAL.load(Ordering::Acquire), n) * 2
+    }
+
+    #[test]
+    fn a_replaced_entry_runs_the_replacement_and_the_original_stays_callable() {
+        let entry = add_one();
+        assert_eq!(call(entry, 5), 6);
+        // SAFETY: code of this test that nothing runs meanwhile.
+        let original = unsafe { replace_entry(entry, &PROLOGUE, doubled as *const () as usize) }.expect("a replaced entry");
+        ORIGINAL.store(original, Ordering::Release);
+        assert_eq!(call(original, 5), 6);
+        assert_eq!(call(entry, 5), 12);
+    }
+
+    #[test]
+    fn an_entry_that_does_not_fit_is_left_as_it_was() {
+        let entry = add_one();
+        let mut other = PROLOGUE;
+        other[6] = 2;
+        // SAFETY: code of this test that nothing runs meanwhile.
+        unsafe {
+            assert!(replace_entry(entry, &other, doubled as *const () as usize).is_err());
+            assert!(replace_entry(entry, &PROLOGUE[..3], doubled as *const () as usize).is_err());
+        }
+        assert_eq!(call(entry, 5), 6);
+    }
 }

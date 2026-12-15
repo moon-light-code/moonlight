@@ -48,6 +48,10 @@ To watch the opening videos, turn off **Settings → Game & Paths → Skip Intro
 
 First-person FOV requires the supported 1.0.2.1 game executable. Open **Settings → Graphics → First-person FOV** or use **F10 → Picture** in the game. Select **Default** to keep the original camera, or choose 70° to 120°. The number is the base horizontal angle on a 16:9 screen. Zoom and camera effects can change the visible angle. **F7** switches camera mode on supported builds.
 
+### Settings in the game's own menu
+
+With `LARP_NATIVE_SETTINGS=1` on the supported 1.0.2.1 game executable, VODKA's options are also rows in the game's own **Settings** menu. Screen and effect options are in **Display**, the first-person options are in **Camera**, and the rest are in two new tabs, **Graphics** and **Advanced Graphics**. They change the same `settings.ini` values as **F10**, which works as before. This is off by default.
+
 ### Linux launcher
 
 Windows and Linux use the same Tauri launcher. On Linux, install GTK 3 and WebKitGTK 4.1, extract `vodka-linux-x86_64.tar.gz` on a Linux filesystem and run `./vodka-launcher` inside the extracted `vodka` directory. In **System**, choose Proton with umu or an initialized Wine prefix for the Windows runtime, then select **Check setup**. Linux support is experimental. See the [Linux guide](linux/README.md) for dependencies, manual updates and command-line helpers.

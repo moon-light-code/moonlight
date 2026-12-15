@@ -24,6 +24,7 @@
 
 mod file;
 mod menu;
+pub mod native;
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;

@@ -162,25 +162,28 @@ pub(super) struct Menu {
     note: Option<String>,
 }
 
-/// The options of settings page `page`, by index into the state's: not one given
-/// at the launch alone.
-fn on_page(s: &State, page: usize) -> Vec<usize> {
-    (0..s.opts.len())
-        .filter(|&i| s.opts[i].def.page == PAGES[page] && !s.opts[i].def.at_launch() && !s.opts[i].def.ini_only())
-        .collect()
+/// Whether an option is in a menu: not one given at the launch alone or
+/// kept to the file.
+pub(super) fn listed(def: &larp_game::settings::Setting) -> bool {
+    !def.at_launch() && !def.ini_only()
 }
 
-fn index(pick: Pick) -> usize {
+/// The options of settings page `page`, by index into the state's.
+fn on_page(s: &State, page: usize) -> Vec<usize> {
+    (0..s.opts.len()).filter(|&i| s.opts[i].def.page == PAGES[page] && listed(s.opts[i].def)).collect()
+}
+
+pub(super) fn index(pick: Pick) -> usize {
     pick.map_or(0, |i| i + 1)
 }
 
-fn pick(index: usize) -> Pick {
+pub(super) fn pick(index: usize) -> Pick {
     index.checked_sub(1)
 }
 
 /// Hide Native when the active profile, output or backend cannot use it.
 /// Recheck on confirmation too, in case the backend changed while editing.
-fn hidden(def: &larp_game::settings::Setting, index: usize) -> bool {
+pub(super) fn hidden(def: &larp_game::settings::Setting, index: usize) -> bool {
     matches!(def.target, Target::UpscalerScale)
         && pick(index).is_some_and(|i| def.choices[i].value == 1.0)
         && !larp_gpu::dlss::native_available()
@@ -675,7 +678,7 @@ fn act_on(s: &mut State, act: u32) {
 
 /// The file's value of option `o` becomes `to`: written to the file at
 /// once, and given to the title at once or at the next start.
-fn change(s: &mut State, o: usize, to: Pick) {
+pub(super) fn change(s: &mut State, o: usize, to: Pick) {
     let opt = &mut s.opts[o];
     if opt.wanted == to {
         return;
