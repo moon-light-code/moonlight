@@ -542,6 +542,7 @@ fn summary(level: u32, pool: u64, pool_budget: u64, refused: u64, f: Figures, in
         .map_or((0, 0), |([_, pooled, all], [_, taken])| (pooled, taken.saturating_sub(all.saturating_sub(pooled))));
     let [moved, moved_bytes, dropped, no_room] = crate::mips::compacted();
     let a = crate::hostmem::now();
+    let objects = crate::heaps::recycled_object_space();
     let pools = a
         .largest(crate::hostmem::Place::Card)
         .iter()
@@ -569,6 +570,8 @@ fn summary(level: u32, pool: u64, pool_budget: u64, refused: u64, f: Figures, in
         min_headroom_mb = interval.min_headroom_mb,
         window_refused = interval.refused,
         heaps_mb = mb(heaps),
+        reused_object_kept_mb = objects.map(|(_, kept)| mb(kept)),
+        reused_object_live_mb = objects.map(|(live, _)| mb(live)),
         taken_mb = mb(taken),
         kept_mb = mb(crate::mips::kept_bytes()),
         moved,

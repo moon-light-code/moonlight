@@ -35,7 +35,7 @@ use windows::Win32::Graphics::Direct3D12::{
 };
 
 /// The bytes of a heap.
-const HEAP: u64 = 16 << 20;
+pub(crate) const HEAP: u64 = 16 << 20;
 /// The largest copy placed: one heap holds 16 of them at least.
 const LARGEST: u64 = 1 << 20;
 /// A buffer's placement alignment.
@@ -92,7 +92,7 @@ fn fit(next: u64, size: u64) -> Option<(u64, u64)> {
 
 /// Whether one more heap may be made for a copy of `size` bytes, with
 /// `live` bytes of copies alive and `kept` bytes of heaps kept.
-fn may_grow(live: u64, kept: u64, size: u64) -> bool {
+pub(crate) fn may_grow(live: u64, kept: u64, size: u64) -> bool {
     kept.saturating_add(HEAP)
         <= live
             .saturating_add(size)
@@ -209,12 +209,45 @@ fn place_owned<H: Clone>(
     out.placed
 }
 
+fn shadow_slabs(size: u64) -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    size != 0 && size <= LARGEST && crate::perf_flags::env_bool(&ON, "LARP_SHADOW_SLABS", "pool small shadow buffers")
+}
+
+/// #1441 (adwen-007): only uploaded objects can overwrite the whole
+/// allocation before use. The resource's private Piece in heaps::buffer
+/// returns the range on its final Release, even if it outlives the Shadow.
+/// The caller must initialize the entire resource, including its padding.
+pub(crate) fn recycled_object(size: u64) -> Option<windows::Win32::Graphics::Direct3D12::ID3D12Resource> {
+    static REUSE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !cfg!(test) || !shadow_slabs(size) || !*REUSE.get_or_init(|| {
+        let on = std::env::var("LARP_UPLOADED_SLAB_REUSE").is_ok_and(|v| v.trim() == "1");
+        tracing::info!(on, "reuse uploaded buffer ranges (LARP_UPLOADED_SLAB_REUSE)");
+        on
+    }) {
+        return None;
+    }
+    let buffer = object_buffer(&crate::host::host()?.device, size)?;
+    crate::host::note_buffer("unordered access", &buffer, size);
+    Some(buffer)
+}
+
+fn object_buffer(
+    device: &windows::Win32::Graphics::Direct3D12::ID3D12Device,
+    size: u64,
+) -> Option<windows::Win32::Graphics::Direct3D12::ID3D12Resource> {
+    use windows::Win32::Graphics::Direct3D12::{D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COMMON};
+    crate::heaps::buffer(
+        device, crate::heaps::Kind::CardObjects, crate::hostmem::Pool::Copies, size,
+        D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+    )
+}
+
 /// Adapted from larpcity/larp#5400. Retain the heap on the resource
 /// itself before publishing it, including when it is a staging buffer
 /// whose lifetime can extend past the shadow's.
 pub(crate) fn shadow_buffer(size: u64, shared: bool) -> Option<(windows::Win32::Graphics::Direct3D12::ID3D12Resource, Placed)> {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    if size == 0 || size > LARGEST || !crate::perf_flags::env_bool(&ON, "LARP_SHADOW_SLABS", "pool small shadow buffers") {
+    if !shadow_slabs(size) {
         return None;
     }
     let (heap, offset, placed) = if shared {

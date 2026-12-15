@@ -99,9 +99,12 @@ pub(crate) enum Kind {
     /// of [`FIXED_TILE_HEAP`] apart from the buffers a frame makes (LarpCity
     /// #5692). Chosen by [`tiles`] only; callers ask for [`Kind::Card`].
     CardTilesFixed = 4,
+    /// Short-lived, fully initialized buffer objects only. Keep streaming
+    /// churn out of the heaps pinned by long-lived copies and tiles.
+    CardObjects = KINDS,
 }
 
-/// How many [`Kind`]s there are.
+/// Regular heap kinds, followed by one optional object reuse pool.
 const KINDS: usize = 5;
 const CARD_KINDS: [Kind; 2] = [Kind::Card, Kind::CardTilesFixed];
 
@@ -147,6 +150,7 @@ fn card_heap_override(raw: &str) -> Option<u64> {
 fn selected_heap_size(kind: Kind, automatic: impl FnOnce() -> u64, card: Option<u64>) -> u64 {
     match kind {
         Kind::CardTilesFixed => FIXED_TILE_HEAP,
+        Kind::CardObjects => crate::ownedslab::HEAP,
         Kind::Card => card.unwrap_or_else(automatic),
         Kind::Upload | Kind::ReadBack | Kind::Shared => automatic(),
     }
@@ -179,7 +183,7 @@ impl Kind {
 
     /// Whether its heaps are in the card's own memory.
     fn on_card(self) -> bool {
-        matches!(self, Kind::Card | Kind::CardTilesFixed)
+        matches!(self, Kind::Card | Kind::CardTilesFixed | Kind::CardObjects)
     }
 }
 
@@ -269,8 +273,9 @@ impl Growth {
 // SAFETY: D3D12 heaps are free-threaded.
 unsafe impl Send for Pool {}
 
-static POOLS: [Mutex<Pool>; KINDS] =
-    [const { Mutex::new(Pool { heaps: Vec::new(), growth: Growth::Ready }) }; KINDS];
+const POOL_COUNT: usize = Kind::CardObjects as usize + 1;
+static POOLS: [Mutex<Pool>; POOL_COUNT] =
+    [const { Mutex::new(Pool { heaps: Vec::new(), growth: Growth::Ready }) }; POOL_COUNT];
 
 /// Buffers placed, buffers given back, pieces lost (a buffer that took no
 /// private data), heaps released.
@@ -281,8 +286,8 @@ fn pool(kind: Kind) -> std::sync::MutexGuard<'static, Pool> {
 }
 
 // Adapted from iPixzl/larp's upload burst handling. Keep VODKA's
-// five independent heap kinds, variable sizes and card pressure policy.
-static GROWTH: [Mutex<()>; KINDS] = [const { Mutex::new(()) }; KINDS];
+// independent heap kinds, variable sizes and card pressure policy.
+static GROWTH: [Mutex<()>; POOL_COUNT] = [const { Mutex::new(()) }; POOL_COUNT];
 // Foreground uploads and the speculative worker share one bounded gate.
 // It is independent of the texture arena, which itself needs upload heaps.
 static UPLOAD_GROWTH: crate::refill::Refill = crate::refill::Refill::new();
@@ -532,6 +537,13 @@ fn take(device: &ID3D12Device, kind: Kind, len: u64) -> Option<(ID3D12Heap, usiz
             let ahead = should_prefill_upload(one, kind, &pool);
             return Some(Some((result, ahead)));
         }
+        if kind == Kind::CardObjects {
+            // A small request can use an existing gap even when growth is capped.
+            let (live, kept) = object_bytes(&pool);
+            if !crate::ownedslab::may_grow(live, kept, len) {
+                return Some(None);
+            }
+        }
         (pool.growth != Growth::Ready && !pool.growth.allowed(crate::host::now_ms())).then_some(None)
     };
     let make = || {
@@ -580,7 +592,7 @@ fn grow(device: &ID3D12Device, kind: Kind, len: u64) -> Option<(ID3D12Heap, usiz
     let desc = D3D12_HEAP_DESC {
         SizeInBytes: size,
         Properties: match kind {
-            Kind::Card | Kind::CardTilesFixed => {
+            Kind::Card | Kind::CardTilesFixed | Kind::CardObjects => {
                 D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() }
             }
             Kind::Upload => D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_UPLOAD, ..Default::default() },
@@ -692,6 +704,39 @@ fn put_back(kind: Kind, heap: usize, at: u64, len: u64) {
     }
 }
 
+/// Bytes still occupied and total bytes retained in the object pool.
+fn object_bytes(pool: &Pool) -> (u64, u64) {
+    pool.heaps.iter().flatten().fold((0, 0), |(live, kept), h| {
+        (live + (h.size - h.free_bytes), kept + h.size)
+    })
+}
+
+/// Skip the optional summary on contention and when no such heap has been made.
+pub(crate) fn recycled_object_space() -> Option<(u64, u64)> {
+    if !cfg!(test) {
+        return None;
+    }
+    let pool = POOLS[Kind::CardObjects as usize].try_lock().ok()?;
+    (!pool.heaps.is_empty()).then(|| object_bytes(&pool))
+}
+
+/// The optional reuse pool has its own growth cap. Keep its spare if
+/// growth is temporarily unavailable, or allocation holds the lock.
+fn trim_object_spare(now: u64) {
+    let spare = {
+        let Ok(mut pool) = POOLS[Kind::CardObjects as usize].try_lock() else { return };
+        if !pool.growth.allowed(now) {
+            return;
+        }
+        pool.heaps.iter_mut()
+            .find(|slot| slot.as_ref().is_some_and(|h| {
+                h.empty() && h.empty_since.is_some_and(|since| now.saturating_sub(since) >= SPARE_IDLE_MS)
+            }))
+            .and_then(Option::take)
+    };
+    release(Kind::CardObjects, spare);
+}
+
 fn release(kind: Kind, released: Option<Heap>) {
     if let Some(h) = released {
         crate::hostmem::heap_of_pieces_gone(kind.place(), h.size);
@@ -723,6 +768,9 @@ pub(crate) fn trim_idle_card_spare() {
     let Some(f) = crate::cardmem::figures() else { return };
     let Some(idle_ms) = card_spare_idle_ms(f, crate::cardmem::tight_budget()) else { return };
     let now = crate::host::now_ms();
+    if cfg!(test) {
+        trim_object_spare(now);
+    }
     let released = CARD_KINDS.map(|kind| {
         let mut pool = pool(kind);
         let growth = pool.growth;
@@ -828,7 +876,7 @@ mod tests {
             // Simulate a driver callback while the upload heap is being created.
             assert_eq!(take_or_grow(Kind::Upload, true, || None, || Some(0)), None);
             assert_eq!(take_or_grow(Kind::Upload, false, || None, || Some(1)), Some(1));
-            for kind in [Kind::ReadBack, Kind::Card, Kind::Shared, Kind::CardTilesFixed] {
+            for kind in [Kind::ReadBack, Kind::Card, Kind::Shared, Kind::CardTilesFixed, Kind::CardObjects] {
                 assert_eq!(take_or_grow(kind, true, || None, || Some(2)), Some(2));
             }
             Some(3)
@@ -948,7 +996,9 @@ mod tests {
         assert!(Kind::CardTilesFixed.on_card() && Kind::Card.on_card());
         assert!(!Kind::Upload.on_card() && !Kind::ReadBack.on_card() && !Kind::Shared.on_card());
         assert!(matches!(Kind::CardTilesFixed.place(), crate::hostmem::Place::Card));
-        assert_eq!(Kind::CardTilesFixed as usize, KINDS - 1);
+        assert!(Kind::CardObjects.on_card());
+        assert_eq!(Kind::CardObjects as usize, POOL_COUNT - 1);
+        assert_eq!(heap_size_of(Kind::CardObjects), 16 << 20);
         assert_eq!(heap_size_of(Kind::CardTilesFixed), FIXED_TILE_HEAP);
         assert_eq!(selected_heap_size(Kind::Card, heap_size, None), heap_size());
         // (LarpCity PR #5691: HEAP on a large card, SMALL_CARD_HEAP under 10 GiB.)
@@ -964,6 +1014,86 @@ mod tests {
         assert_eq!(fixed_kind(Kind::Card, crate::hostmem::Pool::Geometry, 4 << 20), Kind::Card);
         assert_eq!(fixed_kind(Kind::Card, crate::hostmem::Pool::RayTracing, 8 << 20), Kind::Card);
         assert_eq!(fixed_kind(Kind::Upload, crate::hostmem::Pool::RayTracing, 1 << 20), Kind::Upload);
+    }
+
+    #[test]
+    #[ignore = "isolated D3D12 process with LARP_UPLOADED_SLAB_REUSE=1"]
+    fn streamed_objects_reuse_one_heap_only_after_the_last_resource_reference() {
+        crate::host::offline_host().expect("D3D12 hardware adapter");
+        let allocate = |size| crate::ownedslab::recycled_object(size).expect("reusable object");
+        let size = heap_size_of(Kind::CardObjects);
+        let space = || {
+            let objects = pool(Kind::CardObjects);
+            let mut heaps = objects.heaps.iter().flatten();
+            let heap = heaps.next().expect("one object heap");
+            assert!(heaps.next().is_none(), "streaming grew a second heap");
+            (heap.free_bytes, heap.free.len())
+        };
+        assert!(crate::ownedslab::recycled_object(0).is_none());
+        assert!(crate::ownedslab::recycled_object((1 << 20) + STEP).is_none());
+        let first = allocate(STEP);
+        let held = first.clone();
+        drop(first);
+        assert_eq!(space(), (size - STEP, 1));
+        for _ in 0..8 {
+            // Keep the first buffer alive across eight complete turnovers.
+            let objects: Vec<_> = (1..size / STEP).map(|_| allocate(STEP)).collect();
+            assert_eq!(space(), (0, 0));
+            let odd: Vec<_> = objects.into_iter().skip(1).step_by(2).collect();
+            assert_eq!(space().1, odd.len() + 1);
+            drop(odd);
+            assert_eq!(space(), (size - STEP, 1));
+            drop(allocate(1 << 20));
+        }
+        assert_eq!(recycled_object_space(), Some((STEP, size)));
+        drop(held);
+        assert_eq!(space(), (size, 1));
+        assert_eq!(recycled_object_space(), Some((0, size)));
+    }
+
+    #[test]
+    #[ignore = "isolated D3D12 process with LARP_UPLOADED_SLAB_REUSE=1"]
+    fn reused_object_round_trips_new_bytes_after_completed_submissions() {
+        use crate::hostmem::Pool;
+        let host = crate::host::offline_host().expect("D3D12 hardware adapter");
+        let mut previous = None;
+        for value in [0x55u8, 0xaa, 0x31] {
+            let buffer = crate::ownedslab::recycled_object(STEP).expect("reusable object");
+            // SAFETY: the live placed buffer owns this address.
+            let address = unsafe { buffer.GetGPUVirtualAddress() };
+            if let Some(old) = previous {
+                assert_eq!(address, old);
+            }
+            previous = Some(address);
+            let (src, data) = host.upload_buffer(Pool::Upload, STEP).unwrap();
+            let back = host.read_back_buffer(Pool::ReadBack, STEP).unwrap();
+            let write = host.new_list().unwrap();
+            // SAFETY: each buffer covers STEP bytes. Keep all references
+            // until execute waits for the corresponding list to complete.
+            unsafe {
+                data.cast::<u8>().write_bytes(value, STEP as usize);
+                write.list.CopyBufferRegion(&buffer, 0, &src, 0, STEP);
+            }
+            write.note_gpu_work();
+            write.close();
+            host.execute(&[&write]);
+            write.release();
+            let read = host.new_list().unwrap();
+            // SAFETY: the write has completed and the buffer has decayed to COMMON.
+            unsafe { read.list.CopyBufferRegion(&back, 0, &buffer, 0, STEP) };
+            read.note_gpu_work();
+            read.close();
+            host.execute(&[&read]);
+            read.release();
+            // SAFETY: the readback has completed and the slice is used before unmapping.
+            unsafe {
+                let mut mapped = std::ptr::null_mut();
+                back.Map(0, None, Some(&mut mapped)).unwrap();
+                let bytes = std::slice::from_raw_parts(mapped.cast::<u8>(), STEP as usize);
+                assert!(bytes.iter().all(|&b| b == value));
+                back.Unmap(0, Some(&D3D12_RANGE::default()));
+            }
+        }
     }
 
     #[test]
@@ -1133,7 +1263,7 @@ pub(crate) fn buffer(
     flags: D3D12_RESOURCE_FLAGS,
 ) -> Option<ID3D12Resource> {
     let len = size.max(1).next_multiple_of(STEP);
-    if len > MOST {
+    if len > MOST || (kind == Kind::CardObjects && len > crate::ownedslab::HEAP) {
         return None;
     }
     let (heap, number, at) = take(device, kind, len)?;
