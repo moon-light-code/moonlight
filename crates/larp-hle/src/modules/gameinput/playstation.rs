@@ -273,7 +273,9 @@ fn parse_lightbar_color(raw: &str) -> Option<[u8; 3]> {
         return Some(title_presets::LIGHTBAR_WHITE);
     }
     let hex = s.strip_prefix('#').unwrap_or(s);
-    if hex.len() != 6 {
+    // Digits only: a multi-byte character would split the byte slices below,
+    // and `from_str_radix` takes a leading sign.
+    if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
     let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
@@ -2627,6 +2629,16 @@ mod tests {
         assert_eq!(parse_lightbar_color("#FF0080"), Some([0xFF, 0x00, 0x80]));
         assert_eq!(parse_lightbar_color("red "), Some(title_presets::LIGHTBAR_RED));
         assert_eq!(parse_lightbar_color("invalid"), None);
+    }
+
+    #[test]
+    fn lightbar_color_parser_refuses_text_that_is_not_six_hex_digits() {
+        // Six bytes, but not six digits: slicing it by byte would split a
+        // character and panic; a sign is not a digit.
+        assert_eq!(parse_lightbar_color("\u{e9}\u{e9}\u{e9}"), None);
+        assert_eq!(parse_lightbar_color("ab\u{20ac}d"), None);
+        assert_eq!(parse_lightbar_color("#+f+f+f"), None);
+        assert_eq!(parse_lightbar_color("#ff00zz"), None);
     }
 
     static STATE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
