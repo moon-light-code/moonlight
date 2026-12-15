@@ -67,6 +67,11 @@ $env:LARP_FRAME_RATE = '60'
 .\vodka.exe run 'F:\Games\Xbox Series Title\game_scarlett_master.exe' --execute --console series-s
 ```
 
+For a Steam shortcut targeting `vodka.exe`, use launch options such as
+`run "F:\Games\Xbox Series Title\game_scarlett_master.exe" --execute --resolution 3440x1440`.
+Choose a Resolution preset from the launcher. The flag overrides `LARP_RESOLUTION` for that run only.
+Omit it to keep the environment and saved settings. Resolution takes effect at startup.
+
 Run `.\vodka.exe config` to see the active data and cache paths. On Windows they default to `%LOCALAPPDATA%\larp\data` and `%LOCALAPPDATA%\larp\cache`. If a `data` or `cache` folder already exists beside `vodka.exe`, as in a portable installation, that folder is used instead, and the launcher picks it up on first run too. Set `LARP_DATA_DIR` and `LARP_CACHE_DIR` to use other locations outside the source checkout.
 
 ### DLSS 5 Neural Rendering

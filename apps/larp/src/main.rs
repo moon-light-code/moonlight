@@ -208,6 +208,9 @@ enum Command {
         /// The console model the title sees (device type, memory).
         #[arg(long, value_enum, default_value_t = Console::SeriesX)]
         console: Console,
+        /// Output preset at startup, overriding LARP_RESOLUTION (e.g. 3440x1440).
+        #[arg(long, value_name = "WIDTHxHEIGHT", value_parser = parse_resolution)]
+        resolution: Option<String>,
         /// Target in MB for lowering texture and geometry category budgets,
         /// relative to the console's streaming pool. The native total pool
         /// stays available for required loads. The title drops levels to fit
@@ -245,6 +248,12 @@ enum Unimplemented {
 enum Console {
     SeriesX,
     SeriesS,
+}
+
+fn parse_resolution(text: &str) -> Result<String, String> {
+    larp_game::settings::output_choice(text)
+        .map(|(width, height)| format!("{width}x{height}"))
+        .ok_or_else(|| format!("unsupported resolution '{text}'. Use a launcher preset such as 1920x1080 or 3440x1440"))
 }
 
 fn main() -> Result<()> {
@@ -334,10 +343,22 @@ fn main() -> Result<()> {
             strict,
             execute,
             console,
+            resolution,
             stream_budget,
             card_budget,
             title_args,
         } => {
+            if let Some(size) = resolution {
+                // Both the ultrawide startup path and title settings read this variable.
+                // SAFETY: Windows permits process environment changes even with other
+                // threads running. The CLI also runs as a Windows binary under Wine.
+                #[cfg(windows)]
+                unsafe {
+                    std::env::set_var("LARP_RESOLUTION", size);
+                }
+                #[cfg(not(windows))]
+                anyhow::bail!("--resolution {size} requires the Windows runtime");
+            }
             // Mods load before the title is mapped and started, as LarpCity's do.
             if execute {
                 mods::start_ultrawide(exe.parent());
@@ -401,5 +422,26 @@ mod tests {
         let text = help.to_string();
         assert!(text.split_whitespace().any(|word| word == "nvprofile"), "{text}");
         assert!(text.contains("nv-profile"), "{text}");
+    }
+
+    #[test]
+    fn run_accepts_launcher_presets_and_keeps_title_args_separate() {
+        let cli = Cli::try_parse_from([
+            "vodka", "run", "game.exe", "--execute", "--resolution", "3440X1440",
+            "--", "--resolution", "custom",
+        ]).unwrap();
+        let Command::Run { resolution, title_args, .. } = cli.command else { panic!() };
+        assert_eq!(resolution.as_deref(), Some("3440x1440"));
+        assert_eq!(title_args, ["--resolution", "custom"]);
+        assert_eq!(parse_resolution("1920x1080").unwrap(), "1920x1080");
+    }
+
+    #[test]
+    fn run_leaves_resolution_unspecified_and_rejects_unknown_presets() {
+        let cli = Cli::try_parse_from(["vodka", "run", "game.exe"]).unwrap();
+        assert!(matches!(cli.command, Command::Run { resolution: None, .. }));
+        for size in ["", "custom", "0x0", "1919x1080"] {
+            assert!(Cli::try_parse_from(["vodka", "run", "game.exe", "--resolution", size]).is_err());
+        }
     }
 }
