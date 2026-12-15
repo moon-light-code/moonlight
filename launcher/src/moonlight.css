@@ -1,0 +1,177 @@
+/* Moonlight Glassy Animated UI Layer (upstream engine & tokens: GPL-3.0-or-later) */
+@keyframes mlFadeUp {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+.app-frame {
+  position: relative;
+  background:
+    radial-gradient(620px 360px at 14% -8%, color-mix(in srgb, var(--accent) 18%, transparent), transparent 68%),
+    radial-gradient(520px 320px at 92% 108%, color-mix(in srgb, var(--accent) 12%, transparent), transparent 72%),
+    var(--bg);
+}
+
+.app-frame .rail,
+.app-frame .titlebar,
+.app-frame .actionbar {
+  background: color-mix(in srgb, var(--bg-elevated) 72%, transparent);
+  backdrop-filter: blur(20px) saturate(145%);
+  -webkit-backdrop-filter: blur(20px) saturate(145%);
+  border-color: color-mix(in srgb, var(--fg) 10%, var(--border));
+}
+
+.app-frame .canvas {
+  background: color-mix(in srgb, var(--page) 68%, transparent);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+.app-frame .card,
+.app-frame .settings-tools,
+.app-frame .settings-group,
+.app-frame .palette-drawer,
+.app-frame .action-menu,
+.app-frame .facts-bar,
+.app-frame .shader-drawer {
+  background: color-mix(in srgb, var(--surface) 74%, transparent);
+  backdrop-filter: blur(18px) saturate(145%);
+  -webkit-backdrop-filter: blur(18px) saturate(145%);
+  border-color: color-mix(in srgb, var(--fg) 11%, var(--border));
+  box-shadow:
+    0 10px 30px -14px rgba(0, 0, 0, 0.45),
+    inset 0 1px 0 0 color-mix(in srgb, var(--fg) 8%, transparent);
+}
+
+.app-frame .setting-row {
+  border-radius: 10px;
+  transition: background-color 180ms ease, transform 180ms var(--ease);
+}
+.app-frame .setting-row:hover {
+  background: color-mix(in srgb, var(--surface-hover) 55%, transparent);
+}
+
+.app-frame #pane > *,
+.app-frame .settings-group {
+  animation: mlFadeUp 220ms var(--ease) both;
+}
+
+.app-frame .btn,
+.app-frame .nav-item,
+.app-frame .seg-btn {
+  transition: transform 160ms var(--ease), background-color 160ms ease, border-color 160ms ease, box-shadow 160ms ease;
+}
+.app-frame .btn:hover:not(:disabled),
+.app-frame .nav-item:hover:not(:disabled) {
+  transform: translateY(-1px);
+}
+.app-frame .btn.primary:hover:not(:disabled) {
+  box-shadow: 0 6px 20px -6px color-mix(in srgb, var(--accent) 65%, transparent);
+}
+
+.app-frame .wordmark-name {
+  letter-spacing: 0.04em;
+  font-style: normal;
+}
+.app-frame .wordmark-by {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--fg);
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--border));
+  border-radius: 999px;
+  padding: 1px 8px;
+}
+
+/* Horizontal Settings Category Bar with Left/Right Scroll Arrows */
+.app-frame .settings-layout {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.app-frame .settings-sections-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.app-frame .settings-sections {
+  position: static;
+  max-block-size: none;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding: 4px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--surface) 65%, transparent);
+  border: 1px solid color-mix(in srgb, var(--fg) 10%, var(--border));
+  backdrop-filter: blur(14px);
+}
+.app-frame .settings-sections::-webkit-scrollbar {
+  display: none;
+}
+
+.app-frame .settings-sections button {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  margin-block-start: 0 !important;
+  border-radius: 9px;
+  transition: transform 160ms var(--ease), background-color 160ms ease, color 160ms ease;
+}
+.app-frame .settings-sections button[aria-selected="true"] {
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+
+.app-frame .cat-arrow {
+  width: 34px;
+  height: 34px;
+  flex: 0 0 34px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--fg) 12%, var(--border));
+  background: color-mix(in srgb, var(--surface) 78%, transparent);
+  color: var(--fg);
+  font-size: 18px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  backdrop-filter: blur(14px);
+  transition: transform 160ms var(--ease), border-color 160ms ease;
+}
+.app-frame .cat-arrow:hover:not(:disabled) {
+  border-color: var(--accent);
+  transform: translateY(-1px);
+}
+.app-frame .cat-arrow:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.moonlight-attrib {
+  padding: 8px 10px;
+  border-radius: 10px;
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: var(--fg-muted);
+  background: color-mix(in srgb, var(--surface) 70%, transparent);
+  border: 1px solid color-mix(in srgb, var(--fg) 10%, var(--border));
+}
+.moonlight-attrib strong {
+  display: block;
+  color: var(--fg);
+}
