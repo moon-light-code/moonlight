@@ -41,6 +41,7 @@ const TITLE_CASE: Values = {
   performance: 'Performance',
   'ultra quality': 'Ultra Quality',
   'ultra performance': 'Ultra Performance',
+  '1x': '1×',
   '2x': '2×',
   '3x': '3×',
   '4x': '4×',

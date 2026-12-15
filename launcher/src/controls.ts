@@ -799,16 +799,7 @@ export function renderDimensions(profile: string, resolution: string, mode: stri
 }
 
 // Use the backend's discrete choices. Population steps are intentionally uneven.
-export const percentageKeys = new Set([
-  'draw_scale',
-  'crowd_density',
-  'traffic_density',
-  'panel_scale',
-  'neural_rendering_intensity',
-  'neural_rendering_local_structure',
-  'neural_rendering_local_tone',
-  'neural_rendering_skin_structure',
-])
+export const percentageKeys = new Set(['draw_scale', 'crowd_density', 'traffic_density', 'panel_scale'])
 
 export function percentageSlider(choices: string[], value: string, fallback = '100%') {
   const isDefault = value === 'default'

@@ -626,7 +626,7 @@ pub const SETTINGS: &[Setting] = &[
     Setting {
         key: "neural_rendering_local_structure",
         page: Page::Picture,
-        label: "Neural Rendering local structure",
+        label: "Neural Rendering structure",
         about: "Strength of fine surface and micro-contrast detail added by DLSS 5 (0% to 150%, default 100%). Updates live.",
         target: Target::NeuralRenderingLocalStructure,
         choices: &[
@@ -675,7 +675,7 @@ pub const SETTINGS: &[Setting] = &[
     Setting {
         key: "neural_rendering_skin_structure",
         page: Page::Picture,
-        label: "Neural Rendering skin structure",
+        label: "Neural Rendering skin detail",
         about: "Detail strength on character skin (auto lets the model decide; 0% to 100% sets an explicit strength). Updates live.",
         target: Target::NeuralRenderingSkinStructure,
         choices: &[

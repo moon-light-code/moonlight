@@ -1356,5 +1356,22 @@ export default {
   "You're up to date": "Masz najnowszą wersję",
   "Your settings, saves and shader cache are kept.": "Ustawienia, zapisy gry i pamięć podręczna shaderów zostaną zachowane.",
   "{0} {1} + {0} FG 2×": "{0} {1} + generowanie klatek {0} 2×",
-  "{0} · {1} video memory": "{0} · pamięć wideo: {1}"
+  "{0} · {1} video memory": "{0} · pamięć wideo: {1}",
+  "Standard": "Standardowy",
+  "Natural": "Naturalny",
+  "Cinematic": "Kinowy",
+  "Neural Rendering passes": "Przebiegi renderowania neuronowego",
+  "Neural Rendering style": "Styl renderowania neuronowego",
+  "Neural Rendering intensity": "Intensywność renderowania neuronowego",
+  "Neural Rendering structure": "Struktura renderowania neuronowego",
+  "Neural Rendering local tone": "Ton lokalny renderowania neuronowego",
+  "Neural Rendering skin detail": "Detale skóry renderowania neuronowego",
+  "Neural Rendering auto mask": "Automatyczna maska renderowania neuronowego",
+  "Chained DLSS 5 passes per frame (default 1×). Higher counts amplify the effect but cost extra GPU time and VRAM.": "Łączone przebiegi DLSS 5 na klatkę (domyślnie 1×). Wyższa liczba wzmacnia efekt kosztem czasu GPU i pamięci VRAM.",
+  "Model look profile: Standard (balanced default), Natural (subtle realism), or Cinematic (stronger contrast and grading). Updates live in F10.": "Profil wyglądu modelu: Standardowy (zrównoważony), Naturalny (subtelny realizm) lub Kinowy (mocniejszy kontrast i kolorystyka). Działa na żywo w F10.",
+  "Overall strength of the DLSS 5 neural pass (default 100%). Updates live in F10.": "Ogólna siła przebiegu neuronowego DLSS 5 (domyślnie 100%). Działa na żywo w F10.",
+  "Fine surface and micro-contrast detail strength (default 100%). Updates live in F10.": "Siła drobnych detali powierzchni i mikrokontrastu (domyślnie 100%). Działa na żywo w F10.",
+  "Local contrast and tone adjustment strength (default 0%). Updates live in F10.": "Siła lokalnego kontrastu i korekcji tonów (domyślnie 0%). Działa na żywo w F10.",
+  "Character skin detail strength (Auto lets the model decide). Updates live in F10.": "Siła detali skóry postaci (Auto pozostawia wybór modelowi). Działa na żywo w F10.",
+  "Automatically masks characters and foreground elements (default On). Updates live in F10.": "Automatycznie maskuje postacie i elementy pierwszego planu (domyślnie Wł.). Działa na żywo w F10."
 } satisfies Record<string, string>

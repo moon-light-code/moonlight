@@ -1553,5 +1553,22 @@ export default {
   "You're up to date": "已是最新版本",
   "Your settings, saves and shader cache are kept.": "设置、存档和着色器缓存都会保留。",
   "{0} {1} + {0} FG 2×": "{0} {1}模式 + {0} 2× 帧生成",
-  "{0} · {1} video memory": "{0} · {1} 显存"
+  "{0} · {1} video memory": "{0} · {1} 显存",
+  "Standard": "标准",
+  "Natural": "自然",
+  "Cinematic": "电影感",
+  "Neural Rendering passes": "神经渲染通道次数",
+  "Neural Rendering style": "神经渲染风格",
+  "Neural Rendering intensity": "神经渲染强度",
+  "Neural Rendering structure": "神经渲染结构细节",
+  "Neural Rendering local tone": "神经渲染局部色调",
+  "Neural Rendering skin detail": "神经渲染皮肤细节",
+  "Neural Rendering auto mask": "神经渲染自动遮罩",
+  "Chained DLSS 5 passes per frame (default 1×). Higher counts amplify the effect but cost extra GPU time and VRAM.": "每帧串联的 DLSS 5 通道次数（默认 1×）。次数越高效果越明显，但会消耗更多 GPU 时间和 VRAM。",
+  "Model look profile: Standard (balanced default), Natural (subtle realism), or Cinematic (stronger contrast and grading). Updates live in F10.": "模型视觉风格：标准（均衡默认）、自然（柔和写实）或电影感（更强对比度与调色）。可在 F10 中实时生效。",
+  "Overall strength of the DLSS 5 neural pass (default 100%). Updates live in F10.": "DLSS 5 神经通道的整体强度（默认 100%）。可在 F10 中实时生效。",
+  "Fine surface and micro-contrast detail strength (default 100%). Updates live in F10.": "精细表面与微对比度细节强度（默认 100%）。可在 F10 中实时生效。",
+  "Local contrast and tone adjustment strength (default 0%). Updates live in F10.": "局部对比度与色调调整强度（默认 0%）。可在 F10 中实时生效。",
+  "Character skin detail strength (Auto lets the model decide). Updates live in F10.": "角色皮肤细节强度（自动由模型决定）。可在 F10 中实时生效。",
+  "Automatically masks characters and foreground elements (default On). Updates live in F10.": "自动遮罩角色与前景元素（默认开启）。可在 F10 中实时生效。"
 } satisfies Record<string, string>

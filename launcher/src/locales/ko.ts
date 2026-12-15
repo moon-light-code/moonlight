@@ -1569,5 +1569,22 @@ export default {
   "You're up to date": "최신 버전입니다",
   "Your settings, saves and shader cache are kept.": "설정, 저장 데이터, 셰이더 캐시는 유지됩니다.",
   "{0} {1} + {0} FG 2×": "{0} {1} + {0} 2× 프레임 생성",
-  "{0} · {1} video memory": "{0} · 비디오 메모리 {1}"
+  "{0} · {1} video memory": "{0} · 비디오 메모리 {1}",
+  "Standard": "표준",
+  "Natural": "내추럴",
+  "Cinematic": "시네마틱",
+  "Neural Rendering passes": "뉴럴 렌더링 패스 수",
+  "Neural Rendering style": "뉴럴 렌더링 스타일",
+  "Neural Rendering intensity": "뉴럴 렌더링 강도",
+  "Neural Rendering structure": "뉴럴 렌더링 구조 디테일",
+  "Neural Rendering local tone": "뉴럴 렌더링 로컬 톤",
+  "Neural Rendering skin detail": "뉴럴 렌더링 피부 디테일",
+  "Neural Rendering auto mask": "뉴럴 렌더링 자동 마스크",
+  "Chained DLSS 5 passes per frame (default 1×). Higher counts amplify the effect but cost extra GPU time and VRAM.": "프레임당 연속 DLSS 5 패스 수(기본값 1×). 높일수록 효과가 강해지지만 추가 GPU 시간과 VRAM을 사용합니다.",
+  "Model look profile: Standard (balanced default), Natural (subtle realism), or Cinematic (stronger contrast and grading). Updates live in F10.": "모델 룩 프로필: 표준(균형 잡힌 기본값), 내추럴(자연스러운 사실감), 시네마틱(강한 대비 및 색감). F10에서 실시간 반영됩니다.",
+  "Overall strength of the DLSS 5 neural pass (default 100%). Updates live in F10.": "DLSS 5 뉴럴 패스의 전체 강도(기본값 100%). F10에서 실시간 반영됩니다.",
+  "Fine surface and micro-contrast detail strength (default 100%). Updates live in F10.": "미세 표면 및 마이크로 대비 디테일 강도(기본값 100%). F10에서 실시간 반영됩니다.",
+  "Local contrast and tone adjustment strength (default 0%). Updates live in F10.": "로컬 대비 및 톤 보정 강도(기본값 0%). F10에서 실시간 반영됩니다.",
+  "Character skin detail strength (Auto lets the model decide). Updates live in F10.": "캐릭터 피부 디테일 강도(자동은 모델이 결정). F10에서 실시간 반영됩니다.",
+  "Automatically masks characters and foreground elements (default On). Updates live in F10.": "캐릭터와 전경 요소를 자동으로 마스킹합니다(기본값 켜짐). F10에서 실시간 반영됩니다."
 } satisfies Record<string, string>

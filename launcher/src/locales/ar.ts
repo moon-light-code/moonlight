@@ -1356,5 +1356,22 @@ export default {
   "You're up to date": "لديك أحدث إصدار",
   "Your settings, saves and shader cache are kept.": "سيُحتفظ بإعداداتك وملفات الحفظ وذاكرة التخزين المؤقت للمظللات.",
   "{0} {1} + {0} FG 2×": "{0} {1} + توليد الإطارات بتقنية {0} 2×",
-  "{0} · {1} video memory": "{0} · ذاكرة الفيديو: {1}"
+  "{0} · {1} video memory": "{0} · ذاكرة الفيديو: {1}",
+  "Standard": "قياسي",
+  "Natural": "طبيعي",
+  "Cinematic": "سينمائي",
+  "Neural Rendering passes": "تمريرات العرض العصبي",
+  "Neural Rendering style": "نمط العرض العصبي",
+  "Neural Rendering intensity": "شدة العرض العصبي",
+  "Neural Rendering structure": "بنية تفاصيل العرض العصبي",
+  "Neural Rendering local tone": "التباين المحلي للعرض العصبي",
+  "Neural Rendering skin detail": "تفاصيل البشرة في العرض العصبي",
+  "Neural Rendering auto mask": "القناع التلقائي للعرض العصبي",
+  "Chained DLSS 5 passes per frame (default 1×). Higher counts amplify the effect but cost extra GPU time and VRAM.": "تمريرات DLSS 5 المتسلسلة لكل إطار (الافتراضي 1×). العدد الأعلى يعزز التأثير لكنه يستهلك وقت GPU وذاكرة VRAM إضافيين.",
+  "Model look profile: Standard (balanced default), Natural (subtle realism), or Cinematic (stronger contrast and grading). Updates live in F10.": "ملف مظهر النموذج: قياسي (متوازن افتراضي)، طبيعي (واقعية هادئة)، أو سينمائي (تباين وتدرج أقوى). يتحدث مباشرة في F10.",
+  "Overall strength of the DLSS 5 neural pass (default 100%). Updates live in F10.": "القوة الإجمالية لتمريرة DLSS 5 العصبية (الافتراضي 100%). يتحدث مباشرة في F10.",
+  "Fine surface and micro-contrast detail strength (default 100%). Updates live in F10.": "قوة تفاصيل الأسطح الدقيقة والتباين الدقيق (الافتراضي 100%). يتحدث مباشرة في F10.",
+  "Local contrast and tone adjustment strength (default 0%). Updates live in F10.": "قوة ضبط التباين والنغمة المحلية (الافتراضي 0%). يتحدث مباشرة في F10.",
+  "Character skin detail strength (Auto lets the model decide). Updates live in F10.": "قوة تفاصيل بشرة الشخصيات (تلقائي يترك القرار للنموذج). يتحدث مباشرة في F10.",
+  "Automatically masks characters and foreground elements (default On). Updates live in F10.": "تطبيق قناع تلقائي للشخصيات وعناصر المقدمة (الافتراضي تشغيل). يتحدث مباشرة في F10."
 } satisfies Record<string, string>

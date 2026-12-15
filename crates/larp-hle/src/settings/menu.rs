@@ -1523,7 +1523,14 @@ mod tests {
         let find = |target| s.opts.iter().position(|o| o.def.target == target).unwrap();
         let on = find(Target::NeuralRendering);
         let scale = find(Target::NeuralRenderingScale);
-        for index in [on, scale] {
+        let passes = find(Target::NeuralRenderingPasses);
+        let style = find(Target::NeuralRenderingStyle);
+        let intensity = find(Target::NeuralRenderingIntensity);
+        let structure = find(Target::NeuralRenderingLocalStructure);
+        let tone = find(Target::NeuralRenderingLocalTone);
+        let skin = find(Target::NeuralRenderingSkinStructure);
+        let mask = find(Target::NeuralRenderingAutoMask);
+        for index in [on, scale, passes, style, intensity, structure, tone, skin, mask] {
             let opt = &s.opts[index];
             assert!(on_page(&s, 0).contains(&index));
             assert!(wrap(opt.def.about, (COLUMNS - 2) as usize).len() <= ABOUT_ROWS);
@@ -1533,20 +1540,34 @@ mod tests {
         }
         assert!(!nr::asked());
         assert_eq!(nr::scale(), 0.75);
+        assert_eq!(nr::passes(), 1);
         change(&mut s, on, Some(1));
         change(&mut s, scale, Some(2));
+        change(&mut s, passes, Some(1));
+        change(&mut s, style, Some(1));
+        change(&mut s, tone, Some(7));
+        change(&mut s, skin, Some(6));
+        change(&mut s, mask, Some(0));
         assert!(nr::asked());
         assert_eq!(nr::scale(), 0.5);
+        assert_eq!(nr::passes(), 2);
         assert!(nr::status().chars().count() <= usize::from(COLUMNS - 2));
         let saved = std::fs::read_to_string(&s.path).unwrap();
         assert!(saved.contains("; keep"));
         let reread = options(&s.path, &file::File::parse(&saved));
         assert_eq!(reread[on].written(), Some(1.0));
         assert_eq!(reread[scale].written(), Some(0.5));
-        change(&mut s, on, None);
-        change(&mut s, scale, None);
+        assert_eq!(reread[passes].written(), Some(2.0));
+        assert_eq!(reread[style].written(), Some(1.0));
+        assert_eq!(reread[tone].written(), Some(0.7));
+        assert_eq!(reread[skin].written(), Some(0.5));
+        assert_eq!(reread[mask].written(), Some(0.0));
+        for index in [on, scale, passes, style, intensity, structure, tone, skin, mask] {
+            change(&mut s, index, None);
+        }
         assert!(!nr::asked());
         assert_eq!(nr::scale(), 1.0);
+        assert_eq!(nr::passes(), 1);
         std::fs::remove_file(s.path).unwrap();
     }
 

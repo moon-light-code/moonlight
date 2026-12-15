@@ -173,7 +173,7 @@ pub fn ask_passes(value: Option<f64>) {
 }
 
 pub fn passes() -> u32 {
-    ASKED_PASSES.load(Relaxed).clamp(1, 3)
+    ASKED_PASSES.load(Relaxed)
 }
 
 /// Model look/style (`DLSSNR.Style`): 0 Standard (default), 1 Natural, 2 Cinematic.
@@ -1335,8 +1335,23 @@ fn evaluate(
             made_at: s.sent,
             fresh: true,
         };
+        let pass_num = s.features.len() + 1;
         if !ran || !succeeded(result) || !feature.inner.created() {
             s.retire(Box::new(feature));
+            if !s.features.is_empty() {
+                let active = s.features.len() as u32;
+                ASKED_PASSES.store(active, Relaxed);
+                if let Some(m) = s.made_for.as_mut() {
+                    m.passes = active;
+                }
+                tracing::warn!(
+                    pass = format_args!("{pass_num}/{desired_passes}"),
+                    active_passes = active,
+                    result = format_args!("{result:#x}"),
+                    "DLSS neural rendering: extra pass could not be created; falling back to fewer passes"
+                );
+                return;
+            }
             return give_up(if result == runtime::OUT_OF_DATE {
                 runtime::UPDATE.into()
             } else if ran {
@@ -1346,7 +1361,6 @@ fn evaluate(
             });
         }
         FEATURES.fetch_add(1, Relaxed);
-        let pass_num = s.features.len() + 1;
         tracing::info!(
             picture = format_args!("{}x{} format {}", size[0], size[1], format.0),
             model = format_args!("{}x{}", work[0], work[1]),
@@ -1647,8 +1661,11 @@ mod tests {
         assert!(!valid_surface(&desc, size, PROXY_FORMAT, kind));
         assert!(!fits_budget(None, size, size, 1));
         assert!(!fits_budget(Some([4, 8, 0, 0]), size, size, 1));
-        assert!(fits_budget(Some([1 << 30, 0, 0, 0]), size, size, 1));
-        assert!(fits_budget(Some([1 << 30, 0, 0, 0]), size, size, 2));
+        let exact_one_pass = u64::from(size[0]) * u64::from(size[1]) * 12;
+        let exact_multi_pass = u64::from(size[0]) * u64::from(size[1]) * 16;
+        assert!(fits_budget(Some([exact_one_pass, 0, 0, 0]), size, size, 1));
+        assert!(!fits_budget(Some([exact_one_pass, 0, 0, 0]), size, size, 2));
+        assert!(fits_budget(Some([exact_multi_pass, 0, 0, 0]), size, size, 2));
     }
 
     #[test]
@@ -1833,6 +1850,16 @@ mod tests {
         );
         ask_style(Some(9.0));
         assert_eq!(current_tuning().style, 2);
+        ask_intensity(Some(-0.5));
+        assert_eq!(current_tuning().intensity, 0.0);
+        ask_intensity(Some(2.0));
+        assert_eq!(current_tuning().intensity, 1.5);
+        ask_local_structure(Some(-0.5));
+        assert_eq!(current_tuning().local_structure, 0.0);
+        ask_local_tone(Some(1.5));
+        assert_eq!(current_tuning().local_tone, 1.0);
+        ask_skin_structure(Some(1.5));
+        assert_eq!(current_tuning().skin_structure, 1.0);
         ask_style(None);
         ask_intensity(Some(f64::NAN));
         ask_local_structure(None);

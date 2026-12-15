@@ -1518,5 +1518,22 @@ export default {
   "{0}. VODKA is tuned and tested on NVIDIA only.": "{0}。VODKA は NVIDIA でのみ調整とテストを行っています。",
   "{0}. VODKA is tuned and tested on NVIDIA only; AMD cards often crash in the shader compiler. LarpCity has a separate AMD build.": "{0}。VODKA は NVIDIA でのみ調整とテストを行っています。AMD のカードはシェーダーコンパイラーでクラッシュすることがよくあります。LarpCity には AMD 向けの別ビルドがあります。",
   "{0}/{1} runtimes verified": "{0}/{1} ランタイム検証済み",
-  "Press F9 in game for the performance overlay.": "ゲーム中に F9 を押すとパフォーマンスオーバーレイを表示します。"
+  "Press F9 in game for the performance overlay.": "ゲーム中に F9 を押すとパフォーマンスオーバーレイを表示します。",
+  "Standard": "標準",
+  "Natural": "ナチュラル",
+  "Cinematic": "シネマティック",
+  "Neural Rendering passes": "ニューラルレンダリングのパス数",
+  "Neural Rendering style": "ニューラルレンダリングのスタイル",
+  "Neural Rendering intensity": "ニューラルレンダリングの強度",
+  "Neural Rendering structure": "ニューラルレンダリングのディテール構造",
+  "Neural Rendering local tone": "ニューラルレンダリングのローカルトーン",
+  "Neural Rendering skin detail": "ニューラルレンダリングの肌ディテール",
+  "Neural Rendering auto mask": "ニューラルレンダリングの自動マスク",
+  "Chained DLSS 5 passes per frame (default 1×). Higher counts amplify the effect but cost extra GPU time and VRAM.": "フレームごとの連続 DLSS 5 パス数（既定 1×）。増やすと効果が強まりますが、GPU 時間と VRAM を多く消費します。",
+  "Model look profile: Standard (balanced default), Natural (subtle realism), or Cinematic (stronger contrast and grading). Updates live in F10.": "モデルのルック設定: 標準（バランスの良い既定値）、ナチュラル（自然な質感）、シネマティック（強いコントラストと色調）。F10 で即時反映されます。",
+  "Overall strength of the DLSS 5 neural pass (default 100%). Updates live in F10.": "DLSS 5 ニューラルパス全体の適用強度（既定 100%）。F10 で即時反映されます。",
+  "Fine surface and micro-contrast detail strength (default 100%). Updates live in F10.": "微細な表面ディテールとマイクロコントラストの強度（既定 100%）。F10 で即時反映されます。",
+  "Local contrast and tone adjustment strength (default 0%). Updates live in F10.": "ローカルコントラストとトーン補正の強度（既定 0%）。F10 で即時反映されます。",
+  "Character skin detail strength (Auto lets the model decide). Updates live in F10.": "キャラクターの肌ディテール強度（自動ではモデルが判断）。F10 で即時反映されます。",
+  "Automatically masks characters and foreground elements (default On). Updates live in F10.": "キャラクターや前景要素を自動的にマスクします（既定 オン）。F10 で即時反映されます。"
 } satisfies Record<string, string>
