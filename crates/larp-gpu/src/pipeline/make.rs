@@ -1959,6 +1959,7 @@ pub(super) fn startup_active() -> bool {
 
 fn end_startup() {
     set_worker_phase(&HOLD, false);
+    super::blobs::finish_shadows();
     prebind::finish();
 }
 
