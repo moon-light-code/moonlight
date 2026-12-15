@@ -18,6 +18,68 @@
 mod font;
 pub mod perf;
 
+/// Display language for in-game overlays (F9 HUD, F10 settings menu, and top
+/// pipeline compilation banner). Defaults to English unless opted into via
+/// `LARP_OVERLAY_LANGUAGE` or `LARP_GAME_LANGUAGE`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OverlayLang {
+    En,
+    ZhCn,
+}
+
+/// Parses an overlay language tag (`zh`, `zh-CN`, `zh-Hans`, `en`, etc.).
+pub fn parse_overlay_lang(value: &str) -> Option<OverlayLang> {
+    let norm = value.trim().to_ascii_lowercase().replace('_', "-");
+    if norm.is_empty() || norm == "auto" {
+        return None;
+    }
+    if norm == "zh" || norm.starts_with("zh-cn") || norm.starts_with("zh-hans") || norm.starts_with("zh-sg") {
+        return Some(OverlayLang::ZhCn);
+    }
+    if norm == "en" || norm.starts_with("en-") {
+        return Some(OverlayLang::En);
+    }
+    None
+}
+
+/// Active overlay language for this process, cached on first query.
+///
+/// Precedence:
+/// 1. `LARP_OVERLAY_LANGUAGE` (explicit override, e.g. `zh-CN` or `en`)
+/// 2. `LARP_GAME_LANGUAGE` (follows launcher game language when set to `zh-CN`)
+/// 3. English (`OverlayLang::En`)
+pub fn lang() -> OverlayLang {
+    static LANG: OnceLock<OverlayLang> = OnceLock::new();
+    *LANG.get_or_init(|| {
+        if let Ok(explicit) = std::env::var("LARP_OVERLAY_LANGUAGE")
+            && let Some(parsed) = parse_overlay_lang(&explicit)
+        {
+            return parsed;
+        }
+        if let Ok(game_lang) = std::env::var("LARP_GAME_LANGUAGE")
+            && let Some(parsed) = parse_overlay_lang(&game_lang)
+        {
+            return parsed;
+        }
+        OverlayLang::En
+    })
+}
+
+/// Whether in-game overlays should render in Simplified Chinese.
+pub fn is_zh_cn() -> bool {
+    lang() == OverlayLang::ZhCn
+}
+
+/// Grid columns occupied by `c` (`2` for full-width CJK, `1` for ASCII/narrow).
+pub fn char_columns(c: char) -> u32 {
+    font::char_columns(c)
+}
+
+/// Visual width of `s` in overlay grid columns.
+pub fn display_width(s: &str) -> usize {
+    font::display_width(s)
+}
+
 use std::sync::{Mutex, OnceLock};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
@@ -651,20 +713,60 @@ fn raster(panel: &Panel, look: Look) -> Picture {
         let stripe = px(2).max(1);
         fill(one, one, width.saturating_sub(one), (one + stripe).min(height), p.accent);
     }
+    let zh_on = is_zh_cn();
     for (column, top, big, text, colour) in texts {
-        for (i, c) in text.chars().enumerate() {
-            let column = column + i as u32 * big;
-            if column + big > u32::from(panel.columns) {
+        let mut col = column;
+        for c in text.chars() {
+            let cw = if zh_on { font::char_columns(c) } else { 1 };
+            if col + cw * big > u32::from(panel.columns) {
                 break;
             }
             if c == ' ' {
+                col += cw * big;
                 continue;
             }
-            let glyph = font::glyph(c);
-            let left = look.margin + column * CELL_W + big;
+            let left = look.margin + col * CELL_W + big;
+            col += cw * big;
             // The picture's pixels for one of the glyph's.
             let k = look.scale * big as f32;
             let (x0, y0) = (px(left), px(top));
+            if zh_on && !c.is_ascii()
+                && let Some(glyph) = font::raster_non_ascii(c)
+            {
+                let x1 = (x0 + (glyph.width as f32 * k).ceil() as u32).min(width);
+                let y1 = (y0 + (GLYPH_H as f32 * k).ceil() as u32).min(height);
+                for y in y0..y1 {
+                    let (v0, v1) = ((y - y0) as f32 / k, (y + 1 - y0) as f32 / k);
+                    for x in x0..x1 {
+                        let (u0, u1) = ((x - x0) as f32 / k, (x + 1 - x0) as f32 / k);
+                        let mut cover = 0.0f32;
+                        for gy in (v0 as usize)..glyph.height.min(v1.ceil() as usize) {
+                            let tall = v1.min(gy as f32 + 1.0) - v0.max(gy as f32);
+                            let row_off = gy * glyph.width;
+                            for gx in (u0 as usize)..glyph.width.min(u1.ceil() as usize) {
+                                let a = glyph.alpha[row_off + gx];
+                                if a > 0 {
+                                    cover += (f32::from(a) / 255.0)
+                                        * tall
+                                        * (u1.min(gx as f32 + 1.0) - u0.max(gx as f32));
+                                }
+                            }
+                        }
+                        let cover = (cover / ((u1 - u0) * (v1 - v0))).clamp(0.0, 1.0);
+                        if cover > 0.0 {
+                            let at = (y * width + x) as usize;
+                            let under = pixels[at];
+                            pixels[at] = std::array::from_fn(|n| {
+                                (f32::from(under[n]) + (f32::from(colour[n]) - f32::from(under[n])) * cover).round()
+                                    as u8
+                            });
+                        }
+                    }
+                }
+                continue;
+            }
+            // Fast path (default English and all ASCII): lock-free built-in Scale2x glyph.
+            let glyph = font::glyph(c);
             // Sampling below uses the rounded origin. Rounding the far
             // edge separately can lose the final partial column or row.
             let x1 = (x0 + (glyph[0].len() as f32 * k).ceil() as u32).min(width);

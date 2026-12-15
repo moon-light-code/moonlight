@@ -2257,13 +2257,18 @@ fn progress_panel(made: u64, of: u64, pressure: Option<Pressure>) -> crate::over
     const COLUMNS: u16 = 40;
     let count = format!("{made} / {of}");
     let filled = if of == 0 { u16::MAX } else { (made * u64::from(u16::MAX) / of) as u16 };
+    let zh = crate::overlay::is_zh_cn();
     let mut panel = Panel {
         columns: COLUMNS,
         rows: vec![
             Row {
                 band: Band::Plain,
                 spans: vec![
-                    Span { column: 0, text: "Compiling pipelines".into(), tone: Tone::Text },
+                    Span {
+                        column: 0,
+                        text: if zh { "正在编译着色器管线" } else { "Compiling pipelines" }.into(),
+                        tone: Tone::Text,
+                    },
                     Span { column: COLUMNS - count.len() as u16, text: count, tone: Tone::Value },
                 ],
             },
@@ -2274,18 +2279,23 @@ fn progress_panel(made: u64, of: u64, pressure: Option<Pressure>) -> crate::over
         ],
     };
     if let Some(Pressure { resource, slots }) = pressure {
-        let resource = match resource {
-            super::MemoryLimit::Commit => "Windows commit",
-            super::MemoryLimit::Ram => "available RAM",
+        let text = if zh {
+            let resource = match resource {
+                super::MemoryLimit::Commit => "系统提交内存",
+                super::MemoryLimit::Ram => "可用物理内存",
+            };
+            format!("{resource}偏低 - 限制 {slots} 线程")
+        } else {
+            let resource = match resource {
+                super::MemoryLimit::Commit => "Windows commit",
+                super::MemoryLimit::Ram => "available RAM",
+            };
+            let workers = if slots == 1 { "worker" } else { "workers" };
+            format!("Low {resource} - up to {slots} {workers}")
         };
-        let workers = if slots == 1 { "worker" } else { "workers" };
         panel.rows.push(Row {
             band: Band::Plain,
-            spans: vec![Span {
-                column: 0,
-                text: format!("Low {resource} - up to {slots} {workers}"),
-                tone: Tone::Value,
-            }],
+            spans: vec![Span { column: 0, text, tone: Tone::Value }],
         });
     }
     panel

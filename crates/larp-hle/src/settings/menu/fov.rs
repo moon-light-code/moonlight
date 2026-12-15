@@ -14,12 +14,18 @@ use crate::settings::{Opt, RUN_OUTPUT, ours};
 
 const START: u16 = VALUE_AT;
 const END: u16 = WHEN_AT - 3;
-const RESET: &str = "[Reset]";
+
+fn reset_label() -> &'static str {
+    if overlay::is_zh_cn() { "[重置]" } else { "[Reset]" }
+}
 
 pub(super) fn row(opt: &Opt, selected: bool, edit: Option<usize>) -> Row {
+    let zh_on = overlay::is_zh_cn();
     let value = edit.map_or(opt.wanted, pick);
     // Like the launcher, the leftmost stop restores the game's own FOV.
     let mark = (super::index(value) * usize::from(u16::MAX) / opt.def.choices.len()) as u16;
+    let raw = opt.text(value);
+    let shown = if zh_on { super::zh::display_value(&raw) } else { raw };
     Row {
         band: Band::Slider {
             selected,
@@ -30,20 +36,24 @@ pub(super) fn row(opt: &Opt, selected: bool, edit: Option<usize>) -> Row {
         spans: vec![
             span(
                 LABEL_AT,
-                opt.def.label,
+                if zh_on { super::zh::setting_label(opt.def) } else { opt.def.label },
                 if selected { Tone::Heading } else { Tone::Text },
             ),
-            span(21, opt.text(value), Tone::Value),
+            span(if zh_on { 18 } else { 21 }, shown, Tone::Value),
             span(
                 WHEN_AT,
-                RESET,
+                reset_label(),
                 if value.is_some() {
                     Tone::Text
                 } else {
                     Tone::Dim
                 },
             ),
-            span(WHEN_AT + 10, "now", Tone::Now),
+            span(
+                WHEN_AT + if zh_on { 8 } else { 10 },
+                if zh_on { "立即生效" } else { "now" },
+                Tone::Now,
+            ),
         ],
     }
 }
@@ -161,7 +171,7 @@ fn drag(s: &mut State, column: f32, down: bool) -> bool {
     };
     let o = slider.option;
     let (start, end) = (f32::from(START), f32::from(END));
-    let reset = (f32::from(WHEN_AT)..f32::from(WHEN_AT) + RESET.len() as f32).contains(&column);
+    let reset = (f32::from(WHEN_AT)..f32::from(WHEN_AT) + overlay::display_width(reset_label()) as f32).contains(&column);
     if !slider.dragging && !reset && !(start..=end).contains(&column) {
         return false;
     }
