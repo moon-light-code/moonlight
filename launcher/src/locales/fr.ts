@@ -325,6 +325,7 @@ export default {
   "Active": "Actif",
   "Active · DLSS Frame Gen unlocked for RTX 20/30/40": "Actif · Génération d’images DLSS débloquée pour RTX 20/30/40",
   "Adds a shimmer above hot surfaces.": "Fait onduler l’air au-dessus des surfaces chaudes.",
+  "Frame generation is inactive with TAAU. Choose DLSS, FSR or XeSS as the upscaler.": "La génération d’images est inactive avec TAAU. Choisissez DLSS, FSR ou XeSS pour la mise à l’échelle.",
   "Adds extra frames for smoother motion.": "Ajoute des images intermédiaires pour fluidifier les mouvements.",
   "Adjusts brightness in shadows and midtones.": "Règle la luminosité des ombres et des tons moyens.",
   "Adjusts edge sharpness after upscaling.": "Règle la netteté des contours après la mise à l’échelle.",

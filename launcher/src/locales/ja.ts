@@ -5,6 +5,7 @@ export default {
   "Check setup again after changing the runner or paths.": "互換レイヤーやパスを変更したら、セットアップをもう一度確認してください。",
   "Check the runner in System before playing.": "プレイする前に「システム」で互換レイヤーを確認してください。",
   "Downloading and installing shader compiler…": "シェーダーコンパイラーをダウンロードしてインストールしています…",
+  "Frame generation is inactive with TAAU. Choose DLSS, FSR or XeSS as the upscaler.": "TAAU ではフレーム生成は無効です。アップスケーラーに DLSS、FSR、または XeSS を選択してください。",
   "Fix the runner setup and check again before playing.": "互換レイヤーの設定を修正し、プレイする前にもう一度確認してください。",
   "Read the Windows SDK license": "Windows SDK のライセンスを読む",
   "Review previous settings": "以前の設定を確認",

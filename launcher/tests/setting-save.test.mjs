@@ -352,3 +352,20 @@ test('Frame Warp is an NVIDIA switch that can always be turned off', () => {
     }
   }
 })
+
+test('TAAU pauses the generator without losing its selection or multiplier', () => {
+  for (const provider of ['default', 'fsr', 'xess', 'dlss']) {
+    const saved = { upscaler: 'off', frame_generator: provider, frame_generation: '2x' }
+    const app = launcher(nvidia, saved)
+    app.config = { launch: {} }
+    app.hardwarePending = false
+    const dim = app.getFieldDimState('frame_generator')
+    assert.equal(dim.disabled, true)
+    assert.match(dim.offHint, /inactive with TAAU/)
+    assert.equal(app.getFieldDimState('useMfgUnlocker').disabled, true)
+    assert.deepEqual(app.values, saved)
+    app.values.upscaler = 'fsr'
+    assert.equal(app.getFieldDimState('frame_generator').disabled, false)
+    assert.equal(app.values.frame_generation, '2x')
+  }
+})

@@ -208,7 +208,9 @@ function renderQuickGraphicsInner(): string {
   const up = settingValue('upscaler')
   const fg = settingValue('frame_generation')
   const gen = settingValue('frame_generator')
-  const generatorDisabled = getFieldDimState('frame_generator').disabled
+  const generator = getFieldDimState('frame_generator')
+  const generatorDisabled = generator.disabled
+  const inactive = up === 'off' && fg !== 'off' && fg !== 'default'
   const preset = renderPresetRow()
   const pins = state.config.linux?.pins
   const pinned = t('Pinned in Settings → Game & Launcher')
@@ -238,7 +240,7 @@ function renderQuickGraphicsInner(): string {
       renderSegmentedHtml('setting', 'upscaler', up, segmentedTitleControls.upscaler) +
         renderUpscalerModeSelectHtml('quick-upscaler-mode', up === 'off'),
       up === 'xess' && !wantsXessFg ? runtimeNote('xess') : '')}
-    ${row(t('Frame generation'), pins?.frame_generation ? pinned : '',
+    ${row(t('Frame generation'), pins?.frame_generation ? pinned : inactive ? generator.offHint ?? '' : '',
       renderSegmentedHtml('setting', 'frame_generation', fg, frameGenerationOptions()) + generatorSelect(generatorDisabled),
       wantsXessFg ? runtimeNote('xess') : runtimeNote('dlss'))}
     ${row(t('FPS cap'), pins?.frame_rate ? pinned : '', renderSegmentedHtml('setting', 'frame_rate', settingValue('frame_rate'), segmentedTitleControls.frame_rate))}

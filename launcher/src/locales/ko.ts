@@ -326,6 +326,7 @@ export default {
   "Active": "활성",
   "Active · DLSS Frame Gen unlocked for RTX 20/30/40": "활성 · RTX 20/30/40에서 DLSS 프레임 생성 사용 가능",
   "Adds a shimmer above hot surfaces.": "뜨거운 표면 위에 아지랑이 효과를 더합니다.",
+  "Frame generation is inactive with TAAU. Choose DLSS, FSR or XeSS as the upscaler.": "TAAU에서는 프레임 생성이 작동하지 않습니다. 업스케일러로 DLSS, FSR 또는 XeSS를 선택하세요.",
   "Adds extra frames for smoother motion.": "프레임을 추가로 생성해 움직임을 더 부드럽게 만듭니다.",
   "Adjusts brightness in shadows and midtones.": "어두운 부분과 중간 톤의 밝기를 조절합니다.",
   "Adjusts edge sharpness after upscaling.": "업스케일링 후 윤곽선의 선명도를 조절합니다.",

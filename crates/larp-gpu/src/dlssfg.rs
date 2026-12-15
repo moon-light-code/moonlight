@@ -294,7 +294,12 @@ fn unavailable_status(why: &str) -> String {
 /// For the settings menu: how frame generation stands against what was
 /// asked for, and which generator generates; empty while none is asked for.
 pub fn status() -> String {
-    if crate::xefg::presents() {
+    let asked = asked();
+    let xess = crate::xefg::presents();
+    if (asked != 0 || xess) && crate::dlss::using_taau() {
+        return "Frame generation is inactive with TAAU. Choose DLSS, FSR or XeSS as the upscaler.".to_owned();
+    }
+    if xess {
         let cap_note = match crate::xefg::capped() {
             Some((req, cap)) => format!(" ({req}x requested; Intel caps XeSS FG at {cap}x on non-Intel GPUs — 3x/4x require Intel Arc)"),
             None => String::new(),
@@ -306,7 +311,6 @@ pub fn status() -> String {
             None => format!("Intel XeSS frame generation is on (chosen at startup){cap_note}, waiting for the upscaler's frames; these entries count in a run without it."),
         };
     }
-    let asked = asked();
     if asked == 0 {
         return String::new();
     }
@@ -317,11 +321,6 @@ pub fn status() -> String {
         Ok(found) => found,
         Err(why) => return unavailable_status(&why),
     };
-    // The layer's upscaler, whose dispatch gives the inputs: as the title
-    // was last told, without fixing what it is told first.
-    if !crate::dlss::on() {
-        return "Needs the layer's upscaler (DLSS or FSR) on.".to_owned();
-    }
     let count = asked.min(most);
     let active = (running(), generated_each()) == (Some(generator), count);
     if generator == Generator::Dlss {
@@ -361,8 +360,14 @@ fn wanted() -> (Generator, u32) {
         return (Generator::Fsr, 0);
     }
     let generator = chosen();
+    // Keep ASKED intact for the next upscaler switch. The existing off
+    // path at present retires any outstanding work from the previous mode.
+    let count = asked();
+    if count == 0 || crate::dlss::using_taau() {
+        return (generator, 0);
+    }
     match OFFERED[generator.index()].get() {
-        Some(Ok(most)) if can(generator) => (generator, asked().min(most_now(generator, *most))),
+        Some(Ok(most)) if can(generator) => (generator, count.min(most_now(generator, *most))),
         _ => (generator, 0),
     }
 }

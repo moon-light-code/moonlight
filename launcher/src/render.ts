@@ -278,6 +278,9 @@ function getFieldDimState(key: string): { disabled: boolean; offHint?: string } 
       return { disabled: true, offHint: t('Only when Upscaler Sharpening is on.') }
     }
   }
+  if (up === 'off' && !fgOff && (key === 'frame_generator' || key === 'useMfgUnlocker')) {
+    return { disabled: true, offHint: t('Frame generation is inactive with TAAU. Choose DLSS, FSR or XeSS as the upscaler.') }
+  }
   if (key === 'frame_generator') {
     if (fgOff) return { disabled: true, offHint: t('Turn on Frame Generation above to choose DLSS, FSR, or XeSS.') }
     // Resolve Auto at click time so the generator and multiplier share one save.

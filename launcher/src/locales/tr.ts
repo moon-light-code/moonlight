@@ -326,6 +326,7 @@ export default {
   "Active · DLSS Frame Gen unlocked for RTX 20/30/40": "Etkin · RTX 20/30/40 için DLSS Kare Oluşturma kilidi açıldı",
   "Active": "Etkin",
   "Adds a shimmer above hot surfaces.": "Sıcak yüzeylerin üzerinde dalgalanma efekti oluşturur.",
+  "Frame generation is inactive with TAAU. Choose DLSS, FSR or XeSS as the upscaler.": "TAAU ile kare oluşturma devre dışıdır. Çözünürlük yükseltme için DLSS, FSR veya XeSS seçin.",
   "Adds extra frames for smoother motion.": "Daha akıcı hareket için ek kareler oluşturur.",
   "Adjusts brightness in shadows and midtones.": "Gölgelerin ve orta tonların parlaklığını ayarlar.",
   "Adjusts edge sharpness after upscaling.": "Çözünürlük yükseltildikten sonra kenar keskinliğini ayarlar.",

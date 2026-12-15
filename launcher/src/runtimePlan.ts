@@ -39,7 +39,7 @@ export function runtimePlan(packages: Package[], gpu: Hardware | undefined, sele
     if (selected.int8) wanted.add('dlss-int8')
   }
   if (rtx && selected.frameWarp === 'on') wanted.add('dlss-latewarp')
-  if (!['default', 'off'].includes(selected.generation)) {
+  if (up !== 'off' && !['default', 'off'].includes(selected.generation)) {
     wanted.add(fg)
     if (fg === 'dlss') {
       wanted.add('streamline')

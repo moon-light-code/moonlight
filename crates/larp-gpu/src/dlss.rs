@@ -325,6 +325,17 @@ pub(crate) fn on() -> bool {
     upscaler() != OWN
 }
 
+/// TAAU supplies no frame-generation inputs. Before the first selection
+/// only an explicit TAAU request counts. Auto can still be probing adapters.
+/// A live change takes effect at the same reset as the render targets.
+pub(crate) fn using_taau() -> bool {
+    taau_for(TAKEN.load(Relaxed), ASKED_UPSCALER.load(Relaxed))
+}
+
+fn taau_for(taken: u64, requested: u32) -> bool {
+    if taken == NOT_TAKEN { requested == OWN } else { upscaler_of(taken) == OWN }
+}
+
 // Tequila 94e3ef8: the first samplers can precede the first dispatch.
 // Use only the selected, available DLSS backend and replace the provisional
 // scale as soon as the title sizes its targets (including tile rounding).
@@ -2352,6 +2363,32 @@ mod tests {
         for backend in [OWN, FSR, XESS] {
             assert_eq!(super::dlss_mip_scale(selected(backend), None), None);
             assert_eq!(super::dlss_mip_scale(selected(backend), Some(measured)), None);
+        }
+    }
+
+    #[test]
+    fn auto_waits_for_the_first_upscaler_selection_before_blocking_frame_generation() {
+        let auto = super::DEFAULT;
+        let selected = |backend: u32| (u64::from(backend) << super::UPSCALER_SHIFT) | u64::from(QUALITY.to_bits());
+        // Before probing finishes, no ready backend does not imply TAAU.
+        assert!(!super::taau_for(super::NOT_TAKEN, auto));
+        // Once the title has received a backend, that answer wins over Auto.
+        assert!(super::taau_for(selected(OWN), auto));
+        for backend in [DLSS, FSR, XESS] {
+            assert!(!super::taau_for(selected(backend), auto));
+        }
+    }
+
+    #[test]
+    fn taau_blocks_frame_generation_only_while_selected() {
+        let selected = |backend: u32| (u64::from(backend) << super::UPSCALER_SHIFT) | u64::from(QUALITY.to_bits());
+        assert!(super::taau_for(super::NOT_TAKEN, OWN));
+        for backend in [DLSS, FSR, XESS] {
+            assert!(!super::taau_for(super::NOT_TAKEN, backend));
+            // Neither direction of a pending F10 change takes effect early.
+            assert!(!super::taau_for(selected(backend), OWN));
+            assert!(super::taau_for(selected(OWN), backend));
+            assert!(!super::taau_for(selected(backend), backend));
         }
     }
 

@@ -325,6 +325,7 @@ export default {
   "Active": "已启用",
   "Active · DLSS Frame Gen unlocked for RTX 20/30/40": "已启用 · 已为 RTX 20/30/40 解锁 DLSS 帧生成",
   "Adds a shimmer above hot surfaces.": "为高温物体表面上方的空气添加热浪效果。",
+  "Frame generation is inactive with TAAU. Choose DLSS, FSR or XeSS as the upscaler.": "使用 TAAU 时无法生成额外帧。请选择 DLSS、FSR 或 XeSS 作为超分辨率技术。",
   "Adds extra frames for smoother motion.": "插入额外的帧，让画面更流畅。",
   "Adjusts brightness in shadows and midtones.": "调整暗部和中间调的亮度。",
   "Adjusts edge sharpness after upscaling.": "调整放大后画面边缘的锐利程度。",
