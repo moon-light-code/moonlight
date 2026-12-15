@@ -266,6 +266,24 @@ impl Config {
                     config.launch.game_language = "auto".into();
                     dirty = true;
                 }
+                // Clear legacy/typo MB budgets below the floor (e.g. `8` entered
+                // as GB instead of MB, #2550) so upgrades auto-recover to Default.
+                if config
+                    .launch
+                    .stream_budget
+                    .is_some_and(|amount| amount < MIN_MEMORY_BUDGET_MB)
+                {
+                    config.launch.stream_budget = None;
+                    dirty = true;
+                }
+                if config
+                    .launch
+                    .card_budget
+                    .is_some_and(|amount| amount < MIN_MEMORY_BUDGET_MB)
+                {
+                    config.launch.card_budget = None;
+                    dirty = true;
+                }
                 if dirty {
                     let _ = config.save(base);
                 }
@@ -357,8 +375,8 @@ impl Config {
             ("Card budget", options.card_budget),
         ] {
             ensure!(
-                value.is_none_or(|amount| (1..=(u64::MAX >> 20)).contains(&amount)),
-                "{label} must be a positive number of MB"
+                value.is_none_or(|amount| (MIN_MEMORY_BUDGET_MB..=(u64::MAX >> 20)).contains(&amount)),
+                "{label} must be at least {MIN_MEMORY_BUDGET_MB} MB (in megabytes, e.g. 6144 for 6 GB)"
             );
         }
         ensure!(
@@ -386,6 +404,11 @@ impl Config {
         Ok(())
     }
 }
+
+/// Minimum explicit `--stream-budget` / `--card-budget` value in MB.
+/// Rejects accidental GB entries like `8` (8 MB) that cause severe VRAM
+/// thrashing and `DEVICE_HUNG` crashes (#2550).
+const MIN_MEMORY_BUDGET_MB: u64 = 512;
 
 pub fn absolute(path: &Path) -> Result<PathBuf> {
     ensure!(path.is_absolute(), "Choose an absolute path");
@@ -725,5 +748,33 @@ mod tests {
             None,
             "an unset directory never resolves against the working directory"
         );
+    }
+
+    #[test]
+    fn memory_budgets_reject_gb_typos_and_migrate_legacy_small_values() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = Config::initial(dir.path());
+        config.launch.card_budget = Some(8);
+        assert!(config.validate().is_err());
+        config.launch.card_budget = Some(511);
+        assert!(config.validate().is_err());
+        config.launch.card_budget = Some(512);
+        assert!(config.validate().is_ok());
+
+        config.launch.stream_budget = Some(12);
+        assert!(config.validate().is_err());
+        config.launch.stream_budget = Some(3977);
+        assert!(config.validate().is_ok());
+
+        // Existing launcher-config.json with a saved small value (e.g. `8`)
+        // resets to None (Default) on load so the user auto-recovers.
+        fs::write(
+            dir.path().join("launcher-config.json"),
+            r#"{"launch": {"cardBudget": 8, "streamBudget": 16}}"#,
+        )
+        .unwrap();
+        let loaded = Config::load(dir.path()).unwrap();
+        assert_eq!(loaded.launch.card_budget, None);
+        assert_eq!(loaded.launch.stream_budget, None);
     }
 }
