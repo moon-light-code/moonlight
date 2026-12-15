@@ -364,6 +364,9 @@ fn merged(pads: &[Option<PadState>]) -> PadState {
     all
 }
 
+/// Left trigger past this is brake/reverse held.
+const BRAKE: f32 = 0.2;
+
 /// A pad with the keyboard's stand-in state on top: its buttons added, and
 /// a trigger or stick the keys drive taking the keys' value while held.
 fn with_keys(pad: PadState, keys: &PadState) -> PadState {
@@ -1852,6 +1855,8 @@ impl State {
             note_input(LastInput::KeyboardMouse);
         }
         let typed = self.taps.poll(typed, retain_taps, now);
+        // For the speedometer's R: brake/reverse (LT) held on any pad given to the title.
+        larp_gpu::brake_held(typed.left_trigger > BRAKE || pad.left_trigger > BRAKE);
         self.update(devices, PAD, Some(Value::Pad(with_keys(pad, &typed))), now, &mut events);
         self.update(devices, KEYBOARD, Some(Value::Keys(keys)), now, &mut events);
         events

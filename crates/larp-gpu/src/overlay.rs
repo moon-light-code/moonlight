@@ -15,8 +15,11 @@
 //! on the recording threads. The performance panel is rasterized and
 //! uploaded by its own worker, so a present only records the copy.
 
+mod dial;
 mod font;
 pub mod perf;
+
+pub use dial::{Dial, Kind, Level, Scale};
 
 use std::sync::{Mutex, OnceLock};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -67,6 +70,9 @@ pub enum Band {
     /// scale). The row is three pixels higher than the bar. Its spans are
     /// not drawn.
     Meter { parts: Vec<(u16, [u8; 3])>, mark: Option<u16>, thick: u8 },
+    /// The speedometer's round dial with its gauges, [`dial::HEIGHT`] high,
+    /// across the panel's width. Its spans are not drawn.
+    Dial(Dial),
 }
 
 /// Text at a column of the panel's grid.
@@ -99,9 +105,11 @@ enum Place {
     Middle = 0,
     Corner = 1,
     Top = 2,
+    /// The bottom right corner (the speedometer, [`show_gauge`]).
+    Gauge = 3,
 }
 
-const PLACES: [Place; 3] = [Place::Middle, Place::Corner, Place::Top];
+const PLACES: [Place; 4] = [Place::Middle, Place::Corner, Place::Top, Place::Gauge];
 
 /// A place's panel: whether it shows, and the panel with its number (one
 /// more at each show, over all places).
@@ -110,7 +118,7 @@ struct Slot {
     panel: Mutex<Option<(u64, Panel)>>,
 }
 
-static SLOTS: [Slot; 3] = [const { Slot { shown: AtomicBool::new(false), panel: Mutex::new(None) } }; 3];
+static SLOTS: [Slot; 4] = [const { Slot { shown: AtomicBool::new(false), panel: Mutex::new(None) } }; 4];
 /// Whether any panel shows: the one thing the present reads while none does.
 static SHOWN: AtomicBool = AtomicBool::new(false);
 /// Held while a place's flag and [`SHOWN`] change together, so that one
@@ -183,6 +191,17 @@ pub(crate) fn show_at_top(panel: Panel) {
 /// Shows no panel at the top from the next present on.
 pub(crate) fn hide_top() {
     take_away(Place::Top);
+}
+
+/// Shows `panel` in the bottom right corner from the next present on, in
+/// place of the one shown there.
+pub(crate) fn show_gauge(panel: Panel) {
+    put(Place::Gauge, panel);
+}
+
+/// Shows no panel in the bottom right corner from the next present on.
+pub(crate) fn hide_gauge() {
+    take_away(Place::Gauge);
 }
 
 /// Whether a panel is to be drawn.
@@ -470,6 +489,7 @@ fn row_height(band: &Band, look: &Look) -> u32 {
         Band::Rule => RULE_H,
         Band::Bars(_) | Band::Head => 2 * look.row,
         Band::Meter { thick, .. } => u32::from(*thick) + 3,
+        Band::Dial(_) => dial::HEIGHT,
         Band::Plain | Band::Selected | Band::Slider { .. } => look.row,
     }
 }
@@ -535,6 +555,9 @@ pub(crate) struct Picture {
     pub(crate) width: u32,
     pub(crate) height: u32,
     pub(crate) pixels: Vec<[u8; 3]>,
+    /// Each pixel's coverage, for a picture the game shows through (the
+    /// speedometer's): its pixels are not weighted by it. None: opaque.
+    pub(crate) alpha: Option<Vec<u8>>,
 }
 
 /// Draws `panel` as `look` has it. An edge is its place before scaling
@@ -568,6 +591,8 @@ fn raster(panel: &Panel, look: Look) -> Picture {
     // Text, drawn once the bands are down: column, top before scaling, the
     // glyphs' size (1, or 2 for a head row's first span), text, colour.
     let mut texts: Vec<(u32, u32, u32, &str, [u8; 3])> = Vec::new();
+    // Dials, drawn after the bands: where each stands (pixels) and what it shows.
+    let mut dials: Vec<((f32, f32), &Dial)> = Vec::new();
     for row in &panel.rows {
         let rh = row_height(&row.band, &look);
         let (y0, y1) = (px(y), px(y + rh));
@@ -618,6 +643,11 @@ fn raster(panel: &Panel, look: Look) -> Picture {
                     let x = along(u64::from(*mark)).min(right - one);
                     fill(x, y0, x + one, y1, p.fg);
                 }
+                y += rh;
+                continue;
+            }
+            Band::Dial(dial) => {
+                dials.push(((px(look.margin) as f32, y0 as f32), dial));
                 y += rh;
                 continue;
             }
@@ -694,10 +724,18 @@ fn raster(panel: &Panel, look: Look) -> Picture {
             }
         }
     }
+    // A panel of nothing but dials is clear where they are not drawn.
+    let clear = !panel.rows.is_empty() && panel.rows.iter().all(|r| matches!(r.band, Band::Dial(_)));
+    let mut alpha = if dials.is_empty() { Vec::new() } else { vec![if clear { 0 } else { 255 }; (width * height) as usize] };
+    let canvas = (u32::from(panel.columns) * CELL_W) as f32;
+    for (at, dial) in dials {
+        dial::draw(&mut pixels, &mut alpha, (width, height), at, look.scale, canvas, dial);
+    }
     Picture {
         width,
         height,
         pixels,
+        alpha: clear.then_some(alpha),
     }
 }
 
@@ -754,17 +792,23 @@ pub(crate) unsafe fn encode(picture: &Picture, texel: Texel, to: *mut u8, pitch:
         // SAFETY: inside the caller's rows.
         let out = unsafe { to.add(y * pitch) };
         for (x, &[r, g, b]) in row.iter().enumerate() {
+            // A clear picture's colours are weighted by their coverage (the
+            // pass that draws it blends one, one minus alpha).
+            let a = picture.alpha.as_ref().map_or(255, |a| a[y * picture.width as usize + x]);
+            let weighted = |v: u8| (u16::from(v) * u16::from(a) / 255) as u8;
+            let straight = (r, g, b);
+            let (r, g, b) = if a == 255 { (r, g, b) } else { (weighted(r), weighted(g), weighted(b)) };
             // SAFETY: as above; `x` is below the width.
             unsafe {
                 match texel {
                     Texel::Rgba8 => out
                         .add(4 * x)
                         .cast::<[u8; 4]>()
-                        .write_unaligned([r, g, b, 255]),
+                        .write_unaligned([r, g, b, a]),
                     Texel::Bgra8 => out
                         .add(4 * x)
                         .cast::<[u8; 4]>()
-                        .write_unaligned([b, g, r, 255]),
+                        .write_unaligned([b, g, r, a]),
                     Texel::Rgb10a2 => {
                         let ten = |v: u8| u32::from(v) * 1023 / 255;
                         let v = match pq {
@@ -776,7 +820,14 @@ pub(crate) unsafe fn encode(picture: &Picture, texel: Texel, to: *mut u8, pitch:
                         out.add(4 * x).cast::<u32>().write_unaligned(v);
                     }
                     Texel::Rgba16f => {
-                        let v = [half(linear(r)), half(linear(g)), half(linear(b)), half(1.0)];
+                        let v = if a == 255 {
+                            [half(linear(r)), half(linear(g)), half(linear(b)), half(1.0)]
+                        } else {
+                            // The colours are made linear before they are weighted.
+                            let weight = f32::from(a) / 255.0;
+                            let (r, g, b) = straight;
+                            [half(linear(r) * weight), half(linear(g) * weight), half(linear(b) * weight), half(weight)]
+                        };
                         out.add(8 * x).cast::<[u16; 4]>().write_unaligned(v);
                     }
                 }
@@ -836,6 +887,49 @@ mod copy {
         buffer: ID3D12Resource,
         footprint: D3D12_PLACED_SUBRESOURCE_FOOTPRINT,
         inset: u32,
+        /// For a picture the game shows through: its texture, in the state
+        /// pixel shaders read it in, and the texture's format.
+        clear: Option<(ID3D12Resource, DXGI_FORMAT)>,
+    }
+
+    /// The scale the speedometer is drawn at: its dial a fixed share of the
+    /// output's height, as the game's own interface is, times
+    /// `LARP_SPEEDOMETER_SCALE` (1 by default). In eighths.
+    fn gauge_scale(back_height: u32) -> f32 {
+        static FACTOR: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
+        let factor = *FACTOR.get_or_init(|| {
+            std::env::var("LARP_SPEEDOMETER_SCALE")
+                .ok()
+                .and_then(|v| v.trim().parse::<f32>().ok())
+                .filter(|f| f.is_finite() && *f > 0.0)
+                .unwrap_or(1.0)
+        });
+        let share = 0.12;
+        ((back_height as f32 * share / super::dial::DIAL_HEIGHT * factor * 8.0).round() / 8.0).clamp(0.5, 8.0)
+    }
+
+    /// A texture of the clear picture's format, to be copied into.
+    fn texture(host: &crate::host::Host, format: DXGI_FORMAT, width: u32, height: u32) -> Option<ID3D12Resource> {
+        let heap = D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() };
+        let desc = D3D12_RESOURCE_DESC {
+            Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+            Width: u64::from(width),
+            Height: height,
+            DepthOrArraySize: 1,
+            MipLevels: 1,
+            Format: format,
+            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            Layout: D3D12_TEXTURE_LAYOUT_UNKNOWN,
+            ..Default::default()
+        };
+        let mut texture: Option<ID3D12Resource> = None;
+        // SAFETY: plain creation of a texture.
+        unsafe {
+            host.device
+                .CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COPY_DEST, None, &mut texture)
+                .ok()?;
+        }
+        texture
     }
 
     /// Between the corner's panel and the output's edges, before scaling.
@@ -852,7 +946,7 @@ mod copy {
         ((dpi as f32 / 96.0 * AT_96_DPI * stretch * asked * steps).round() / steps).clamp(0.5, 4.0)
     }
 
-    static DRAWN: [Mutex<Option<Drawn>>; 3] = [const { Mutex::new(None) }; 3];
+    static DRAWN: [Mutex<Option<Drawn>>; 4] = [const { Mutex::new(None) }; 4];
 
     fn texel(format: DXGI_FORMAT) -> Option<Texel> {
         Some(match format {
@@ -923,7 +1017,7 @@ mod copy {
         };
         // SAFETY: the new mapped buffer holds pitch bytes for each row.
         unsafe { encode(picture, texel, data, pitch as usize) };
-        Some(Prepared { buffer, footprint, inset })
+        Some(Prepared { buffer, footprint, inset, clear: None })
     }
 
     pub(super) fn prepare_corner(panel: &Panel, output: Output) -> Option<Prepared> {
@@ -951,7 +1045,7 @@ mod copy {
         let buffers: Vec<ID3D12Resource> = PLACES
             .iter()
             .filter(|&&place| SLOTS[place as usize].shown.load(std::sync::atomic::Ordering::Acquire))
-            .filter_map(|&place| record_one(host, list, back, format, texel, width, height, place))
+            .flat_map(|&place| record_one(host, list, back, format, texel, width, height, place))
             .collect();
         (!buffers.is_empty()).then_some(buffers)
     }
@@ -967,11 +1061,16 @@ mod copy {
         width: u32,
         height: u32,
         place: Place,
-    ) -> Option<ID3D12Resource> {
+    ) -> Vec<ID3D12Resource> {
+        let mut held = Vec::new();
         let output = Output::new(place, width, height, format);
         if place == Place::Corner && perf::off_present() {
-            let ready = perf::drawn(output)?;
-            return record_prepared(list, back, width, height, place, &ready);
+            if let Some(ready) = perf::drawn(output)
+                && let Some(res) = record_prepared(host, list, back, format, width, height, place, &ready)
+            {
+                held.push(res);
+            }
+            return held;
         }
         let mut drawn = DRAWN[place as usize].lock().unwrap_or_else(|e| e.into_inner());
         if drawn.as_ref().is_some_and(|d| d.output != output) {
@@ -984,29 +1083,88 @@ mod copy {
                 (s > 0).then(|| Look::menu(s))
             }
             Place::Corner | Place::Top => corner_look(panel, output),
+            Place::Gauge => {
+                let look = Look::corner(gauge_scale(height));
+                let (w, h) = size(panel, &look);
+                (look.px(w + 2 * CORNER_INSET) <= width && look.px(h + 2 * CORNER_INSET) <= height).then_some(look)
+            }
         };
         if let Some((number, panel)) = changed_panel(place, d.number) {
             // An unrenderable replacement must not freeze the old panel.
             // Keep retrying transient upload failures on the next present.
             d.panel = None;
-            let look = look_of(&panel)?;
+            let Some(look) = look_of(&panel) else {
+                return held;
+            };
             let picture = raster(&panel, look);
             let inset = if place == Place::Middle { 0 } else { look.px(CORNER_INSET) };
-            d.panel = Some(prepare(host, &picture, format, texel, inset)?);
+            let clear = picture.alpha.is_some();
+            let texel = match (clear, texel) {
+                (false, texel) => texel,
+                (true, Texel::Rgba16f) => Texel::Rgba16f,
+                (true, _) => Texel::Rgba8,
+            };
+            let tex_format = match (clear, texel) {
+                (false, _) => format,
+                (true, Texel::Rgba16f) => DXGI_FORMAT_R16G16B16A16_FLOAT,
+                (true, _) => DXGI_FORMAT_R8G8B8A8_UNORM,
+            };
+            let Some(mut prepared) = prepare(host, &picture, tex_format, texel, inset) else {
+                return held;
+            };
+            if clear {
+                // Copied into its texture once, here; later lists draw from the texture.
+                let Some(texture) = texture(host, tex_format, picture.width, picture.height) else {
+                    return held;
+                };
+                let from = D3D12_TEXTURE_COPY_LOCATION {
+                    // SAFETY: a borrowed pointer the location never releases.
+                    pResource: unsafe { std::mem::transmute_copy(&prepared.buffer) },
+                    Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
+                    Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { PlacedFootprint: prepared.footprint },
+                };
+                let to = D3D12_TEXTURE_COPY_LOCATION {
+                    // SAFETY: as above.
+                    pResource: unsafe { std::mem::transmute_copy(&texture) },
+                    Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
+                    Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 },
+                };
+                // SAFETY: an open list; the texture is new, in the copy-destination
+                // state, and the upload buffer is kept until the list has run.
+                unsafe {
+                    list.CopyTextureRegion(&to, 0, 0, 0, &from, None);
+                    list.ResourceBarrier(&[crate::host::transition(
+                        &texture,
+                        D3D12_RESOURCE_STATE_COPY_DEST,
+                        D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                    )]);
+                }
+                held.push(prepared.buffer.clone());
+                prepared.clear = Some((texture, tex_format));
+            }
+            d.panel = Some(prepared);
             d.number = number;
         }
-        record_prepared(list, back, width, height, place, d.panel.as_ref()?)
+        if let Some(panel) = d.panel.as_ref()
+            && let Some(res) = record_prepared(host, list, back, format, width, height, place, panel)
+        {
+            held.push(res);
+        }
+        held
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn record_prepared(
+        host: &crate::host::Host,
         list: &ID3D12GraphicsCommandList,
         back: &ID3D12Resource,
+        format_back: DXGI_FORMAT,
         width: u32,
         height: u32,
         place: Place,
         panel: &Prepared,
     ) -> Option<ID3D12Resource> {
-        let Prepared { buffer, footprint, inset } = panel;
+        let Prepared { buffer, footprint, inset, clear } = panel;
         let inset = *inset;
         let f = footprint.Footprint;
         if f.Width + inset > width || f.Height + inset > height {
@@ -1016,7 +1174,41 @@ mod copy {
             Place::Middle => ((width - f.Width) / 2, (height - f.Height) / 2),
             Place::Corner => (inset, inset),
             Place::Top => ((width - f.Width) / 2, inset),
+            Place::Gauge => (width - f.Width - inset, height - f.Height - inset),
         };
+        if let Some((texture, viewed)) = clear {
+            // Drawn over the frame, blended by its alpha: the back buffer is
+            // a render target for the draw and a copy destination again after.
+            // SAFETY: an open list and the back buffer in the copy-destination state.
+            unsafe {
+                list.ResourceBarrier(&[crate::host::transition(
+                    back,
+                    D3D12_RESOURCE_STATE_COPY_DEST,
+                    D3D12_RESOURCE_STATE_RENDER_TARGET,
+                )]);
+            }
+            crate::planes::record_in(
+                host,
+                list,
+                back,
+                [width, height],
+                format_back,
+                texture,
+                *viewed,
+                true,
+                [x as i32, y as i32],
+                [f.Width, f.Height],
+            );
+            // SAFETY: as above.
+            unsafe {
+                list.ResourceBarrier(&[crate::host::transition(
+                    back,
+                    D3D12_RESOURCE_STATE_RENDER_TARGET,
+                    D3D12_RESOURCE_STATE_COPY_DEST,
+                )]);
+            }
+            return Some(texture.clone());
+        }
         let from = D3D12_TEXTURE_COPY_LOCATION {
             // SAFETY: a borrowed pointer the location never releases.
             pResource: unsafe { std::mem::transmute_copy(buffer) },
@@ -1060,11 +1252,12 @@ mod copy {
             assert_eq!(panel_scale(), 100);
             for (asked, kept) in [(50, 75), (75, 75), (125, 125), (200, 200), (900, 200), (100, 100)] {
                 ask_panel_scale(asked);
-                let [menu, corner, banner] = PLACES.map(output);
+                let [menu, corner, banner, gauge] = PLACES.map(output);
                 assert_eq!(corner.panel_percent, Some(kept));
                 assert_eq!(corner == original[1], kept == 100);
                 assert_eq!(menu, original[0]);
                 assert_eq!(banner, original[2]);
+                assert_eq!(gauge, original[3]);
             }
         }
 

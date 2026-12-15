@@ -15739,6 +15739,7 @@ impl Meter {
         self.plots.frame();
         crate::list::thin_frame(now);
         crate::overlay::perf::frame();
+        crate::speedometer::frame();
         crate::cardzones::frame();
         let elapsed = self.since.elapsed();
         if elapsed < std::time::Duration::from_secs(1) {

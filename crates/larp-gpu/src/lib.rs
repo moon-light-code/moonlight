@@ -16,6 +16,7 @@
 //! `present` (swap chain).
 
 mod submitzones;
+mod speedometer;
 mod submitahead;
 pub mod framewaits;
 #[cfg(feature = "aftermath")]
@@ -223,4 +224,65 @@ fn enabled_by_default(name: &str) -> bool {
         let value = value.trim();
         value == "0" || value.eq_ignore_ascii_case("off")
     })
+}
+
+static TITLE_IMAGE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Records where the title's main image is mapped, for what reads the
+/// title's globals (the speedometer, `LARP_SPEEDOMETER`).
+pub fn title_image_mapped(base: usize) {
+    TITLE_IMAGE.store(base, std::sync::atomic::Ordering::Release);
+}
+
+static BRAKE_HELD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Records whether the pad given to the title holds brake/reverse (its left
+/// trigger), for the speedometer's R.
+pub fn brake_held(held: bool) {
+    BRAKE_HELD.store(held, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The player's gearbox as Manual 6 last read it, for the speedometer.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GearboxShown {
+    /// The engaged gear as a driver counts it: 0 reverse, 1 first, and so on.
+    pub gear: u8,
+    /// Manual mode is on (the driver picks the gear).
+    pub manual: bool,
+    /// The engine's speed now and its top speed, in revolutions a minute.
+    pub rpm: u32,
+    pub redline_rpm: u32,
+    /// A downshift was refused (it would over-rev) a moment ago.
+    pub refused: bool,
+}
+
+/// How long a [`gearbox_shown`] reading stays good: the gearbox is read every
+/// physics step, so a reading this old is of a car no longer driven.
+const GEARBOX_FRESH: std::time::Duration = std::time::Duration::from_millis(500);
+
+static GEARBOX: std::sync::Mutex<Option<(GearboxShown, std::time::Instant)>> = std::sync::Mutex::new(None);
+
+/// Records the player's gearbox, as read in the title's gearbox update.
+pub fn gearbox_shown(shown: GearboxShown) {
+    *GEARBOX.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some((shown, std::time::Instant::now()));
+}
+
+/// The player's gearbox, if [`gearbox_shown`] has read it just now (not in an
+/// electric car, on a bicycle or train, or before the car is found).
+pub(crate) fn gearbox() -> Option<GearboxShown> {
+    let (shown, at) = (*GEARBOX.lock().unwrap_or_else(std::sync::PoisonError::into_inner))?;
+    (at.elapsed() < GEARBOX_FRESH).then_some(shown)
+}
+
+/// Whether brake/reverse is held ([`brake_held`]).
+pub(crate) fn brake() -> bool {
+    BRAKE_HELD.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Where the title's main image is mapped, once it is.
+pub(crate) fn title_image() -> Option<usize> {
+    match TITLE_IMAGE.load(std::sync::atomic::Ordering::Acquire) {
+        0 => None,
+        base => Some(base),
+    }
 }
