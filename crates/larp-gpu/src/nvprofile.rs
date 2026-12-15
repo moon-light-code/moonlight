@@ -10,11 +10,11 @@
 //! setting, the program added to it). Those steps are made here through
 //! NVAPI's driver settings calls, before the host device is made:
 //!
-//! - The profile is the one the driver has for this program's path
+//! - The profile is the one the driver has for this executable name
 //!   (`NvAPI_DRS_FindApplicationByName`): one a user made by hand is kept
-//!   and used. With none, the program's file name is put into a profile of
-//!   our own ([`PROFILE`]), made if it is not there, so a renamed program
-//!   gets its own entry in the same profile.
+//!   and used. With none, the executable name is put into a profile of our
+//!   own ([`PROFILE`]), made if it is not there, so a renamed program gets
+//!   its own entry in the same profile.
 //! - The bit is added to the value the profile has, and the database is
 //!   saved only when the profile or the value changed: every start after
 //!   the first reads and writes nothing more.
@@ -257,8 +257,7 @@ fn ok(status: i32, call: &str) -> Result<(), Refused> {
 fn write(api: &Api) -> Result<Done, Refused> {
     let path = std::env::current_exe().map_err(|e| format!("the program's path: {e}"))?;
     let file = path.file_name().and_then(|n| n.to_str()).ok_or("the program's file name is not text")?;
-    let mut full = path.to_str().and_then(text).ok_or("the program's path does not fit an NVAPI string")?;
-    let name = text(file).ok_or("the program's file name does not fit an NVAPI string")?;
+    let mut name = text(file).ok_or("the program's file name does not fit an NVAPI string")?;
 
     let mut handle: Handle = std::ptr::null_mut();
     // SAFETY: an out pointer for the session's handle.
@@ -275,7 +274,7 @@ fn write(api: &Api) -> Result<Done, Refused> {
     // SAFETY: the session, a terminated string of NVAPI's length, and out
     // pointers for the profile and the application's record.
     let found =
-        unsafe { (api.find_application_by_name)(session.handle, full.as_mut_ptr(), &mut profile, &mut *application) };
+        unsafe { (api.find_application_by_name)(session.handle, name.as_mut_ptr(), &mut profile, &mut *application) };
     let added = found == EXECUTABLE_NOT_FOUND;
     if added {
         let mut ours = text(PROFILE).expect("a short name");
