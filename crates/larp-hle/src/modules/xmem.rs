@@ -787,6 +787,37 @@ fn physical() -> MutexGuard<'static, Physical> {
     PHYSICAL.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+fn commit_reserved_section(handle: HANDLE, size: usize) -> std::io::Result<()> {
+    let process = unsafe { GetCurrentProcess() };
+    let view = unsafe {
+        MapViewOfFile3(
+            handle,
+            process,
+            std::ptr::null(),
+            0,
+            size,
+            0,
+            PAGE_READWRITE,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    if view.Value.is_null() {
+        return Err(std::io::Error::last_os_error());
+    }
+    let committed = unsafe { VirtualAlloc(view.Value, size, MEM_COMMIT, PAGE_READWRITE) };
+    let result = if committed.is_null() {
+        Err(std::io::Error::last_os_error())
+    } else {
+        Ok(())
+    };
+    if unsafe { UnmapViewOfFile2(process, view, 0) } == 0 {
+        let error = std::io::Error::last_os_error();
+        tracing::warn!(size, %error, "physical pages: could not release temporary view");
+    }
+    result
+}
+
 /// `count` is in and out (pages wanted, pages given); all or nothing here.
 pub extern "system" fn XMemAllocatePhysicalPages(
     flags: u64,
@@ -821,9 +852,20 @@ pub extern "system" fn XMemAllocatePhysicalPages(
         }
     };
     let pool = n == ALIAS_POOL_PAGES.load(std::sync::atomic::Ordering::Relaxed);
-    let mut handle = if pool { make(SEC_RESERVE) } else { make(SEC_COMMIT) };
-    let whole = !pool && !handle.is_null();
-    if !whole && !pool {
+    let reserved = pool || larp_gpu::on_wine();
+    let mut handle = make(if reserved { SEC_RESERVE } else { SEC_COMMIT });
+    let whole = if pool || handle.is_null() {
+        false
+    } else if reserved {
+        commit_reserved_section(handle, size)
+            .inspect_err(|error| {
+                tracing::warn!(n, %error, "physical pages: committing reserved section on demand");
+            })
+            .is_ok()
+    } else {
+        true
+    };
+    if handle.is_null() && !reserved {
         let error = std::io::Error::last_os_error();
         tracing::warn!(
             n,
@@ -841,6 +883,7 @@ pub extern "system" fn XMemAllocatePhysicalPages(
     }
     tracing::debug!(
         n,
+        whole,
         flags = format_args!("{flags:#x}"),
         "XMemAllocatePhysicalPages: allocated"
     );
