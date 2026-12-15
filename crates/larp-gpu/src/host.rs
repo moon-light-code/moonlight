@@ -16311,6 +16311,24 @@ impl Host {
                 None
             };
             let copy_src = sl_warped.as_ref().or(direct_warped.as_ref()).unwrap_or(texture);
+            // Grade only a shader-readable, unwarped SDR scene. Restore its
+            // layout before the usual copy-source bracket for captures.
+            let mut graded = false;
+            if !xefg && sl_warped.is_none() && direct_warped.is_none()
+                && let Some(saturation) = crate::planes::scene_saturation(format)
+                && texture.GetDesc().Flags.0 & D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE.0 == 0
+            {
+                let (begin, end) = crate::barriers::bracket(shown, crate::barriers::ACCESS_SHADER_RESOURCE);
+                crate::barriers::record_textures(list, &begin);
+                to(&mut state, D3D12_RESOURCE_STATE_RENDER_TARGET);
+                graded = crate::planes::record_color(
+                    self, list, &back, size, format, texture, format, false, saturation,
+                );
+                crate::barriers::record_textures(list, &end);
+                if !graded {
+                    to(&mut state, D3D12_RESOURCE_STATE_COPY_DEST);
+                }
+            }
             let (mut read, mut unread) = crate::barriers::bracket(shown, crate::barriers::ACCESS_COPY_SOURCE);
             for plane in &over {
                 let (there, from) = crate::barriers::bracket(plane.0, crate::barriers::ACCESS_SHADER_RESOURCE);
@@ -16318,7 +16336,9 @@ impl Host {
                 unread.extend(from);
             }
             crate::barriers::record_textures(list, &read);
-            list.CopyResource(&back, copy_src);
+            if !graded {
+                list.CopyResource(&back, copy_src);
+            }
             if let Some(ref w) = sl_warped {
                 copy.hold(Box::new(w.clone()));
             }
@@ -16328,14 +16348,16 @@ impl Host {
                 }
             }
             if drawn {
-                to(&mut state, D3D12_RESOURCE_STATE_RENDER_TARGET);
+                if !graded {
+                    to(&mut state, D3D12_RESOURCE_STATE_RENDER_TARGET);
+                }
                 for plane in &over {
                     crate::planes::record(self, list, &back, size, format, &plane.0.texture, plane.1, true);
                 }
             }
             let capture = crate::capture::wanted(frame)
                 .then(|| {
-                    if drawn && !crate::capture::scene_only() {
+                    if (drawn || graded) && !crate::capture::scene_only() {
                         to(&mut state, D3D12_RESOURCE_STATE_COPY_SOURCE);
                         crate::capture::read_back(&self.device, list, &back)
                     } else {

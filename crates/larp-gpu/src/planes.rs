@@ -33,6 +33,7 @@ SamplerState stretch : register(s0);
 cbuffer Params : register(b0) {
     float paper_white_nits;
     uint flags;
+    float saturation;
 };
 struct Corner {
     float4 at : SV_Position;
@@ -51,6 +52,10 @@ float3 linear_to_pq(float3 nits) {
 }
 float4 texel(Corner c) : SV_Target {
     float4 col = plane.Sample(stretch, c.uv);
+    if (saturation != 1.0) {
+        float luma = dot(col.rgb, float3(0.2126, 0.7152, 0.0722));
+        col.rgb = saturate(lerp(luma.xxx, col.rgb, saturation));
+    }
     // flags & 2: SDR UI plane over HDR10 PQ back buffer (un-premultiply before sRGB->PQ, then re-premultiply)
     if ((flags & 2u) != 0u) {
         float alpha = saturate(col.a);
@@ -126,7 +131,7 @@ impl Pass {
                     Constants: D3D12_ROOT_CONSTANTS {
                         ShaderRegister: 0,
                         RegisterSpace: 0,
-                        Num32BitValues: 2,
+                        Num32BitValues: 3,
                     },
                 },
                 ShaderVisibility: D3D12_SHADER_VISIBILITY_PIXEL,
@@ -257,6 +262,47 @@ pub(crate) fn record(
     viewed: DXGI_FORMAT,
     blend: bool,
 ) -> bool {
+    record_color(host, list, back, size, format, plane, viewed, blend, 1.0)
+}
+
+fn parse_saturation(raw: Option<&str>) -> f32 {
+    raw.and_then(|s| s.trim().parse::<f32>().ok())
+        .filter(|value| value.is_finite())
+        .unwrap_or(1.0)
+        .clamp(0.0, 2.0)
+}
+
+/// Only standard 8-bit SDR scenes can use this display-space adjustment.
+pub(crate) fn scene_saturation(format: DXGI_FORMAT) -> Option<f32> {
+    static VALUE: OnceLock<f32> = OnceLock::new();
+    let value = *VALUE.get_or_init(|| parse_saturation(std::env::var("LARP_SATURATION").ok().as_deref()));
+    (value != 1.0
+        && (format == DXGI_FORMAT_R8G8B8A8_UNORM || format == DXGI_FORMAT_B8G8R8A8_UNORM)
+        && !crate::hdr::hdr_active())
+        .then_some(value)
+}
+
+#[test]
+fn saturation_is_bounded_and_neutral_by_default() {
+    for s in [None, Some("NaN"), Some("inf"), Some("bad")] {
+        assert_eq!(parse_saturation(s), 1.0);
+    }
+    assert_eq!(parse_saturation(Some("-2")), 0.0);
+    assert_eq!(parse_saturation(Some(" 1.25 ")), 1.25);
+    assert_eq!(parse_saturation(Some("3")), 2.0);
+}
+
+pub(crate) fn record_color(
+    host: &crate::host::Host,
+    list: &ID3D12GraphicsCommandList,
+    back: &ID3D12Resource,
+    size: [u32; 2],
+    format: DXGI_FORMAT,
+    plane: &ID3D12Resource,
+    viewed: DXGI_FORMAT,
+    blend: bool,
+    saturation: f32,
+) -> bool {
     let Some(pass) = pass(&host.device) else { return false };
     let Some(pipeline) = pass.pipeline(&host.device, format, blend) else { return false };
     let slot = pass.next.fetch_add(1, Ordering::Relaxed) % VIEWS;
@@ -282,7 +328,7 @@ pub(crate) fn record(
         list.SetGraphicsRootDescriptorTable(0, gpu);
         let hdr = crate::hdr::hdr_active();
         let flags: u32 = if hdr && blend { 2 } else if hdr { 1 } else { 0 };
-        let constants = [crate::hdr::paper_white().to_bits(), flags];
+        let constants = [crate::hdr::paper_white().to_bits(), flags, saturation.to_bits()];
         list.SetGraphicsRoot32BitConstants(1, constants.len() as u32, constants.as_ptr().cast(), 0);
         list.OMSetRenderTargets(1, Some(&target), false, None);
         list.RSSetViewports(&[D3D12_VIEWPORT {

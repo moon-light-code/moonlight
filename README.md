@@ -151,6 +151,10 @@ In **Settings → Graphics → Post-Processing & Screen Effects** (also in `sett
 
 All five shader/hook toggles default to **On** (leaving the title's look and full shader cache untouched until toggled off).
 
+## SDR color
+
+Set `LARP_SATURATION=1.15` before starting the game for slightly richer colors. Values range from 0 (grayscale) to 2, with 1 (unchanged) as the default. Restart to apply. The filter runs on the standard 8-bit SDR presentation path before separate UI planes. A HUD already baked into the scene will also change. HDR, warped frames and dedicated frame-generation paths can bypass this filter.
+
 ## Performance
 
 Measured on an **RTX 3070 8 GB** + **Ryzen 5 7600 (6C/12T)**, Xbox Series S preset, **1920×1080**, **DLSS Quality (Preset K)**, **Hardware Ray Tracing ON**, **Native / Frame Generation OFF**, 8 subrender workers, warm caches:
