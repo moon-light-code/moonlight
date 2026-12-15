@@ -18,6 +18,10 @@
 //! boundary before it makes the renderer's resources again
 //! (`larp_game::settings::When::Reset`).
 //!
+//! The same way, once the world draws, the HDR black level is given one
+//! step off for a frame and then back, so the title's HDR picture takes its
+//! HDR settings at a start where it would not (`hdr_step`).
+//!
 //! An option the title takes only at its start (the output size) is given
 //! at the launch by its environment variable and is in neither the file nor
 //! the menu (`larp_game::settings::Setting::at_launch`).
@@ -27,7 +31,7 @@ mod menu;
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 
 use larp_game::hooks::SettingsManager;
 use larp_game::settings::{BLOCK_SIZE, Kind, SETTINGS, ScreenEffect, Setting, Target, When, size, size_of};
@@ -286,6 +290,7 @@ fn env(s: &Setting) -> Option<(String, f64)> {
         Target::DrawScale => parse_scale_env(&text, 0.20, 1.50),
         Target::CrowdDensity | Target::TrafficDensity => parse_scale_env(&text, 0.0, 1.50),
         Target::PanelScale => parse_panel_scale_env(&text),
+        Target::HdrPaperWhite => larp_gpu::hdr::parse_paper_white(&text).map(f64::from),
     };
     match value {
         Some(v) => Some((text.trim().to_owned(), v)),
@@ -339,6 +344,7 @@ fn ours(target: Target, value: Option<f64>) {
         // Borderless fullscreen by default unless windowed is chosen.
         Target::DisplayMode => larp_gpu::ask_display_mode(value.is_none_or(|v| v >= 0.5)),
         Target::Hdr => larp_gpu::hdr::ask_hdr(value.is_some_and(|v| v >= 0.5)),
+        Target::HdrPaperWhite => larp_gpu::hdr::ask_paper_white(value.map(|v| v as f32)),
         Target::CrowdDensity => crate::population::set_crowd(value.map(|v| v as f32)),
         Target::TrafficDensity => crate::population::set_traffic(value.map(|v| v as f32)),
         Target::RainFix => RAIN_FIX.store(value.map_or(0, |v| if v == 0.0 { 1 } else { 2 }), Ordering::Relaxed),
@@ -365,7 +371,7 @@ fn ours_status(target: Target) -> String {
         Target::FrameGenerator => larp_gpu::dlssfg::status(),
         Target::TextureDetail => larp_gpu::cardmem::texture_drop_status(),
         Target::DisplayMode => larp_gpu::display_mode_status(),
-        Target::Hdr => larp_gpu::hdr::status(),
+        Target::Hdr | Target::HdrPaperWhite => larp_gpu::hdr::status(),
         Target::CrowdDensity => crate::population::crowd_status(),
         Target::TrafficDensity => crate::population::traffic_status(),
         Target::FirstPerson
@@ -784,6 +790,7 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             | Target::ScreenEffect(_)
             | Target::DisplayMode
             | Target::Hdr
+            | Target::HdrPaperWhite
             | Target::DrawScale
             | Target::CrowdDensity
             | Target::TrafficDensity
@@ -826,6 +833,7 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             | Target::ScreenEffect(_)
             | Target::DisplayMode
             | Target::Hdr
+            | Target::HdrPaperWhite
             | Target::DrawScale
             | Target::CrowdDensity
             | Target::TrafficDensity
@@ -960,6 +968,26 @@ pub unsafe fn applying(block: *mut u8) {
     }
     // SAFETY: the caller's block, writable.
     unsafe { ui_layout(block, first) };
+    if HDR_STEP.load(Ordering::Acquire) == STEP_GIVEN {
+        if let Some(at) = black_level_at() {
+            // SAFETY: the caller's block, writable; a field of the table.
+            let level = unsafe { read(block, at, Kind::U32) as u32 };
+            let from = STEP_FROM.load(Ordering::Relaxed);
+            if let Some(to) = keep_hdr_step(level, from) {
+                // The apply of our step: our own black level, if set, would undo it.
+                // SAFETY: the caller's block, writable; a field of the table.
+                unsafe { write(block, at, Kind::U32, f64::from(to)) };
+                HDR_STEP.store(STEP_BACK, Ordering::Release);
+            } else {
+                HDR_STEP.store(STEP_DONE, Ordering::Release);
+                println!(
+                    "settings       HDR refresh left the title's changed black level ({level}) alone"
+                );
+            }
+        } else {
+            HDR_STEP.store(STEP_DONE, Ordering::Release);
+        }
+    }
     if first {
         println!(
             "settings       the title's first settings apply: {}",
@@ -1156,6 +1184,10 @@ pub unsafe fn updating(manager: usize) {
 pub unsafe fn asking(manager: usize) {
     #[cfg(feature = "diagnostics")]
     count::asked();
+    if HDR_STEP.load(Ordering::Acquire) != STEP_DONE {
+        // SAFETY: the caller's.
+        unsafe { hdr_step(manager) };
+    }
     if !QUEUED.load(Ordering::Acquire) {
         return;
     }
@@ -1253,6 +1285,172 @@ pub unsafe fn asking(manager: usize) {
     drop(copy);
 }
 
+/// Where the one-frame step of the title's HDR black level stands
+/// ([`hdr_step`]).
+static HDR_STEP: AtomicU8 = AtomicU8::new(STEP_WAITING);
+/// For the world to draw.
+const STEP_WAITING: u8 = 0;
+/// Given with the level one step off; [`applying`] keeps the step.
+const STEP_GIVEN: u8 = 1;
+/// Applied; the level goes back at the next frame.
+const STEP_BACK: u8 = 2;
+const STEP_DONE: u8 = 3;
+/// The black level the step went from.
+static STEP_FROM: AtomicU32 = AtomicU32::new(0);
+
+#[derive(Debug, PartialEq, Eq)]
+enum PendingHdrStep {
+    Applied,
+    Restore(u32),
+    Changed(u32),
+    NotApplied(u32),
+}
+
+fn pending_hdr_step(step: u8, level: u32, from: u32) -> PendingHdrStep {
+    let to = stepped(from);
+    match (step, level) {
+        (STEP_GIVEN, level) if level == to => PendingHdrStep::Applied,
+        (STEP_GIVEN, level) if level == from => PendingHdrStep::NotApplied(level),
+        (STEP_GIVEN, level) => PendingHdrStep::Changed(level),
+        (STEP_BACK, level) if level == to => PendingHdrStep::Restore(from),
+        (STEP_BACK, level) => PendingHdrStep::Changed(level),
+        _ => PendingHdrStep::NotApplied(level),
+    }
+}
+
+fn keep_hdr_step(level: u32, from: u32) -> Option<u32> {
+    let to = stepped(from);
+    (level == from || level == to).then_some(to)
+}
+
+/// At some starts the title's HDR picture does not follow its HDR
+/// settings: at 4 of 9 test starts it stayed darker (median about 33 nits
+/// instead of 52, highlights no brighter than about 700 nits whatever the
+/// peak brightness) until one of them changed, in its menu or ours. A set
+/// of the same values the title takes as no change, and our own value put
+/// back at the apply undoes a change of an option the settings file sets.
+/// So once the world has drawn for two seconds, the black level goes one
+/// step off for a frame and back, kept off at the apply ([`applying`]); in
+/// the tests that brought the picture to its settings at once.
+///
+/// # Safety
+/// As [`asking`].
+unsafe fn hdr_step(manager: usize) {
+    let step = HDR_STEP.load(Ordering::Acquire);
+    if step == STEP_DONE {
+        return;
+    }
+    if step == STEP_WAITING && !world_drawn() {
+        return;
+    }
+    let Some(at) = black_level_at() else {
+        HDR_STEP.store(STEP_DONE, Ordering::Release);
+        return;
+    };
+    if step == STEP_WAITING && !larp_gpu::hdr::hdr_active() {
+        HDR_STEP.store(STEP_DONE, Ordering::Release);
+        return;
+    }
+    let Some(m) = state().as_ref().and_then(|s| s.manager) else {
+        return;
+    };
+    // SAFETY: the manager's flag bytes (the caller; offsets of the table).
+    let busy = unsafe {
+        ((manager + m.pending_flag_at) as *const u8).read() != 0
+            || ((manager + m.restart_flag_at) as *const u8).read() != 0
+    };
+    if busy {
+        return;
+    }
+    let mut copy = vec![0u128; BLOCK_SIZE.div_ceil(16)];
+    let block = copy.as_mut_ptr().cast::<u8>();
+    // SAFETY: the manager's current block, BLOCK_SIZE bytes, as in `asking`.
+    unsafe {
+        std::ptr::copy_nonoverlapping((manager + m.current_at) as *const u8, block, BLOCK_SIZE)
+    };
+    // SAFETY: our copy.
+    let level = unsafe { read(block, at, Kind::U32) } as u32;
+    let from = STEP_FROM.load(Ordering::Relaxed);
+    let to = if step == STEP_WAITING {
+        STEP_FROM.store(level, Ordering::Relaxed);
+        HDR_STEP.store(STEP_GIVEN, Ordering::Release);
+        stepped(level)
+    } else {
+        match pending_hdr_step(step, level, from) {
+            PendingHdrStep::Applied => {
+                // The apply hook did not run, but the title now holds our
+                // temporary value. Restore it on the next settings pass.
+                HDR_STEP.store(STEP_BACK, Ordering::Release);
+                println!(
+                    "settings       HDR refresh apply was observed; restoring on the next pass"
+                );
+                return;
+            }
+            PendingHdrStep::Restore(value) => {
+                HDR_STEP.store(STEP_DONE, Ordering::Release);
+                value
+            }
+            PendingHdrStep::Changed(value) => {
+                HDR_STEP.store(STEP_DONE, Ordering::Release);
+                println!(
+                    "settings       HDR refresh kept the title's changed black level ({value})"
+                );
+                return;
+            }
+            PendingHdrStep::NotApplied(value) => {
+                HDR_STEP.store(STEP_DONE, Ordering::Release);
+                println!("settings       HDR refresh was not applied; keeping black level {value}");
+                return;
+            }
+        }
+    };
+    // SAFETY: our copy.
+    unsafe { write(block, at, Kind::U32, f64::from(to)) };
+    // SAFETY: as in `asking`.
+    let changed = unsafe {
+        let vtable = *(manager as *const usize);
+        let set: extern "system" fn(usize, usize) -> u8 =
+            std::mem::transmute(*((vtable + m.set_slot) as *const usize));
+        set(manager, block as usize)
+    };
+    if changed & 1 == 0 {
+        // Nothing pending, so no apply comes.
+        HDR_STEP.store(STEP_DONE, Ordering::Release);
+    }
+    println!(
+        "settings       the title's HDR picture: black level {level} -> {to} {}{}",
+        if step == STEP_WAITING {
+            "for a frame, so the picture takes its HDR settings"
+        } else {
+            "(back)"
+        },
+        if changed & 1 != 0 {
+            ""
+        } else {
+            "; it took no change"
+        }
+    );
+    drop(copy);
+}
+
+/// The black level one step off, within 0 to 100.
+fn stepped(level: u32) -> u32 {
+    if level < 100 { level + 1 } else { level - 1 }
+}
+
+/// Where the title's settings block holds its HDR black level.
+fn black_level_at() -> Option<usize> {
+    SETTINGS.iter().find(|s| s.key == "hdr_black_level").and_then(|s| match s.target {
+        Target::Field { at, .. } => Some(at),
+        _ => None,
+    })
+}
+
+/// Whether the title has drawn its world for two seconds without a break.
+fn world_drawn() -> bool {
+    larp_gpu::world_drawn_for().is_some_and(|t| t >= std::time::Duration::from_secs(2))
+}
+
 /// The calling thread, for the log.
 fn thread() -> String {
     // SAFETY: a plain query.
@@ -1262,6 +1460,39 @@ fn thread() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hdr_refresh_preserves_changes_and_recovers_when_apply_is_missing() {
+        assert_eq!(keep_hdr_step(50, 50), Some(51));
+        assert_eq!(keep_hdr_step(51, 50), Some(51));
+        assert_eq!(keep_hdr_step(55, 50), None);
+        assert_eq!(keep_hdr_step(100, 100), Some(99));
+
+        assert_eq!(
+            pending_hdr_step(STEP_GIVEN, 50, 50),
+            PendingHdrStep::NotApplied(50)
+        );
+        assert_eq!(
+            pending_hdr_step(STEP_GIVEN, 51, 50),
+            PendingHdrStep::Applied
+        );
+        assert_eq!(
+            pending_hdr_step(STEP_GIVEN, 55, 50),
+            PendingHdrStep::Changed(55)
+        );
+        assert_eq!(
+            pending_hdr_step(STEP_BACK, 51, 50),
+            PendingHdrStep::Restore(50)
+        );
+        assert_eq!(
+            pending_hdr_step(STEP_BACK, 55, 50),
+            PendingHdrStep::Changed(55)
+        );
+        assert_eq!(
+            pending_hdr_step(STEP_BACK, 99, 100),
+            PendingHdrStep::Restore(100)
+        );
+    }
 
     #[test]
     fn frame_rate_uses_the_effective_setting_and_keeps_the_title_default_separate() {
@@ -1406,6 +1637,21 @@ mod tests {
         press(TOGGLE);
         assert_eq!(first_person_fov(), Some(91.0));
         fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn hdr_paper_white_setting_reaches_the_hud_at_once() {
+        let def = SETTINGS.iter().find(|d| d.target == Target::HdrPaperWhite).unwrap();
+        assert!(file::default_text().contains("hdr_paper_white = default\n"));
+        assert_eq!(parse(def, "190"), None);
+        if std::env::var_os("LARP_HDR_PAPER_WHITE").is_some() || std::env::var_os("DARNER_HDR_PAPER_WHITE").is_some() {
+            return;
+        }
+        for (text, nits) in [("203", 203.0), ("80", 80.0), ("default", 150.0)] {
+            let pick = parse(def, text).unwrap();
+            ours(def.target, pick.map(|i| def.choices[i].value));
+            assert_eq!(larp_gpu::hdr::paper_white(), nits, "{text}");
+        }
     }
 
     #[test]

@@ -3,6 +3,7 @@ import {
   allowsNative,
   automaticSwitchOptions,
   fovSlider,
+  hdrSliderFields,
   percentageKeys,
   percentageSlider,
   friendlyDescriptions,
@@ -287,6 +288,9 @@ function getFieldDimState(key: string): { disabled: boolean; offHint?: string } 
     if (fgOff) return { disabled: true, offHint: t('Turn on Frame Generation above to use MFG-Unlocker.') }
     if (gen === 'fsr' || gen === 'xess') return { disabled: true, offHint: t('Only used with DLSS Frame Generation.') }
   }
+  if (hdrSliderFields.includes(key) && settingValue('hdr') !== 'on') {
+    return { disabled: true, offHint: t('Turn on HDR10 above to adjust this.') }
+  }
   return { disabled: false }
 }
 
@@ -322,6 +326,13 @@ function formatSliderReadout(
   }
   if (key === 'first_person_fov') {
     return fovSlider(state.definitions.get(key)?.choices ?? [], val, t('Default'))
+  }
+  if (hdrSliderFields.includes(key)) {
+    const def = state.definitions.get(key)
+    const nits = key === 'hdr_peak_brightness' || key === 'hdr_paper_white'
+    const format = (choice: string) => nits ? t('{0} nits', choice) : choice
+    const defaultLabel = def?.defaultDetail ? t('Auto ({0})', format(def.defaultDetail)) : t('Default')
+    return fovSlider(def?.choices ?? [], val, defaultLabel, format)
   }
   if (key === 'upscaler_sharpening') {
     const steps = ['off', '0.1', '0.2', '0.3', '0.4', '0.5', '0.6', '0.7', '0.8', '0.9', '1']
@@ -431,7 +442,7 @@ function renderTitleSettingRow(def: Definition): string {
   let controlHtml = ''
   let cellClass = 'setting-control-cell'
 
-  if (!isRes && (def.key === 'upscaler_sharpening' || def.key === 'gamma' || def.key === 'first_person_fov' || percentageKeys.has(def.key))) {
+  if (!isRes && (def.key === 'upscaler_sharpening' || def.key === 'gamma' || def.key === 'first_person_fov' || hdrSliderFields.includes(def.key) || percentageKeys.has(def.key))) {
     const sl = formatSliderReadout(def.key, current)
     controlHtml = `
       <div class="slider-control">
