@@ -1,4 +1,8 @@
 export default {
+  "2/2 · Preparing recorded PSOs": "2/2 · Kayıtlı PSO hazırlanıyor",
+  "Workers: {0}": "{0} iş parçacığı",
+  "Compiled": "Derlenen",
+  "No recorded PSOs yet. Play once, then prepare again.": "Kayıtlı PSO yok. Oyunu çalıştırıp tekrar hazırlayın.",
   "Apply FSR preset": "FSR ön ayarını uygula",
   "Check setup again after changing the runner or paths.": "Uyumluluk katmanını veya yolları değiştirdikten sonra kurulumu yeniden kontrol edin.",
   "Check the runner in System before playing.": "Oynamadan önce Sistem sekmesinden uyumluluk katmanını kontrol edin.",

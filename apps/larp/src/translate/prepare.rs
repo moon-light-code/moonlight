@@ -20,7 +20,7 @@ pub enum PrepareMode {
     Fast,
     /// Also warm compute and shaders from previously drawn graphics pipelines.
     Balanced,
-    /// Request a host pipeline for every successfully translated shader.
+    /// Check each shader, then warm recorded gameplay pipelines on hardware.
     Full,
 }
 
@@ -430,8 +430,18 @@ fn preparation_device<H>(
     open_host(pipelines, make_device)
 }
 
+fn preparation_threads(mode: PrepareMode, jobs: Option<usize>, logical: usize, amd: bool) -> usize {
+    if mode == PrepareMode::Full && !amd && jobs.is_none() {
+        // The queue still gates admission on current commit and physical memory.
+        logical.max(1)
+    } else {
+        worker_threads(jobs, logical, mode != PrepareMode::Fast, amd, |n| n).min(logical.max(24))
+    }
+}
+
 pub fn prepare_shaders(paths: Vec<PathBuf>, mode: PrepareMode, jobs: Option<usize>) -> Result<()> {
     let failures_before = larp_gpu::shader_cache::store_failures();
+    #[cfg(feature = "diagnostics")]
     let pipelines = mode != PrepareMode::Fast;
     let paths = crate::default_paths(paths)?;
     let cfg = larp_core::Config::load()?;
@@ -463,7 +473,10 @@ pub fn prepare_shaders(paths: Vec<PathBuf>, mode: PrepareMode, jobs: Option<usiz
     // This pool starts before discovery, so unlike a batch it cannot cap
     // an excessive --jobs value by the number of containers in advance.
     let amd = emit::host_is_amd();
-    let threads = worker_threads(jobs, logical, pipelines, amd, |n| n).min(logical.max(24));
+    let threads = preparation_threads(mode, jobs, logical, amd);
+    if mode == PrepareMode::Full && std::env::var_os("LARP_WARP").is_none_or(|value| value != "1") {
+        println!("PREPARE_WORKERS {threads}");
+    }
     let slots = || larp_gpu::pipeline::compile_budget(threads);
     let queue = Queue::default();
     let stats = Mutex::new(Stats::default());
@@ -581,6 +594,9 @@ pub fn prepare_shaders(paths: Vec<PathBuf>, mode: PrepareMode, jobs: Option<usiz
         s.pipelines,
         s.skipped,
     );
+    if mode == PrepareMode::Full {
+        larp_gpu::pipeline::prepare_full_history(threads).map_err(anyhow::Error::msg)?;
+    }
     for line in s.skipped_reasons.lines() {
         println!("{line}");
     }
@@ -617,6 +633,14 @@ mod tests {
             let error = preparation_device::<()>(mode, no_probe, || Err(message.into())).unwrap_err();
             assert_eq!(error.to_string(), message);
         }
+    }
+
+    #[test]
+    fn full_uses_logical_processors_but_preserves_explicit_and_amd_limits() {
+        assert_eq!(preparation_threads(PrepareMode::Full, None, 32, false), 32);
+        assert_eq!(preparation_threads(PrepareMode::Full, Some(3), 32, false), 3);
+        assert_eq!(preparation_threads(PrepareMode::Full, None, 32, true), 8);
+        assert_eq!(preparation_threads(PrepareMode::Balanced, None, 16, false), 12);
     }
 
     #[test]

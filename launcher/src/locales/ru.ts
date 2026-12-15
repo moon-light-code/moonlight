@@ -1,5 +1,9 @@
 // English keys are also the fallback strings used by the launcher.
 export default {
+  "2/2 · Preparing recorded PSOs": "2/2 · Подготовка записанных PSO",
+  "Workers: {0}": "Потоков: {0}",
+  "Compiled": "Скомпилировано",
+  "No recorded PSOs yet. Play once, then prepare again.": "Нет записанных PSO. Запустите игру, затем повторите подготовку.",
   "Apply FSR preset": "Применить профиль FSR",
   "Check setup again after changing the runner or paths.": "Проверьте конфигурацию снова после смены слоя совместимости или путей.",
   "Check the runner in System before playing.": "Проверьте слой совместимости в разделе «Система» перед игрой.",

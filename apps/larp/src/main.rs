@@ -188,10 +188,15 @@ enum Command {
         /// Choose offline preparation. Without either flag, only translate shaders.
         #[arg(long, value_enum)]
         prepare_mode: Option<translate::PrepareMode>,
-        /// Worker threads. Pipeline checks default to 3/4 of logical CPUs,
-        /// capped at 24 (8 on AMD). Low memory can reduce concurrency.
+        /// Full uses all logical CPUs by default on non-AMD hardware and
+        /// replays recorded PSOs. AMD limits and memory throttling still apply.
         #[arg(long)]
         jobs: Option<usize>,
+    },
+    /// Warm recorded title pipelines without mapping or running a title.
+    PrepareRecordedPipelines {
+        #[arg(long)]
+        settings: PathBuf,
     },
     /// Prepare, map and bind a title executable; with --execute, run it.
     Run {
@@ -327,6 +332,18 @@ fn main() -> Result<()> {
             larp_loader::report_unhandled_crashes();
             let mode = prepare_mode.unwrap_or(if pipelines { PrepareMode::Full } else { PrepareMode::Fast });
             translate::prepare_shaders(paths, mode, jobs)
+        }
+        Command::PrepareRecordedPipelines { settings } => {
+            anyhow::ensure!(settings.is_file(), "settings file missing");
+            std::fs::read_to_string(&settings)?;
+            let cfg = larp_core::Config::load()?;
+            larp_hle::console::set(larp_hle::console::Console::SeriesX);
+            larp_hle::modules::d3d12x::use_shader_cache(cfg.cache_subdir("shaders")?);
+            larp_hle::modules::d3d12x::shader_replace::open().map_err(anyhow::Error::msg)?;
+            larp_hle::settings::load(settings);
+            larp_gpu::require_gameplay_device().map_err(anyhow::Error::msg)?;
+            larp_hle::modules::d3d12x::prepare_host_for_cache().map_err(anyhow::Error::msg)?;
+            larp_gpu::pipeline::prepare_recorded_pipelines().map_err(anyhow::Error::msg)
         }
         Command::Run {
             exe,

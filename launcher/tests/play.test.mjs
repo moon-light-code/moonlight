@@ -131,6 +131,26 @@ test('cancelling, failure, compatibility, incomplete output and changed paths ne
   }
 })
 
+test('Full progress changes denominator from shaders to recorded PSOs', () => {
+  const s = fixture()
+  s.process = { kind: 'shaders', active: true, done: 100, total: 100 }
+  for (const key of ['shader-msg', 'shader-pct', 'shader-c-pipelines', 'shader-c-cached', 'shader-counter-label']) {
+    s.elements[key] = {}
+  }
+  s.shaderStats.ingest('PREPARE_WORKERS 24')
+  s.updateShaderDrawer()
+  assert.match(s.elements['shader-msg'].textContent, /Workers: 24/)
+  s.shaderStats.ingest('PSO_LISTING')
+  s.updateShaderDrawer()
+  assert.equal(s.elements['shader-pct'].textContent, '…')
+  s.shaderStats.ingest('PSO_PROGRESS 5 20 3 2 1')
+  s.updateShaderDrawer()
+  assert.match(s.elements['shader-msg'].textContent, /2\/2.*PSO.*1/)
+  assert.equal(s.elements['shader-pct'].textContent, '25%')
+  assert.equal(s.elements['shader-c-pipelines'].textContent, '2')
+  assert.equal(s.elements['shader-c-cached'].textContent, '3')
+})
+
 test('footer has no idle status, can cancel with missing data, and estimates remaining time off Play', () => {
   const s = fixture()
   assert.equal(s.statusText(), '')

@@ -1,6 +1,10 @@
 // Traditional Chinese launcher translations.
 // Adapted from the Simplified Chinese catalog with OpenCC and Taiwan-specific wording.
 export default {
+  "2/2 · Preparing recorded PSOs": "2/2 · 正在預編譯歷史管線 (PSO)",
+  "Workers: {0}": "{0} 個工作執行緒",
+  "Compiled": "新編譯",
+  "No recorded PSOs yet. Play once, then prepare again.": "尚無管線記錄，請先執行一次遊戲再準備。",
   "Apply FSR preset": "套用 FSR 預設",
   "Check setup again after changing the runner or paths.": "變更相容層或路徑後請重新檢查設定。",
   "Check the runner in System before playing.": "開始遊戲前請在「系統」中檢查相容層。",

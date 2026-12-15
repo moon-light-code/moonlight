@@ -1,6 +1,10 @@
 // Full Korean (ko) launcher translations for VODKA.
 // English source text is the fallback and the lookup key. Keep numbered placeholders ({0}, {1}, ...) intact.
 export default {
+  "2/2 · Preparing recorded PSOs": "2/2 · 기록된 PSO 준비 중",
+  "Workers: {0}": "작업 스레드 {0}개",
+  "Compiled": "컴파일됨",
+  "No recorded PSOs yet. Play once, then prepare again.": "기록된 PSO가 없습니다. 게임을 실행한 뒤 다시 준비하세요.",
   "Apply FSR preset": "FSR 프리셋 적용",
   "Check setup again after changing the runner or paths.": "호환성 계층이나 경로를 변경한 후 설정을 다시 확인하세요.",
   "Check the runner in System before playing.": "플레이하기 전에 시스템에서 호환성 계층을 확인하세요.",

@@ -526,7 +526,9 @@ impl Pending {
         // pipelines bypass warming (`keep_preload`) so their host PSOs are
         // loaded from disk blobs into RAM at startup, eliminating multi-second
         // mid-gameplay draw-thread stalls.
-        let keep_preload = self.should_preload_keep();
+        // Offline replay needs persistent blobs, not resident graphics PSOs.
+        // In gameplay the same drawn/no-depth PSOs must still be retained.
+        let keep_preload = !OFFLINE.load(Ordering::Relaxed) && self.should_preload_keep();
         // Lazy mode has no obligation to populate a blob for a prediction
         // refused under pressure. A concurrent draw still wins under QUEUE.
         if !keep_preload && self.preload_tier() == TIER_PREDICTED && lazy_pipelines()
@@ -590,6 +592,9 @@ impl Pending {
             notify_done();
             return;
         };
+        if made.is_none() && OFFLINE.load(Ordering::Relaxed) {
+            OFFLINE_FAILED.fetch_add(1, Ordering::Relaxed);
+        }
         let compute = made.is_some() && is_compute;
         let keep = made.is_none() || compute || keep_preload || {
             let _queue = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
@@ -667,6 +672,9 @@ impl Pending {
         // OnceLock leaves an interrupted translation uninitialized. Publish
         // a terminal result for this PSO only. Preserve any existing answer.
         if let Err(panic) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| make(self))) {
+            if OFFLINE.load(Ordering::Relaxed) {
+                OFFLINE_FAILED.fetch_add(1, Ordering::Relaxed);
+            }
             let _ = self.made.set(None);
             std::sync::atomic::fence(Ordering::SeqCst);
             notify_done();
@@ -1789,139 +1797,265 @@ fn listed(lazy: bool, replay_drawn: bool, plan: Predictions) {
     set_worker_phase(&HOLD, true);
     let spawned = std::thread::Builder::new().name("larp-pipelines-listed".into()).spawn(move || {
         let _listing = listing;
-        let began = Instant::now();
-        // Before any listed pipeline is queued: those it names with a blob on
-        // disk are passed over undescribed (`Pending::make`).
-        if !lazy {
-            super::manifest::load();
-        }
-        let predict = (plan.cuts || plan.siblings)
-            && prediction_room(avail_memory_headroom(), crate::cardmem::fresh_figures());
-        if lazy && !replay_drawn && !predict {
-            tracing::info!("pipelines: skipped prediction replay for lack of memory headroom");
-            return;
-        }
-        let mut list = super::created::list();
-        let with_variant = prior_quads();
-        let drawn_keys = prior_draws();
-        let count = list.len();
-        let siblings = if predict && plan.siblings {
-            super::created::sibling_keys(&list, drawn_keys, SIBLING_LIMIT)
-        } else {
-            HashSet::new()
-        };
-        // Some world geometry is created for the first time mid-drive.
-        // Lazy creation alone cannot prepare it before the immediate draw.
-        // Filter before resolving shaders so unused permutations retain
-        // neither a container nor a shared Pending for the entire session.
-        let mut containers = if lazy {
-            let history = replay_drawn.then_some((drawn_keys, with_variant));
-            select_lazy(&mut list, history, &siblings, predict && plan.cuts);
-            let hashes = list.iter().flat_map(|record| record.shaders.iter().map(|(_, h)| h.as_str())).collect();
-            super::created::selected_containers(&hashes)
-        } else {
-            super::created::containers()
-        };
-        let selected = list.len();
-        let stored_shaders = containers.len();
-        let mut target_sets = HashSet::new();
-        let [mut queued, mut variants, mut without_shader, mut drawn_marked] = [0u64; 4];
-        let resolved = list.into_iter().filter_map(|listed| {
-            let shaders: Option<Vec<Arc<Shader>>> = listed
-                .shaders
-                .iter()
-                .map(|(stage, hash)| containers.get_mut(hash).map(|stored| stored.resolve(stage)))
-                .collect();
-            let Some(shaders) = shaders else {
-                // Even an unavailable shader can identify targets for other records.
-                if !lazy && !with_variant.is_empty()
-                    && with_variant.contains(&listed.key())
-                    && let Some(g) = listed.graphics()
-                {
-                    target_sets.insert(g.target_set());
-                }
-                without_shader += 1;
-                return None;
-            };
-            let p = Pending::new(shaders, listed.graphics());
-            if lazy && listed_quad_key(&listed.shaders, &p).as_ref() != p.key() {
-                // A shared container resolved with a different stage.
-                // Let live creation supply this record instead.
-                without_shader += 1;
-                return None;
-            }
-            if !lazy && !with_variant.is_empty()
-                && let Some(g) = &p.graphics
-                && with_variant.contains(listed_quad_key(&listed.shaders, &p).as_ref())
-            {
-                target_sets.insert(g.target_set());
-            }
-            Some(shared(p))
-        });
-        let mut related_preloads = 0;
-        let mut enqueue = |p: Arc<Pending>, variant: bool| {
-            if (lazy && variant) || drawn_keys.contains(p.key()) {
-                p.mark_preload_drawn();
-                drawn_marked += 1;
-            } else if predict {
-                let sibling = siblings.contains(p.key());
-                mark_prediction(&p, lazy, plan.cuts, sibling, &CUTS);
-                if sibling && p.preload_tier() == TIER_PREDICTED {
-                    related_preloads += 1;
-                }
-            }
-            if !preload_on_creation(lazy, p.computes(), p.preload_tier()) {
-                return;
-            }
-            queue(&p);
-            queued += 1;
-            if variant {
-                let q = shared(Pending::quad_of(&p));
-                if lazy || drawn_keys.contains(q.key()) {
-                    q.mark_preload_drawn();
-                    drawn_marked += 1;
-                }
-                queue(&q);
-                variants += 1;
-            }
-        };
-        if lazy {
-            for p in resolved {
-                let (_, variant) = drawn_history(p.key(), drawn_keys, with_variant);
-                enqueue(p, variant);
-            }
-        } else if with_variant.is_empty() {
-            resolved.for_each(|p| enqueue(p, false));
-        } else {
-            // A late record can select an earlier pipeline. Consume the list
-            // into shared handles, releasing its shader names as we go, then
-            // queue bases and variants in the original order.
-            let pending: Vec<_> = resolved.collect();
-            for p in pending {
-                let variant = !target_sets.is_empty()
-                    && p.graphics.as_ref().is_some_and(|g| target_sets.contains(&g.target_set()));
-                enqueue(p, variant);
-            }
-        }
-        tracing::info!(
-            listed = count,
-            drawn_only = lazy && replay_drawn && !predict,
-            related_preloads,
-            selected,
-            stored_shaders,
-            queued,
-            quad_mask_variants = variants,
-            drawn_preloads = drawn_marked,
-            their_target_sets = target_sets.len(),
-            without_a_stored_shader = without_shader,
-            ms = began.elapsed().as_millis() as u64,
-            "pipelines: those of the title's creations in earlier runs are queued"
-        );
+        let _ = queue_listed(lazy, replay_drawn, plan);
     });
     if let Err(e) = spawned {
         tracing::warn!(error = %e, "pipelines: no thread to queue the listed ones");
     }
     progress();
+}
+
+fn queue_listed(lazy: bool, replay_drawn: bool, plan: Predictions) -> (usize, u64) {
+    let began = Instant::now();
+    // Before any listed pipeline is queued: those it names with a blob on
+    // disk are passed over undescribed (`Pending::make`).
+    if !lazy {
+        super::manifest::load();
+    }
+    let predict = (plan.cuts || plan.siblings)
+        && prediction_room(avail_memory_headroom(), crate::cardmem::fresh_figures());
+    if lazy && !replay_drawn && !predict {
+        tracing::info!("pipelines: skipped prediction replay for lack of memory headroom");
+        return (0, 0);
+    }
+    let mut list = super::created::list();
+    let with_variant = prior_quads();
+    let drawn_keys = prior_draws();
+    let count = list.len();
+    let siblings = if predict && plan.siblings {
+        super::created::sibling_keys(&list, drawn_keys, SIBLING_LIMIT)
+    } else {
+        HashSet::new()
+    };
+    // Some world geometry is created for the first time mid-drive.
+    // Lazy creation alone cannot prepare it before the immediate draw.
+    // Filter before resolving shaders so unused permutations retain
+    // neither a container nor a shared Pending for the entire session.
+    let mut containers = if lazy {
+        let history = replay_drawn.then_some((drawn_keys, with_variant));
+        select_lazy(&mut list, history, &siblings, predict && plan.cuts);
+        let hashes = list.iter().flat_map(|record| record.shaders.iter().map(|(_, h)| h.as_str())).collect();
+        super::created::selected_containers(&hashes)
+    } else {
+        super::created::containers()
+    };
+    let selected = list.len();
+    let stored_shaders = containers.len();
+    let mut target_sets = HashSet::new();
+    let [mut queued, mut variants, mut without_shader, mut drawn_marked] = [0u64; 4];
+    let resolved = list.into_iter().filter_map(|listed| {
+        let shaders: Option<Vec<Arc<Shader>>> = listed
+            .shaders
+            .iter()
+            .map(|(stage, hash)| containers.get_mut(hash).map(|stored| stored.resolve(stage)))
+            .collect();
+        let Some(shaders) = shaders else {
+            // Even an unavailable shader can identify targets for other records.
+            if !lazy && !with_variant.is_empty()
+                && with_variant.contains(&listed.key())
+                && let Some(g) = listed.graphics()
+            {
+                target_sets.insert(g.target_set());
+            }
+            without_shader += 1;
+            return None;
+        };
+        let p = Pending::new(shaders, listed.graphics());
+        if lazy && listed_quad_key(&listed.shaders, &p).as_ref() != p.key() {
+            // A shared container resolved with a different stage.
+            // Let live creation supply this record instead.
+            without_shader += 1;
+            return None;
+        }
+        if !lazy && !with_variant.is_empty()
+            && let Some(g) = &p.graphics
+            && with_variant.contains(listed_quad_key(&listed.shaders, &p).as_ref())
+        {
+            target_sets.insert(g.target_set());
+        }
+        Some(shared(p))
+    });
+    let mut related_preloads = 0;
+    let mut enqueue = |p: Arc<Pending>, variant: bool| {
+        if (lazy && variant) || drawn_keys.contains(p.key()) {
+            p.mark_preload_drawn();
+            drawn_marked += 1;
+        } else if predict {
+            let sibling = siblings.contains(p.key());
+            mark_prediction(&p, lazy, plan.cuts, sibling, &CUTS);
+            if sibling && p.preload_tier() == TIER_PREDICTED {
+                related_preloads += 1;
+            }
+        }
+        if !preload_on_creation(lazy, p.computes(), p.preload_tier()) {
+            return;
+        }
+        queue(&p);
+        queued += 1;
+        if variant {
+            let q = shared(Pending::quad_of(&p));
+            if lazy || drawn_keys.contains(q.key()) {
+                q.mark_preload_drawn();
+                drawn_marked += 1;
+            }
+            queue(&q);
+            variants += 1;
+        }
+    };
+    if lazy {
+        for p in resolved {
+            let (_, variant) = drawn_history(p.key(), drawn_keys, with_variant);
+            enqueue(p, variant);
+        }
+    } else if with_variant.is_empty() {
+        resolved.for_each(|p| enqueue(p, false));
+    } else {
+        // A late record can select an earlier pipeline. Consume the list
+        // into shared handles, releasing its shader names as we go, then
+        // queue bases and variants in the original order.
+        let pending: Vec<_> = resolved.collect();
+        for p in pending {
+            let variant = !target_sets.is_empty()
+                && p.graphics.as_ref().is_some_and(|g| target_sets.contains(&g.target_set()));
+            enqueue(p, variant);
+        }
+    }
+    tracing::info!(
+        listed = count,
+        drawn_only = lazy && replay_drawn && !predict,
+        related_preloads,
+        selected,
+        stored_shaders,
+        queued,
+        quad_mask_variants = variants,
+        drawn_preloads = drawn_marked,
+        their_target_sets = target_sets.len(),
+        without_a_stored_shader = without_shader,
+        ms = began.elapsed().as_millis() as u64,
+        "pipelines: those of the title's creations in earlier runs are queued"
+    );
+    (count, without_shader)
+}
+
+static OFFLINE: AtomicBool = AtomicBool::new(false);
+static OFFLINE_TOTAL: AtomicU64 = AtomicU64::new(0);
+static OFFLINE_FAILED: AtomicU64 = AtomicU64::new(0);
+
+// A full replay may take much longer than this, but it must keep finishing
+// jobs. The deadline is deliberately on lack of progress, not total time.
+const OFFLINE_STALL_LIMIT: Duration = Duration::from_secs(600);
+
+struct OfflineProgress {
+    done: u64,
+    last: Instant,
+}
+
+impl OfflineProgress {
+    fn check(&mut self, done: u64, waiting: u64, workers: u64, now: Instant) -> Result<(), &'static str> {
+        if done != self.done {
+            self.done = done;
+            self.last = now;
+        }
+        if waiting != 0 && workers == 0 {
+            return Err("offline pipeline workers stopped with jobs remaining");
+        }
+        if waiting != 0 && now.duration_since(self.last) >= OFFLINE_STALL_LIMIT {
+            return Err("offline pipeline replay stalled for 600 seconds");
+        }
+        Ok(())
+    }
+}
+
+// Dedicated process only. Do not change gameplay worker counts or retirement.
+// Cached PSOs still require per-process objects and driver validation:
+// https://learn.microsoft.com/windows/win32/api/d3d12/ns-d3d12-d3d12_cached_pipeline_state
+static PREPARE_THREADS: OnceLock<usize> = OnceLock::new();
+
+/// Reuse the gameplay queue without running the title or showing its overlay.
+pub(super) fn prepare_recorded(threads: Option<usize>) -> Result<(), String> {
+    use std::io::Write as _;
+    if OFFLINE.swap(true, Ordering::AcqRel) {
+        return Err("offline pipeline preparation already active".into());
+    }
+    if let Some(count) = threads {
+        let _ = PREPARE_THREADS.set(count.max(1));
+        println!("PSO_LISTING");
+        let _ = std::io::stdout().flush();
+    }
+    struct Phases;
+    impl Drop for Phases {
+        fn drop(&mut self) {
+            set_worker_phase(&AT_PHASES, false);
+            set_worker_phase(&HOLD, false);
+        }
+    }
+    let _phases = Phases;
+    set_worker_phase(&HOLD, true);
+    set_worker_phase(&AT_PHASES, true);
+    if !workers() {
+        return Err("no pipeline workers started".into());
+    }
+    let (listed, missing) = {
+        let _listing = Listing::begin(&LISTING);
+        queue_listed(false, false, Predictions::default())
+    };
+    let total = OFFLINE_TOTAL.load(Ordering::Acquire);
+    if threads.is_some() && listed == 0 {
+        println!("PSO_EMPTY");
+        return Ok(());
+    }
+    let mut last_save = Instant::now();
+    let mut progress = OfflineProgress { done: FINISHED.load(Ordering::Acquire), last: last_save };
+    let mut stall = StallWatch::default();
+    loop {
+        let waiting = WAITING.load(Ordering::Acquire);
+        let done = FINISHED.load(Ordering::Acquire);
+        if threads.is_some() {
+            let active = WORKERS.load(Ordering::Acquire) as usize;
+            let slots = QUEUE.lock().unwrap_or_else(|e| e.into_inner())
+                .pressure(active).map_or(active, |p| p.slots);
+            let cached = super::blobs::PASSED_OVER.load(Ordering::Relaxed)
+                + super::blobs::LOADED.load(Ordering::Relaxed);
+            let built = super::blobs::MADE.load(Ordering::Relaxed);
+            println!("PSO_PROGRESS {done} {total} {cached} {built} {slots}");
+        }
+        println!("PIPELINES {done}/{total} remaining={waiting} cached={} compiled={} loaded={}",
+            super::blobs::PASSED_OVER.load(Ordering::Relaxed),
+            super::blobs::MADE.load(Ordering::Relaxed),
+            super::blobs::LOADED.load(Ordering::Relaxed));
+        let _ = std::io::stdout().flush();
+        if waiting == 0 { break; }
+        let now = Instant::now();
+        stall.check(waiting, done, now, || report_stall(waiting, done));
+        if let Err(why) = progress.check(done, waiting, WORKERS.load(Ordering::Acquire), now) {
+            super::blobs::save_created();
+            return Err(format!("{why}; {done}/{total} completed; compatible cache entries retained"));
+        }
+        if last_save.elapsed() >= Duration::from_secs(20) {
+            super::blobs::save_created();
+            last_save = Instant::now();
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    let failures = OFFLINE_FAILED.load(Ordering::Acquire);
+    println!("recorded={listed} queued={total} missing={missing} failed={failures}");
+    super::blobs::finish_prepared()?;
+    if threads.is_some() {
+        println!("PSO_SKIPPED {}", missing + failures);
+        if FINISHED.load(Ordering::Acquire) != total {
+            return Err("recorded pipeline completion mismatch".into());
+        }
+        // As with unsupported stub pairs, report individual gaps without
+        // preventing Play. Cache persistence and worker failures remain fatal.
+        return Ok(());
+    }
+    if super::manifest::mode() == super::manifest::Mode::Off {
+        return Err("warm manifest not active".into());
+    }
+    if listed == 0 || total == 0 || FINISHED.load(Ordering::Acquire) != total || missing != 0 || failures != 0 {
+        return Err("recorded replay incomplete; compatible cache entries retained".into());
+    }
+    Ok(())
 }
 
 /// The once-only reader can still be resolving its first job when the
@@ -2072,7 +2206,7 @@ static FINISHED: AtomicU64 = AtomicU64::new(0);
 /// One left the queue made.
 fn finished() {
     FINISHED.fetch_add(1, Ordering::Relaxed);
-    if WAITING.fetch_sub(1, Ordering::Relaxed) == 1 {
+    if WAITING.fetch_sub(1, Ordering::AcqRel) == 1 {
         say_drained();
     }
 }
@@ -2703,6 +2837,9 @@ fn start(p: &Arc<Pending>, priority: u8) {
     let mut queue = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(new) = queue.push(p, priority) {
         if new {
+            if OFFLINE.load(Ordering::Relaxed) {
+                OFFLINE_TOTAL.fetch_add(1, Ordering::Relaxed);
+            }
             PEAK.fetch_max(WAITING.fetch_add(1, Ordering::Relaxed) + 1, Ordering::Relaxed);
         }
         for work in Work::wake_targets(priority) {
@@ -2982,6 +3119,11 @@ fn worker_plan(
 /// `LARP_PIPELINE_WORKERS` (or `LARP_PRELOAD_THREADS` / `LARP_PRELOAD_CPU`:
 /// `low`, `medium`, `high`, `max`, or a number) overrides both counts.
 fn worker_count() -> WorkerPlan {
+    if let Some(&n) = PREPARE_THREADS.get() {
+        // Only the dedicated Full process sets this. Admission still goes
+        // through the shared queue's memory-pressure gate.
+        return WorkerPlan { steady: n, initial: n, spawn: n };
+    }
     let logical = std::thread::available_parallelism().map_or(4, |n| n.get());
     let ram_gib = total_ram_gib();
     let env_val = std::env::var("LARP_PIPELINE_WORKERS")
@@ -3367,7 +3509,7 @@ fn workers() -> bool {
         let _ = crate::host::host();
         crate::drivercache::start();
         let plan = worker_count();
-        let prebind_on_worker = prebind::enabled();
+        let prebind_on_worker = !OFFLINE.load(Ordering::Relaxed) && prebind::enabled();
         for _ in 0..plan.spawn {
             // Failed spawns must not leave a hole at worker zero, the only
             // worker guaranteed to drain under critical memory pressure.
@@ -3647,6 +3789,19 @@ mod tests {
             assert!(pipeline_banner_visible("", false, false, at_phases, 1, 10));
             assert!(!pipeline_banner_visible("", false, false, at_phases, 0, 10));
         }
+    }
+
+    #[test]
+    fn offline_replay_timeout_is_reset_by_completions_and_not_total_runtime() {
+        let start = Instant::now();
+        let mut p = OfflineProgress { done: 0, last: start };
+        assert!(p.check(0, 100, 8, start + Duration::from_secs(599)).is_ok());
+        let progress = start + Duration::from_secs(599);
+        assert!(p.check(1, 99, 8, progress).is_ok());
+        assert!(p.check(1, 99, 8, progress + Duration::from_secs(599)).is_ok());
+        assert!(p.check(1, 99, 8, progress + OFFLINE_STALL_LIMIT).is_err());
+        assert!(p.check(2, 98, 0, progress + OFFLINE_STALL_LIMIT).is_err());
+        assert!(p.check(100, 0, 0, progress + OFFLINE_STALL_LIMIT).is_ok());
     }
 
     #[test]

@@ -1,4 +1,8 @@
 export default {
+  "2/2 · Preparing recorded PSOs": "2/2 · Preparando PSO registrados",
+  "Workers: {0}": "{0} hilos",
+  "Compiled": "Compilados",
+  "No recorded PSOs yet. Play once, then prepare again.": "Sin PSO registrados. Juega una vez y vuelve a preparar.",
   "Apply FSR preset": "Aplicar preajuste FSR",
   "Check setup again after changing the runner or paths.": "Comprueba la configuración de nuevo tras cambiar la capa de compatibilidad o las rutas.",
   "Check the runner in System before playing.": "Comprueba la capa de compatibilidad en Sistema antes de jugar.",

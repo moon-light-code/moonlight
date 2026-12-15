@@ -1,4 +1,8 @@
 export default {
+  "2/2 · Preparing recorded PSOs": "2/2 · إعداد مسارات PSO المسجلة",
+  "Workers: {0}": "{0} من خيوط العمل",
+  "Compiled": "تم التجميع",
+  "No recorded PSOs yet. Play once, then prepare again.": "لا توجد مسارات PSO مسجلة بعد. شغّل اللعبة ثم أعد التحضير.",
   "Apply FSR preset": "تطبيق إعداد FSR المسبق",
   "Check setup again after changing the runner or paths.": "افحص الإعداد مجدداً بعد تغيير طبقة التوافق أو المسارات.",
   "Check the runner in System before playing.": "افحص طبقة التوافق في النظام قبل اللعب.",

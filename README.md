@@ -204,6 +204,8 @@ To pre-translate shaders into the active `LARP_CACHE_DIR\shaders` cache before l
 
 Choose **Settings → Advanced → Shader preparation**. **Full** is the launcher default. **Balanced** prepares compute shaders and graphics shaders used in previous draws. **Fast** translates shaders without preparing pipelines. On the command line, use `--prepare-mode full`, `--prepare-mode balanced` or `--prepare-mode fast`. The CLI defaults to Fast. The existing `--pipelines` flag selects Full and cannot be combined with `--prepare-mode`.
 
+Full checks the shaders first, then precompiles recorded gameplay pipeline states (PSOs) on hardware. The launcher shows a separate progress bar phase with cached and newly compiled counts. With no history, play once and prepare again. Previously unseen combinations and live D3D12 objects still require work in game. Full defaults to all available logical CPUs on non-AMD hardware; memory pressure, AMD driver limits and explicit worker settings can reduce concurrency. WARP validation does not replay hardware history.
+
 ## Diagnosing long frames
 
 For a repeatable GPU crash, enable **Settings → Advanced → GPU crash details** before launching again. This adds diagnostic overhead. Turn it off after collecting the log. Command-line users can set `LARP_D3D12_DRED=hw` for hardware breadcrumbs on supported devices.

@@ -1,6 +1,10 @@
 // Traduction française du lanceur VODKA.
 // La clé est le texte anglais source ; utilisez les mêmes arguments numérotés ({0}, {1}…) dans la traduction.
 export default {
+  "2/2 · Preparing recorded PSOs": "2/2 · Préparation des PSO enregistrés",
+  "Workers: {0}": "{0} threads",
+  "Compiled": "Compilés",
+  "No recorded PSOs yet. Play once, then prepare again.": "Aucun PSO enregistré. Jouez puis relancez la préparation.",
   "Apply FSR preset": "Appliquer le préréglage FSR",
   "Check setup again after changing the runner or paths.": "Vérifiez de nouveau la configuration après avoir changé la couche de compatibilité ou les chemins.",
   "Check the runner in System before playing.": "Vérifiez la couche de compatibilité dans Système avant de jouer.",

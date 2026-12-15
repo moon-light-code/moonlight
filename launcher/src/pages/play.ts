@@ -79,14 +79,23 @@ function updateShaderDrawer(): void {
   const cElapsed = el('shader-c-elapsed')
 
   const label = el('shader-counter-label')
-  if (label) label.textContent = t(state.shaderStats.label)
-  const done = state.process.done ?? state.shaderStats.done
-  const total = state.process.total ?? state.shaderStats.total
+  const { history, pso, workers } = state.shaderStats
+  if (label) label.textContent = history ? 'PSO' : t(state.shaderStats.label)
+  const pipeLabel = el('shader-pipe-label')
+  if (pipeLabel) pipeLabel.textContent = history ? t('Compiled') : t('Pipelines')
+  const done = history ? pso?.done : state.process.done ?? state.shaderStats.done
+  const total = history ? pso?.total : state.process.total ?? state.shaderStats.total
   const hasDeterminate = done != null && total != null && total > 0
   const pct = hasDeterminate ? Math.min(100, Math.round((Math.min(done, total) / total) * 100)) : null
 
   if (msgEl) {
-    if (hasDeterminate) {
+    if (history === 'empty') {
+      msgEl.textContent = t('No recorded PSOs yet. Play once, then prepare again.')
+    } else if (history) {
+      msgEl.textContent = t('2/2 · Preparing recorded PSOs') + (pso ? ' · ' + t('Workers: {0}', pso.slots) : '…')
+    } else if (workers) {
+      msgEl.textContent = '1/2 · ' + t('Shaders') + ' · ' + t('Workers: {0}', state.shaderStats.compileLimit?.workers ?? workers)
+    } else if (hasDeterminate) {
       msgEl.textContent = state.shaderStats.compatibility ? t('Translating shaders in compatibility mode')
         : done >= total ? t('Finishing…') : t('Translating shaders')
     } else if (!state.process.message || /^preparing shaders$/i.test(state.process.message.trim()) || /^starting/i.test(state.process.message.trim())) {
@@ -100,7 +109,7 @@ function updateShaderDrawer(): void {
   const eta = el('shader-eta')
   if (eta) {
     const elapsed = state.telemetry.startedAt ? Date.now() - state.telemetry.startedAt : 0
-    eta.textContent = hasDeterminate && done > 0 && done < total && elapsed > 0
+    eta.textContent = history ? '' : hasDeterminate && done > 0 && done < total && elapsed > 0
       ? t('About {0} left', formatDuration(Math.ceil(elapsed * (total - done) / done / 1000) * 1000))
       : hasDeterminate && done >= total ? t('Finishing…') : t('Estimating…')
   }
@@ -115,8 +124,10 @@ function updateShaderDrawer(): void {
     cTrans.textContent =
       done != null && total != null ? t('{0} / {1}', done.toLocaleString(getLanguage()), total.toLocaleString(getLanguage())) : done != null ? done.toLocaleString(getLanguage()) : '—'
   }
-  if (cCached) cCached.textContent = state.shaderStats.cached != null ? state.shaderStats.cached.toLocaleString(getLanguage()) : '—'
-  if (cPipes) cPipes.textContent = state.shaderStats.pipelines != null ? state.shaderStats.pipelines.toLocaleString(getLanguage()) : '—'
+  const cached = history ? pso?.cached : state.shaderStats.cached
+  const pipes = history ? pso?.built : state.shaderStats.pipelines
+  if (cCached) cCached.textContent = cached?.toLocaleString(getLanguage()) ?? '—'
+  if (cPipes) cPipes.textContent = pipes?.toLocaleString(getLanguage()) ?? '—'
   if (cElapsed) {
     cElapsed.textContent = state.telemetry.startedAt ? formatDuration(Date.now() - state.telemetry.startedAt) : '00:00'
   }
@@ -273,7 +284,7 @@ function renderPlay(): string {
         <dl class="shader-counters">
           <div class="shader-counter"><dt id="shader-counter-label">${tx('Processed')}</dt><dd id="shader-c-translated">—</dd></div>
           <div class="shader-counter"><dt>${tx('Cached')}</dt><dd id="shader-c-cached">—</dd></div>
-          <div class="shader-counter"><dt>${tx('Pipelines')}</dt><dd id="shader-c-pipelines">—</dd></div>
+          <div class="shader-counter"><dt id="shader-pipe-label">${tx('Pipelines')}</dt><dd id="shader-c-pipelines">—</dd></div>
           <div class="shader-counter"><dt>${tx('Elapsed')}</dt><dd id="shader-c-elapsed">00:00</dd></div>
         </dl>
       </div>

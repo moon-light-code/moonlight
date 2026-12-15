@@ -1,6 +1,10 @@
 // Full Japanese (ja) launcher translations for VODKA.
 // English source text is the fallback and the lookup key. Keep numbered placeholders ({0}, {1}, ...) intact.
 export default {
+  "2/2 · Preparing recorded PSOs": "2/2 · 記録済み PSO を準備中",
+  "Workers: {0}": "{0} スレッド",
+  "Compiled": "コンパイル済み",
+  "No recorded PSOs yet. Play once, then prepare again.": "PSO の記録がありません。一度プレイしてから再度準備してください。",
   "Apply FSR preset": "FSR プリセットを適用",
   "Check setup again after changing the runner or paths.": "互換レイヤーやパスを変更したら、セットアップをもう一度確認してください。",
   "Check the runner in System before playing.": "プレイする前に「システム」で互換レイヤーを確認してください。",
