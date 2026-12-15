@@ -36,6 +36,9 @@ use std::sync::Mutex;
 
 #[cfg(all(windows, feature = "diagnostics"))]
 mod cadence;
+#[cfg(windows)]
+mod mixlog;
+mod padspeaker;
 
 /// The mixer's per-group output step (title offset) and its first 17 bytes
 /// (`push rsi; push rdi; push rbx; sub rsp, 0xa0; mov rsi, [rcx+0x7b0]`, all
@@ -250,6 +253,12 @@ unsafe extern "system" fn output_step(group: usize) -> usize {
     // SAFETY: the displaced prologue reads this live group's output object.
     unsafe {
         cadence::observe(group);
+    }
+    #[cfg(windows)]
+    // SAFETY: the title's live group on its mixer thread, image mapped.
+    unsafe {
+        mixlog::observe(IMAGE.load(Ordering::Relaxed), group);
+        padspeaker::observe(IMAGE.load(Ordering::Relaxed), group);
     }
     let feedback = super::Feedback::current();
     if feedback.enabled() && ACTIVE.load(Ordering::Relaxed) {
@@ -596,6 +605,9 @@ pub(super) unsafe fn apply_asked(base: usize, size: usize) {
         VirtualProtect(at as *const _, patch.len(), old, &mut old);
     }
     HOOKED.store(true, Ordering::Release);
+    mixlog::set_image_size(size);
+    mixlog::init();
+    padspeaker::init();
     #[cfg(feature = "diagnostics")]
     cadence::on_hook(Ok(()));
     if setting == HapticsSetting::ForceOn || super::playstation::present() {

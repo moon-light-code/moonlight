@@ -25,6 +25,16 @@ use super::{
 };
 
 const SONY: u16 = 0x054C;
+
+/// The HID path of the DualSense open over Bluetooth, for the speaker
+/// (`haptics::padspeaker`), which writes its own audio reports to it.
+pub(super) static BT_DUALSENSE: std::sync::Mutex<Option<Vec<u16>>> = std::sync::Mutex::new(None);
+/// Set while the speaker plays: the DualSense output report then routes the
+/// right audio channel to the speaker and sets its volume, as KytyPS5 does
+/// (the values Linux uses without headphones).
+pub(super) static SPEAKER_ROUTE: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 /// The DualShock 4 wireless adapter: a USB device that sends the USB
 /// reports of the pad paired with it, and reports while no pad is.
 const DONGLE: u16 = 0x0BA0;
@@ -1012,6 +1022,13 @@ pub(super) fn rumble_report_with_lightbar(
                 r[common] |= 0x08;
                 r[common + 21..common + 32].copy_from_slice(&triggers.left);
             }
+            if SPEAKER_ROUTE.load(std::sync::atomic::Ordering::Relaxed) && r.len() > common + 37 {
+                r[common] |= 0x80 | 0x20; // audio control valid, speaker volume valid
+                r[common + 1] |= 0x80; // audio control 2 valid
+                r[common + 5] = 0x64; // speaker volume
+                r[common + 7] = 0x30; // right channel to the speaker, headphones muted
+                r[common + 37] = 0x02; // speaker preamp +6 dB
+            }
             if let Some([red, green, blue]) = lightbar
                 && r.len() > common + 46
             {
@@ -1667,6 +1684,9 @@ mod host {
                 continue;
             };
             tracing::info!(path = %lower, pad = name, bluetooth, "PlayStation pad connected");
+            if bluetooth && pad == Sony::DualSense {
+                *super::BT_DUALSENSE.lock().unwrap_or_else(PoisonError::into_inner) = Some(path.clone());
+            }
             let was_connected = CONNECTED_NOW.swap(true, Ordering::AcqRel);
             sync_active_hooks();
             super::super::haptics::on_playstation_connected();
@@ -1745,6 +1765,7 @@ mod host {
             right: [0xFF; 11],
         };
         let mut sent_lightbar: Option<[u8; 3]> = None;
+        let mut sent_speaker = false;
         let mut write_failed = false;
         // Clear any leftover adaptive-trigger resistance from a previous
         // session before the title sets new effects (#1285).
@@ -1760,7 +1781,12 @@ mod host {
             let wanted_triggers = triggers();
             let lightbar = lightbar();
             let need_lightbar = lightbar.is_some() && lightbar != sent_lightbar;
-            if (wanted != sent || wanted_triggers != sent_triggers || need_lightbar)
+            let speaker = kind == Sony::DualSense
+                && super::SPEAKER_ROUTE.load(std::sync::atomic::Ordering::Relaxed);
+            if (wanted != sent
+                || wanted_triggers != sent_triggers
+                || need_lightbar
+                || speaker != sent_speaker)
                 && reports.output > 0
                 && !wrote.is_null()
             {
@@ -1768,6 +1794,7 @@ mod host {
                 sent = wanted;
                 sent_triggers = wanted_triggers;
                 sent_lightbar = lightbar;
+                sent_speaker = speaker;
                 let report = rumble_report_with_lightbar(
                     kind,
                     bluetooth,
@@ -1917,6 +1944,9 @@ mod host {
             bluetooth,
             "PlayStation pad disconnected"
         );
+        if bluetooth && kind == Sony::DualSense {
+            *super::BT_DUALSENSE.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        }
         // Release adaptive triggers before closing the HID handle so resistance
         // does not stick until the pad is power-cycled (#1285).
         release_adaptive_triggers(handle, wrote, kind, bluetooth, reports.output);
