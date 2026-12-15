@@ -2899,13 +2899,16 @@ pub(crate) fn left_out_on_amd(hash: &str) -> bool {
 }
 
 /// The most pipeline workers a PC's physical memory lets compile concurrently
-/// (~400–600 MB driver working set each; 32 GiB capped at 8 so PCs with
-/// background apps open do not exhaust physical RAM and thrash the pagefile, #239).
+/// (~400–600 MB driver working set each; the commit-headroom gate in
+/// `wait_for_commit_headroom` pauses workers long before physical exhaustion,
+/// so the 32 GiB tier can use the full 12 the changelog documents: a 32 GB PC
+/// reports 31 GiB after the `>> 30` rounding, which the old `<= 32 => 8` tier
+/// silently capped at 8 on exactly the machines it was sized for, #239).
 fn memory_cap(ram_gib: Option<u64>) -> usize {
     match ram_gib {
         Some(gb) if gb <= 16 => 4,
         Some(gb) if gb <= 24 => 6,
-        Some(gb) if gb <= 32 => 8,
+        Some(gb) if gb <= 32 => 12,
         Some(gb) if gb <= 64 => 16,
         Some(_) => 24,
         None => 8,
