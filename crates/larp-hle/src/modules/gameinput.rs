@@ -39,6 +39,7 @@ pub mod playstation;
 mod ps5_trigger;
 mod taps;
 mod touchpad;
+mod wooting;
 pub(crate) use feedback::set_feedback_strength;
 use feedback::{Feedback, Motors};
 pub(crate) use mnk::aim_settings;
@@ -429,13 +430,17 @@ fn menu_chord(pads: &[Option<PadState>; PADS], hid: Option<PadState>) -> bool {
 fn menu_held(pad: &PadState, keys: &[KeyState], back: u32, chord: bool) -> u32 {
     use crate::settings as menu;
     // Virtual keys: F10, F7, the arrows, Enter, Escape, Tab, Page Up, Page Down.
-    const KEYS: [(u8, u32); 11] = [
+    const KEYS: [(u8, u32); 15] = [
         (0x79, menu::TOGGLE),
         (0x76, menu::FIRST_PERSON),
         (0x26, menu::UP),
         (0x28, menu::DOWN),
         (0x25, menu::LEFT),
         (0x27, menu::RIGHT),
+        (b'W', menu::UP),
+        (b'S', menu::DOWN),
+        (b'A', menu::LEFT),
+        (b'D', menu::RIGHT),
         (0x0D, menu::CONFIRM),
         (0x1B, menu::BACK),
         (0x09, menu::NEXT_PAGE),
@@ -466,6 +471,26 @@ fn menu_held(pad: &PadState, keys: &[KeyState], back: u32, chord: bool) -> u32 {
         held |= menu::TOGGLE;
     }
     held | back
+}
+
+#[test]
+fn wasd_and_arrows_share_f10_directions_without_changing_gameplay_keys() {
+    use crate::settings as menu;
+    let key = |virtual_key| KeyState { virtual_key, ..Default::default() };
+    let held = |keys: &[KeyState]| menu_held(&PadState::default(), keys, 0, false);
+    for (letter, arrow, direction) in [
+        (b'W', 0x26, menu::UP),
+        (b'S', 0x28, menu::DOWN),
+        (b'A', 0x25, menu::LEFT),
+        (b'D', 0x27, menu::RIGHT),
+    ] {
+        assert_eq!(held(&[key(letter)]), direction);
+        assert_eq!(held(&[key(arrow), key(letter)]), direction);
+        let mut keys = vec![key(letter), key(0x79)];
+        filter_menu_input(&mut PadState::default(), &mut keys, 0, menu::TOGGLE);
+        assert_eq!(keys.len(), 1);
+        assert_eq!(keys[0].virtual_key, letter);
+    }
 }
 
 #[test]
@@ -2725,7 +2750,7 @@ mod host {
     }
 
     /// The foreground window is one of ours (the title's or our fallback).
-    fn focused() -> bool {
+    pub(super) fn focused() -> bool {
         let mut process = 0;
         // SAFETY: plain queries; a null window gives process 0.
         unsafe {

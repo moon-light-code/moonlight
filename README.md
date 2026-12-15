@@ -125,6 +125,8 @@ VODKA ships with native 1:1 raw mouse aiming, context-aware per-seat driving/boa
 
 Keep your current controller scheme. With the default keyboard bindings, use **Shift** to run, **Space** to jump or use the handbrake, **Ctrl** to crouch or lean, **N** for the horn, and **Enter** to confirm menus. For automatic repeated taps, assign **Shift** to **Auto-Sprint Key** and choose **Tap A** under **Sprint Mode**. To mute controller feedback, set **Vibration & Haptics Strength** to **0** in the game's controller settings.
 
+**Analog driving (Windows)** — With keyboard driving enabled, VODKA automatically detects a supported Wooting keyboard through the installed [Wooting Analog SDK](https://github.com/WootingKb/wooting-analog-sdk). Press W/S gradually for throttle or brake, and A/D to steer in cars and boats. The first 5% is a dead zone and 95% gives full input. Use a regular keyboard profile without a duplicate gamepad mapping. An idle analog key leaves the matching digital key available on a second keyboard. If both keyboards press the same key, active analog travel takes priority. Missing or stale readings fall back to normal digital controls. Set `VODKA_WOOTING_DRIVING=0` before launch to disable detection.
+
 **Partial trigger pressure** — For a minigame that needs a steady trigger, hold **U** for LT or **O** for RT. Each starts at 50%. For a single-trigger prompt, a vehicle interaction, or a minigame that doesn't detect these keys, hold **Alt** as well (the default **RightStickMouse** modifier).
 
 | Hold | Decrease | Increase |

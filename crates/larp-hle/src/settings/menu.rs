@@ -1,6 +1,6 @@
 //! The settings menu over the game: toggled with F10, driven by a pad's
 //! d-pad or left stick, A and B and the shoulders, or by the keyboard's
-//! arrows, Enter, Escape, Tab and the page keys (`crate::modules::gameinput`
+//! arrows or WASD, Enter, Escape, Tab and the page keys (`crate::modules::gameinput`
 //! gives the buttons held at each of its polls). The menu takes the input
 //! while open and through release of the closing press. Other held inputs
 //! can delay handoff only briefly. Drawn by `larp_gpu::overlay`.
@@ -938,9 +938,9 @@ fn show_controls(s: &State) {
     let hints = if s.menu.rebind.is_some() {
         "Press key or Mouse1-5   Esc cancel   Delete clear"
     } else if s.menu.edit.is_some() {
-        "Left/Right choose   A/Enter set   B/Esc cancel"
+        "Left/Right or A/D choose   Enter/Pad A set   Esc/Pad B cancel"
     } else {
-        "Up/Down move  Left/Right tab  Enter edit/rebind  Esc close  F10 hide"
+        "Up/Down or W/S move  Left/Right or A/D tab  Enter edit/rebind  Esc close"
     };
     rows.push(row(Band::Plain, vec![span(1, hints, Tone::Dim)]));
     overlay::show(Panel { columns: COLUMNS, rows });
@@ -1072,11 +1072,11 @@ fn show(s: &mut State) {
     }
     rows.push(rule());
     let hints = if s.menu.edit.is_some() && selected.is_some_and(|o| o.def.target == Target::FirstPersonFov) {
-        "Left/Right adjust   Down reset   A/Enter save   B/Esc cancel"
+        "Left/Right or A/D adjust  Down/S reset  Enter/Pad A save  Esc/Pad B cancel"
     } else if s.menu.edit.is_some() {
-        "Left/Right choose   A/Enter set   B/Esc cancel"
+        "Left/Right or A/D choose   Enter/Pad A set   Esc/Pad B cancel"
     } else {
-        "Up/Down move   Left/Right page   A/Enter change   B/Esc close   F10 hide"
+        "Arrows/WASD navigate   Enter/Pad A change   Esc/Pad B close   F10 hide"
     };
     rows.push(row(Band::Plain, vec![span(1, hints, Tone::Dim)]));
     overlay::show(Panel {
@@ -1248,7 +1248,7 @@ mod tests {
         let mut s = open_menu();
         assert!(poll(&mut s, TOGGLE, true, &[0x79]));
         assert!(!poll(&mut s, 0, false, &[]));
-        assert!(!poll(&mut s, 0, true, b"W"));
+        assert!(!poll(&mut s, UP, true, b"W"));
 
         // A trigger or mild drift contributes only to "anything". Larger
         // left-stick drift also contributes a menu direction.
@@ -1339,10 +1339,12 @@ mod tests {
                 .iter()
                 .position(|r| matches!(r, ControlRow::Bind(0)))
                 .unwrap();
-            assert!(poll(&mut s, CONFIRM, true, &[0x0d, b'W']));
+            // W was held before Enter, so it contributes no new navigation edge.
+            s.menu.held = UP;
+            assert!(poll(&mut s, CONFIRM | UP, true, &[0x0d, b'W']));
             assert!(s.menu.rebind.as_ref().unwrap().wait_release);
             if capturing {
-                assert!(poll(&mut s, 0, true, b"W"));
+                assert!(poll(&mut s, UP, true, b"W"));
                 assert!(!s.menu.rebind.as_ref().unwrap().wait_release);
             }
             if click {
@@ -1375,8 +1377,8 @@ mod tests {
     fn rebind_ignores_preexisting_keys_and_f10_can_always_close() {
         let mut s = open_menu();
         s.menu.rebind = Some(Rebind { control_idx: 0, wait_release: true, ignored: Vec::new() });
-        assert!(poll(&mut s, CONFIRM, true, &[0x0d, b'W']));
-        assert!(poll(&mut s, 0, true, b"W"));
+        assert!(poll(&mut s, CONFIRM | UP, true, &[0x0d, b'W']));
+        assert!(poll(&mut s, UP, true, b"W"));
         let rb = s.menu.rebind.as_mut().unwrap();
         assert!(!rb.wait_release);
         assert_eq!(rb.next_key(b"W"), None);

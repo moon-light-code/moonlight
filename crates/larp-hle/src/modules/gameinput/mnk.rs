@@ -2127,6 +2127,7 @@ const PAD_SOURCES: [u32; 16] = [
 
 #[derive(Clone, Copy, Default)]
 struct GameplayControls {
+    wooting: Option<super::wooting::Travel>,
     layout: PadLayout,
     shoulder_bound: bool,
     blocked_triggers: [bool; 2],
@@ -2158,6 +2159,27 @@ impl GameplayControls {
             f32::from(u8::from(routed & LT != 0)),
             f32::from(u8::from(routed & RT != 0)),
         )
+    }
+
+    fn route_driving(self, buttons: u32, left_trigger: f32, right_trigger: f32) -> (u32, f32, f32) {
+        if self.wooting.is_none() {
+            return self.route(buttons, left_trigger, right_trigger);
+        }
+        // A button mapped to a trigger is a full press. When the source
+        // is an analog pedal, keep its travel even on a swapped layout.
+        let mut routed = route_bits(self.layout, buttons);
+        let mut lt = f32::from(u8::from(routed & LT != 0));
+        let mut rt = f32::from(u8::from(routed & RT != 0));
+        for (source, value) in [(9, left_trigger), (12, right_trigger)] {
+            if value > 0.0 {
+                match PAD_SOURCES[usize::from(self.layout.source(source))] {
+                    LT => lt = lt.max(value),
+                    RT => rt = rt.max(value),
+                    bit => routed |= bit,
+                }
+            }
+        }
+        (routed & !(LT | RT), lt, rt)
     }
 }
 
@@ -2277,11 +2299,25 @@ fn eval_pad(
     };
     let lt_base = trigger(0);
     let rt_base = trigger(1);
-    let move_left = axis_any(&b.axes[2], &[]);
-    let move_right = axis_any(&b.axes[3], &[]);
+    // A valid analog zero overrides a lingering digital press. Keep
+    // non-WASD alternatives and the aircraft pitch/throttle rules intact.
+    let movement = |i: usize| {
+        if driving && let Some(travel) = gameplay_controls.wooting {
+            return b.axes[i].iter().copied()
+                .map(|vk| travel.key(vk).unwrap_or_else(|| f32::from(u8::from(held(vk)))))
+                .fold(0.0f32, f32::max);
+        }
+        if i < 4 {
+            axis_any(&b.axes[i], &[])
+        } else {
+            f32::from(u8::from(b.axes[i].iter().copied().any(&held)))
+        }
+    };
+    let move_left = movement(2);
+    let move_right = movement(3);
+    let move_down = movement(4);
+    let move_up = movement(5);
     let axis = |vks: &[u8]| f32::from(u8::from(vks.iter().copied().any(&held)));
-    let move_down = axis(&b.axes[4]);
-    let move_up = axis(&b.axes[5]);
     let look_left = axis_any(&b.axes[6], &[]);
     let look_right = axis_any(&b.axes[7], &[]);
     let look_down = axis_any(&b.axes[8], &[]);
@@ -2334,7 +2370,7 @@ fn eval_pad(
                 vehicle_actions |= buttons & (Y | RIGHT_SHOULDER);
                 buttons &= !(Y | RIGHT_SHOULDER);
             }
-            let (mapped, lt, rt) = gameplay_controls.route(
+            let (mapped, lt, rt) = gameplay_controls.route_driving(
                 vehicle_actions,
                 f32::from(u8::from(brake)).max(move_down),
                 f32::from(u8::from(gas)).max(move_up),
@@ -2582,6 +2618,9 @@ pub(super) fn sample(keys: &[KeyState], taps: &mut Taps) -> Option<Sample> {
     // Both workouts and drills expect literal LT/RT even on a remapped layout.
     let on_foot = foot_gameplay && !any_cinematic && !minigame_override && !mode.paired();
     let mut gameplay_controls = GameplayControls::default();
+    if in_world && driving && !unlocked && !minigame_override && !larp_gpu::pipeline::holding_input() {
+        gameplay_controls.wooting = super::wooting::driving();
+    }
     // Menus, quick navigation, F5 and physical pads retain their own icons.
     let route_driving = in_world && driving && !radial_wheel && !quick_nav && !any_cinematic;
     let selected = if (on_foot && b.auto_pad_layout) || route_driving {
@@ -4163,6 +4202,132 @@ mod tests {
         assert_eq!(caps.foot_label(12), Some(11));
         assert_eq!(controls.route(0, 1.0, 0.0), (LEFT_SHOULDER, 0.0, 0.0));
         assert_eq!(caps.foot_label(8), Some(9));
+    }
+
+    #[test]
+    fn wooting_driving_handles_light_and_full_presses_and_isolated_seats() {
+        let b = stock_bindings();
+        let sample = |travel: Option<[f32; 4]>, keys: &[u8], seat, ui| {
+            let controls = GameplayControls {
+                wooting: travel.map(|values| super::super::wooting::Travel(values.map(Some))),
+                ..Default::default()
+            };
+            eval_pad(
+                &b,
+                |vk| keys.contains(&vk),
+                &[],
+                seat,
+                false,
+                false,
+                ui,
+                PadState::default(),
+                0,
+                [0.0; 2],
+                controls,
+            )
+        };
+        for seat in [Seat::Driver, Seat::BoatDriver] {
+            for v in [0.0, 0.07, 0.25, 0.5, 0.8, 1.0] {
+                // A keyboard's digital actuation must never turn a light press into 100%.
+                let p = sample(Some([v, v, 0.0, 0.0]), b"WA", seat, UiMode::None);
+                assert_eq!((p.right_trigger, p.left_trigger, p.left_x), (v, 0.0, -v));
+                let p = sample(Some([0.0, 0.0, v, v]), b"", seat, UiMode::None);
+                assert_eq!((p.right_trigger, p.left_trigger, p.left_x), (0.0, v, v));
+            }
+            let both = sample(Some([0.6, 0.5, 0.25, 0.75]), b"WASD", seat, UiMode::None);
+            assert_eq!(
+                (both.right_trigger, both.left_trigger, both.left_x),
+                (0.6, 0.25, 0.25)
+            );
+            let fallback = sample(None, b"WD", seat, UiMode::None);
+            assert_eq!((fallback.right_trigger, fallback.left_x), (1.0, 1.0));
+        }
+        for (seat, ui) in [
+            (Seat::None, UiMode::None),
+            (Seat::Passenger, UiMode::None),
+            (Seat::Driver, UiMode::Menu),
+            (Seat::Driver, UiMode::Map),
+            (Seat::AircraftPilot, UiMode::None),
+        ] {
+            let p = sample(Some([0.2, 0.8, 0.0, 0.0]), b"WA", seat, ui);
+            let normal = sample(None, b"WA", seat, ui);
+            assert_eq!(p, normal);
+        }
+        let idle = sample(Some([0.0; 4]), b"", Seat::Driver, UiMode::None);
+        let physical = PadState {
+            left_x: -0.35,
+            right_trigger: 0.7,
+            buttons: A,
+            ..Default::default()
+        };
+        assert_eq!(super::super::with_keys(physical, &idle), physical);
+    }
+
+    #[test]
+    fn normal_triggers_keep_the_original_routing_with_and_without_a_keyboard() {
+        let normal = GameplayControls::default();
+        assert_eq!(normal.route(0, 0.5, 0.25), (0, 1.0, 1.0));
+        assert_eq!(normal.route_driving(0, 0.5, 0.25), (0, 1.0, 1.0));
+        let active = GameplayControls {
+            wooting: super::super::wooting::Travel::from_sdk([0.25, 0.0, 0.5, 0.0]),
+            ..normal
+        };
+        assert_eq!(active.route(0, 0.5, 0.25), (0, 1.0, 1.0));
+        assert_eq!(active.route_driving(0, 0.5, 0.25), (0, 0.5, 0.25));
+    }
+
+    #[test]
+    fn idle_analog_keys_do_not_mask_a_second_keyboard() {
+        let b = stock_bindings();
+        let read = |raw, digital: &[u8]| {
+            let controls = GameplayControls {
+                wooting: super::super::wooting::Travel::from_sdk(raw),
+                ..Default::default()
+            };
+            eval_pad(&b, |k| digital.contains(&k), &[], Seat::Driver, false, false,
+                UiMode::None, PadState::default(), 0, [0.0; 2], controls)
+        };
+        let idle = read([0.0; 4], b"WD");
+        assert_eq!((idle.right_trigger, idle.left_x), (1.0, 1.0));
+        let mixed = read([0.5, 0.0, 0.0, 0.0], b"WA");
+        assert!((mixed.right_trigger - 0.5).abs() < 1e-5);
+        assert_eq!(mixed.left_x, -1.0);
+        assert_eq!(read([0.02, 0.0, 0.0, 0.0], b"W").right_trigger, 0.0);
+        assert_eq!(read([-1.0; 4], b"W").right_trigger, 1.0);
+    }
+
+    #[test]
+    fn wooting_trigger_routes_preserve_pressure() {
+        let controls = GameplayControls {
+            layout: PadLayout::with_routes(&[(9, 12), (12, 9)]),
+            wooting: super::super::wooting::Travel::from_sdk([0.5; 4]),
+            ..Default::default()
+        };
+        assert_eq!(controls.route_driving(0, 0.35, 0.75), (0, 0.75, 0.35));
+    }
+
+    #[test]
+    fn alternate_digital_movement_keys_still_work_with_wooting() {
+        let bindings =
+            parse("MoveUp = W, Up\nMoveLeft = A, Left\nMoveRight = D\nMoveDown = S\n").unwrap();
+        let controls = GameplayControls {
+            wooting: Some(super::super::wooting::Travel([Some(0.3), Some(0.4), None, None])),
+            ..Default::default()
+        };
+        let p = eval_pad(
+            &bindings,
+            |vk| matches!(vk, 0x26 | 0x25),
+            &[],
+            Seat::Driver,
+            false,
+            false,
+            UiMode::None,
+            PadState::default(),
+            0,
+            [0.0; 2],
+            controls,
+        );
+        assert_eq!((p.right_trigger, p.left_x), (1.0, -1.0));
     }
 
     #[test]
