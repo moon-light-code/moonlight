@@ -5002,7 +5002,7 @@ impl Drop for Deferred {
 ///    bottom-of-pipe write is known to satisfy, at an address a flight may
 ///    write ([`late_met`]);
 /// 5. the title blocks on a fence without an event;
-/// 6. the flights hold [`LATE_MOST`] host lists: it waits until there are
+/// 6. the flights hold [`late_most`] host lists: it waits until there are
 ///    fewer, not until there are none.
 ///
 /// What the title is told (bottom-of-pipe writes, fence values) is told
@@ -5215,7 +5215,22 @@ fn flagged_pieces(flags: &[(usize, u32, bool)]) -> std::collections::HashSet<(us
 /// descriptor slots, upload
 /// memory and scratch chunks are held until then, and a frame's lists held
 /// all at once ran the slots out before.
-const LATE_MOST: usize = 256;
+const LATE_MOST_DEFAULT: usize = 256;
+const LATE_MOST_MAX: usize = 1024;
+
+fn parse_late_most(raw: Option<&str>) -> usize {
+    match raw.and_then(|s| s.trim().parse::<usize>().ok()) {
+        Some(0) | None => LATE_MOST_DEFAULT,
+        Some(n) => n.clamp(1, LATE_MOST_MAX),
+    }
+}
+
+/// Runtime limit on host lists in flight (default `256`, opt-in override via
+/// `LARP_LATE_MOST`, clamped to `1..=1024`).
+fn late_most() -> usize {
+    static LIMIT: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *LIMIT.get_or_init(|| parse_late_most(std::env::var("LARP_LATE_MOST").ok().as_deref()))
+}
 
 /// Per host copy, the ranges a submission's shaders may write, as declared
 /// (address, end).
@@ -7101,10 +7116,11 @@ fn boost_mmcss_games() -> MmcssGuard {
 /// on the line's lock and [`LINE_LANDED`], and takes the whole list at
 /// once; it is the only thread that takes from it, so nothing is given
 /// back twice. No one waits for the list to drain: the count of lists in
-/// the air ([`LATE_MOST`]) leaves landed lists out. It never ends; the
+/// the air ([`late_most`]) leaves landed lists out. It never ends; the
 /// process ends it.
 fn lander() {
     frame_thread();
+    disable_thread_power_throttling();
     let _mmcss = boost_mmcss_games();
     loop {
         let landed = {
@@ -7217,6 +7233,7 @@ struct RelayFetch {
 /// [`late_helper`].
 fn relay_worker() {
     frame_thread();
+    disable_thread_power_throttling();
     let _mmcss = boost_mmcss_games();
     let Some(host) = host() else {
         return;
@@ -11133,14 +11150,15 @@ impl Host {
                 sent_at: sent.sent_at,
             }));
             items.extend(sent.writes.into_iter().map(|(at, what, bytes, mark)| Late::Write(at, what, bytes, mark)));
-            *flying >= LATE_MOST
+            *flying >= late_most()
         };
         LATE_STATS[0].fetch_add(1, Ordering::Relaxed);
         RELAY_MOVED.notify_one();
         crate::submitzones::to(crate::submitzones::Place::Most);
         if most {
             // Until there are fewer, not until there are none.
-            relay_wait(WHY_MOST, |line| line.lists < LATE_MOST);
+            let limit = late_most();
+            relay_wait(WHY_MOST, |line| line.lists < limit);
         } else {
             LINE_MOVED.notify_one();
         }
@@ -19722,5 +19740,21 @@ mod removal_report_tests {
         assert_eq!(plane_range(partial, shape), Some(partial));
         assert_eq!(plane_range(crate::barriers::WHOLE, shape), Some([0, 4, 0, 3, 0, 2]));
         assert_eq!(plane_range([3, 2, 0, 1, 0, 1], shape), None);
+    }
+}
+
+#[cfg(test)]
+mod late_most_tests {
+    use super::{LATE_MOST_DEFAULT, LATE_MOST_MAX, parse_late_most};
+
+    #[test]
+    fn late_most_defaults_and_clamps() {
+        assert_eq!(parse_late_most(None), LATE_MOST_DEFAULT);
+        assert_eq!(parse_late_most(Some("")), LATE_MOST_DEFAULT);
+        assert_eq!(parse_late_most(Some("abc")), LATE_MOST_DEFAULT);
+        assert_eq!(parse_late_most(Some("0")), LATE_MOST_DEFAULT);
+        assert_eq!(parse_late_most(Some("512")), 512);
+        assert_eq!(parse_late_most(Some(" 64 ")), 64);
+        assert_eq!(parse_late_most(Some("99999")), LATE_MOST_MAX);
     }
 }
