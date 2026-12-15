@@ -34,6 +34,7 @@ use crate::host::Host;
 
 pub(crate) mod field;
 mod margin;
+pub(crate) mod reproject;
 
 /// NVIDIA NGX Feature ID 15 (`NVSDK_NGX_Feature_Reserved15` = Reflex 2 Latewarp).
 const NGX_FEATURE_LATEWARP: i32 = 15;
@@ -283,6 +284,7 @@ fn camera_tuning() -> &'static CameraTuning {
         tracing::info!(
             with_fg = WITH_FG.load(Ordering::Relaxed),
             fg_field = fg_field(),
+            fg_align = fg_align(),
             orbit = tuning.orbit,
             stick_pitch = tuning.stick_pitch,
             edge_pad = edge_pad(),
@@ -346,6 +348,9 @@ pub(crate) enum WarpPath {
     Direct,
     FrameGeneration,
     RotationField,
+    /// DLSS-G is given the warp's target camera, with the depth and the
+    /// motion vectors re-projected to it (`reproject`).
+    WarpedInputs,
 }
 
 impl WarpPath {
@@ -362,11 +367,25 @@ impl WarpPath {
     }
 }
 
-pub(crate) fn generation_path(refused: bool) -> Option<WarpPath> {
+pub(crate) fn generation_path(refused: bool, inputs_refused: bool) -> Option<WarpPath> {
     if !with_fg_active() {
         return None;
     }
+    // A warp that cannot be recorded would leave the constants with a camera
+    // the picture does not show.
+    if fg_align() && !inputs_refused && !NGX_FAILED.load(Ordering::Relaxed) {
+        return Some(WarpPath::WarpedInputs);
+    }
     WarpPath::for_generation(fg_field(), refused)
+}
+
+/// DLSS-G inputs of the warped camera (`LARP_FRAME_WARP_FG_ALIGN`, on unless
+/// `0|off|false|no`): its depth, motion vectors and camera constants follow
+/// the warp, so the generated frames step evenly through it. Off, or where
+/// the inputs cannot be re-projected, `LARP_FRAME_WARP_FG_FIELD` decides.
+fn fg_align() -> bool {
+    static ALIGN: OnceLock<bool> = OnceLock::new();
+    *ALIGN.get_or_init(|| switch(std::env::var("LARP_FRAME_WARP_FG_ALIGN").ok().as_deref(), true))
 }
 
 /// DLSS-G bidirectional distortion field (`LARP_FRAME_WARP_FG_FIELD`, on unless
@@ -1886,6 +1905,15 @@ fn transition(
     }
 }
 
+/// A warp decided for a frame before its list is recorded: the camera it
+/// will show and the texture it is written to.
+pub(crate) struct WarpPlan {
+    pub(crate) target: View,
+    output: ID3D12Resource,
+    age_ms: f64,
+    turn_deg: f64,
+}
+
 /// Records NVIDIA Reflex 2 Frame Warp on `list`, warping the HUDless 3D scene
 /// (original layouts restored on exit) into a UAV output
 /// texture left in `COPY_SOURCE` for the caller to copy to the swapchain back
@@ -1902,6 +1930,20 @@ pub(crate) fn record_warp(
     path: WarpPath,
     work: &mut WarpWork,
 ) -> Option<View> {
+    let plan = plan_warp(host, out_size, color_fmt, inputs, path)?;
+    record_planned(host, list, shown, out_size, inputs, &plan, work)
+}
+
+/// The first half of `record_warp`: foretells the frame's turn and readies
+/// the engine. `None` leaves the frame as rendered. `WarpPath::WarpedInputs`
+/// asks before the frame's DLSS-G constants are set, which name `target`.
+pub(crate) fn plan_warp(
+    host: &Host,
+    out_size: [u32; 2],
+    color_fmt: DXGI_FORMAT,
+    inputs: &WarpFrameInputs,
+    path: WarpPath,
+) -> Option<WarpPlan> {
     if mode() == Mode::Off {
         return None;
     }
@@ -1966,7 +2008,23 @@ pub(crate) fn record_warp(
     }
     let output = eng.output.as_ref()?.clone();
 
-    let target_view = orbit_view(&inputs.view, dyaw, dpitch, path.radius(pred.radius));
+    let target = orbit_view(&inputs.view, dyaw, dpitch, path.radius(pred.radius));
+    Some(WarpPlan { target, output, age_ms, turn_deg })
+}
+
+/// The second half of `record_warp`: records the planned warp on `list`.
+pub(crate) fn record_planned(
+    host: &Host,
+    list: &ID3D12GraphicsCommandList,
+    shown: &crate::resource::HostTexture,
+    out_size: [u32; 2],
+    inputs: &WarpFrameInputs,
+    plan: &WarpPlan,
+    work: &mut WarpWork,
+) -> Option<View> {
+    let (target_view, output) = (plan.target, &plan.output);
+    let (age_ms, turn_deg) = (plan.age_ms, plan.turn_deg);
+    let mut eng = ENGINE.get_or_init(|| Mutex::new(FrameWarpEngine::new())).lock().unwrap_or_else(|e| e.into_inner());
     work.output = Some(output.clone());
 
     eng.frame_counter = eng.frame_counter.wrapping_add(1);
@@ -1986,7 +2044,7 @@ pub(crate) fn record_warp(
     // SAFETY: valid open graphics command list, live resources, states restored before return.
     unsafe {
         list.ResourceBarrier(&[transition(
-            &output,
+            output,
             D3D12_RESOURCE_STATE_COPY_SOURCE,
             D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
         )]);
@@ -2000,7 +2058,7 @@ pub(crate) fn record_warp(
     let padded = if pad == 0 {
         None
     } else {
-        eng.margin.record(host, list, hudless_tex, &output, inputs, &target_view, pad)
+        eng.margin.record(host, list, hudless_tex, output, inputs, &target_view, pad)
     };
     let ok = if let Some((ok, hold)) = padded {
         work.margin = Some(hold);
@@ -2010,7 +2068,7 @@ pub(crate) fn record_warp(
             list,
             hudless_tex,
             &inputs.depth,
-            &output,
+            output,
             out_size,
             inputs.depth_size,
             inputs.depth_inverted,
@@ -2027,7 +2085,7 @@ pub(crate) fn record_warp(
             timer.end(list);
         }
         list.ResourceBarrier(&[transition(
-            &output,
+            output,
             D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
             D3D12_RESOURCE_STATE_COPY_SOURCE,
         )]);
