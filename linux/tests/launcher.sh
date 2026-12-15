@@ -236,6 +236,8 @@ grep -Fxq 'Z:\run\media\deck\External Drive\fsr' "$RECORD.paths"
 grep -Fxq 'C:\native\dlss' "$RECORD.paths"
 grep -Fxq "Z:${scratch//\//\\}\\my keys.ini" "$RECORD.paths"
 grep -Fq '/run/media/deck/External Drive/fsr' "$RECORD.env"
+LARP_FSR_PATH='/var/home/deck/fsr' bash "$run" --config
+! grep -Fq '/var/home/deck/fsr' "$RECORD.env"
 
 # Native launcher compatibility modes use the same normalization as --prepare.
 reject 'absolute Linux path' bash "$run" --translate 'Title %1'
