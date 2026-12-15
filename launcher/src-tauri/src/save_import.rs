@@ -457,6 +457,93 @@ pub struct Imported {
     message: String,
 }
 
+fn is_single_normal_component(name: &str) -> bool {
+    if name.is_empty() || name.contains(['/', '\\']) {
+        return false;
+    }
+    let mut components = Path::new(name).components();
+    matches!(components.next(), Some(std::path::Component::Normal(_)))
+        && components.next().is_none()
+}
+
+fn remove_staged_container(staged: &Path, slot: &Slot) -> Result<()> {
+    if !is_single_normal_component(&slot.profile) || !is_single_normal_component(&slot.title) {
+        return Ok(());
+    }
+    let title = staged.join(&slot.profile).join(&slot.title);
+    let mut candidates = vec![save_layout::container_dir(&title, &slot.name)];
+    if is_single_normal_component(&slot.name) {
+        candidates.push(title.join(&slot.name));
+    }
+    for candidate in candidates {
+        match fs::symlink_metadata(&candidate) {
+            Ok(meta) if meta.file_type().is_dir() => fs::remove_dir_all(&candidate)?,
+            Ok(_) => fs::remove_file(&candidate)?,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => return Err(err.into()),
+        }
+    }
+    Ok(())
+}
+
+/// Live non-story containers (such as `Player`) keyed by `(profile, title, name)`.
+fn non_story_containers(saves: &Path) -> std::collections::BTreeMap<Slot, PathBuf> {
+    let mut found = std::collections::BTreeMap::new();
+    if !plain_dir(saves) {
+        return found;
+    }
+    for profile in entries(saves).filter(|e| plain_dir(&e.path())) {
+        let profile_name = profile.file_name().to_string_lossy().into_owned();
+        for title in entries(&profile.path()).filter(|e| plain_dir(&e.path())) {
+            let title_name = title.file_name().to_string_lossy().into_owned();
+            for entry in entries(&title.path()) {
+                let path = entry.path();
+                if !plain_dir(&path) {
+                    continue;
+                }
+                let logical = if versioned_name(&path).is_some() {
+                    let Ok(Some((_, manifest))) = current_version(&path) else {
+                        continue;
+                    };
+                    if manifest.blobs.is_empty() || manifest.name.starts_with("SARC") {
+                        continue;
+                    }
+                    manifest.name
+                } else {
+                    let Some(name) = legacy_save_name(&path) else {
+                        continue;
+                    };
+                    if name.starts_with("SARC") {
+                        continue;
+                    }
+                    let versioned = save_layout::container_dir(&title.path(), &name);
+                    if versioned.try_exists().unwrap_or(false)
+                        && current_version(&versioned).ok().flatten().is_some()
+                    {
+                        continue;
+                    }
+                    let Ok(contents) = save_layout::legacy_contents(&path) else {
+                        continue;
+                    };
+                    if !contents.blobs.iter().any(|(_, _, size)| *size > 0) {
+                        continue;
+                    }
+                    name
+                };
+                found.insert(
+                    Slot {
+                        profile: profile_name.clone(),
+                        title: title_name.clone(),
+                        name: logical,
+                    },
+                    path,
+                );
+            }
+        }
+    }
+    found
+}
+
 // The original picker replaces a whole tree. The Saves page confirms a
 // slot-level preview and carries over live slots absent from the source.
 // Never merge version histories or use paths from the confirmation payload.
@@ -470,9 +557,23 @@ fn keep_other_slots(
         if incoming.slots.contains_key(slot) {
             continue;
         }
+        // Clear any empty/deleted/uncommitted container left by the source for this
+        // logical slot so preserving the active slot cannot collide with it.
+        remove_staged_container(staged, slot)?;
         let dest = staged.join(path.strip_prefix(active)?);
         fs::create_dir_all(dest.parent().unwrap())?;
         copy_tree(path, &dest).with_context(|| format!("Keeping current slot {}", slot.name))?;
+    }
+    let staged_other = non_story_containers(staged);
+    for (slot, path) in non_story_containers(active) {
+        if staged_other.contains_key(&slot) {
+            continue;
+        }
+        remove_staged_container(staged, &slot)?;
+        let dest = staged.join(path.strip_prefix(active)?);
+        fs::create_dir_all(dest.parent().unwrap())?;
+        copy_tree(&path, &dest)
+            .with_context(|| format!("Keeping current container {}", slot.name))?;
     }
     validate_staged_saves(staged)?;
     let merged = inventory(staged);
@@ -1018,5 +1119,70 @@ mod tests {
         std::os::unix::fs::symlink(&source, source.join(TITLE).join("saves/loop")).unwrap();
         assert!(import_saves(&source, &current).is_err());
         assert_unchanged(&title);
+    }
+
+    #[test]
+    fn confirmed_import_preserves_player_container_and_handles_deleted_source_slot() {
+        let temp = tempfile::tempdir().unwrap();
+        let current = temp.path().join("current");
+        let source = temp.path().join("source");
+        let cur_title = current.join(TITLE).join("saves/0000000000000000/title");
+        let src_title = source.join(TITLE).join("saves/0000000000000000/title");
+
+        // Active install has Player profile + SARC0001 + SARC0002.
+        write(&cur_title.join("Player/settings"), b"player-profile");
+        write(&cur_title.join("SARC0001/save"), b"current-1");
+        write(&cur_title.join("SARC0002/save"), b"current-2");
+
+        // Source install has only SARC0001 (no Player) plus a committed deleted/0-blob SARC0002.
+        write(&src_title.join("SARC0001/save"), b"imported-1");
+        write_version(&src_title, "SARC0002", "v2", &[]);
+
+        let expected = preview(&source, &current).unwrap();
+        assert_eq!(expected.slots, 1);
+        assert_eq!(expected.replaced_slots.len(), 1);
+        assert_eq!(expected.replaced_slots[0].name, "SARC0001");
+
+        let result = import(&source, &current, Some(&expected), Some("Slot 1 import")).unwrap();
+        assert!(result.backup_id.is_some());
+        assert_eq!(fs::read(cur_title.join("SARC0001/save")).unwrap(), b"imported-1");
+        assert_eq!(fs::read(cur_title.join("SARC0002/save")).unwrap(), b"current-2");
+        assert_eq!(
+            fs::read(cur_title.join("Player/settings")).unwrap(),
+            b"player-profile"
+        );
+    }
+
+    #[test]
+    fn remove_staged_container_ignores_traversal_and_absolute_manifest_names() {
+        let temp = tempfile::tempdir().unwrap();
+        let outside = temp.path().join("outside");
+        write(&outside.join("keep.txt"), b"must-survive");
+
+        let staged = temp.path().join("staging/saves");
+        let title = staged.join("0000000000000000/title");
+        fs::create_dir_all(&title).unwrap();
+
+        let crafted_names = [
+            "../../../../outside".to_owned(),
+            r"..\..\..\..\outside".to_owned(),
+            "..".to_owned(),
+            outside.to_string_lossy().into_owned(),
+        ];
+        for name in crafted_names {
+            let hashed = save_layout::container_dir(&title, &name);
+            write(&hashed.join("dummy"), b"staged");
+            let slot = Slot {
+                profile: "0000000000000000".into(),
+                title: "title".into(),
+                name,
+            };
+            remove_staged_container(&staged, &slot).unwrap();
+            assert!(!hashed.exists(), "hashed container dir should be removed");
+            assert!(
+                outside.join("keep.txt").exists(),
+                "outside tree must never be deleted"
+            );
+        }
     }
 }

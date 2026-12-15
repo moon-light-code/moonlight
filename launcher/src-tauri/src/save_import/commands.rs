@@ -18,9 +18,12 @@ async fn change<T: Send + 'static>(
 ) -> Reply<T> {
     let state = state.inner().clone();
     read(move || {
-        let (_operation, _settings) =
+        let (_operation, settings) =
             begin_operation(&state, "Another launcher operation is in progress")
                 .map_err(anyhow::Error::msg)?;
+        // Save commands never write launcher-config.json; release settings_io immediately
+        // so unrelated config saves and window state flushes cannot block on large copies.
+        drop(settings);
         ensure!(!state.runner.busy(), busy);
         let _transaction = crate::updater::begin_file_transaction()?;
         work()

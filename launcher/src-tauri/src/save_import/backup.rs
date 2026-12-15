@@ -94,6 +94,27 @@ pub(super) fn list(title: &Path) -> Result<Vec<Backup>> {
     Ok(backups)
 }
 
+fn clear_readonly(path: &Path) {
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return;
+    };
+    if meta.file_type().is_symlink() {
+        return;
+    }
+    let mut perms = meta.permissions();
+    if perms.readonly() {
+        perms.set_readonly(false);
+        let _ = fs::set_permissions(path, perms);
+    }
+    if meta.is_dir()
+        && let Ok(entries) = fs::read_dir(path)
+    {
+        for entry in entries.flatten() {
+            clear_readonly(&entry.path());
+        }
+    }
+}
+
 fn prune(title: &Path, now: Duration, protected: &str) -> Result<()> {
     // Best effort, only after success. Never age out an old-format backup,
     // the newest backup, or one younger than a day (including clock rollback).
@@ -107,8 +128,12 @@ fn prune(title: &Path, now: Duration, protected: &str) -> Result<()> {
             continue;
         }
         let root = title.join(&backup.id);
-        if fs::read_dir(&root)?.count() == 2 {
-            fs::remove_dir_all(&root)?;
+        let Ok(entries) = fs::read_dir(&root) else {
+            continue;
+        };
+        if entries.count() == 2 {
+            clear_readonly(&root);
+            let _ = fs::remove_dir_all(&root);
         }
     }
     Ok(())
@@ -278,4 +303,35 @@ fn retention_only_removes_managed_backups_outside_both_protections() {
     prune(title, now + DAY * 2, "").unwrap();
     assert!(!recent.exists());
     assert_eq!(list(title).unwrap().len(), KEEP + 2);
+}
+
+#[test]
+fn retention_prunes_backups_containing_readonly_files() {
+    let temp = tempfile::tempdir().unwrap();
+    let title = temp.path();
+    let make = |stamp: Duration| {
+        let id = format!("{PREFIX}{}", stamp.as_nanos());
+        let root = title.join(&id);
+        fs::create_dir_all(root.join("saves")).unwrap();
+        let record = Record {
+            id,
+            slots: 0,
+            reason: "Manual backup".into(),
+        };
+        fs::write(root.join(RECORD), serde_json::to_vec(&record).unwrap()).unwrap();
+        root
+    };
+    let now = DAY * 30;
+    let old = make(DAY);
+    let ro = old.join("saves").join("slot.bin");
+    fs::write(&ro, b"readonly-save").unwrap();
+    let mut perms = fs::metadata(&ro).unwrap().permissions();
+    perms.set_readonly(true);
+    fs::set_permissions(&ro, perms).unwrap();
+
+    for i in 0..KEEP {
+        make(now + Duration::from_secs(i as u64));
+    }
+    prune(title, now, "").unwrap();
+    assert!(!old.exists(), "expired backup with read-only file should be pruned cleanly");
 }

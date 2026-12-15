@@ -84,19 +84,18 @@ impl Redactor {
     ) -> Self {
         let mut paths: Vec<_> = roots
             .into_iter()
-            .filter(|(path, _)| !path.is_empty())
+            .filter_map(|(path, token)| {
+                let normalized = normalize(&path);
+                let trimmed = normalized.trim_end_matches('/').to_owned();
+                (!trimmed.is_empty() && trimmed.len() <= 4096).then_some((trimmed, token))
+            })
             .collect();
         paths.sort_by_key(|(path, _)| std::cmp::Reverse(path.len()));
         let roots = paths
             .into_iter()
             .filter_map(|(path, token)| {
-                let path = normalize(&path);
-                let path = path.trim_end_matches('/');
-                if path.is_empty() || path.len() > 4096 {
-                    return None;
-                }
                 let unc = path.starts_with("//");
-                let path = SEPARATORS.replace_all(path, "/");
+                let path = SEPARATORS.replace_all(&path, "/");
                 let pattern = regex::escape(&path).replace('/', "/+");
                 let prefix = if unc { "/" } else { "" };
                 RegexBuilder::new(&format!(r#"{prefix}{pattern}(/+|[\s"'\\,;)\]]|$)"#))
@@ -106,9 +105,16 @@ impl Redactor {
                     .map(|re| (re, token))
             })
             .collect();
-        let names = names
+        let mut names: Vec<_> = names
             .into_iter()
             .filter(|s| !s.is_empty() && s.len() <= 1024)
+            .collect();
+        // Match longer names (hostnames, domain-qualified profiles) before shorter
+        // substrings like USERNAME so partial replacements cannot leak fragments.
+        names.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
+        names.dedup();
+        let names = names
+            .into_iter()
             .filter_map(|name| {
                 let mut pattern = regex::escape(&name);
                 if name.chars().count() <= 2 {
@@ -237,5 +243,25 @@ mod tests {
             s.line("ERROR larp_gpu::host: device lost"),
             "ERROR larp_gpu::host: device lost"
         );
+    }
+
+    #[test]
+    fn longer_names_and_normalized_child_paths_match_before_shorter_substrings() {
+        let s = Redactor::from_parts(
+            [
+                (r"\\?\C:\Users\alex\\\".into(), "<HOME>"),
+                (r"C:\Users\alex\Game".into(), "<GAME>"),
+            ],
+            vec![
+                "alex".into(),
+                "SMITH-ALEX-PC".into(),
+                "alex.CONTOSO".into(),
+            ],
+        );
+        assert_eq!(
+            s.line("connected to SMITH-ALEX-PC as alex.CONTOSO"),
+            "connected to <PRIVATE> as <PRIVATE>"
+        );
+        assert_eq!(s.line(r"C:\Users\alex\Game\file.bin"), "<GAME>/file.bin");
     }
 }
