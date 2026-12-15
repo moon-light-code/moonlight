@@ -922,6 +922,26 @@ unsafe fn sync_season_on_game_thread(t: &At, target_rank: i32) {
     }
 }
 
+// Mission flags can clear before the next weather preset takes over. A pending
+// release or a live hold still belongs to the title in that gap (#1805).
+fn weather_is_idle(
+    on_mission: u8,
+    active_presets: u32,
+    release_in_flight: bool,
+    script_trans_active: bool,
+    hold_until: i32,
+) -> bool {
+    on_mission == 0
+        && active_presets == 0
+        && !release_in_flight
+        && !script_trans_active
+        && hold_until <= 0
+}
+
+fn season_grace_elapsed(ended: Option<Instant>, now: Instant) -> bool {
+    ended.is_none_or(|at| now.saturating_duration_since(at).as_secs_f32() >= POST_MISSION_GRACE_SEC)
+}
+
 /// Fix 3b (stale hold timer), Fix 6 (monotonic season sync), and Fix 7
 /// (free-roam orphaned-lock watchdog).
 extern "system" fn hook_update_dynamic() {
@@ -987,6 +1007,15 @@ extern "system" fn hook_update_dynamic() {
         let release_in_flight = rel_pending != 0 || (over_type != -1 && pers_after == 0);
         let script_trans_active = script_prev != -1 && script_next != -1;
 
+        // Re-read after expiry cleanup and the title's own dynamic update.
+        let idle = weather_is_idle(
+            on_mission,
+            active_presets,
+            release_in_flight,
+            script_trans_active,
+            get::<i32>(t.g(g.hold_until_epoch_sec)),
+        );
+
         let mut release_reason: Option<&'static str> = None;
         let mut sync_target: Option<i32> = None;
 
@@ -1027,12 +1056,11 @@ extern "system" fn hook_update_dynamic() {
             if PENDING_SEASON_SYNC.load(Ordering::Acquire) {
                 if story_min_rank <= cur_rank {
                     PENDING_SEASON_SYNC.store(false, Ordering::Release);
-                } else if on_mission == 0
-                    && active_presets == 0
+                } else if idle
+                    && season_grace_elapsed(wd.mission_ended_at, now)
                     && force_type < 0
                     && frozen == 0
                     && over_type == -1
-                    && !script_trans_active
                 {
                     PENDING_SEASON_SYNC.store(false, Ordering::Release);
                     sync_target = Some(story_min_rank);
@@ -1041,9 +1069,7 @@ extern "system" fn hook_update_dynamic() {
 
             // Fix 7: Free-roam orphaned-lock / freeze watchdog.
             let has_lock = force_type >= 0 || frozen != 0;
-            let in_freeroam =
-                on_mission == 0 && active_presets == 0 && !release_in_flight && !script_trans_active;
-            if has_lock && in_freeroam {
+            if has_lock && idle {
                 if force_type != wd.tracked_lock_type || frozen != wd.tracked_frozen {
                     wd.tracked_lock_type = force_type;
                     wd.tracked_frozen = frozen;
@@ -1289,6 +1315,30 @@ pub fn install(blake3_hex: &str, base: usize) {
 #[cfg(test)]
 mod tests {
     use super::{AT, AtomicUsize, Ordering, install_all_atomic, parse_enabled};
+
+    #[test]
+    fn scripted_weather_keeps_control_until_release_and_hold_finish() {
+        use super::weather_is_idle;
+
+        assert!(!weather_is_idle(1, 0, false, false, 0));
+        assert!(!weather_is_idle(0, 1, false, false, 0));
+        assert!(!weather_is_idle(0, 0, true, false, 0));
+        assert!(!weather_is_idle(0, 0, false, true, 0));
+        assert!(!weather_is_idle(0, 0, false, false, 123));
+        assert!(weather_is_idle(0, 0, false, false, 0));
+    }
+
+    #[test]
+    fn season_sync_waits_out_the_mission_handoff() {
+        use super::{Duration, Instant, POST_MISSION_GRACE_SEC, season_grace_elapsed};
+
+        let end = Instant::now();
+        let resume = end + Duration::from_secs_f32(POST_MISSION_GRACE_SEC);
+        assert!(season_grace_elapsed(None, end));
+        assert!(!season_grace_elapsed(Some(end), end));
+        assert!(!season_grace_elapsed(Some(end), resume - Duration::from_millis(1)));
+        assert!(season_grace_elapsed(Some(end), resume));
+    }
 
     /// The fixes are opt-in: unset, and everything but `1`, leaves the title
     /// exactly as it is.
