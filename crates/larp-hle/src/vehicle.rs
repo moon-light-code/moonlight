@@ -393,6 +393,15 @@ pub(crate) fn in_world() -> bool {
     base != 0 && in_play(base)
 }
 
+/// The kind of seat the local player is in, as of the last [`seat`]: 0 on foot,
+/// else one more than the title's vehicle type (63 when it gives none). Frame
+/// Warp remembers a camera by it (`larp_gpu::framewarp::set_vehicle_kind`).
+static KIND: AtomicU8 = AtomicU8::new(0);
+
+pub fn kind() -> u8 {
+    KIND.load(Ordering::Relaxed)
+}
+
 /// Where the local player sits (`None` on foot, out of play, or unhooked).
 pub fn seat() -> Seat {
     static LAST: AtomicU8 = AtomicU8::new(0);
@@ -426,6 +435,8 @@ pub fn seat() -> Seat {
             }
         }
     };
+    let kind = if matches!(seat, Seat::None) { 0 } else { veh_type.map_or(63, |t| 1 + t.min(61) as u8) };
+    KIND.store(kind, Ordering::Relaxed);
     let code = seat as u8;
     if LAST.swap(code, Ordering::Relaxed) != code {
         tracing::debug!(?seat, ?veh_type, wheelchair, "vehicle controls: seat changed");

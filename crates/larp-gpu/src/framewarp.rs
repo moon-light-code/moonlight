@@ -241,6 +241,16 @@ pub fn set_vehicle(on: bool) {
     VEHICLE.store(on, Ordering::Relaxed);
 }
 
+/// The kind of seat the player is in (0 on foot, else one more than the title's
+/// vehicle type, 63 when it gives none): a car's camera and a bike's turn
+/// differently for the same mouse. Part of what a camera is remembered by
+/// ([`CameraKey`]).
+static VEHICLE_KIND: AtomicU8 = AtomicU8::new(0);
+
+pub fn set_vehicle_kind(kind: u8) {
+    VEHICLE_KIND.store(kind, Ordering::Relaxed);
+}
+
 #[inline]
 fn look_locked() -> bool {
     BLOCK_LOCKED.load(Ordering::Acquire) || MENU_LOCKED.load(Ordering::Acquire)
@@ -480,6 +490,8 @@ pub(crate) struct ConsumedInput {
     generation: u64,
     first: bool,
     vehicle: bool,
+    /// The kind of seat ([`VEHICLE_KIND`]).
+    kind: u8,
     frame_ns: u64,
     pub(crate) mouse_x: i64,
     pub(crate) mouse_y: i64,
@@ -497,6 +509,7 @@ pub(crate) fn snapshot_consumed() -> ConsumedInput {
         generation: GENERATION.load(Ordering::Acquire),
         first: FIRST_PERSON.load(Ordering::Relaxed),
         vehicle: VEHICLE.load(Ordering::Relaxed),
+        kind: VEHICLE_KIND.load(Ordering::Relaxed),
         frame_ns: now_ns(),
         ..tracker.consumed
     }
@@ -589,6 +602,8 @@ const CAL_WINDOW: usize = 15;
 const CAL_MIN_SAMPLES: usize = 8;
 const TRUST_MOST: i32 = 24;
 const TRUST_ON: i32 = 10;
+/// The trust at which a scale is written to the camera memory.
+const TRUST_SETTLED: i32 = 20;
 const TRUST_CUT: i32 = 3;
 
 #[derive(Clone, Debug)]
@@ -656,6 +671,23 @@ impl AxisCalibrator {
     fn weighted_scale(&self) -> f64 {
         if !self.known { return 0.0; }
         self.per_unit * self.eased
+    }
+
+    /// Takes a scale this camera was seen to have before ([`CameraMemory`]):
+    /// known and trusted at once. It is still judged against every turn, so one
+    /// that no longer holds (the sensitivity was changed) loses its trust in a
+    /// few frames and is learned again.
+    fn recall(&mut self, per_unit: f64) {
+        self.reset();
+        self.per_unit = per_unit;
+        self.known = true;
+        self.trust = TRUST_ON + 2;
+        self.eased = 1.0;
+    }
+
+    /// Its scale, once enough turns have agreed with it to be worth remembering.
+    fn settled(&self) -> Option<f64> {
+        (self.known && self.trust >= TRUST_SETTLED && self.per_unit.is_finite()).then_some(self.per_unit)
     }
 
     /// Updates calibration from one observed frame transition (`delta` input units
@@ -759,6 +791,146 @@ struct PoseTracker {
     /// Previous real rendered camera & its consumed input snapshot.
     prev_view: Option<View>,
     prev_consumed: Option<ConsumedInput>,
+    /// The cameras seen so far with the mouse's scale in each, and the one in use.
+    memory: CameraMemory,
+    cam_key: Option<CameraKey>,
+}
+
+/// What a camera is remembered by: first or third person, the kind of seat (on
+/// foot, a car, a bike, a boat...) and how far it is zoomed. The mouse turns each
+/// of them by its own amount.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+struct CameraKey {
+    first: bool,
+    kind: u8,
+    /// The field of view in steps of [`CAMERA_FOV_STEP`] radians.
+    fov: u8,
+}
+
+const CAMERA_FOV_STEP: f32 = 0.06;
+/// A field of view stays with its step until it is this far from the step's
+/// middle, so one that sits between two steps (a vehicle's widens with its
+/// speed) does not flip between them.
+const CAMERA_FOV_HOLD: f32 = 0.045;
+/// A remembered scale is written again when the camera's settles this far from
+/// it (a part of it).
+const CAMERA_CHANGED: f64 = 0.02;
+const CAMERA_SAVE_EVERY_NS: u64 = 5_000_000_000;
+const CAMERA_FILE: &str = "frame-warp-cameras.txt";
+
+impl CameraKey {
+    fn of(c: ConsumedInput, fov: f32, last: Option<CameraKey>) -> Self {
+        let step = |fov: f32| (fov / CAMERA_FOV_STEP).round().clamp(0.0, 255.0) as u8;
+        let fov = match last {
+            Some(k) if k.first == c.first && k.kind == c.kind
+                && (fov - f32::from(k.fov) * CAMERA_FOV_STEP).abs() < CAMERA_FOV_HOLD => k.fov,
+            _ => step(fov),
+        };
+        Self { first: c.first, kind: c.kind, fov }
+    }
+}
+
+/// The mouse's scale (radians a count, right and up; 0 where not learned yet) in
+/// every camera seen, kept in `frame-warp-cameras.txt` in the data folder
+/// (`LARP_DATA_DIR`) from one run to the next. Without it each change of camera
+/// (into a car, onto a bike, into first person, aiming) starts the calibration
+/// over; with it a camera met before is known at once.
+#[derive(Default)]
+struct CameraMemory {
+    loaded: bool,
+    cameras: std::collections::BTreeMap<CameraKey, [f64; 2]>,
+    dirty: bool,
+    saved_ns: u64,
+}
+
+impl CameraMemory {
+    fn file() -> Option<&'static PathBuf> {
+        static FILE: OnceLock<Option<PathBuf>> = OnceLock::new();
+        FILE.get_or_init(|| {
+            let dir = std::env::var_os("LARP_DATA_DIR").map(PathBuf::from);
+            if dir.is_none() {
+                tracing::warn!("frame warp: no data folder (LARP_DATA_DIR): the cameras learned are not kept after this run");
+            }
+            dir.map(|d| d.join(CAMERA_FILE))
+        })
+        .as_ref()
+    }
+
+    fn load(&mut self) {
+        if std::mem::replace(&mut self.loaded, true) {
+            return;
+        }
+        let Some(file) = Self::file() else { return };
+        let text = match std::fs::read_to_string(file) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
+            Err(e) => {
+                tracing::warn!("frame warp: the camera memory {} was not read ({e}); starting without it", file.display());
+                return;
+            }
+        };
+        for line in text.lines() {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            match Self::parse(line) {
+                Some((key, scale)) => {
+                    self.cameras.insert(key, scale);
+                }
+                None => tracing::warn!("frame warp: camera memory line not understood, left out: {line:?}"),
+            }
+        }
+        tracing::info!(cameras = self.cameras.len(), file = %file.display(), "frame warp: camera memory read");
+    }
+
+    fn parse(line: &str) -> Option<(CameraKey, [f64; 2])> {
+        let mut first = None;
+        let mut kind = None;
+        let mut fov = None;
+        let mut scale = [0.0f64; 2];
+        for part in line.split_whitespace() {
+            let (name, value) = part.split_once('=')?;
+            match name {
+                "first" => first = Some(value.parse::<u8>().ok()? != 0),
+                "seat" => kind = Some(value.parse::<u8>().ok()?),
+                "fov" => fov = Some(value.parse::<u8>().ok()?),
+                "yaw" => scale[0] = value.parse::<f64>().ok().filter(|v| v.is_finite())?,
+                "pitch" => scale[1] = value.parse::<f64>().ok().filter(|v| v.is_finite())?,
+                _ => return None,
+            }
+        }
+        Some((CameraKey { first: first?, kind: kind?, fov: fov? }, scale))
+    }
+
+    /// Writes the memory, off the warp's thread, when it has changed and the last
+    /// writing was a while ago.
+    fn save(&mut self, now: u64) {
+        if !self.dirty || now.saturating_sub(self.saved_ns) < CAMERA_SAVE_EVERY_NS {
+            return;
+        }
+        self.dirty = false;
+        self.saved_ns = now;
+        let Some(file) = Self::file() else { return };
+        let mut text = String::from(
+            "# Frame Warp: the mouse's scale (radians a count) in each camera seen. Written by the game; delete to learn again.\n",
+        );
+        for (k, s) in &self.cameras {
+            text.push_str(&format!(
+                "first={} seat={} fov={} yaw={:e} pitch={:e}\n",
+                u8::from(k.first), k.kind, k.fov, s[0], s[1]
+            ));
+        }
+        let spawned = std::thread::Builder::new().name("frame warp: camera memory".to_owned()).spawn(move || {
+            let tmp = file.with_extension("txt.tmp");
+            if let Err(e) = std::fs::write(&tmp, text).and_then(|()| std::fs::rename(&tmp, file)) {
+                tracing::warn!("frame warp: the camera memory {} was not written ({e})", file.display());
+            }
+        });
+        if let Err(e) = spawned {
+            tracing::warn!("frame warp: the camera memory was not written: no thread for it ({e})");
+        }
+    }
 }
 
 impl PoseTracker {
@@ -785,7 +957,54 @@ impl PoseTracker {
             span: 0.0,
             prev_view: None,
             prev_consumed: None,
+            memory: CameraMemory::default(),
+            cam_key: None,
         }
+    }
+
+    /// The camera `key` begins (after a reset, or on a change of it): a mouse axis
+    /// the host gives no scale for takes the one remembered for this camera, if
+    /// there is one.
+    fn recall_camera(&mut self, key: CameraKey, host_scale: [f64; 2]) {
+        self.memory.load();
+        self.cam_key = Some(key);
+        let Some(&scale) = self.memory.cameras.get(&key) else { return };
+        let mut taken = [false; 2];
+        for (i, a) in [&mut self.mouse_yaw, &mut self.mouse_pitch].into_iter().enumerate() {
+            if host_scale[i] == 0.0 && scale[i].abs() >= a.min_abs_per_unit {
+                a.recall(scale[i]);
+                taken[i] = true;
+            }
+        }
+        if taken != [false; 2] {
+            tracing::debug!(?key, yaw = scale[0], pitch = scale[1], ?taken, "frame warp: camera remembered");
+        }
+    }
+
+    /// Keeps what the mouse's axes have settled on for the camera in use, and
+    /// writes the memory now and then.
+    fn remember_camera(&mut self, now: u64) {
+        let Some(key) = self.cam_key else { return };
+        let settled = [self.mouse_yaw.settled(), self.mouse_pitch.settled()];
+        if settled != [None; 2] {
+            let kept = self.memory.cameras.entry(key).or_insert([0.0; 2]);
+            let mut changed = false;
+            for i in 0..2 {
+                if let Some(now_scale) = settled[i]
+                    && (kept[i] == 0.0 || (now_scale - kept[i]).abs() > CAMERA_CHANGED * kept[i].abs())
+                {
+                    kept[i] = now_scale;
+                    changed = true;
+                }
+            }
+            if changed {
+                let kept = *kept;
+                self.memory.dirty = true;
+                tracing::info!(?key, yaw = kept[0], pitch = kept[1], cameras = self.memory.cameras.len(),
+                    "frame warp: camera learned");
+            }
+        }
+        self.memory.save(now);
     }
 
     fn consume_mouse(&mut self, ts: u64) {
@@ -854,6 +1073,8 @@ impl PoseTracker {
         for a in [&mut self.mouse_yaw, &mut self.mouse_pitch] {
             a.reset();
         }
+        // The calibrators are empty again: the camera is recalled at the next frame.
+        self.cam_key = None;
     }
 
     /// The mouse's turn rate (radians/s) from its last reports up to `cutoff`:
@@ -937,6 +1158,7 @@ impl PoseTracker {
         self.prev_view = Some(*view);
         self.prev_consumed = Some(c);
         let Some((v, p)) = prev else { return Prediction::default() };
+        let key = CameraKey::of(c, view.fov, self.cam_key);
         let (yaw, pitch, jump) = observed_camera_delta(&v, view);
         let dt = c.frame_ns.saturating_sub(p.frame_ns);
         if reset || !c.compatible(p) || dt == 0 || dt > 120_000_000
@@ -944,7 +1166,14 @@ impl PoseTracker {
             || dot3(axis(&v, 1), axis(view, 1)) < 0.9
         {
             self.reset_prediction();
+            self.recall_camera(key, c.scale);
             return Prediction::default();
+        }
+        if self.cam_key != Some(key) {
+            // Another camera without a break in the picture (a zoom), or the first
+            // frame after a reset from elsewhere: if it was met before, its scale is
+            // taken now; if not, the calibrators learn it as they always did.
+            self.recall_camera(key, c.scale);
         }
         let mouse = [(c.mouse_x - p.mouse_x) as f64, (c.mouse_y - p.mouse_y) as f64];
         let stick = [(c.stick_x - p.stick_x) as f64 / STICK_SCALE, (c.stick_y - p.stick_y) as f64 / STICK_SCALE];
@@ -954,6 +1183,7 @@ impl PoseTracker {
             self.mouse_yaw.observe_mouse(mouse[0], yaw, c.scale[0], p.scale[0]);
             self.mouse_pitch.observe_mouse(mouse[1], pitch, c.scale[1], p.scale[1]);
         }
+        self.remember_camera(now);
         // The title camera's own turn rate. A slow pan is smoothed over about a
         // quarter second and a fast turn over about a frame: a rate's
         // unevenness is all there is to see on a slow pan, while a fast
@@ -1114,6 +1344,7 @@ impl PoseTracker {
 impl ConsumedInput {
     fn compatible(self, other: Self) -> bool {
         self.generation == other.generation && self.first == other.first && self.vehicle == other.vehicle
+            && self.kind == other.kind
     }
 }
 

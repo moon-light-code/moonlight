@@ -609,6 +609,7 @@ fn menu_input(
         if !holding {
             if larp_gpu::framewarp::active() {
                 larp_gpu::framewarp::set_vehicle(!matches!(crate::vehicle::seat(), crate::vehicle::Seat::None));
+                larp_gpu::framewarp::set_vehicle_kind(crate::vehicle::kind());
             }
             larp_gpu::framewarp::record_stick(pad.right_x, pad.right_y);
         }
