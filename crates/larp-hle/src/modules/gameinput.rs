@@ -888,6 +888,25 @@ enum MotorTarget {
     Hid(u64),
 }
 
+// The haptics player opens one endpoint. Auto can select just one target
+// even with several HID readers, so also check how many reported input.
+fn menu_candidate(targets: &[MotorTarget], readers: usize) -> Option<u64> {
+    match targets {
+        [MotorTarget::Hid(id)] if readers == 1 => Some(*id),
+        _ => None,
+    }
+}
+
+#[test]
+fn menu_audio_requires_one_unambiguous_hid_target() {
+    use MotorTarget::{Hid, Host};
+    assert_eq!(menu_candidate(&[Hid(0)], 1), Some(0));
+    assert_eq!(menu_candidate(&[Hid(0)], 2), None);
+    assert_eq!(menu_candidate(&[Host(0)], 1), None);
+    assert_eq!(menu_candidate(&[Hid(0), Host(1)], 1), None);
+    assert_eq!(menu_candidate(&[], 0), None);
+}
+
 impl AutoHid {
     fn motor_targets(
         &self,
@@ -1751,7 +1770,7 @@ impl Hub {
             (pads, host_ids, ps_slots, keys, scripted, script_b)
         };
         auto.sample_into(mode, &pads, &ps_slots, reports, playstation::pads_into);
-        {
+        let candidate = {
             let mut targets = lock(&self.motor_targets);
             if mode == playstation::Mode::Native {
                 let was_native = matches!(targets.first(), Some(MotorTarget::Hid(_)));
@@ -1761,7 +1780,9 @@ impl Hub {
                 }
             }
             auto.motor_targets(mode, &pads, reports, &mut targets);
-        }
+            menu_candidate(&targets, reports.len())
+        };
+        haptics::observe_menu(candidate);
         let activity = host_activity(&pads, &ps_slots);
         let physical_zero = pads[0];
         pads[0] = scripted;

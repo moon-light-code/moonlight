@@ -17,8 +17,8 @@
 //! channels 3 and 4 (the actuators) of the controller's 4-channel USB audio
 //! endpoint, "Speakers (DualSense Wireless Controller)", through WASAPI in
 //! shared mode. Channels 1 and 2 (the pad's speaker) stay silent. When the
-//! group has nothing to play the title skips it, and the endpoint plays
-//! silence.
+//! group is silent, a menu motor request can supply a single short tap.
+//! In gameplay the endpoint still plays silence between authored effects.
 //!
 //! Gain: the title's audio settings give haptics +14 dB on PC with a PS5
 //! controller (`Haptics_PC_With_PS5_Controller_Gain`, our case: Windows
@@ -29,13 +29,53 @@
 //! logs the group's state once and the levels and frame counts every few
 //! seconds.
 
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 #[cfg(windows)]
 use std::sync::Condvar;
 use std::sync::Mutex;
 
 #[cfg(all(windows, feature = "diagnostics"))]
 mod cadence;
+
+#[cfg(any(windows, test))]
+mod menu;
+
+// Only hand off a single native pad to a running 48 kHz quad stream.
+// ID zero is a valid HID connection. The input thread owns menu detection.
+const NO_PAD: u64 = u64::MAX;
+static MENU_PAD: AtomicU64 = AtomicU64::new(NO_PAD);
+static USB_READY: AtomicBool = AtomicBool::new(false);
+
+pub(super) fn observe_menu(candidate: Option<u64>) {
+    let id = candidate
+        .filter(|_| {
+            USB_READY.load(Ordering::Acquire)
+                && ACTIVE.load(Ordering::Acquire)
+                && crate::mouselook::menu_or_paused().is_some()
+        })
+        .unwrap_or(NO_PAD);
+    MENU_PAD.store(id, Ordering::Release);
+}
+
+pub(super) fn menu_for(id: u64) -> bool {
+    MENU_PAD.load(Ordering::Acquire) == id
+        && ACTIVE.load(Ordering::Acquire)
+        && USB_READY.load(Ordering::Acquire)
+}
+
+/// Publish only after the USB reader has switched the actuators to audio.
+/// Keep the title's mute generation with the request, including explicit stops.
+pub(super) fn menu_request(id: u64, request: Option<super::Motors>) {
+    let mut guard = lock();
+    let Some(ring) = guard.as_mut() else {
+        return;
+    };
+    match request {
+        Some(motors) if menu_for(id) => ring.menu = Some((id, motors)),
+        None if ring.menu.is_some_and(|(owner, _)| owner == id) => ring.menu = None,
+        _ => {}
+    }
+}
 
 /// The mixer's per-group output step (title offset) and its first 17 bytes
 /// (`push rsi; push rdi; push rbx; sub rsp, 0xa0; mov rsi, [rcx+0x7b0]`, all
@@ -115,6 +155,7 @@ fn parse_haptics_setting(raw: Option<&str>) -> HapticsSetting {
 
 /// Stereo frames from the mixer to the player.
 struct Ring {
+    menu: Option<(u64, super::Motors)>,
     data: Box<[[f32; 2]]>,
     start: usize,
     len: usize,
@@ -127,6 +168,7 @@ struct Ring {
 impl Ring {
     fn new(capacity: usize) -> Self {
         Self {
+            menu: None,
             data: vec![[0.0; 2]; capacity].into_boxed_slice(),
             start: 0,
             len: 0,
@@ -656,7 +698,10 @@ mod player {
                 Ok(Some((device, name))) => {
                     announced = false;
                     // SAFETY: as above.
-                    if let Err(e) = unsafe { play(&device, &name) } {
+                    let result = unsafe { play(&device, &name) };
+                    super::USB_READY.store(false, Ordering::Release);
+                    super::MENU_PAD.store(super::NO_PAD, Ordering::Release);
+                    if let Err(e) = result {
                         if !STOPPING.load(Ordering::Acquire) {
                             tracing::warn!(error = %e, "haptics: playback stopped; looking for the controller again");
                         }
@@ -672,6 +717,7 @@ mod player {
                 Err(e) => tracing::warn!(error = %e, "haptics: could not list audio endpoints"),
             }
             if let Some(ring) = lock().as_mut() {
+                ring.menu = None;
                 ring.clear();
             }
             if STOPPING.load(Ordering::Acquire) {
@@ -798,6 +844,8 @@ mod player {
             let size = client.GetBufferSize()?;
             let render: IAudioRenderClient = client.GetService()?;
             client.Start()?;
+            super::USB_READY.store(rate == RATE && channels == 4, Ordering::Release);
+            let mut tap = super::menu::Tap::default();
             let mut applied = Feedback::default();
             tracing::info!(
                 name,
@@ -821,6 +869,7 @@ mod player {
                 // already submitted to WASAPI, including a fast mute/unmute.
                 let now = Feedback::current();
                 if now != applied {
+                    tap = super::menu::Tap::default();
                     if applied.enabled() {
                         client.Stop()?;
                         client.Reset()?;
@@ -838,7 +887,7 @@ mod player {
                     continue;
                 }
                 let want = (target - padding) as usize;
-                let (got, stats) = {
+                let (mut got, stats, menu) = {
                     let mut guard = lock();
                     let Some(ring) = guard.as_mut() else {
                         return Ok(());
@@ -851,13 +900,21 @@ mod player {
                         ring.dropped = 0;
                         ring.peak = 0.0;
                     }
-                    (got, stats)
+                    (got, stats, ring.menu)
                 };
+                let mut gain = f32::from_bits(GAIN.load(Ordering::Relaxed));
+                if let Some((_, motors)) = menu.filter(|(id, _)| super::menu_for(*id)) {
+                    let (low, high) = motors.speeds();
+                    let level = f32::from(low.max(high)) / f32::from(u16::MAX);
+                    got = tap.render(&mut frames[..want], got, level, gain);
+                    gain = 1.0; // Applied before mixing the menu pulse.
+                } else {
+                    tap = super::menu::Tap::default();
+                }
                 // Nothing to play: let the endpoint run dry (it plays silence)
                 // rather than add latency ahead of the next haptic sound.
                 if got > 0 && applied.allows() {
                     let data = render.GetBuffer(got as u32)?;
-                    let gain = f32::from_bits(GAIN.load(Ordering::Relaxed));
                     let out = &mut mixed[..got * channels];
                     interleave(&frames[..got], gain, channels, out);
                     if float {
@@ -951,6 +1008,20 @@ mod tests {
         let mut ring = Ring::new(8);
         ring.push(&[1.0], &[1.0]);
         *lock() = Some(ring);
+        // No stream, a different HID reader, or a late disconnect must not
+        // take over another controller's menu output.
+        ACTIVE.store(true, Ordering::Release);
+        MENU_PAD.store(0, Ordering::Release);
+        assert!(!menu_for(0));
+        USB_READY.store(true, Ordering::Release);
+        assert!(menu_for(0));
+        assert!(!menu_for(1));
+        ACTIVE.store(false, Ordering::Release);
+        assert!(!menu_for(0));
+        ACTIVE.store(true, Ordering::Release);
+        menu_request(0, Some(motors));
+        menu_request(1, None);
+        assert_eq!(lock().as_ref().unwrap().menu, Some((0, motors)));
         playstation::set_live_trigger_intensity("strong");
         playstation::set_levels(original, 1.0, 1.0);
         let active = playstation::triggers();
@@ -958,6 +1029,11 @@ mod tests {
 
         apply(0);
         assert_eq!(motors.speeds(), (0, 0));
+        assert_eq!(lock().as_ref().unwrap().menu.unwrap().1.speeds(), (0, 0));
+        observe_menu(None);
+        assert!(!menu_for(0));
+        menu_request(0, None);
+        assert!(lock().as_ref().unwrap().menu.is_none());
         assert_eq!(lock().as_ref().unwrap().len, 0);
         assert_eq!(playstation::triggers(), playstation::Triggers::default());
         playstation::set_levels(Feedback::current(), 1.0, 1.0);

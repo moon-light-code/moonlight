@@ -952,6 +952,14 @@ pub(super) fn rumble_report(
     rumble_report_with_lightbar(pad, bluetooth, length, low, high, triggers, None)
 }
 
+/// The USB DualSense selects compatible rumble with bits 0 and 1, even
+/// on a trigger-only update. Leave those bits clear while playing a tap.
+fn use_usb_audio(report: &mut [u8]) {
+    debug_assert_eq!(report[0], 0x02);
+    report[1] &= !0x03;
+    report[3..5].fill(0);
+}
+
 pub(super) fn rumble_report_with_lightbar(
     pad: Sony,
     bluetooth: bool,
@@ -1214,7 +1222,7 @@ mod host {
     };
     use windows_sys::Win32::System::Threading::CreateEventW;
 
-    use super::super::Motors;
+    use super::super::{Motors, haptics};
     use super::{
         CONNECTED_NOW, DONGLE, PadState, RELEASING, SONY, Sony, Triggers, apply_split_click,
         clear_effects, dongle_empty, effect_off, enabled, lightbar, mac, parse, raw_clicks,
@@ -1736,6 +1744,7 @@ mod host {
         // The speeds and effects the pad was sent last (a new connection's
         // motors are still) and the ones the title wants.
         let mut sent = (0, 0);
+        let mut sent_menu = false;
         let mut request = Motors::default();
         // A pad keeps the last trigger effect it was sent (a run that ended,
         // or crashed, with one set leaves it stiff); as if one were set, so
@@ -1757,10 +1766,19 @@ mod host {
                 break 'pad "no event";
             }
             let wanted = request.speeds();
+            let menu = kind == Sony::DualSense && !bluetooth && haptics::menu_for(id);
+            // While audio owns the grips, motor changes need no HID traffic.
+            if menu && sent_menu && wanted != sent {
+                haptics::menu_request(id, Some(request));
+                sent = wanted;
+            }
             let wanted_triggers = triggers();
             let lightbar = lightbar();
             let need_lightbar = lightbar.is_some() && lightbar != sent_lightbar;
-            if (wanted != sent || wanted_triggers != sent_triggers || need_lightbar)
+            if (menu != sent_menu
+                || wanted != sent
+                || wanted_triggers != sent_triggers
+                || need_lightbar)
                 && reports.output > 0
                 && !wrote.is_null()
             {
@@ -1768,7 +1786,7 @@ mod host {
                 sent = wanted;
                 sent_triggers = wanted_triggers;
                 sent_lightbar = lightbar;
-                let report = rumble_report_with_lightbar(
+                let mut report = rumble_report_with_lightbar(
                     kind,
                     bluetooth,
                     reports.output,
@@ -1777,8 +1795,16 @@ mod host {
                     outgoing_triggers,
                     lightbar,
                 );
-                if !write(handle, wrote, &report) && !write_failed && !RELEASING.load(Ordering::Acquire)
-                {
+                if menu {
+                    super::use_usb_audio(&mut report);
+                }
+                if write(handle, wrote, &report) {
+                    // Retry a failed mode switch even when motor levels are unchanged.
+                    if menu != sent_menu {
+                        sent_menu = menu;
+                        haptics::menu_request(id, menu.then_some(request));
+                    }
+                } else if !write_failed && !RELEASING.load(Ordering::Acquire) {
                     write_failed = true;
                     tracing::info!(
                         pad = kind.name(),
@@ -1901,6 +1927,9 @@ mod host {
                 request = asked;
             }
         };
+        if sent_menu {
+            haptics::menu_request(id, None);
+        }
         if RELEASING.load(Ordering::Acquire) {
             if let Some(pad) = lock().iter_mut().find(|pad| pad.id == id) {
                 pad.releasing = true;
@@ -2071,6 +2100,21 @@ mod host {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn usb_menu_taps_keep_trigger_and_lightbar_updates() {
+        let mut effects = Triggers::default();
+        effects.right[0] = 0x05;
+        effects.left[0] = 0x05;
+        let make = || rumble_report_with_lightbar(
+            Sony::DualSense, false, 48, 0xffff, 0x8000, effects, Some([4, 5, 6]),
+        );
+        let mut report = make();
+        assert_eq!(&report[..5], &[0x02, 0x0f, 0x04, 0x80, 0xff]);
+        use_usb_audio(&mut report);
+        assert_eq!(&report[..5], &[0x02, 0x0c, 0x04, 0, 0]);
+        assert_eq!(report[5..], make()[5..]);
+    }
+
     /// An effect the title keeps on one trigger leaves the other trigger
     /// to `SetRumble`'s level; a trigger with an effect of its own keeps it.
     #[test]
