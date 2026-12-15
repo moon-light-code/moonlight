@@ -118,6 +118,13 @@ fn shed_dxil_enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| shed_dxil_enabled_from(std::env::var("LARP_SHED_DXIL").ok().as_deref()))
 }
+/// `LARP_SAMPLER_AUDIT`: observe whether a translated program's static samplers
+/// ask for what the D3D12 static sampler cannot carry exactly (off by default;
+/// observation only, it never changes the translation or the cache key).
+fn sampler_audit_on() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("LARP_SAMPLER_AUDIT").is_some_and(|v| v != "0"))
+}
 /// Late pipelines can translate again if the entry disappeared after shedding.
 fn reload_dxil(container: &[u8], quad: bool) -> Option<Arc<[u8]>> {
     let reloaded = if quad {
@@ -402,6 +409,32 @@ impl Shader {
                         error = %e,
                         "killed lanes: leave at the kill in this program, which does not translate with them going on \
                          with their quad"
+                    );
+                }
+                if sampler_audit_on() {
+                    if let Ok(t) = &done {
+                        let audit = larp_shader::emit::SamplerAudit::of(&t.host.samplers);
+                        if audit.divergent() {
+                            tracing::warn!(
+                                stage = self.stage,
+                                hash = %self.hash,
+                                samplers = audit.samplers,
+                                custom_border = audit.custom_border,
+                                half_border = audit.half_border,
+                                aniso_capped = audit.aniso_capped,
+                                "sampler audit: a static sampler asks for what the D3D12 form cannot carry exactly"
+                            );
+                        }
+                    }
+                }
+                // Taken once, called unconditionally so a program that did not reach the tail
+                // clears any note left by an earlier one on this thread (as `live_quads_fell_back`).
+                if let Some(hash) = larp_shader::emit::wave64_tail() {
+                    tracing::warn!(
+                        stage = self.stage,
+                        hash = %self.hash,
+                        program = %hash,
+                        "wave64 audit: this program reached the wave64 tail, every mask and lane read per host wave"
                     );
                 }
                 #[cfg(feature = "diagnostics")]

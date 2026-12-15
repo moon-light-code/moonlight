@@ -132,7 +132,7 @@ use crate::dxbc::{Container, FourCC};
 use crate::native::{HwStage, NativeProgram, RootType};
 use crate::{ShaderError, io, ir, resource, structure};
 
-pub use sampler::StaticSampler;
+pub use sampler::{SamplerAudit, StaticSampler};
 pub use lower::{
     host_float_bits, host_max_wave, host_uses_wave32, set_host_max_wave, host_nvidia,
     set_host_nvidia, promote_bindings_enabled, root_budget_guard, with_promote_cbvs_disabled,
@@ -1024,6 +1024,50 @@ pub fn live_quads_fell_back() -> Option<ShaderError> {
     FELL_BACK.take()
 }
 
+thread_local! {
+    /// The hash of the last program on this thread that reached the wave64 tail, the least-exact
+    /// last-resort form ([`choose_form`]), if it did ([`wave64_tail`]).
+    static WAVE64_TAIL: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+}
+
+/// Whether `LARP_WAVE64_AUDIT` is set (not `0`): record the programs that reach the wave64 tail.
+/// Observation only; it never changes the translation or the shader cache's key, so it is not
+/// part of [`crate::SWITCHES`].
+fn wave64_audit_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("LARP_WAVE64_AUDIT").is_some_and(|v| v != "0"))
+}
+
+/// Note that `c` reached the wave64 tail, when the audit is on.
+fn record_wave64_tail(c: &Container) {
+    if wave64_audit_on() {
+        WAVE64_TAIL.with(|cell| cell.set(Some(by_hash::hash(c))));
+    }
+}
+
+/// The hash of the last program on this thread that reached the wave64 tail, if it did; taken
+/// once. A program there is translated with every mask and lane read per host wave, the
+/// least-exact form: earlier approximate resolutions (each host wave on its own, the console's
+/// branches widened) may have been tried and left it at 64 lanes before this. Run fresh or with
+/// a cleared cache: a cache hit does not translate, so it records nothing.
+pub fn wave64_tail() -> Option<u64> {
+    WAVE64_TAIL.take()
+}
+
+#[cfg(test)]
+mod wave64_tail_tests {
+    use super::{wave64_tail, WAVE64_TAIL};
+
+    /// The note is taken once: a program that did not reach the tail sees nothing left by an
+    /// earlier one on this thread, which is what keeps the log from blaming the wrong program.
+    #[test]
+    fn wave64_tail_is_taken_once() {
+        WAVE64_TAIL.with(|cell| cell.set(Some(0xdead_beef)));
+        assert_eq!(wave64_tail(), Some(0xdead_beef));
+        assert_eq!(wave64_tail(), None, "taken once: a second read sees nothing");
+    }
+}
+
 /// The kills of the last emission on this thread ([`emit`]) whose branch a lane takes by its
 /// quad ([`structure::live_quad_sources`]): those where a quad with no live lane leaves, and
 /// those where every lane goes on (the kill sits where a quad's lanes may be apart).
@@ -1404,12 +1448,14 @@ fn choose_form(
                 if let Some((p, st, io, res)) = f {
                     let local = lower::with_local_waves_any(|| emit_program(c, native, p, st, io, res));
                     if done(&local) {
+                        record_wave64_tail(c);
                         return local.map(|(shader, _)| shader);
                     }
                 }
             }
             let local = lower::with_local_waves_any(|| emit_program(c, native, p, st, io, res));
             if done(&local) {
+                record_wave64_tail(c);
                 return local.map(|(shader, _)| shader);
             }
         }
