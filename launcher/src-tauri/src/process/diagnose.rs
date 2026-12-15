@@ -237,7 +237,22 @@ pub(super) fn diagnose_run(
     let game_offset = site.and_then(|(name, offset)| {
         (name.starts_with("larp-image-") && name.ends_with(".dll")).then_some(offset)
     });
+    if let (0xC000_0005, Some(("d3d12core.dll", offset))) = (hex, site) {
+        let details = if crate::platform::WRAPPED {
+            "Include the runner and vkd3d-proton versions."
+        } else {
+            "Include the D3D12 runtime and graphics driver versions."
+        };
+        return format!(
+            "{} stopped on an access violation in d3d12core.dll+0x{offset:x} (0xC0000005). Share launcher.log and crashes.log. {details}",
+            kind.label()
+        );
+    }
     match hex {
+        0xC000_0374 => format!(
+            "{} stopped after heap corruption was detected (0xC0000374). Include launcher.log and the matching crash record if available. The exit code alone does not identify which component corrupted memory.",
+            kind.label()
+        ),
         0xC000_001D => {
             let location = site
                 .map(|(name, offset)| format!(" at {name}+0x{offset:x}"))
@@ -391,4 +406,20 @@ fn guest_code(tail: &str) -> Option<i32> {
     (token.len() == 8)
         .then(|| u32::from_str_radix(token, 16).ok().map(|c| c as i32))
         .flatten()
+}
+
+#[cfg(test)]
+#[test]
+fn startup_faults_distinguish_heap_corruption_and_d3d12core_from_stack_frames() {
+    let tail = "larp: unhandled exception 0xc0000005 at D3D12Core.dll+0x1d36be (read 0x8)";
+    for kind in [Kind::Play, Kind::Shaders] {
+        let heap = diagnose_run(kind, Some(-1073740940), None, "");
+        assert!(heap.contains("heap corruption") && heap.contains(kind.label()));
+        let code = Some(0xc0000005u32 as i32);
+        let fault = diagnose_run(kind, code, None, tail);
+        assert!(fault.contains("d3d12core.dll+0x1d36be"));
+        assert!(!fault.contains("MFG-Unlocker"));
+        let stack = diagnose_run(kind, code, None, "#0 d3d12core.dll+0x1d36be");
+        assert!(!stack.contains("d3d12core.dll"));
+    }
 }
