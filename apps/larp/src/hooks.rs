@@ -568,9 +568,11 @@ fn enlarge_render_pools(c: &larp_game::hooks::Capacities, base: usize) -> bool {
 /// off (issue: Series S with the 4K output a Series X run saved asserted
 /// at title+0x247AF2D).
 ///
-/// Each set has two RGBA8 buffers in 128x128 tiles of 64 KiB. The title
-/// uses a 4K UI plane below 4K and none at 4K. With VI-Ultrawide applied
-/// the UI can have its own scale, and the leftover check is disabled.
+/// Each set has two RGBA8 buffers in 128x128 tiles of 64 KiB. VODKA keeps
+/// the 4K UI plane enabled at 4K too (`larp_hle::settings::ui_layout`) so
+/// the scene plane stays HUD-less for Reflex 2 Frame Warp and DLSS-G. With
+/// VI-Ultrawide applied the UI can have its own scale, and the leftover
+/// check is disabled.
 fn backbuffer_budget(
     c: &larp_game::hooks::Capacities,
     base: usize,
@@ -615,12 +617,8 @@ fn backbuffer_budget_for(w: u32, h: u32, ui: Option<(u32, u32)>) -> Option<u32> 
         return None;
     }
     let surface = |w: u32, h: u32| u64::from(w.div_ceil(128)) * u64::from(h.div_ceil(128)) * 0x10000;
-    let ui_plane = if ui.is_none() && (w, h) == (3840, 2160) {
-        0
-    } else {
-        let (ui_w, ui_h) = ui.unwrap_or_else(|| larp_game::settings::ui_plane(w, h));
-        2 * surface(ui_w, ui_h)
-    };
+    let (ui_w, ui_h) = ui.unwrap_or_else(|| larp_game::settings::ui_plane(w, h));
+    let ui_plane = 2 * surface(ui_w, ui_h);
     u32::try_from((ui_plane + 2 * surface(w, h)).next_multiple_of(0x20_0000)).ok()
 }
 
@@ -3237,8 +3235,9 @@ mod backbuffer_budget_tests {
 
     #[test]
     fn budgets_match_the_title_at_every_listed_output() {
-        // Series X stock (two 4K buffers) and Series S stock (1080p + the UI plane's 4K set).
-        assert_eq!(backbuffer_budget_for(3840, 2160, None), Some(0x0400_0000));
+        // Series X 4K now keeps the separate 4K UI overlay plane (128 MiB) so
+        // Reflex 2 Frame Warp and DLSS-G always receive a HUD-less scene plane.
+        assert_eq!(backbuffer_budget_for(3840, 2160, None), Some(0x0800_0000));
         assert_eq!(backbuffer_budget_for(1920, 1080, None), Some(0x0520_0000));
         assert_eq!(backbuffer_budget_for(2560, 1440, None), Some(0x05E0_0000));
         assert_eq!(backbuffer_budget_for(1664, 936, None), Some(0x04E0_0000));

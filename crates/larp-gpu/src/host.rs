@@ -16291,22 +16291,30 @@ impl Host {
             // HUD/UI unwarped on top.
             let sl_warped = crate::dlssfg::take_streamline_warped();
             let direct_warped = if sl_warped.is_none() && !xefg && crate::framewarp::active() {
-                crate::dlssfg::take_for_framewarp().and_then(|fw_in| {
-                    let mut work = crate::framewarp::WarpWork::default();
-                    let target = crate::framewarp::record_warp(
-                        self,
-                        list,
-                        shown,
-                        size,
-                        format,
-                        &fw_in,
-                        crate::framewarp::WarpPath::Direct,
-                        &mut work,
-                    );
-                    let res = target.and_then(|_| work.output.clone());
-                    copy.hold(Box::new((fw_in.depth, work)));
-                    res
-                })
+                if !drawn {
+                    // Single-plane present has the HUD baked into `shown`; drain any pending
+                    // depth/camera inputs and skip warp so the HUD stays still.
+                    let _ = crate::dlssfg::take_for_framewarp();
+                    crate::framewarp::note(crate::framewarp::WarpState::NoUiPlane);
+                    None
+                } else {
+                    crate::dlssfg::take_for_framewarp().and_then(|fw_in| {
+                        let mut work = crate::framewarp::WarpWork::default();
+                        let target = crate::framewarp::record_warp(
+                            self,
+                            list,
+                            shown,
+                            size,
+                            format,
+                            &fw_in,
+                            crate::framewarp::WarpPath::Direct,
+                            &mut work,
+                        );
+                        let res = target.and_then(|_| work.output.clone());
+                        copy.hold(Box::new((fw_in.depth, work)));
+                        res
+                    })
+                }
             } else {
                 None
             };

@@ -169,6 +169,8 @@ pub(crate) enum WarpState {
     Stretched = 6,
     /// Mouse input is in use and its scale is not yet known.
     CalibratingMouse = 7,
+    /// Single-plane present (HUD baked into the scene buffer): warp skipped to keep HUD still.
+    NoUiPlane = 8,
 }
 
 impl WarpState {
@@ -181,6 +183,7 @@ impl WarpState {
             5 => Self::FieldRefused,
             6 => Self::Stretched,
             7 => Self::CalibratingMouse,
+            8 => Self::NoUiPlane,
             _ => Self::Ready,
         }
     }
@@ -422,7 +425,7 @@ impl OverlayStats {
     /// The F10 status line.
     fn status(&self) -> String {
         match self.state {
-            WarpState::MissingDll => "nvngx_latewarp.dll not found (install via Launcher -> Get Runtimes or place in dlss/)".to_owned(),
+            WarpState::MissingDll => "nvngx_latewarp.dll not found (Launcher -> Get Runtimes or place in dlss/)".to_owned(),
             WarpState::NgxFailed => "NVIDIA Reflex 2 unavailable: NGX feature 15 failed (see log)".to_owned(),
             WarpState::BlockedByFg if !self.with_fg => {
                 "Paused: frame generation is on and LARP_FRAME_WARP_WITH_FG=0".to_owned()
@@ -430,6 +433,7 @@ impl OverlayStats {
             WarpState::BlockedByFg => "Paused: FSR/XeSS frame generation (use DLSS or turn it off)".to_owned(),
             WarpState::FieldRefused => "Paused: DLSS-G refused the distortion field (until resize)".to_owned(),
             WarpState::Stretched => "Paused: picture stretched to the window".to_owned(),
+            WarpState::NoUiPlane => "Paused: single-plane present (no separate UI plane)".to_owned(),
             WarpState::CalibratingMouse => "NVIDIA Reflex 2 (calibrating mouse...)".to_owned(),
             WarpState::Ready => "NVIDIA Reflex 2 ready (warps while the camera turns)".to_owned(),
             WarpState::Active if self.gpu_us > 0 => format!(
@@ -2179,7 +2183,7 @@ mod tests {
         };
         for state in [
             WarpState::MissingDll, WarpState::NgxFailed, WarpState::BlockedByFg, WarpState::FieldRefused,
-            WarpState::Stretched, WarpState::Ready, WarpState::Active,
+            WarpState::Stretched, WarpState::NoUiPlane, WarpState::Ready, WarpState::Active,
         ] {
             let text = stats(state).status();
             assert!(!text.contains("calibrating"), "{state:?}: {text}");
@@ -2189,6 +2193,7 @@ mod tests {
         assert!(stats(WarpState::MissingDll).status().contains("nvngx_latewarp.dll"));
         assert!(stats(WarpState::NgxFailed).status().contains("NGX feature 15 failed"));
         assert!(stats(WarpState::BlockedByFg).status().contains("FSR/XeSS"));
+        assert!(stats(WarpState::NoUiPlane).status().contains("single-plane present"));
         let env_off = OverlayStats { with_fg: false, ..stats(WarpState::BlockedByFg) };
         assert!(env_off.status().contains("LARP_FRAME_WARP_WITH_FG=0"));
         let ready_after_warp = OverlayStats { gpu_us: 120, age_ms: 9.5, warp_deg: 0.4, ..stats(WarpState::Ready) };
@@ -2197,12 +2202,12 @@ mod tests {
         assert!(warped.status().contains("120 us GPU"));
         // The F10 status row is 74 columns wide.
         let widest = OverlayStats { gpu_us: 50_000, age_ms: 100.0, warp_deg: 15.0, ..warped };
-        for s in (0..8).map(|v| OverlayStats { state: WarpState::from_u8(v), ..widest }).chain([env_off]) {
+        for s in (0..9).map(|v| OverlayStats { state: WarpState::from_u8(v), ..widest }).chain([env_off]) {
             assert!(s.status().chars().count() <= 74, "{}", s.status());
         }
-        for v in 0..=8 {
+        for v in 0..=9 {
             let state = WarpState::from_u8(v);
-            assert_eq!(state as u8, if v == 8 { 0 } else { v });
+            assert_eq!(state as u8, if v == 9 { 0 } else { v });
             assert_eq!(state.working(), matches!(state, WarpState::Ready | WarpState::Active));
         }
     }
