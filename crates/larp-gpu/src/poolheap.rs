@@ -1235,10 +1235,13 @@ fn is_shoreline_float_pair(a: &D3D12_RESOURCE_DESC, b: &D3D12_RESOURCE_DESC) -> 
         (DXGI_FORMAT_R11G11B10_FLOAT, DXGI_FORMAT_R32G32B32A32_FLOAT) => (b, a),
         _ => return false,
     };
+    // Additional capabilities do not make these two native layouts compatible.
+    let uav = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+    let target_access = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | uav;
     storage.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D
         && target.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D
-        && storage.Flags == D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS
-        && target.Flags == (D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS)
+        && (storage.Flags & uav) == uav
+        && (target.Flags & target_access) == target_access
 }
 
 /// The shoreline pass writes an RGBA32F UAV (691c456b95e4519f) and later
@@ -1458,6 +1461,18 @@ mod overlap_tests {
         let full = 4 << 20;
         let part = 960 << 10;
         assert!(incompatible_float_alias((&storage, full), (&target, part), part));
+        let dual = D3D12_RESOURCE_DESC { Flags: target.Flags, ..storage };
+        let shared = D3D12_RESOURCE_DESC {
+            Flags: target.Flags | D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS,
+            ..target
+        };
+        assert!(incompatible_float_alias((&dual, full), (&target, part), part));
+        assert!(incompatible_float_alias((&shared, part), (&storage, full), part));
+        assert!(!incompatible_float_alias((&dual, full), (&shared, full), full));
+        for flags in [D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS] {
+            let single = D3D12_RESOURCE_DESC { Flags: flags, ..target };
+            assert!(!incompatible_float_alias((&storage, full), (&single, part), part));
+        }
         assert!(incompatible_float_alias((&target, part), (&storage, full), part));
         assert!(!incompatible_float_alias((&storage, full), (&target, full), full));
         assert!(incompatible_tiled_2d_pair((&storage, full), (&target, part), || part));
