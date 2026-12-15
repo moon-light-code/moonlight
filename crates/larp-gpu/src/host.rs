@@ -2034,6 +2034,52 @@ fn hardware_adapter(desc: &DXGI_ADAPTER_DESC1) -> bool {
         && (desc.VendorId, desc.DeviceId) != (0x1414, 0x8c)
 }
 
+/// Undo DXVK's `dxgi.hideNvidiaGpu` (on by default): under Wine its
+/// `dxgi.dll` reports an NVIDIA card as an RX 6700 XT (`0x1002:0x73df`) but
+/// keeps the real adapter name. Read as AMD, the host would get the RDNA 2
+/// shader workarounds and lose the NVIDIA paths (#2543). Only under Wine,
+/// and only when the name says NVIDIA, so a real AMD card is never touched.
+pub(crate) fn unspoof_vendor(desc: &mut DXGI_ADAPTER_DESC1) {
+    unspoof_vendor_on(desc, on_wine());
+}
+
+fn unspoof_vendor_on(desc: &mut DXGI_ADAPTER_DESC1, wine: bool) {
+    if !wine || desc.VendorId != 0x1002 {
+        return;
+    }
+    let name = String::from_utf16_lossy(&desc.Description);
+    if name.trim_start().to_ascii_uppercase().starts_with("NVIDIA") {
+        tracing::warn!(
+            name = name.trim_end_matches('\0'),
+            device = format_args!("{:#06x}", desc.DeviceId),
+            "host device: DXGI reports an NVIDIA adapter as AMD (DXVK dxgi.hideNvidiaGpu); treating it as \
+             NVIDIA. Set dxgi.hideNvidiaGpu = False in dxvk.conf to silence this"
+        );
+        desc.VendorId = 0x10de;
+        desc.DeviceId = 0;
+    }
+}
+
+#[test]
+fn unspoofs_only_nvidia_names_under_wine() {
+    let named = |vendor: u32, name: &str| {
+        let mut desc = DXGI_ADAPTER_DESC1 { VendorId: vendor, DeviceId: 0x73df, ..Default::default() };
+        for (slot, unit) in desc.Description.iter_mut().zip(name.encode_utf16()) {
+            *slot = unit;
+        }
+        desc
+    };
+    let mut spoofed = named(0x1002, "NVIDIA GeForce RTX 5080 Laptop GPU");
+    unspoof_vendor_on(&mut spoofed, true);
+    assert_eq!(spoofed.VendorId, 0x10de);
+    let mut native = named(0x1002, "NVIDIA GeForce RTX 5080 Laptop GPU");
+    unspoof_vendor_on(&mut native, false);
+    assert_eq!(native.VendorId, 0x1002);
+    let mut radeon = named(0x1002, "AMD Radeon RX 6700 XT");
+    unspoof_vendor_on(&mut radeon, true);
+    assert_eq!(radeon.VendorId, 0x1002);
+}
+
 type SelectedDevice = (ID3D12Device, IDXGIAdapter1, DXGI_ADAPTER_DESC1);
 
 /// Use the launcher's high-performance ordering. Older DXGI and some
@@ -2054,7 +2100,8 @@ fn select_device(usage: HostUse) -> Result<SelectedDevice, DeviceFailure> {
             })
             .filter_map(|adapter| {
                 // SAFETY: a live adapter from the enumeration above.
-                let desc = unsafe { adapter.GetDesc1() }.ok()?;
+                let mut desc = unsafe { adapter.GetDesc1() }.ok()?;
+                unspoof_vendor(&mut desc);
                 hardware_adapter(&desc).then_some((adapter, desc))
             })
             .collect::<Vec<_>>()
@@ -2158,7 +2205,8 @@ pub(crate) fn amd_test_device() -> windows::core::Result<ID3D12Device> {
                 Err(e) if e.code() == DXGI_ERROR_NOT_FOUND => break,
                 result => result?,
             };
-            let desc = adapter.GetDesc1()?;
+            let mut desc = adapter.GetDesc1()?;
+            unspoof_vendor(&mut desc);
             if desc.VendorId != 0x1002
                 || !hardware_adapter(&desc)
                 || desc.Flags & DXGI_ADAPTER_FLAG_REMOTE.0 as u32 != 0
@@ -11169,7 +11217,9 @@ impl Host {
     /// The adapter selected for this device, never the title's emulated adapter.
     pub(crate) fn nr_adapter(&self) -> Option<DXGI_ADAPTER_DESC1> {
         // SAFETY: a live DXGI adapter, queried once when NR is requested.
-        unsafe { self.adapter.as_ref()?.GetDesc1() }.ok()
+        let mut desc = unsafe { self.adapter.as_ref()?.GetDesc1() }.ok()?;
+        unspoof_vendor(&mut desc);
+        Some(desc)
     }
 
     /// [`Host::run_own`] for a list of the layer's that reads the picture
