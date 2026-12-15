@@ -5,6 +5,7 @@
 
 mod agility;
 mod census;
+mod cheats;
 mod copyback;
 mod first_person_fov;
 mod heap_events;

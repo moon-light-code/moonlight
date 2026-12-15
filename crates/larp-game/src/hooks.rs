@@ -1279,6 +1279,7 @@ pub struct Hooks {
     /// The aim and speed vignette's two blocks (`apps/larp` `hooks.rs` `aim_vignette`).
     pub aim_vignette: Option<AimVignette>,
     pub population: Option<Population>,
+    pub cheats: Option<Cheats>,
 }
 
 const HOOKS: &[Hooks] = &[Hooks {
@@ -2174,6 +2175,56 @@ const HOOKS: &[Hooks] = &[Hooks {
             rip_relative: &[4],
         },
     }),
+    cheats: Some(Cheats {
+        // push rsi; push rdi; sub rsp, 28h.
+        can_take_damage: Function {
+            rva: 0x129_D230,
+            entry: &[0x56, 0x57, 0x48, 0x83, 0xEC, 0x28],
+            rip_relative: &[],
+        },
+        // push rsi; push rdi; push rbx; sub rsp, 50h.
+        apply_stat_bar_delta: Function {
+            rva: 0x08D_C3E0,
+            entry: &[0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x50],
+            rip_relative: &[],
+        },
+        // sub rsp, 28h; and rcx, -16.
+        is_infinite_stamina: Function {
+            rva: 0x197_1320,
+            entry: &[0x48, 0x83, 0xEC, 0x28, 0x48, 0x83, 0xE1, 0xF0],
+            rip_relative: &[],
+        },
+        // push r15, r14, r13, r12.
+        set_wanted_level: Function {
+            rva: 0x236_7480,
+            entry: &[0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54],
+            rip_relative: &[],
+        },
+        // sub rsp, 28h; mov rax, [rip+0x07B4548D] (g_local_player_ped).
+        mark_cheat_used: Function {
+            rva: 0x301_19A0,
+            entry: &[0x48, 0x83, 0xEC, 0x28, 0x48, 0x8B, 0x05, 0x8D, 0x54, 0xB4, 0x07],
+            rip_relative: &[7],
+        },
+        calls: CheatsCalls {
+            execute_cheat: 0x301_35F0,
+            set_wanted_helper: 0x3E9_52C0,
+            vehicle_repair: 0x1D1_B1C0,
+            get_health_comp: 0x504_9640,
+            get_ped_focus_comp: 0x4ED_A700,
+            refill_stat_bar: 0x186_A7B0,
+            pause_clock: 0x301_3910,
+        },
+        globals: CheatsGlobals {
+            local_player_ped: 0xAB5_6E38,
+            local_player_vehicle: 0xAB7_60C8,
+            entity_id_at: 0x9C,
+            health_comp_inner_at: 0x20,
+            health_inner_bar_at: 0x68,
+            health_inner_owner_at: 0x108,
+            focus_comp_bar_at: 0x10D30,
+        },
+    }),
 }];
 
 /// The title's first-person view, which no control of its reaches
@@ -2314,6 +2365,69 @@ pub struct Population {
     pub vehicle_density: Function,
     /// `CVehiclePopulation` parked/ambient vehicle density multiplier (leaf returning `f32` in `xmm0`).
     pub vehicle_parked_density: Function,
+}
+
+/// Built-in cheat dispatcher and player/vehicle state hooks for the F10 Cheats tab
+/// (`larp_hle::cheats`, `apps/larp/src/cheats.rs`).
+#[derive(Debug, Clone, Copy)]
+pub struct Cheats {
+    /// `can_entity_take_damage(health_inner) -> u8`: returns 0 when the owning entity
+    /// (`[health_inner + health_inner_owner_at]`) is invincible, skipping incoming damage.
+    pub can_take_damage: Function,
+    /// `apply_stat_bar_delta(bar, delta: f32, flags: u32)`: adjusts a stat bar (health,
+    /// focus, stamina, or vehicle health) by `delta`; negative deltas drain the bar.
+    pub apply_stat_bar_delta: Function,
+    /// `is_infinite_stamina(ped_tagged) -> u8`: returns 1 when the ped has infinite stamina,
+    /// routing stamina updates through the title's own full-refill branch.
+    pub is_infinite_stamina: Function,
+    /// `set_wanted_level(ped, level: i32, a3: u8, a4: u8, a5: u8)`: sets a ped's wanted
+    /// star level.
+    pub set_wanted_level: Function,
+    /// `mark_cheat_used()`: marks the current session as cheated (disabling saving and
+    /// achievements). Detoured so saving can remain enabled when requested.
+    pub mark_cheat_used: Function,
+    pub calls: CheatsCalls,
+    pub globals: CheatsGlobals,
+}
+
+/// Title functions called on the main update thread by `apps/larp/src/cheats.rs`.
+#[derive(Debug, Clone, Copy)]
+pub struct CheatsCalls {
+    /// `execute_cheat(cheat_id: *const i32)`: the title's own built-in cheat dispatcher
+    /// (heal/repair, wanted +/-, weather cycle, and built-in vehicle spawners).
+    pub execute_cheat: usize,
+    /// `set_wanted_helper(ped, level: i32)`: convenience wrapper calling `set_wanted_level`
+    /// with `(1, 1, 1)`.
+    pub set_wanted_helper: usize,
+    /// `vehicle_repair(vehicle)`: repairs the given vehicle entity.
+    pub vehicle_repair: usize,
+    /// `get_health_comp(entity_id: u32) -> *const c_void`: returns an entity's health component.
+    pub get_health_comp: usize,
+    /// `get_ped_focus_comp(ped_id: u32) -> *const c_void`: returns a ped's focus/special component.
+    pub get_ped_focus_comp: usize,
+    /// `refill_stat_bar(bar)`: refills a stat bar to its maximum.
+    pub refill_stat_bar: usize,
+    /// `pause_clock(paused: u8)`: freezes or resumes the in-game time-of-day clock.
+    pub pause_clock: usize,
+}
+
+/// Title globals and struct offsets used by `apps/larp/src/cheats.rs`.
+#[derive(Debug, Clone, Copy)]
+pub struct CheatsGlobals {
+    /// Global holding the local player `CPed*`.
+    pub local_player_ped: usize,
+    /// Global holding the local player's current `CVehicle*` (null when on foot).
+    pub local_player_vehicle: usize,
+    /// Offset of the `u32` entity ID in `CPed` / `CVehicle`.
+    pub entity_id_at: usize,
+    /// Offset of the inner health object pointer in `CEntityHealthComponent`.
+    pub health_comp_inner_at: usize,
+    /// Offset of the `CStatBar*` pointer in the inner health object.
+    pub health_inner_bar_at: usize,
+    /// Offset of the owning `CEntity*` pointer in the inner health object.
+    pub health_inner_owner_at: usize,
+    /// Offset of the inline `CStatBar` inside the ped focus component.
+    pub focus_comp_bar_at: usize,
 }
 
 /// The hooks of the build with this BLAKE3 hash, if we have any for it.
@@ -2460,5 +2574,34 @@ mod tests {
         assert_eq!(r.watermark, r.capacity + 0x12);
         assert_eq!(r.head_a, r.capacity + 0x14);
         assert_eq!(r.head_b, r.capacity + 0x16);
+    }
+
+    #[test]
+    fn cheats_hook_table_is_consistent() {
+        let c = retail().cheats.expect("the build's cheats entry");
+        let sites = [
+            ("can_take_damage", c.can_take_damage),
+            ("apply_stat_bar_delta", c.apply_stat_bar_delta),
+            ("is_infinite_stamina", c.is_infinite_stamina),
+            ("set_wanted_level", c.set_wanted_level),
+            ("mark_cheat_used", c.mark_cheat_used),
+        ];
+        let mut rvas = Vec::with_capacity(sites.len());
+        for (name, f) in sites {
+            assert!(f.rva != 0, "{name}: no offset");
+            assert!(f.entry.len() >= 5, "{name}: entry shorter than 5-byte jump");
+            for &off in f.rip_relative {
+                assert!(off + 4 <= f.entry.len(), "{name}: RIP-relative read at {off} past entry");
+            }
+            rvas.push(f.rva);
+        }
+        rvas.sort_unstable();
+        rvas.dedup();
+        assert_eq!(rvas.len(), sites.len(), "two cheat hook sites share one offset");
+
+        // Verify mark_cheat_used's RIP-relative load resolves to local_player_ped.
+        let disp = i32::from_le_bytes(c.mark_cheat_used.entry[7..11].try_into().unwrap()) as isize;
+        let target = (c.mark_cheat_used.rva + 11).wrapping_add_signed(disp);
+        assert_eq!(target, c.globals.local_player_ped);
     }
 }

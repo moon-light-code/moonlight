@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use larp_game::settings::{Page, Target, When};
 use larp_gpu::overlay::{self, Band, Panel, Row, Span, Tone};
 
+use crate::cheats::{self, Action as CheatAction, CheatKind, Toggle as CheatToggle};
 use crate::modules::gameinput::mnk;
 use crate::vehicle::AutoCenterMode;
 
@@ -62,7 +63,8 @@ const EFFECT_ROWS: usize = 2;
 
 const PAGES: [Page; 2] = [Page::Picture, Page::Untested];
 const CONTROLS_PAGE: usize = 2;
-const PAGE_COUNT: usize = 3;
+const CHEATS_PAGE: usize = 3;
+const PAGE_COUNT: usize = 4;
 
 const AIM_SENS_STEPS: &[f32] = &[
     0.0004, 0.0006, 0.0008, 0.0010, 0.0012, 0.0015, 0.0018, 0.0022, 0.0026, 0.0030, 0.0040, 0.0050,
@@ -601,10 +603,66 @@ fn act_on_controls(s: &mut State, act: u32) {
     }
 }
 
+fn act_on_cheats(s: &mut State, act: u32) {
+    let list = cheats::CHEATS;
+    let at = s.menu.cursor[CHEATS_PAGE].min(list.len().saturating_sub(1));
+    let Some(entry) = list.get(at) else { return };
+    s.menu.note = None;
+
+    if act & UP != 0 {
+        s.menu.cursor[CHEATS_PAGE] = (at + list.len() - 1) % list.len();
+    } else if act & DOWN != 0 {
+        s.menu.cursor[CHEATS_PAGE] = (at + 1) % list.len();
+    } else if act & (LEFT | PREV_PAGE) != 0 {
+        s.menu.page = (s.menu.page + PAGE_COUNT - 1) % PAGE_COUNT;
+    } else if act & (RIGHT | NEXT_PAGE) != 0 {
+        s.menu.page = (s.menu.page + 1) % PAGE_COUNT;
+    } else if act & CONFIRM != 0 {
+        if !cheats::is_hooked() {
+            s.menu.note = Some("No cheat hooks for this build.".to_owned());
+            return;
+        }
+        match entry.kind {
+            CheatKind::Toggle(t) => {
+                let on = cheats::toggle(t);
+                let state_text = if on { "on" } else { "off" };
+                s.menu.note = Some(format!("{} -> {state_text}.", entry.label));
+                println!("cheats         menu: {} -> {state_text}", entry.label);
+            }
+            CheatKind::Action(a) => {
+                cheats::trigger(a);
+                let msg = if a == CheatAction::ResetAll {
+                    "Disabled all active cheats.".to_owned()
+                } else {
+                    format!("Triggered: {}.", entry.label)
+                };
+                s.menu.note = Some(msg);
+                println!("cheats         menu: triggered {}", entry.label);
+            }
+        }
+    } else if act & BACK != 0 {
+        close(s);
+        return;
+    }
+
+    let page = s.menu.page;
+    let at = s.menu.cursor[page];
+    let top = &mut s.menu.top[page];
+    if at < *top {
+        *top = at;
+    } else if at >= *top + VISIBLE {
+        *top = at + 1 - VISIBLE;
+    }
+}
+
 fn act_on(s: &mut State, act: u32) {
     let page = s.menu.page;
     if page == CONTROLS_PAGE {
         act_on_controls(s, act);
+        return;
+    }
+    if page == CHEATS_PAGE {
+        act_on_cheats(s, act);
         return;
     }
     let list = on_page(s, page);
@@ -754,8 +812,8 @@ fn when_text(when: When) -> (&'static str, Tone) {
 
 fn title_bar(page: usize) -> Row {
     let mut title = vec![span(1, "Settings", Tone::Heading)];
-    let mut column = 42;
-    for (i, name) in ["Picture", "Untested", "Controls"].iter().enumerate() {
+    let mut column = 35;
+    for (i, name) in ["Picture", "Untested", "Controls", "Cheats"].iter().enumerate() {
         let tone = if i == page { Tone::Value } else { Tone::Dim };
         let text = if i == page {
             format!("[{name}]")
@@ -946,12 +1004,105 @@ fn show_controls(s: &State) {
     overlay::show(Panel { columns: COLUMNS, rows });
 }
 
+fn show_cheats(s: &State) {
+    let list = cheats::CHEATS;
+    let at = s.menu.cursor[CHEATS_PAGE].min(list.len().saturating_sub(1));
+    let top = s.menu.top[CHEATS_PAGE];
+    let hooked = cheats::is_hooked();
+    let mut rows = Vec::new();
+    rows.push(title_bar(CHEATS_PAGE));
+    rows.push(row(
+        Band::Plain,
+        vec![
+            span(1, "Live cheats (available immediately; no story unlock).", Tone::Dim),
+            span(WHEN_AT + 6, format!("{}/{}", at + 1, list.len()), Tone::Dim),
+        ],
+    ));
+    rows.push(rule());
+
+    for slot in 0..VISIBLE {
+        let Some(item) = list.get(top + slot) else {
+            rows.push(row(Band::Plain, Vec::new()));
+            continue;
+        };
+        let selected = top + slot == at;
+        let label_tone = if selected { Tone::Heading } else { Tone::Text };
+        let (value, value_tone, when, when_tone) = if !hooked {
+            ("unavailable", Tone::Fixed, "no hooks", Tone::Fixed)
+        } else {
+            match item.kind {
+                CheatKind::Toggle(t) => {
+                    if cheats::get(t) {
+                        ("on", Tone::Now, "now", Tone::Now)
+                    } else {
+                        ("off", Tone::Dim, "now", Tone::Now)
+                    }
+                }
+                CheatKind::Action(_) => ("press Enter", Tone::Value, "action", Tone::Dim),
+            }
+        };
+        let spans = vec![
+            span(LABEL_AT, item.label, label_tone),
+            span(VALUE_AT, value, value_tone),
+            span(WHEN_AT, when, when_tone),
+        ];
+        rows.push(row(if selected { Band::Selected } else { Band::Plain }, spans));
+    }
+
+    rows.push(rule());
+    let about_text = list.get(at).map_or("", |item| item.about);
+    let mut about = wrap(about_text, (COLUMNS - 2) as usize);
+    about.resize(ABOUT_ROWS, String::new());
+    for line in about.into_iter().take(ABOUT_ROWS) {
+        rows.push(row(Band::Plain, vec![span(1, line, Tone::Text)]));
+    }
+
+    let (effect_text, effect_tone) = if !hooked {
+        (
+            "No cheat hooks for this build: toggles and built-in cheats are inactive.",
+            Tone::Fixed,
+        )
+    } else if cheats::get(CheatToggle::KeepSaving) {
+        (
+            "Applies live in-world on the next game tick. Saving remains enabled while Keep saving enabled is on.",
+            Tone::Now,
+        )
+    } else {
+        (
+            "Applies live in-world on the next game tick. Warning: built-in cheats will mark the session and block saves.",
+            Tone::Later,
+        )
+    };
+    let mut effect = wrap(effect_text, (COLUMNS - 2) as usize);
+    effect.resize(EFFECT_ROWS, String::new());
+    for line in effect.into_iter().take(EFFECT_ROWS) {
+        rows.push(row(Band::Plain, vec![span(1, line, effect_tone)]));
+    }
+
+    let status = s.menu.note.clone().unwrap_or_else(|| {
+        let active = cheats::active_count();
+        let save_state = if cheats::get(CheatToggle::KeepSaving) { "enabled" } else { "blocked on cheat" };
+        format!("Active toggles: {active}  |  Saving: {save_state}")
+    });
+    rows.push(row(Band::Plain, vec![span(1, status, Tone::Later)]));
+    rows.push(rule());
+    rows.push(row(
+        Band::Plain,
+        vec![span(1, "Up/Down move  Left/Right tab  A/Enter toggle/run  B/Esc close  F10 hide", Tone::Dim)],
+    ));
+    overlay::show(Panel { columns: COLUMNS, rows });
+}
+
 /// The panel for the menu as it stands, shown from the next present.
 fn show(s: &mut State) {
     let page = s.menu.page;
     let mut previous = s.menu.slider.take();
     if page == CONTROLS_PAGE {
         show_controls(s);
+        return;
+    }
+    if page == CHEATS_PAGE {
+        show_cheats(s);
         return;
     }
     let list = on_page(s, page);
@@ -1560,6 +1711,34 @@ mod tests {
             assert!(about.len() <= ABOUT_ROWS, "{key}: {about:?}");
             assert!(def.about.starts_with("Experimental"), "{key}");
             assert!(def.label.chars().count() < usize::from(VALUE_AT - LABEL_AT), "{key}");
+        }
+    }
+
+    #[test]
+    fn title_bar_and_cheats_tab_fit_the_panel() {
+        for page in 0..PAGE_COUNT {
+            let bar = title_bar(page);
+            let right = bar
+                .spans
+                .iter()
+                .map(|sp| usize::from(sp.column) + sp.text.chars().count())
+                .max()
+                .unwrap_or(0);
+            assert!(right <= usize::from(COLUMNS), "page {page} title bar overflowed: {right} > {COLUMNS}");
+        }
+        for entry in cheats::CHEATS {
+            assert!(
+                entry.label.chars().count() < usize::from(VALUE_AT - LABEL_AT),
+                "cheat label too wide: {}",
+                entry.label
+            );
+            let about = wrap(entry.about, (COLUMNS - 2) as usize);
+            assert!(
+                about.len() <= ABOUT_ROWS,
+                "cheat description too tall ({}): {:?}",
+                entry.label,
+                about
+            );
         }
     }
 }
