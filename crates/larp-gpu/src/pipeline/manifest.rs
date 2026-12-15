@@ -222,6 +222,12 @@ const RUNTIME_ONLY: &[&str] = &[
     "LARP_LIGHTING_PROF",
     "LARP_P11_SPLIT",
     "LARP_RT_PHASE_BOOST",
+    // Frame pacing spin, the title's CRT memory routines and PGO profile
+    // dump timing change no pipeline description.
+    "LARP_FRAME_SPIN_US",
+    "LARP_CRT_MEM",
+    "LARP_PGO_RESET_AT_SECS",
+    "LARP_PGO_DUMP_AT_SECS",
 ];
 /// Nor do those with these prefixes.
 const RUNTIME_ONLY_PREFIXES: [&str; 3] = ["LARP_PRELOAD_", "LARP_LOG_", "LARP_FRAME_WARP"];

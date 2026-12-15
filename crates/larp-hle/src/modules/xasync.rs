@@ -516,6 +516,23 @@ impl Queue {
         } else {
             let queue = self.clone();
             let deadline = Instant::now() + Duration::from_millis(delay_ms.into());
+            // How often a delayed submit starts an OS thread (costly under
+            // Wine): logged at powers of two, to tell whether a shared timer
+            // thread is worth it.
+            {
+                static DELAYED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+                static SINCE: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+                let since = *SINCE.get_or_init(Instant::now);
+                let n = DELAYED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+                if n >= 64 && n.is_power_of_two() {
+                    tracing::info!(
+                        submits = n,
+                        per_second = n as f64 / since.elapsed().as_secs_f64().max(1.0),
+                        delay_ms,
+                        "task queues: delayed submits, one thread each"
+                    );
+                }
+            }
             std::thread::spawn(move || {
                 // (It delivers: the title's monitor callbacks, and an immediate port's task.)
                 super::placement::title_thread();

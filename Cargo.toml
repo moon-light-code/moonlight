@@ -77,6 +77,16 @@ debug = "line-tables-only"
 lto = "fat"
 codegen-units = 1
 
+# A local, machine-specific build, for a binary that runs only on the CPU it
+# was tuned for, in its own folder. Its codegen is release's (which has had
+# `codegen-units = 1` since 24c529a); the CPU comes from RUSTFLAGS. With
+# `RUSTFLAGS="-C target-cpu=znver4" cargo xwin build --profile local -p larp`
+# (or `VODKA_PROFILE=local bash linux/build.sh`). Keep `panic = "unwind"`:
+# workers rely on `catch_unwind`.
+[profile.local]
+inherits = "release"
+codegen-units = 1
+
 # The development build: release code generation plus the `diagnostics`
 # feature (`cargo build --profile diag -p larp --features diagnostics`),
 # kept in its own folder so it does not evict the plain release build.

@@ -15149,8 +15149,39 @@ unsafe extern "system" {
     ) -> i32;
 }
 
+#[link(name = "ntdll", kind = "raw-dylib")]
+unsafe extern "system" {
+    /// `(alertable, interval)`: a negative interval is relative, in 100 ns units.
+    fn NtDelayExecution(alertable: u8, interval: *const i64) -> i32;
+}
+
+/// A short, non-alertable sleep for polling loops and frame pacing.
+///
+/// On Windows this is [`std::thread::sleep`]. Under Wine, `std`'s sleep
+/// creates, sets, waits on and closes a high-resolution waitable timer on
+/// every call: four wineserver round trips, through the one server thread
+/// that also serves the title's own synchronisation. A non-alertable
+/// `NtDelayExecution` stays inside the process under Wine (a plain
+/// `select`/`nanosleep` timeout), and is precise to tens of microseconds.
+pub fn short_sleep(wait: std::time::Duration) {
+    if wait.is_zero() {
+        return;
+    }
+    if !on_wine() {
+        std::thread::sleep(wait);
+        return;
+    }
+    // Round up so a sleep never ends early; clamp what does not fit.
+    let ticks = wait.as_nanos().div_ceil(100).min(i64::MAX as u128) as i64;
+    let interval = -ticks;
+    // SAFETY: `interval` lives across the call; non-alertable, so no APC runs.
+    unsafe {
+        NtDelayExecution(0, &interval);
+    }
+}
+
 /// Whether we run under Wine (ntdll exports `wine_get_version`).
-pub(crate) fn on_wine() -> bool {
+pub fn on_wine() -> bool {
     static WINE: OnceLock<bool> = OnceLock::new();
     *WINE.get_or_init(|| {
         use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleA, GetProcAddress};

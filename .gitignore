@@ -39,3 +39,8 @@ node_modules/
 *.vkt
 *.vkt.*.partial
 /replay-output/
+
+# PGO profiles and build dirs (machine and commit specific).
+/pgo/
+/target-pgo-gen/
+/target-pgo-use/
