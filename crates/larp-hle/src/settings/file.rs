@@ -110,6 +110,40 @@ impl File {
         text.push_str(self.newline);
         text
     }
+
+    /// The keys of `key = value` lines that are not options of this
+    /// version, in file order, each once.
+    pub(super) fn unknown_keys(&self) -> Vec<&str> {
+        let mut keys: Vec<&str> = Vec::new();
+        for e in self.entries() {
+            if !known(e.key) && !keys.contains(&e.key) {
+                keys.push(e.key);
+            }
+        }
+        keys
+    }
+
+    /// Puts [`UNKNOWN_MARK`] above each line whose key is not an option of
+    /// this version (#1999): such keys, often from another build's file,
+    /// look valid and change nothing. The lines themselves stay as written,
+    /// and a line already marked is not marked again.
+    pub(super) fn mark_unknown(&mut self) {
+        let unknown: Vec<usize> = (0..self.lines.len())
+            .filter(|&i| entry(&self.lines[i]).is_some_and(|(key, _)| !known(key)))
+            .filter(|&i| i == 0 || self.lines[i - 1].trim() != UNKNOWN_MARK)
+            .collect();
+        for i in unknown.into_iter().rev() {
+            self.lines.insert(i, UNKNOWN_MARK.to_owned());
+        }
+    }
+}
+
+/// The comment the F10 menu puts above a key this version does not know.
+pub(super) const UNKNOWN_MARK: &str =
+    "; Not an option of this VODKA version, so the next line is ignored (see the log).";
+
+fn known(key: &str) -> bool {
+    SETTINGS.iter().any(|s| s.key == key)
 }
 
 /// The values an option takes, for its comment and for a warning.

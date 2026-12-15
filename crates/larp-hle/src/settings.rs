@@ -400,6 +400,7 @@ fn save_choice(
         None => file::File::parse(&file.text()),
     };
     pending.set(def.key, value, def.page);
+    pending.mark_unknown();
     save(path, previous.as_deref(), &pending.text())?;
     *file = pending;
     Ok(())
@@ -514,6 +515,16 @@ fn options(path: &Path, file: &file::File) -> Vec<Opt> {
                 file::values(o.def)
             ),
         }
+    }
+    let unknown = file.unknown_keys();
+    if !unknown.is_empty() {
+        tracing::warn!(
+            "settings: {} key(s) in {} are not options of this version and change nothing: {}. \
+             The F10 menu marks them in the file the next time it saves (#1999).",
+            unknown.len(),
+            path.display(),
+            unknown.join(", ")
+        );
     }
     for o in &mut opts {
         o.running = o.wanted;
@@ -1231,6 +1242,38 @@ fn thread() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keys_this_version_does_not_know_are_listed_and_marked_once() {
+        // #1999: keys from another build's file, beside two real options.
+        let text = "[picture]\nframe_rate = 30\ndarner_mouse = 1\n; kept\nantilag2 = on\n\n[untested]\nvignette = off\ndarner_mouse = 2\n";
+        let mut f = file::File::parse(text);
+        assert_eq!(f.unknown_keys(), ["darner_mouse", "antilag2"]);
+        f.mark_unknown();
+        let marked = f.text();
+        let mark = file::UNKNOWN_MARK;
+        assert_eq!(
+            marked,
+            format!(
+                "[picture]\nframe_rate = 30\n{mark}\ndarner_mouse = 1\n; kept\n{mark}\nantilag2 = on\n\n[untested]\nvignette = off\n{mark}\ndarner_mouse = 2\n"
+            )
+        );
+        // Marking again, or after a menu change, adds nothing more.
+        let mut again = file::File::parse(&marked);
+        again.mark_unknown();
+        assert_eq!(again.text(), marked);
+        again.set("frame_rate", "40", larp_game::settings::Page::Picture);
+        again.mark_unknown();
+        assert_eq!(again.text().matches(mark).count(), 3);
+        // The marked file reads the same options.
+        let opts = options(Path::new("settings.ini"), &file::File::parse(&marked));
+        let rate = opts.iter().find(|o| o.def.key == "frame_rate").unwrap();
+        assert_eq!(rate.wanted, parse(rate.def, "30").unwrap());
+        // A file of known keys only is left alone.
+        let mut plain = file::File::parse("[picture]\nframe_rate = 30\n");
+        plain.mark_unknown();
+        assert_eq!(plain.text(), "[picture]\nframe_rate = 30\n");
+    }
 
     #[test]
     fn frame_rate_uses_the_effective_setting_and_keeps_the_title_default_separate() {
