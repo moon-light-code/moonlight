@@ -199,8 +199,10 @@ unsafe impl Sync for Ready {}
 
 static READY: OnceLock<Option<Ready>> = OnceLock::new();
 
-/// `LARP_RT=off` keeps the DXR bindings valid with an empty TLAS.
-fn off() -> bool {
+/// `LARP_RT=off` keeps the DXR bindings valid with an empty TLAS. What the layer does in
+/// place of the title's rays then (`crate::ambient`, the passes `crate::pipeline` leaves out,
+/// `CS_RayMiss` for opaque surfaces) asks this too.
+pub(crate) fn off() -> bool {
     static OFF: OnceLock<bool> = OnceLock::new();
     *OFF.get_or_init(|| {
         let value = std::env::var("LARP_RT").unwrap_or_default();

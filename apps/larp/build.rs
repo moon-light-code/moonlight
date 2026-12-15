@@ -13,9 +13,12 @@
 //! The compiler is dxc: the one `DXC` names, else on a Windows host the
 //! newest of the Windows Kits, else `dxc` on the path. Flags: `-O3` (dxc's
 //! default, stated), plus a separate -Od tiled-shadow variant for affected
-//! Blackwell drivers. Validation is on and also writes the container's hash
-//! (native D3D12 refuses a container without one outside developer mode);
-//! `-Qstrip_reflect` drops the reflection part, which no runtime reads.
+//! Blackwell drivers, and for a source that names `LARP_SHADOW_RAYS_BLOCKED` a
+//! second output with it defined, in `rt-off/`: its form for host ray tracing
+//! off, whose shadow rays count as blocked. Validation is on and also writes
+//! the container's hash (native D3D12 refuses a container without one
+//! outside developer mode); `-Qstrip_reflect` drops the reflection part,
+//! which no runtime reads.
 //!
 //! The script runs again when anything under `shaders/` changes, and when
 //! the output folder does: a compiled file taken out of it (to see a fault
@@ -122,7 +125,7 @@ fn compile(dxc: &Path, from: &Path, to: &Path, profile: &str, opt: &str) -> Resu
 /// The loader checks beside the executable and two directories above it.
 /// Only the usual `target/<triple>/<profile>` layout reaches the packager's
 /// shader folder that way. Stage the same files beside other Cargo builds.
-fn stage_replacements(out: &Path, built: &[PathBuf]) {
+fn stage_replacements(out: &Path, built: &[PathBuf], rt_off: &[PathBuf]) {
     let cargo_out = PathBuf::from(std::env::var_os("OUT_DIR").expect("Cargo sets OUT_DIR"));
     // <profile>/build/larp-<hash>/out
     let Some(bin) = cargo_out.ancestors().nth(2)
@@ -146,6 +149,9 @@ fn stage_replacements(out: &Path, built: &[PathBuf]) {
         let sidecar = out.join("nvidia-od").join("191ecaed66eea3b1.compute.dxil");
         if sidecar.is_file() {
             stage(&dir.join("nvidia-od"), &[sidecar]);
+        }
+        if !rt_off.is_empty() {
+            stage(&dir.join("rt-off"), rt_off);
         }
     }
 }
@@ -206,6 +212,7 @@ fn replacements() {
     let mut jobs = Vec::new();
     let mut failed: Vec<String> = Vec::new();
     let mut built = Vec::new();
+    let mut rt_off = Vec::new();
     for path in &files {
         let (Some(name), Some(kind)) =
             (path.file_stem().and_then(|s| s.to_str()), path.extension().and_then(|e| e.to_str()))
@@ -244,8 +251,24 @@ fn replacements() {
                 jobs.push((path.as_path(), od, profile, "-Od"));
             }
         }
+        // With host ray tracing off (`LARP_RT=off`) the layer takes this form of a shadow
+        // program, whose rays count as blocked (`larp_shader::emit::shadow_rays_blocked`).
+        // In place of `-O3`, which is dxc's default.
+        if std::fs::read_to_string(path).is_ok_and(|text| text.contains(RT_OFF_DEFINE)) {
+            let dir = out.join("rt-off");
+            std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
+            println!("cargo:rerun-if-changed={}", dir.display());
+            let blocked = dir.join(format!("{name}.dxil"));
+            rt_off.push(blocked.clone());
+            if !fresh(&blocked) {
+                jobs.push((path.as_path(), blocked, profile, "-DLARP_SHADOW_RAYS_BLOCKED"));
+            }
+        }
     }
     compile_pending(jobs, &mut failed);
     assert!(failed.is_empty(), "replacement shaders:\n{}", failed.join("\n"));
-    stage_replacements(&out, &built);
+    stage_replacements(&out, &built, &rt_off);
 }
+
+/// The define of a replacement's form for host ray tracing off ([`replacements`]).
+const RT_OFF_DEFINE: &str = "LARP_SHADOW_RAYS_BLOCKED";

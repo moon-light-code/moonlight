@@ -2328,6 +2328,8 @@ mod tests {
             stage,
             hash: hash.to_owned(),
             cull: false,
+            ambient: None,
+            rt_left_out: None,
             container: Vec::new(),
             builder_spilled: OnceLock::new(),
             compile_started: Default::default(),

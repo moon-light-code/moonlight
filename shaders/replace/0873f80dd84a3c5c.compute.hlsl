@@ -55,6 +55,19 @@
 //   one writes, among them v15; the lanes that hit at the first site skip this one
 //   and read the first site's v15 after it.
 
+// With host ray tracing off (`LARP_RT=off`) the structures it traces are empty and every query
+// misses, so in shade each traced pixel came out lit (a grid of white dots after the title's
+// filter). Built once more with LARP_SHADOW_RAYS_BLOCKED defined (apps/larp/build.rs, into
+// target/shader-replace/rt-off/), which larp-gpu takes in place of this one with LARP_RT=off
+// unless LARP_SHADOW_RAYS_LIT=1: every ray it traces counts as blocked. Darner's
+// DARNER_SHADOW_RAYS_LIT (TrustNo1 and contributors, GPL-3.0-or-later). Without the define
+// the code is as before.
+#ifdef LARP_SHADOW_RAYS_BLOCKED
+#define SHADOW_HIT(status) true
+#else
+#define SHADOW_HIT(status) ((status) == 1u)
+#endif
+
 static uint _1420;
 
 ByteAddressBuffer table_lists : register(t252, space1);
@@ -426,7 +439,7 @@ void comp_main()
                             _1356 = _1353.Proceed();
                         } while (_1356);
                         uint _1357 = _1353.CommittedStatus();
-                        _1359 = _1357 == 1u;
+                        _1359 = SHADOW_HIT(_1357);
                     }
                     else
                     {
@@ -475,7 +488,7 @@ void comp_main()
                             _1231 = _1226.Proceed();
                         } while (_1231);
                         uint _1232 = _1226.CommittedStatus();
-                        _1234 = _1232 == 1u;
+                        _1234 = SHADOW_HIT(_1232);
                     }
                     else
                     {
@@ -523,7 +536,7 @@ void comp_main()
                                     _1244 = _1240.Proceed();
                                 } while (_1244);
                                 uint _1245 = _1240.CommittedStatus();
-                                _1247 = _1245 == 1u;
+                                _1247 = SHADOW_HIT(_1245);
                             }
                             else
                             {

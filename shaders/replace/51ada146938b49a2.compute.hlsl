@@ -65,6 +65,19 @@
 // The committed pointer only: `v_and_b32 4, vP` and `!= 0` into 0 none / 1 triangle / 2 other, tested against 0
 // (site 1's also `v_cmpx_eq_u32 0, v14` at 0x121c). No instance, t, barycentric or field read.
 
+// With host ray tracing off (`LARP_RT=off`) the structures it traces are empty and every query
+// misses, so in shade each traced pixel came out lit (a grid of white dots after the title's
+// filter). Built once more with LARP_SHADOW_RAYS_BLOCKED defined (apps/larp/build.rs, into
+// target/shader-replace/rt-off/), which larp-gpu takes in place of this one with LARP_RT=off
+// unless LARP_SHADOW_RAYS_LIT=1: every ray it traces counts as blocked. Darner's
+// DARNER_SHADOW_RAYS_LIT (TrustNo1 and contributors, GPL-3.0-or-later). Without the define
+// the code is as before.
+#ifdef LARP_SHADOW_RAYS_BLOCKED
+#define SHADOW_HIT(status) true
+#else
+#define SHADOW_HIT(status) ((status) == 1u)
+#endif
+
 static uint _1431;
 
 ByteAddressBuffer table_lists : register(t252, space1);
@@ -434,7 +447,7 @@ void comp_main()
                             _1366 = _1363.Proceed();
                         } while (_1366);
                         uint _1367 = _1363.CommittedStatus();
-                        _1369 = _1367 == 1u;
+                        _1369 = SHADOW_HIT(_1367);
                     }
                     else
                     {
@@ -487,7 +500,7 @@ void comp_main()
                                 _1217 = _1212.Proceed();
                             } while (_1217);
                             uint _1218 = _1212.CommittedStatus();
-                            _1220 = _1218 == 1u;
+                            _1220 = SHADOW_HIT(_1218);
                         }
                         else
                         {
@@ -537,7 +550,7 @@ void comp_main()
                                     _1264 = _1260.Proceed();
                                 } while (_1264);
                                 uint _1265 = _1260.CommittedStatus();
-                                _1267 = _1265 == 1u;
+                                _1267 = SHADOW_HIT(_1265);
                             }
                             else
                             {

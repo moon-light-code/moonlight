@@ -139,6 +139,7 @@ pub use lower::{
 };
 pub use lower::{bvh_fences_enabled, coherent_views_enabled, heap_first_lane_enabled, host_is_amd, set_host_amd};
 pub use lower::{host_is_rdna2, set_host_rdna2};
+pub use lower::intersect::{rt_off_translation, shadow_rays_blocked};
 pub use rect::rect_list_gs;
 pub use shader::{
     BYTES_IN_HEAP, CONSTANTS_IN_HEAP, CONSTANTS_REACH, MEMORY_FAULTS, MEMORY_PAGES,
@@ -632,6 +633,8 @@ pub fn translate(container: &[u8]) -> Result<HostShader, ShaderError> {
 fn translate_for_host(container: &[u8]) -> Result<HostShader, ShaderError> {
     let _zone = larp_tracy::zone!("shader: translate");
     let c = Container::parse(container)?;
+    // Whether its rays are shadow rays that count as blocked with host ray tracing off.
+    lower::intersect::note_program(container);
     let mut native = translated_program(&c)?;
     // The PostFX effects [`with_postfx_strips`] leaves out, in the console code before anything
     // reads it: every form and retry below starts from this program (as Darner's

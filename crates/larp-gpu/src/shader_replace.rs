@@ -622,6 +622,36 @@ fn retired(name: &str) -> bool {
     RETIRED.iter().any(|r| name.strip_prefix(r).is_some_and(|rest| rest.starts_with('.')))
 }
 
+/// With `LARP_RT=off` (unless `LARP_SHADOW_RAYS_LIT=1`, `larp_shader::emit::shadow_rays_blocked`):
+/// the forms in `dir` (`rt-off/`, built with `LARP_SHADOW_RAYS_BLOCKED` defined by
+/// `apps/larp/build.rs`) of the replacements in `files`, each in place of its replacement. A
+/// shadow program's replacement traces the host's top level, empty then, so without its form
+/// every ray misses and counts as unshadowed. A form that does not load, or has no replacement
+/// beside it, is not used. Darner's `DARNER_SHADOW_RAYS_LIT` (TrustNo1 and contributors,
+/// GPL-3.0-or-later).
+fn rt_off_forms(dir: &Path, bundled: bool, files: &mut HashMap<ReplacementKey, File>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        tracing::warn!(dir = %dir.display(), "rt off: no blocked forms of the shadow replacements; their rays miss");
+        return;
+    };
+    let mut paths: Vec<PathBuf> = entries
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_file() && p.extension().is_some_and(|e| e == "dxil"))
+        .collect();
+    paths.sort();
+    for path in paths {
+        match load_file(&path, bundled) {
+            Ok((key, form)) if files.contains_key(&key) => {
+                tracing::info!(file = %path.display(), "rt off: shadow rays count as blocked in this replacement");
+                files.insert(key, form);
+            }
+            Ok(_) => tracing::warn!(file = %path.display(), "rt off: a blocked form with no replacement beside it is not used"),
+            Err(why) => tracing::warn!(file = %path.display(), "rt off: blocked form refused: {why}; its rays miss"),
+        }
+    }
+}
+
 fn read(dir: &Path, bundled: bool) -> Result<Replacements, String> {
     let mut files = HashMap::new();
     let mut refused = 0u64;
@@ -658,6 +688,11 @@ fn read(dir: &Path, bundled: bool) -> Result<Replacements, String> {
                 tracing::warn!(file = %path.display(), "shader replacement refused: {why}; the translation is used");
             }
         }
+    }
+    // With host ray tracing off, the shadow programs' forms whose rays count as blocked stand
+    // in for theirs, before their declarations apply.
+    if larp_shader::emit::shadow_rays_blocked() {
+        rt_off_forms(&dir.join("rt-off"), bundled, &mut files);
     }
     for path in declarations {
         let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();

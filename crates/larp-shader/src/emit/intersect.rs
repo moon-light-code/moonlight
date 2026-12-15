@@ -46,6 +46,112 @@ struct Ray {
     inverse: [V; 3],
 }
 
+thread_local! {
+    /// Whether the program being translated traces shadow rays ([`occlusion_program`]); set
+    /// by [`note_program`] for each container, before it is lowered.
+    pub(in crate::emit) static OCCLUSION: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Notes whether `container` is a program of the title's shadow rays ([`OCCLUSION`]),
+/// before it is translated.
+pub(in crate::emit) fn note_program(container: &[u8]) {
+    OCCLUSION.set(shadow_rays_blocked() && occlusion_program(container));
+}
+
+/// Whether a program's rays are shadow rays: `CS_RaytraceShadows_*` (`_Mixed`,
+/// `0873f80dd84a3c5c`, and `_Shared`, `51ada146938b49a2`, among them). Such a program marks a
+/// ray occluded only when its walk ends on a triangle (it writes the ray's entry, with bit 15
+/// set, on a hit and leaves it as it was otherwise), so with [`bvh_miss`] or [`no_hit`] every
+/// ray it traces counts as unshadowed. It traces one ray in a block of pixels at a jittered
+/// place, and in shade each of them came out lit: after the title's filter, a regular grid of
+/// white dots on walls, skin and clothes in the shade.
+/// Ported from Darner (TrustNo1 and contributors, GPL-3.0-or-later), `darner-shader`'s
+/// `emit::intersect`.
+fn occlusion_program(container: &[u8]) -> bool {
+    const NAME: &[u8] = b"CS_RaytraceShadows";
+    container.windows(NAME.len()).any(|w| w == NAME)
+}
+
+/// `LARP_RT=off` (`larp-gpu`'s `rt::off`, read alike): the host builds no structure and binds
+/// an empty top level, so every host ray query misses, and nothing writes the title's
+/// structures either: a walk of their memory reads what was never built. Every switch below
+/// is inert without it.
+fn rt_off() -> bool {
+    static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *OFF.get_or_init(|| std::env::var("LARP_RT").is_ok_and(|v| v.trim().eq_ignore_ascii_case("off")))
+}
+
+/// A switch's value: `None` unset, else whether it says on (`1`, `true`, `on`) or not.
+fn switch(name: &str) -> Option<bool> {
+    let v = std::env::var(name).ok()?;
+    Some(matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "on"))
+}
+
+/// `LARP_BVH_MISS` (with [`rt_off`] on unless `0`): the node test misses every node. While
+/// no structure is built a walk of what lies in their memory brings back garbage light
+/// (purple/magenta on plants). Ported from rorodev6's victory-nvidia-megafork, by way of
+/// Darner (TrustNo1 and contributors, GPL-3.0-or-later). Lowered as [`no_hit`] is: a box
+/// returns no child, anything else the triangle miss, and nothing is read, so a walk ends at
+/// its first node. Part of the translation: the shader cache keys on it
+/// ([`rt_off_translation`]).
+fn bvh_miss() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| rt_off() && switch("LARP_BVH_MISS") != Some(false))
+}
+
+/// `LARP_BVH_NO_HIT=1` (opt-in, only with [`rt_off`]): a node test answers "no hit" and reads
+/// nothing, so every ray leaves on its first node test without loading `SLOT_MEMORY` or
+/// touching `SLOT_FAULTS`. Ported from fxceless/victory-fork, by way of Darner (TrustNo1 and
+/// contributors, GPL-3.0-or-later). Part of the translation ([`rt_off_translation`]).
+fn no_hit() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| rt_off() && switch("LARP_BVH_NO_HIT") == Some(true))
+}
+
+/// With [`rt_off`], unless `LARP_SHADOW_RAYS_LIT=1`: the rays of shadow programs
+/// ([`occlusion_program`]) count as blocked, as the title's own structures would have them in
+/// shade: their walks hit a stand-in triangle ([`OCCLUDER`]) under [`bvh_miss`] or
+/// [`no_hit`], their host queries hit (`rayquery`), and `larp-gpu`'s replacements of them
+/// are taken in their `LARP_SHADOW_RAYS_BLOCKED` form (`apps/larp/build.rs`, `rt-off/`).
+/// `LARP_SHADOW_RAYS_LIT=1`: their rays miss as every other ray does. Ported from Darner's
+/// `DARNER_SHADOW_RAYS_LIT` (TrustNo1 and contributors, GPL-3.0-or-later). Part of the
+/// translation ([`rt_off_translation`]).
+pub fn shadow_rays_blocked() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| rt_off() && switch("LARP_SHADOW_RAYS_LIT") != Some(true))
+}
+
+/// What host ray tracing off changes in translations, one line for each switch in effect
+/// ([`bvh_miss`], [`no_hit`], [`shadow_rays_blocked`]); none with it on. `larp-gpu`'s shader
+/// cache says each line once and keys on them, so the translations made with it off are kept
+/// apart and the keys with it on are as they were.
+pub fn rt_off_translation() -> &'static [&'static str] {
+    static LINES: std::sync::OnceLock<Vec<&'static str>> = std::sync::OnceLock::new();
+    LINES.get_or_init(|| {
+        let mut lines = Vec::new();
+        if bvh_miss() {
+            lines.push("rt off: ray walks miss (LARP_BVH_MISS)");
+        }
+        if no_hit() {
+            lines.push("rt off: ray walks answer no hit (LARP_BVH_NO_HIT)");
+        }
+        if shadow_rays_blocked() {
+            lines.push("rt off: shadow rays count as blocked (CS_RaytraceShadows*; LARP_SHADOW_RAYS_LIT=1 lets them miss)");
+        }
+        lines
+    })
+}
+
+/// The pointer a box of a shadow program gives as its one child while the structures are not
+/// built ([`OCCLUSION`]): a triangle (kind 0) one node past the structure's start, so in
+/// memory the structure holds (the program reads the triangle's flags itself) and not 0,
+/// which the title's walk takes for "no hit". (Darner, as [`occlusion_program`].)
+const OCCLUDER: u32 = 8;
+
+/// Where along the ray the stand-in triangle is hit: just short of the ray's end, so past its
+/// start (which the walk takes as the least distance), and never at infinity.
+const OCCLUDER_AT: f32 = 0.996;
+
 impl<'a> Lower<'a> {
     /// `image_bvh_intersect_ray` and `image_bvh64_intersect_ray`.
     pub(super) fn bvh(&mut self, inst: &Inst, b: usize, i: usize) -> Result<(), Why> {
@@ -122,6 +228,48 @@ impl<'a> Lower<'a> {
             inverse: [f[7], f[8], f[9]],
         };
         let c = self.cur;
+        if no_hit() || bvh_miss() {
+            // No structures: a box enters no child, anything else is missed ([`no_hit`],
+            // [`bvh_miss`]). Nothing is read, and nothing is asked of the directory of title
+            // memory, so no page is fetched for a node no branch reads. (Darner, TrustNo1 and
+            // contributors, GPL-3.0-or-later.)
+            let (k4, k6) = (self.s.m.i32(4), self.s.m.i32(6));
+            let pair = self.s.m.bin(c, Bin::And, pointer, k6);
+            let is_box = self.s.m.cmp(c, pred::EQ, pair, k4);
+            let none = self.s.m.i32(bvh::NONE);
+            if OCCLUSION.get() {
+                // Shadow rays: occluded, as the title's own structures would have them in
+                // shade ([`shadow_rays_blocked`]). A box enters one child, a triangle that
+                // every triangle test hits just short of the ray's end; instances and
+                // procedural nodes are missed. Nothing is read.
+                let k7 = self.s.m.i32(7);
+                let kind = self.s.m.bin(c, Bin::And, pointer, k7);
+                let is_triangle = self.s.m.cmp(c, pred::IULT, kind, k4);
+                let at = self.s.m.f32(OCCLUDER_AT.to_bits());
+                let t = self.s.m.bin(c, Bin::Mul, ray.extent, at);
+                let far = self.s.m.f32(1e38f32.to_bits());
+                let near = self.s.m.cmp(c, pred::OLT, t, far);
+                let t = self.s.m.select(c, near, t, far);
+                let t = self.as_int(t);
+                let hit = [1.0f32, 0.25, 0.25].map(|f| self.s.m.i32(f.to_bits()));
+                let child = self.s.m.i32(OCCLUDER);
+                let boxes = [child, none, none, none];
+                let triangle = [t, hit[0], hit[1], hit[2]];
+                for k in 0..4 {
+                    let miss = self.s.m.i32(bvh::MISS[k].to_bits());
+                    let leaf = self.s.m.select(c, is_triangle, triangle[k], miss);
+                    let r = self.s.m.select(c, is_box, boxes[k], leaf);
+                    self.write(inst, Reg::V(dst + k as u8), r, guard);
+                }
+                return Ok(());
+            }
+            for (k, miss) in bvh::MISS.into_iter().enumerate() {
+                let miss = self.s.m.i32(miss.to_bits());
+                let r = self.s.m.select(c, is_box, none, miss);
+                self.write(inst, Reg::V(dst + k as u8), r, guard);
+            }
+            return Ok(());
+        }
         let at = match nodes {
             BvhNodes::Resource => {
                 let src = self

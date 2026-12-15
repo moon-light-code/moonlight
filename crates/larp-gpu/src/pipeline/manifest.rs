@@ -198,6 +198,17 @@ const RUNTIME_ONLY: &[&str] = &[
     "LARP_ALIAS_WHOLE",
     "LARP_ALIAS_SHARE_MIN",
     "LARP_LATEWARP_PATH",
+    // With LARP_RT=off: passes of ours after the title's, and which of its passes run, not
+    // what any pipeline is described as (`crate::ambient`, `rt_left_out`).
+    "LARP_AMBIENT",
+    "LARP_AMBIENT_SHADE",
+    "LARP_AMBIENT_HOLD",
+    "LARP_AMBIENT_AIR",
+    "LARP_PROBE_NEUTRAL",
+    "LARP_RAYMISS_KEEP",
+    "LARP_RT_SKIP_DEAD",
+    "LARP_RT_SKIP_GATHER_COPY",
+    "LARP_RT_RESOLVE",
 ];
 /// Nor do those with these prefixes.
 const RUNTIME_ONLY_PREFIXES: [&str; 3] = ["LARP_PRELOAD_", "LARP_LOG_", "LARP_FRAME_WARP"];

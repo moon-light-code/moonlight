@@ -68,6 +68,11 @@ pub(crate) struct Shader {
     pub(crate) hash: String,
     /// Builds or consumes data in the title's culling chain.
     cull: bool,
+    /// With ray tracing off (`crate::rt::off`): a compute program's part in the stand-in for
+    /// the indirect light (`crate::ambient`), and the class of a program that only feeds or
+    /// walks ray-tracing structures and is left out ([`rt_left_out`]). None otherwise.
+    pub(crate) ambient: Option<crate::ambient::Role>,
+    rt_left_out: Option<&'static str>,
     container: Vec<u8>,
     /// Cached [`Shader::is_builder_spilled`] result (#1700).
     builder_spilled: OnceLock<bool>,
@@ -181,6 +186,8 @@ fn shared_shader(stage: &'static str, full: blake3::Hash, bytes: Cow<'_, [u8]>) 
                 stage,
                 hash: full.to_hex()[..16].to_owned(),
                 cull: crate::cullfirst::on() && crate::cullfirst::of_container(stage, &bytes),
+                ambient: (stage == "compute" && crate::rt::off()).then(|| crate::ambient::role(&bytes)).flatten(),
+                rt_left_out: (stage == "compute" && crate::rt::off()).then(|| rt_left_out(&full, &bytes)).flatten(),
                 container: bytes.into_owned(),
                 builder_spilled: OnceLock::new(),
                 translated: OnceLock::new(),
@@ -682,6 +689,8 @@ pub(crate) fn quad_mask_stage(first: &Shader) -> Option<Arc<Shader>> {
         // (not a program's hash: nothing is found by it)
         hash: format!("{}-quad-mask", first.hash),
         cull: false,
+        ambient: None,
+        rt_left_out: None,
         container: Vec::new(),
         builder_spilled: OnceLock::new(),
         translated,
@@ -1023,7 +1032,87 @@ fn parse_skip_hashes(value: &str) -> Vec<String> {
         .collect()
 }
 
+/// `LARP_RT_SKIP_DEAD`, `LARP_RT_SKIP_GATHER_COPY` and `LARP_RT_RESOLVE`: `1` or `0`, else
+/// `default`.
+fn rt_switch(name: &str, default: bool) -> bool {
+    match std::env::var(name).as_deref().map(str::trim) {
+        Ok("1") => true,
+        Ok("0") => false,
+        _ => default,
+    }
+}
+
+/// With ray tracing off (`crate::rt::off`: no structures, every ray misses), the class of a
+/// compute program that only feeds or walks the structures, if it is left out: its pipelines
+/// are not made and its dispatches do not run ([`skipped_shader`]). By its name in the
+/// container:
+/// - `CSComputeSkinning` (poses animated meshes for the structures alone; the title's other
+///   skinning is named otherwise), `CSGenerateHairVB` (hair geometry for them),
+///   `CS_ScreenProbes_TraceRays` of the `_BVH` forms and `CS_RaytraceVBuffer` (both walk
+///   them; their `Voxels` and `Fallback` forms do not and run): left out only with
+///   `LARP_RT_SKIP_DEAD=1`. Left out, the scene drew white (RTX 3070 Ti, 2026-12-14), as in
+///   Darner, where it is opt-in too.
+/// - `CS_RaytracingResolve` (shades the rays' hits; about a thousand of them clog a cold
+///   compile queue): left out unless `LARP_RT_RESOLVE=1`.
+/// - `CS_Primary_GatherCopy`: left out only with `LARP_RT_SKIP_GATHER_COPY=1`.
+/// - `CS_ScreenProbes_ActivateRays` runs always: left out, the probes kept stale values and
+///   surfaces lit mostly by them took a magenta cast, at no gain.
+///
+/// Ported from Darner (TrustNo1 and contributors, GPL-3.0-or-later, `pipeline/make.rs`
+/// `dead_rt_kind` and `left_out`).
+fn rt_left_out(full: &blake3::Hash, container: &[u8]) -> Option<&'static str> {
+    static SWITCHES: OnceLock<[bool; 3]> = OnceLock::new();
+    let [dead, gather_copy, resolve] = *SWITCHES.get_or_init(|| {
+        let switches = [
+            rt_switch("LARP_RT_SKIP_DEAD", false),
+            rt_switch("LARP_RT_SKIP_GATHER_COPY", false),
+            !rt_switch("LARP_RT_RESOLVE", false),
+        ];
+        tracing::info!(
+            dead = switches[0],
+            gather_copy = switches[1],
+            resolve = switches[2],
+            "rt off: ray-tracing-only passes left out (LARP_RT_SKIP_DEAD, LARP_RT_SKIP_GATHER_COPY, LARP_RT_RESOLVE)"
+        );
+        switches
+    });
+    let has = |name: &[u8]| container.windows(name.len()).any(|w| w == name);
+    if has(b"CS_ScreenProbes_ActivateRays") {
+        return None;
+    }
+    let walks = |name: &[u8]| has(name) && !has(b"Voxels") && !has(b"Fallback");
+    let name = if resolve && has(b"CS_RaytracingResolve") {
+        "CS_RaytracingResolve"
+    } else if dead && has(b"CSComputeSkinning") {
+        "CSComputeSkinning"
+    } else if dead && has(b"CSGenerateHairVB") {
+        "CSGenerateHairVB"
+    } else if dead && walks(b"CS_ScreenProbes_TraceRays") && has(b"_BVH") {
+        "CS_ScreenProbes_TraceRays (BVH)"
+    } else if dead && walks(b"CS_RaytraceVBuffer") {
+        "CS_RaytraceVBuffer"
+    } else if gather_copy && has(b"CS_Primary_GatherCopy") {
+        "CS_Primary_GatherCopy"
+    } else {
+        return None;
+    };
+    static SAID: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
+    let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
+    if !said.contains(&name) {
+        said.push(name);
+        tracing::info!(shader = &full.to_hex()[..16], "rt off: skipping RT-only pass {name}");
+    }
+    Some(name)
+}
+
 fn skipped_shader(shaders: &[Arc<Shader>]) -> Option<&str> {
+    // With ray tracing off, programs that only feed or walk its structures.
+    if crate::rt::off()
+        && !shaders.iter().any(|shader| shader.cull)
+        && let Some(shader) = shaders.iter().find(|shader| shader.rt_left_out.is_some())
+    {
+        return Some(shader.hash.as_str());
+    }
     static HASHES: OnceLock<Vec<String>> = OnceLock::new();
     let hashes = HASHES.get_or_init(|| {
         let value = std::env::var("LARP_SKIP_PIPELINES").unwrap_or_default();
@@ -1618,7 +1707,7 @@ mod shed_tests {
         let _ = translated.set(normal);
         let quad_lock = OnceLock::new();
         let _ = quad_lock.set(quad);
-        Shader { stage, hash: "0123456789abcdef".to_owned(), cull: false, container: container.to_vec(), builder_spilled: OnceLock::new(), translated, compile_started: Default::default(), unreplaced: OnceLock::new(), quad: quad_lock }
+        Shader { stage, hash: "0123456789abcdef".to_owned(), cull: false, ambient: None, rt_left_out: None, container: container.to_vec(), builder_spilled: OnceLock::new(), translated, compile_started: Default::default(), unreplaced: OnceLock::new(), quad: quad_lock }
     }
     fn rebalance(t: &Translated) {
         if let Some(bytes) = t.dxil.lock().unwrap().take() {

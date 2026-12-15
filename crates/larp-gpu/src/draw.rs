@@ -6150,6 +6150,9 @@ impl State {
             once!("dispatch: dropped, with a graphics pipeline");
             return;
         }
+        if self.sky_miss_left_out(p) {
+            return;
+        }
         if !self.bind(list, p, true) {
             #[cfg(feature = "diagnostics")]
             my_counter_shard().failed(PrepPath::Direct, PrepFailure::Bind);
@@ -6207,6 +6210,321 @@ impl State {
         #[cfg(feature = "diagnostics")]
         self.note_views(list, true, None);
         inc_dispatched();
+        // With ray tracing off, the stand-in for the indirect light after the programs it
+        // follows (`crate::ambient`).
+        if let Some(role) = p.stages.first().and_then(|s| s.shader.ambient)
+            && crate::ambient::on(role)
+            && ![x, y, z].contains(&0)
+            && self.ambient(list, p, role)
+        {
+            self.host_compute_lost();
+        }
+    }
+
+    /// Which surfaces a dispatch of the reflections' miss program (`CS_RayMiss`) is of: its
+    /// first root constant ([`crate::ambient::MISS_OPAQUE`], then the alpha layer's and
+    /// water's); `u32::MAX` if unknown.
+    fn miss_layer(&self, p: &HostPipeline) -> u32 {
+        p.stages
+            .first()
+            .and_then(|s| s.translated().used.iter().find(|u| u.root == RootType::Constants).map(|u| u.slot))
+            .and_then(|slot| match self.roots_ref(true).get(usize::from(slot)) {
+                Some(Root::Constants(c)) => c.first().copied(),
+                _ => None,
+            })
+            .unwrap_or(u32::MAX)
+    }
+
+    /// Whether this dispatch of `p` is the reflections' miss program for opaque surfaces, left
+    /// out with ray tracing off (its programs are tagged only then, `crate::ambient::Role`).
+    /// Then nearly every ray the screen-space march does not resolve reaches it, and it gives
+    /// each the sky's light: on floors seen at a grazing angle, a white grain the title's
+    /// denoiser cannot smooth, and tunnels lit as if open to the sky. Left out, those rays
+    /// keep what the screen-space passes found. Water's are kept: without them its
+    /// reflections hold earlier frames' bytes. `LARP_RAYMISS_KEEP=1` runs it.
+    ///
+    /// Ported from Darner (TrustNo1 and contributors, GPL-3.0-or-later, `draw.rs`
+    /// `sky_miss_left_out`), whose `=0` leaves it out with rays too; here nothing of this
+    /// runs with ray tracing on.
+    ///
+    /// The alpha layer's runs are kept as in Darner (left out, its glass reflections formed in
+    /// squares and slow shapes), unless `LARP_RAYMISS_ALPHA=0`: then they are left out too, for
+    /// glass in a room that otherwise mirrors the bright sky (2026-12-14, a glass door indoors).
+    fn sky_miss_left_out(&self, p: &HostPipeline) -> bool {
+        static KEEP: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        static ALPHA_OUT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        if p.stages.first().and_then(|s| s.shader.ambient) != Some(crate::ambient::Role::Miss)
+            || *KEEP.get_or_init(|| std::env::var_os("LARP_RAYMISS_KEEP").is_some_and(|v| v != "0"))
+        {
+            return false;
+        }
+        let layer = self.miss_layer(p);
+        if layer == crate::ambient::MISS_OPAQUE {
+            static SAID: std::sync::Once = std::sync::Once::new();
+            SAID.call_once(|| {
+                tracing::info!("rt off: CS_RayMiss left out for opaque surfaces (LARP_RAYMISS_KEEP=1 runs it)");
+            });
+            return true;
+        }
+        if layer == crate::ambient::MISS_ALPHA
+            && *ALPHA_OUT.get_or_init(|| std::env::var_os("LARP_RAYMISS_ALPHA").is_some_and(|v| v == "0"))
+        {
+            static SAID: std::sync::Once = std::sync::Once::new();
+            SAID.call_once(|| {
+                tracing::info!("rt off: CS_RayMiss left out for the alpha layer too (LARP_RAYMISS_ALPHA=0)");
+            });
+            return true;
+        }
+        false
+    }
+
+    /// With ray tracing off, after a direct dispatch of `p`, whose program has part `role` in
+    /// the stand-in for the indirect light: the stand-in's passes (`crate::ambient::after`, or
+    /// `neutral_after` with `LARP_PROBE_NEUTRAL`), recorded on `list` with the title's view
+    /// heap still set. Whether it recorded anything; then the next dispatch sets the title's
+    /// compute root signature and pipeline again.
+    ///
+    /// Ported from Darner (TrustNo1 and contributors, GPL-3.0-or-later, `draw.rs` `ambient`),
+    /// which takes the program's views at fixed places of its tables (`crate::ambient`
+    /// `LIGHT`, `DEPTH`, `RADIANCE`, `AIR`: root parameter and dword) in the host tables it
+    /// builds. Here the places are read the same way, from the title's records
+    /// (`crate::descriptor::view`), and must be entries the program names; but the stages
+    /// read their tables through lists of host slots, so each view the passes use gets a
+    /// single slot of the list's own ([`State::view_entry`], as an entry named by its bytes'
+    /// place does). Darner moves the depth to a readable state; here the title's barriers
+    /// leave every texture of its in a layout ([`HostList::layout_of_now`]): the image must
+    /// be in one that holds unordered access (the title's program has just written it so),
+    /// and the depth, where its layout does not hold a shader's read, is taken to the shader
+    /// resource layout and back around the passes, as the readback copies are
+    /// (`crate::list` `copy_into_block`); on a compute list it is not (no stand-in there).
+    fn ambient(&mut self, list: &HostList, p: &HostPipeline, role: crate::ambient::Role) -> bool {
+        use crate::ambient::{AIR, DEPTH, LIGHT, RADIANCE, Role, Views};
+        use crate::barriers::{ACCESS_SHADER_RESOURCE, ACCESS_UNORDERED_ACCESS};
+        use windows::Win32::Graphics::Dxgi::Common::{
+            DXGI_FORMAT_D24_UNORM_S8_UINT, DXGI_FORMAT_D32_FLOAT, DXGI_FORMAT_D32_FLOAT_S8X24_UINT,
+            DXGI_FORMAT_R24G8_TYPELESS, DXGI_FORMAT_R32_TYPELESS, DXGI_FORMAT_R32G8X24_TYPELESS,
+        };
+        /// A view the passes use: its title handle, the view (a placed texture's as its host
+        /// texture's), that texture and its description.
+        struct Found {
+            handle: u64,
+            view: View,
+            resource: usize,
+            desc: D3D12_RESOURCE_DESC,
+        }
+        let Some(t) = p.stages.first().map(|s| s.translated()) else {
+            return false;
+        };
+        if self.heaps[0] == 0 {
+            return false;
+        }
+        let heap = crate::descriptor::heap(self.heaps[0] as This);
+        let Some(host) = heap.host() else {
+            return false;
+        };
+        let heap_key = std::ptr::from_ref(heap) as usize;
+        let roots = self.roots_ref(true);
+        let handle_at = |(slot, offset): (u8, u32)| {
+            let Some(&Root::Table(table)) = roots.get(usize::from(slot)) else {
+                return None;
+            };
+            let handle = table + u64::from(offset) * 4;
+            (offset % 8 == 0 && heap.index(handle).is_some()).then_some(handle)
+        };
+        // The entry of `kind` at `at` (root parameter, dwords into its table), if the program
+        // names it there.
+        let entry = |kind: ResourceType, at: (u8, u32)| {
+            t.used.iter().find(|u| u.kind == kind && u.root == RootType::Table && (u.slot, u.table_offset_dwords) == at)?;
+            let handle = handle_at(at)?;
+            let view = crate::descriptor::view(handle)?;
+            let view = crate::descriptor::host::placed_texture(&view).unwrap_or(view);
+            let resource = match view {
+                View::Shader(r, _) | View::Unordered(r, ..) => r,
+                _ => return None,
+            };
+            let texture = crate::resource::host_resource(resource as This)?;
+            // SAFETY: a live resource.
+            let desc = unsafe { texture.GetDesc() };
+            Some(Found { handle, view, resource, desc })
+        };
+        // A depth-stencil texture's view of its stencil plane (formats X32_TYPELESS_G8X24_UINT,
+        // X24_TYPELESS_G8_UINT, or a 2D view of plane 1) is no depth: the estimate made of it
+        // puts every point far away with its normal to the camera. The passes read a 2D view's
+        // first mip (word 4 of a D3D12_SHADER_RESOURCE_VIEW_DESC, whose union starts there;
+        // word 6 a 2D view's plane).
+        let depth_view = |view: &View| match view {
+            View::Shader(_, Some(d)) => {
+                !matches!(crate::resource::pc_format(d[0]), 22 | 47) && d[1] == 4 && d[4] == 0 && d[6] == 0
+            }
+            View::Shader(_, None) => true,
+            _ => false,
+        };
+        let depth_like = |d: &D3D12_RESOURCE_DESC| {
+            d.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D
+                && matches!(
+                    d.Format,
+                    DXGI_FORMAT_R32_TYPELESS
+                        | DXGI_FORMAT_D32_FLOAT
+                        | DXGI_FORMAT_R32G8X24_TYPELESS
+                        | DXGI_FORMAT_D32_FLOAT_S8X24_UINT
+                        | DXGI_FORMAT_R24G8_TYPELESS
+                        | DXGI_FORMAT_D24_UNORM_S8_UINT
+                )
+        };
+        let at = match role {
+            Role::Resolve => LIGHT,
+            Role::Radiance => RADIANCE,
+            Role::Air => AIR,
+            Role::Miss => return false,
+        };
+        // The image, written through a view of its first mip.
+        let Some(image) = entry(ResourceType::Uav, at).filter(|f| match &f.view {
+            View::Unordered(_, _, words) => words.is_none_or(|d| d[2] == 0),
+            _ => false,
+        }) else {
+            crate::ambient::refused(role, || tracing::warn!(?role, "rt off: no light estimate after this program: other tables"));
+            return false;
+        };
+        // With `LARP_PROBE_NEUTRAL`: the diffuse light replaced, no depth read.
+        let neutral = crate::ambient::neutral_for(role, &image.desc)
+            && matches!(&image.view, View::Unordered(_, _, words) if crate::ambient::neutral_uav(words.as_ref()));
+        if !neutral && !crate::ambient::ready(role) {
+            return false;
+        }
+        // The depth the resolve reads (the others read none: the image stands in its table).
+        let depth = match role {
+            Role::Resolve if !neutral => {
+                let usual = entry(ResourceType::Srv, DEPTH).filter(|f| depth_view(&f.view));
+                let size = (image.desc.Width, image.desc.Height);
+                let found = usual.or_else(|| {
+                    t.used
+                        .iter()
+                        .filter(|u| u.kind == ResourceType::Srv && u.root == RootType::Table)
+                        .filter_map(|u| entry(ResourceType::Srv, (u.slot, u.table_offset_dwords)))
+                        .find(|f| depth_view(&f.view) && depth_like(&f.desc) && (f.desc.Width, f.desc.Height) == size)
+                });
+                let Some(found) = found else {
+                    once!("rt off: no light estimate after the diffuse resolve: no depth among its tables");
+                    return false;
+                };
+                Some(found)
+            }
+            _ => None,
+        };
+        // (R32_UINT holding R9G9B9E5; R11G11B10_FLOAT.)
+        let format = if role == Role::Resolve { 42 } else { 26 };
+        let volume = image.desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D;
+        let sizes =
+            depth.as_ref().is_none_or(|d| (d.desc.Width, d.desc.Height) == (image.desc.Width, image.desc.Height));
+        if image.desc.Format.0 != format || !sizes || volume != (role == Role::Air) {
+            crate::ambient::refused(role, || tracing::warn!(?role, format = image.desc.Format.0, "rt off: no light estimate after this program: another image"));
+            return false;
+        }
+        // The layouts the title's barriers leave the textures in, at this point of the list.
+        // (A texture of the layer's own was moved for the title's use, `HostList::own_use`.)
+        // The image, where its layout does not hold unordered access (the title's program can
+        // leave it in another once written, 2026-12-14: no pass after its radiance program
+        // ran), is taken to the unordered access layout and back around the passes, as the
+        // depth is to the shader resource one below; not on a compute-typed list, and not
+        // where its layout is unknown (no layout to take it back to).
+        let mut image_bracket = None;
+        match crate::resource::host_side(image.resource as This) {
+            Some((copy, _)) if copy.rest().is_none() => match list.layout_of_now(&copy, 0) {
+                Some(layout) if crate::barriers::holds(layout, ACCESS_UNORDERED_ACCESS) => {}
+                Some(layout) if !list.compute => {
+                    image_bracket = Some(crate::barriers::around(
+                        &copy.texture,
+                        [0, 0, 0, 0, 0, 0],
+                        layout,
+                        ACCESS_UNORDERED_ACCESS,
+                    ));
+                }
+                layout => {
+                    crate::ambient::refused(role, || {
+                        tracing::warn!(
+                            ?role,
+                            ?layout,
+                            compute = list.compute,
+                            "rt off: no light estimate after this program: its image is in no layout for unordered \
+                             access and is not taken to one"
+                        );
+                    });
+                    return false;
+                }
+            },
+            Some(_) => {}
+            None => return false,
+        }
+        let mut bracket = None;
+        if let Some(depth) = &depth {
+            match crate::resource::host_side(depth.resource as This) {
+                Some((copy, _)) if copy.rest().is_none() => {
+                    let Some(layout) = list.layout_of_now(&copy, 0) else {
+                        return false;
+                    };
+                    if !crate::barriers::holds(layout, ACCESS_SHADER_RESOURCE) {
+                        if list.compute {
+                            once!("rt off: no light estimate on a compute list whose depth is in no layout for a shader's read");
+                            return false;
+                        }
+                        bracket = Some(crate::barriers::around(
+                            &copy.texture,
+                            [0, 0, 0, 0, 0, 0],
+                            layout,
+                            ACCESS_SHADER_RESOURCE,
+                        ));
+                    }
+                }
+                Some(_) => {}
+                None => return false,
+            }
+        }
+        // Single slots of the list's own for the views, in the bound view heap.
+        let image_handle = image.handle;
+        let image_desc = image.desc;
+        let depth = depth.map(|d| (d.handle, [d.desc.Width as u32, d.desc.Height]));
+        let image_words = crate::descriptor::record_words(image_handle);
+        let Some(image_slot) = self.view_entry(list, host, heap_key, image_words, ResourceType::Uav) else {
+            return false;
+        };
+        let depth_slot = match depth {
+            Some((handle, _)) => {
+                let words = crate::descriptor::record_words(handle);
+                match self.view_entry(list, host, heap_key, words, ResourceType::Srv) {
+                    Some(slot) => slot,
+                    None => return false,
+                }
+            }
+            None => image_slot,
+        };
+        if [image_slot, depth_slot].contains(&host.title_null()) {
+            return false;
+        }
+        list.note_gpu_work();
+        if neutral {
+            // The neutral pass reads no depth: only the image's bracket.
+            if let Some([to, _]) = &image_bracket {
+                crate::barriers::record_textures(&list.list, std::slice::from_ref(to));
+            }
+            let ran = crate::ambient::neutral_after(list, role, &image_desc, host.gpu_handle(image_slot));
+            if let Some([_, back]) = &image_bracket {
+                crate::barriers::record_textures(&list.list, std::slice::from_ref(back));
+            }
+            return ran;
+        }
+        let to: Vec<_> = [&image_bracket, &bracket].into_iter().flatten().map(|[to, _]| *to).collect();
+        crate::barriers::record_textures(&list.list, &to);
+        let size = [image_desc.Width as u32, image_desc.Height];
+        let ran = crate::ambient::after(list, role, &Views {
+            image: host.gpu_handle(image_slot),
+            depth: host.gpu_handle(depth_slot),
+            size,
+            slices: u32::from(image_desc.DepthOrArraySize),
+            depth_size: depth.map_or(size, |d| d.1),
+        });
+        let back: Vec<_> = [&bracket, &image_bracket].into_iter().flatten().map(|[_, back]| *back).collect();
+        crate::barriers::record_textures(&list.list, &back);
+        ran
     }
 
     /// With the pass recorder on (`crate::passrec`), before an execution of
@@ -10131,6 +10449,10 @@ impl State {
             }
             return false;
         };
+        // (Done: left out on purpose, not dropped.)
+        if kind == DISPATCH && self.sky_miss_left_out(p) {
+            return true;
+        }
         // Indirect rectangles (the title's tiled lighting, 256
         // indirect draws a frame, makes their corners from the vertex
         // number) are completed either by a zero-GS vertex replacement

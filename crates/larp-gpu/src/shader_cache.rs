@@ -333,6 +333,14 @@ fn build() -> &'static [u8; 32] {
             }
             hash.update(&[0]);
         }
+        // And what host ray tracing off (`LARP_RT=off`) changes in translations: walks that
+        // miss, shadow rays that count as blocked (`larp_shader::emit::rt_off_translation`).
+        // None with it on, so those keys are as they were.
+        for line in larp_shader::emit::rt_off_translation() {
+            tracing::info!("{line}");
+            hash.update(line.as_bytes());
+            hash.update(&[0]);
+        }
         // And which clean-up passes ran over the translated code.
         hash.update(&larp_shader::emit::shader_opt().to_le_bytes());
         *hash.finalize().as_bytes()

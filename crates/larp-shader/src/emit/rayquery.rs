@@ -153,7 +153,12 @@ impl<'a> Lower<'a> {
         let status = self.s.op(done, "rayQuery_StateScalar.i32", Attr::ReadOnly, i32t, 184, &[rq]);
         // (COMMITTED_TRIANGLE_HIT)
         let one = self.s.m.i32(1);
-        let hit = self.s.m.cmp(done, pred::EQ, status, one);
+        let mut hit = self.s.m.cmp(done, pred::EQ, status, one);
+        if super::intersect::OCCLUSION.get() && !site.needs_t() {
+            // A shadow program with host ray tracing off: every ray traced counts as blocked,
+            // as its walks do (`intersect::shadow_rays_blocked`).
+            hit = self.s.m.bool(true);
+        }
         // (CommittedRayT)
         let t = site.needs_t().then(|| self.s.op(done, "rayQuery_StateScalar.f32", Attr::ReadOnly, f32t, 200, &[rq]));
         self.s.m.terminate(done, Term::Br(join));

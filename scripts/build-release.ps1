@@ -338,6 +338,12 @@ function Get-ShaderOutput([IO.FileInfo]$source, [string]$name) {
 # Only this compute shader has an unoptimized Blackwell variant. Keep the
 # relative paths explicit so an old or unrelated output cannot enter the ZIP.
 $shadowName = '191ecaed66eea3b1.compute.dxil'
+# Sources that name LARP_SHADOW_RAYS_BLOCKED also build a form for host ray tracing off
+# (LARP_RT=off) into rt-off/, which apps/larp/build.rs picks the same way.
+$rtOffDefine = 'LARP_SHADOW_RAYS_BLOCKED'
+$rtOffNames = @($sources | Where-Object {
+        $_.Extension -eq '.hlsl' -and (Get-Content -Raw -LiteralPath $_.FullName).Contains($rtOffDefine)
+    } | ForEach-Object { [IO.Path]::ChangeExtension($_.Name, '.dxil') })
 $shaderFiles = [ordered]@{}
 foreach ($source in $sources) {
     $name = if ($source.Extension -eq '.hlsl') {
@@ -353,6 +359,14 @@ foreach ($source in $sources) {
             throw "Blackwell shader '$odName' is identical to the optimized shader. Rebuild before packaging."
         }
         $shaderFiles[$odName] = $od
+    }
+    if ($rtOffNames -contains $name) {
+        $rtOffName = "rt-off/$name"
+        $rtOff = Get-ShaderOutput $source $rtOffName
+        if ((Get-FileHash -LiteralPath $rtOff.FullName).Hash -eq (Get-FileHash -LiteralPath $shaderFiles[$name].FullName).Hash) {
+            throw "Ray-tracing-off shader '$rtOffName' is identical to the usual shader. Rebuild before packaging."
+        }
+        $shaderFiles[$rtOffName] = $rtOff
     }
 }
 
@@ -410,6 +424,16 @@ if (Test-Path -LiteralPath $release) {
                     }
                     continue
                 }
+                if ($item.Name -eq 'shader-replace' -and $file.PSIsContainer -and $file.Name -eq 'rt-off' -and
+                    -not ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                    foreach ($rtOff in Get-ChildItem -LiteralPath $file.FullName -Force) {
+                        if ($rtOff.PSIsContainer -or ($rtOff.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+                            $rtOffNames -notcontains $rtOff.Name) {
+                            throw "Move '$($rtOff.FullName)' out of the release folder before rebuilding."
+                        }
+                    }
+                    continue
+                }
                 if ($file.PSIsContainer -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
                     $file.Name -notmatch $subfolders[$item.Name]) {
                     throw "Move '$($file.FullName)' out of the release folder before rebuilding."
@@ -433,6 +457,9 @@ try {
     }
     if ($shaderFiles.Contains("nvidia-od/$shadowName")) {
         New-Item -ItemType Directory -Path (Join-Path $payload 'shader-replace\nvidia-od') | Out-Null
+    }
+    if ($rtOffNames) {
+        New-Item -ItemType Directory -Path (Join-Path $payload 'shader-replace\rt-off') | Out-Null
     }
     foreach ($name in $shaderFiles.Keys) {
         Copy-Item -LiteralPath $shaderFiles[$name].FullName -Destination (Join-Path $payload "shader-replace/$name")
@@ -490,6 +517,9 @@ try {
         }
         if ($shaderFiles.Contains("nvidia-od/$shadowName")) {
             $deletes += 'RMDir "$INSTDIR\shader-replace\nvidia-od"'
+        }
+        if ($rtOffNames) {
+            $deletes += 'RMDir "$INSTDIR\shader-replace\rt-off"'
         }
         Set-Content -LiteralPath $uninstallFiles -Value $deletes -Encoding ascii
         Invoke-Build $repo @{} {
