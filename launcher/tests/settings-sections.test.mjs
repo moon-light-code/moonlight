@@ -8,7 +8,7 @@ import { launcherScript, statements } from './launcher-source.mjs'
 import { launchFields, pathFields, percentageKeys, percentageSlider } from '../src/controls.ts'
 import { setLanguage, t } from '../src/i18n.ts'
 import {
-  actionContexts, bindingChanged, bindingConflicts, bindingDefaults, defaultKeys, resetBinding,
+  actionContexts, bindingChanged, bindingConflicts, bindingDefaults, defaultKeys, resetBinding, shortcutAvailable,
 } from '../src/pages/settings/bindings.ts'
 
 registerHooks({
@@ -131,10 +131,44 @@ test('#278 Horn, driving, aircraft, crouch and dive respect seat-specific overri
   const keys = { Horn: ['LCtrl'], LS: ['Ctrl'], Dive: ['Ctrl'], AircraftPitchBack: ['Ctrl'], Handbrake: ['Space'] }
   assert.equal(bindingConflicts(keys, singles).size, 0)
   const conflicts = bindingConflicts({ ...keys, Horn: ['Space', 'H'], Headlights: ['H'], AircraftGear: ['0xA2'] }, singles)
-  assert.deepEqual(conflicts.get('Horn'), [{ index: 0, others: ['Handbrake'] }])
-  assert.ok(!conflicts.has('Headlights'))
+  assert.deepEqual(conflicts.get('Horn'), [
+    { index: 0, others: ['Handbrake'] }, { index: 1, others: ['Headlights'] },
+  ])
+  assert.ok(conflicts.has('Headlights'))
+  assert.equal(bindingConflicts({ Handbrake: ['Space', 'H'], Headlights: ['H'] }, singles).size, 0)
   assert.deepEqual(conflicts.get('AircraftGear'), [{ index: 0, others: ['AircraftPitchBack'] }])
   assert.deepEqual(bindingConflicts({ Horn: ['0x48'], Headlights: ['H'] }, singles).get('Horn'), [{ index: 0, others: ['Headlights'] }])
+})
+
+test('shortcut resets respect occupied chords and key aliases on both profiles', () => {
+  for (const scheme of ['standard', 'classic']) {
+    const b = { ...bindingDefaults, keys: { Horn: ['0x70'] }, onFootShortcut: 'Shift+F6', cursorShortcut: 'Ctrl+F5' }
+    assert.equal(shortcutAvailable(b, 'cursorShortcut', 'F1'), false)
+    assert.equal(shortcutAvailable(b, 'cursorShortcut', 'Ctrl+F1'), false)
+    assert.equal(shortcutAvailable(b, 'cursorShortcut', 'Ctrl+Shift+F11'), true)
+    assert.equal(shortcutAvailable(b, 'cursorShortcut', 'Shift+F10'), false)
+    assert.equal(resetBinding(b, 'onFootShortcut', scheme), false)
+    assert.equal(b.onFootShortcut, 'Shift+F6')
+    assert.equal(resetBinding(b, 'cursorShortcut', scheme), true)
+    assert.equal(resetBinding(b, 'onFootShortcut', scheme), true)
+    assert.equal(b.onFootShortcut, 'Ctrl+F5')
+    assert.equal(b.cursorShortcut, 'Ctrl+F6')
+    assert.equal(bindingChanged(b, 'cursorShortcut', scheme), false)
+  }
+})
+
+test('a later gameplay rebind cannot steal the base key from a shortcut', () => {
+  const handler = statements.find(n => ts.isFunctionDeclaration(n) && n.name?.text === 'commitCapturedKey')
+  const notices = []
+  const ui = {
+    bindingsState: { ...bindingDefaults, cursorShortcut: 'Shift+F11', keys: { Horn: ['H'] } },
+    capturingBind: { action: 'Horn', index: 0 }, drawSettingsTabContent() {}, t: String,
+    setNotice(message) { notices.push(message) },
+  }
+  runInNewContext(launcherScript(handler.getText()), ui)
+  ui.commitCapturedKey('F11')
+  assert.deepEqual(ui.bindingsState.keys.Horn, ['H'])
+  assert.deepEqual(notices, ['This shortcut is already in use.'])
 })
 
 test('Clear removes one colliding slot and saves once, preserving unrelated keys and actions', () => {
@@ -147,9 +181,10 @@ test('Clear removes one colliding slot and saves once, preserving unrelated keys
   runInNewContext(launcherScript(handlers.map(h => h.getText()).join('\n')), state)
   assert.equal(state.handleBindingClick({ dataset: { kbRemove: 'B', kbIndex: '1' } }), true)
   assert.deepEqual(structuredClone(state.bindingsState.keys), { B: ['R', 'Backspace'], X: ['Space'], Horn: ['H'] })
-  state.capturingBind = { action: 'Horn', index: null }
+  state.bindingsState.keys.Headlights = ['H']
+  state.capturingBind = { action: 'Headlights', index: null }
   state.commitCapturedKey('N')
-  assert.deepEqual(state.bindingsState.keys.Horn, ['H'])
+  assert.deepEqual(state.bindingsState.keys.Headlights, ['H'])
   assert.deepEqual(saves, ['Keybind removed'])
 })
 
@@ -201,4 +236,22 @@ test('section reset requires confirmation, cannot run through filters and only r
   assert.deepEqual(calls, [{ frame_rate: 'default' }, 'config'])
   assert.deepEqual(changed(), ['bindings', 'bvh_quality', 'draw_scale', 'invertY'])
   assert.equal(state.config.launch.console, 'series-s')
+})
+
+test('individual resets use the selected layout and leave the other defaults intact', () => {
+  const b = { ...bindingDefaults, keys: structuredClone(defaultKeys) }
+  for (const [key, values] of Object.entries({
+    Sprint: ['Shift'], A: ['Space', 'X', 'Enter'], B: ['Ctrl', 'Backspace'], X: ['R'], LS: [],
+  })) {
+    assert.equal(bindingChanged(b, key, 'standard'), true)
+    resetBinding(b, key, 'standard')
+    assert.deepEqual(b.keys[key], values)
+    assert.equal(bindingChanged(b, key, 'standard'), false)
+    resetBinding(b, key, 'classic')
+    assert.deepEqual(b.keys[key], defaultKeys[key])
+  }
+  resetBinding(b, 'autoPadLayout', 'standard')
+  assert.equal(b.autoPadLayout, false)
+  resetBinding(b, 'sprintMode', 'standard')
+  assert.equal(b.sprintMode, 'hold')
 })

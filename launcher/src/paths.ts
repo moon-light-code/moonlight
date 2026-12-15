@@ -78,7 +78,7 @@ async function refreshReady(): Promise<void> {
 }
 
 function changePath(key: keyof Paths | 'mfgUnlocker', value: string): Promise<boolean> {
-  if (state.updateInstalling) return Promise.resolve(false)
+  if (state.updateInstalling || state.switchingScheme) return Promise.resolve(false)
   if (key !== 'cacheDir') return savePath(key, value)
   // The input's change event runs on blur, before Open receives its click.
   // Keep that edit's result even if validation finishes before the click.
@@ -133,9 +133,8 @@ async function savePath(key: keyof Paths | 'mfgUnlocker', value: string, edit?: 
       syncInput(key === 'mfgUnlocker' ? state.config.launch.mfgUnlocker : state.config.paths[key])
       return false
     }
-    // Without a chosen file, the bindings file follows the game and data folders.
-    const reloadBindings = key === 'bindings' || key === 'gameDir' ||
-      (key === 'dataDir' && state.config.paths.bindings !== state.bindingsSource?.path)
+    // Even a pinned INI follows the controller profile in the current data directory.
+    const reloadBindings = key === 'bindings' || key === 'gameDir' || key === 'dataDir'
     const invalidateBindings = () => {
       state.bindingsRevision++
       state.bindingsState = undefined

@@ -8,11 +8,11 @@ import { launcherScript, modules, statements } from './launcher-source.mjs'
 import {
   upscalingTabFields, titleSwitchOff,
   launchFields, dualsenseFields, advancedEngineFields, graphicsTabFields, friendlyDescriptions, allowsNative, renderDimensions, segmentedTitleControls,
-  advancedGroups, runtimeHighlights, keybindGroups, sprintModeOptions, promptStyleOptions, autoCenterOptions, autoPadLayoutControl, pathsReady,
+  advancedGroups, runtimeHighlights, keybindGroups, keybindGroupsFor, sprintModeOptions, promptStyleOptions, autoCenterOptions, autoPadLayoutControl, pathsReady,
 } from '../src/controls.ts'
 import { getLanguage, LAUNCHER_LANGUAGES, setLanguage, systemLocale, t } from '../src/i18n.ts'
 import { PALETTE_PRESETS } from '../src/palette.ts'
-import { bindingConflicts } from '../src/pages/settings/bindings.ts'
+import { bindingConflicts, shortcutAvailable } from '../src/pages/settings/bindings.ts'
 import { ShaderStats } from '../src/shaderStats.ts'
 
 // Resolve the extensionless imports that Vite normally handles.
@@ -26,6 +26,21 @@ const { esc, renderChoices, renderSwitch } = await import('../src/ui.ts')
 const read = file => readFileSync(new URL(file, import.meta.url), 'utf8')
 const languages = LAUNCHER_LANGUAGES.map(([code]) => code).filter(code => !['en', 'auto'].includes(code))
 globalThis.document = { documentElement: {} }
+
+test('switching layouts relabels the same 46 editable actions without mutating Classic', () => {
+  const actions = scheme => Object.fromEntries(keybindGroupsFor(scheme).flatMap(g => g.actions.map(a => [a.key, a.label])))
+  const classic = actions('classic')
+  const standard = actions('standard')
+  assert.equal(Object.keys(standard).length, 46)
+  assert.deepEqual(Object.keys(standard), Object.keys(classic))
+  assert.match(standard.A, /Jump/)
+  assert.match(standard.B, /Crouch/)
+  assert.match(standard.X, /Reload/)
+  assert.match(standard.Sprint, /Sprint/)
+  assert.match(classic.LS, /Crouch/)
+  assert.match(classic.A, /Sprint/)
+  assert.deepEqual(actions('classic'), classic)
+})
 
 test('Windows display language, regional aliases and manual overrides', async () => {
   for (const [tag, expected] of [
@@ -691,16 +706,50 @@ test('trigger hints keep the correct pressure shortcuts in every language', asyn
 
 function keyboardFixture() {
   const functions = statements.filter(node =>
-    ts.isFunctionDeclaration(node) && ['renderBindingSwitch', 'renderKeybindsTab'].includes(node.name?.text))
+    ts.isFunctionDeclaration(node) && ['renderBindingSwitch', 'renderModeShortcut', 'renderKeybindsTab', 'handleBindingChange'].includes(node.name?.text))
   const state = {
-    bindingsLoading: false, bindingsSource: undefined, bindingsState: { keys: {}, aimSensitivity: 0.0015, sensitivity: 0.135 },
-    bindingConflicts, autoPadLayoutControl, keybindGroups, boot: { singleKeyActions: [] }, capturingBind: null, lookKeysOpen: false,
+    bindingsLoading: false, bindingsSource: undefined, bindingsState: {
+      keys: {}, aimSensitivity: 0.0015, sensitivity: 0.135, onFootShortcut: 'Ctrl+F5', cursorShortcut: 'Ctrl+F6',
+    },
+    shortcutAvailable,
+    bindingConflicts, autoPadLayoutControl, keybindGroups, keybindGroupsFor, scheme: 'classic', boot: { singleKeyActions: [] }, capturingBind: null, lookKeysOpen: false,
     promptStyleOptions, autoCenterOptions, sprintModeOptions, icons: {}, dualsenseFields: [], renderFieldByKey: () => '',
     t, tx: (...args) => esc(t(...args)), esc, renderSwitch, renderChoices,
   }
   runInNewContext(launcherScript(functions.map(node => node.getText()).join('\n')), state)
   return state
 }
+
+test('shortcut selectors reflect changes, block duplicates and support disabling both modes', async () => {
+  const ui = keyboardFixture()
+  const saves = []
+  const notices = []
+  Object.assign(ui, {
+    persistBindings: () => saves.push(structuredClone(ui.bindingsState)),
+    el: () => null, drawSettingsTabContent() {}, setNotice: text => notices.push(text),
+  })
+  await setLanguage('de', null)
+  const change = (kbShortcut, value) => ui.handleBindingChange({ dataset: { kbShortcut }, value })
+  const select = key => ui.renderKeybindsTab().split('data-kb-shortcut="' + key + '">')[1].split('</select>')[0]
+  assert.match(select('onFootShortcut'), /value="Ctrl\+F5" selected>Strg\+F5</)
+  assert.match(select('cursorShortcut'), /value="Ctrl\+F5" disabled/)
+  assert.equal(select('cursorShortcut').match(/<option /g).length, 33)
+  assert.doesNotMatch(select('cursorShortcut'), /F(?:[789]|10)"/)
+  assert.ok(change('cursorShortcut', 'Shift+F6'))
+  assert.match(select('cursorShortcut'), /value="Shift\+F6" selected>Umschalt\+F6</)
+  assert.equal(saves.length, 1)
+  assert.equal(saves[0].onFootShortcut, 'Ctrl+F5')
+  assert.ok(change('onFootShortcut', 'Shift+F6'))
+  assert.equal(saves.length, 1)
+  assert.equal(notices.length, 1)
+  assert.ok(change('onFootShortcut', 'F6'))
+  assert.ok(change('cursorShortcut', 'Off'))
+  assert.ok(change('onFootShortcut', 'Off'))
+  assert.equal(saves.length, 4)
+  assert.match(select('onFootShortcut'), /value="Off" selected>Aus</)
+  assert.match(select('cursorShortcut'), /value="Off" selected>Aus</)
+  await setLanguage('en', null)
+})
 
 test('Map / View stays rebindable and explains the camera shortcuts in every language', async () => {
   const actions = keybindGroups.flatMap(group => group.actions)
@@ -735,6 +784,14 @@ test('on-foot layout is a single localized switch reflecting the saved preferenc
   const state = keyboardFixture()
   for (const code of ['en', ...languages]) {
     await setLanguage(code, null)
+    state.scheme = 'standard'
+    state.bindingsState.autoPadLayout = true
+    const fixed = state.renderKeybindsTab().match(/<input [^>]*data-kb-bool="autoPadLayout"[^>]*>/g)
+    assert.equal(fixed?.length, 1)
+    assert.match(state.renderKeybindsTab(), /data-kb-scheme="standard"[^>]*aria-checked="true"|aria-checked="true"[^>]*data-kb-scheme="standard"/)
+    assert.match(fixed[0], / disabled/)
+    assert.doesNotMatch(fixed[0], / checked/)
+    state.scheme = 'classic'
     for (const enabled of [false, true]) {
       state.bindingsState.autoPadLayout = enabled
       const html = state.renderKeybindsTab()
@@ -762,9 +819,11 @@ test('conflict buttons name the binding they remove and distinguish multiple key
 test('aircraft bindings match F10 defaults and have translated controls', async () => {
   const runtime = read('../../crates/larp-hle/src/modules/gameinput/mnk.rs').replaceAll('\r\n', '\n')
   const aircraft = keybindGroups.find(group => group.title === 'Vehicles & Aircraft').actions
+  assert.equal(new Set(aircraft.map(row => row.label)).size, aircraft.length)
+  assert.ok(!aircraft.some(row => /^Flight(Yaw|Pitch|Gear)/.test(row.key)))
   for (const [key, pad, binding] of [
-    ['AircraftPitchForward', 'LS Up', 'Shift'],
-    ['AircraftPitchBack', 'LS Down', 'Ctrl'],
+    ['AircraftPitchForward', 'LS Up', 'Num8'],
+    ['AircraftPitchBack', 'LS Down', 'Num5'],
     ['AircraftGear', 'LS', 'G'],
   ]) {
     const rows = aircraft.filter(action => action.key === key)

@@ -1,10 +1,11 @@
-import type { Bindings } from '../../types'
+import type { Bindings, ControlScheme } from '../../types'
 
 // Bootstrap supplies singleKeyActions but no default bindings. Contract tests
 // compare both the actions and every default with bindings.rs.
 export const bindingDefaults: Omit<Bindings, 'enabled' | 'keys'> = {
   sensitivity: 0.135, nativeAim: true, aimSensitivity: 0.0015, invertY: false,
   menuMouse: true, prompts: 'auto', keyboardDriving: true, vehicleAutoCenter: 'auto',
+  onFootShortcut: 'Ctrl+F5', cursorShortcut: 'Ctrl+F6',
   nativeActions: true, autoPadLayout: true, wheelWeaponSwitch: true, sprintMode: 'tap',
 }
 
@@ -13,30 +14,43 @@ export const defaultKeys: Bindings['keys'] = {
   RT: ['Mouse1'], LT: ['Mouse2'], A: ['Shift', 'Enter'], B: ['R', 'Backspace'],
   X: ['Space', 'X'], Y: ['F'], LB: ['Tab'], RB: ['Q', 'Mouse5'], LS: ['Ctrl'], RS: ['C', 'Mouse3'],
   Menu: ['Esc'], View: ['V'], DpadUp: ['Up'], DpadDown: ['Down'], DpadLeft: ['Left'], DpadRight: ['E', 'Right'],
-  Headlights: ['H'], QuickThrow: ['G'], SwitchShoulder: ['X'], Dive: ['Ctrl'], VehicleAim: ['Mouse2'],
-  Horn: ['N'], Handbrake: ['Space'], AircraftYawLeft: ['Q'], AircraftYawRight: ['E'],
-  AircraftPitchForward: ['Shift'], AircraftPitchBack: ['Ctrl'], AircraftGear: ['G'], Focus: ['CapsLock', 'Mouse4'],
+  Headlights: ['H'], QuickThrow: ['B'], SwitchShoulder: ['X'], Dive: ['Ctrl'], VehicleAim: ['Mouse2'],
+  Walk: ['G'], Horn: ['E'], Radio: ['Q'], Handbrake: ['Space'], AircraftYawLeft: ['Q', 'A'], AircraftYawRight: ['E', 'D'],
+  FlightThrottleUp: ['W'], FlightThrottleDown: ['S'], FlightRollLeft: ['Num4'], FlightRollRight: ['Num6'], FlightFire: ['Space'],
+  AircraftPitchForward: ['Num8'], AircraftPitchBack: ['Num5'], AircraftGear: ['G'], Focus: ['CapsLock', 'Mouse4'],
   RightStickMouse: ['Alt'], LookUp: ['I'], LookDown: ['K'], LookLeft: ['J'], LookRight: ['L'],
 }
 
-export function bindingChanged(b: Bindings, key: string): boolean {
-  if (Object.hasOwn(defaultKeys, key)) {
+const standardKeys = {
+  ...defaultKeys, Sprint: ['Shift'], A: ['Space', 'X', 'Enter'], B: ['Ctrl', 'Backspace'], X: ['R'], LS: [],
+}
+const standardDefaults = { ...bindingDefaults, autoPadLayout: false, sprintMode: 'hold' as const }
+
+export function bindingChanged(b: Bindings, key: string, scheme: ControlScheme = 'classic'): boolean {
+  const keys: Bindings['keys'] = scheme === 'standard' ? standardKeys : defaultKeys
+  const defaults = scheme === 'standard' ? standardDefaults : bindingDefaults
+  if (Object.hasOwn(keys, key)) {
     const current = b.keys[key] ?? []
-    return current.length !== defaultKeys[key].length || current.some((k, i) => k !== defaultKeys[key][i])
+    return current.length !== keys[key].length || current.some((k, i) => k !== keys[key][i])
   }
-  const prop = key as keyof typeof bindingDefaults
-  return b[prop] !== bindingDefaults[prop]
+  const prop = key as keyof typeof defaults
+  return b[prop] !== defaults[prop]
 }
 
-export function resetBinding(b: Bindings, key: string): void {
-  if (Object.hasOwn(defaultKeys, key)) b.keys[key] = [...defaultKeys[key]]
-  else if (Object.hasOwn(bindingDefaults, key)) Object.assign(b, { [key]: bindingDefaults[key as keyof typeof bindingDefaults] })
+export function resetBinding(b: Bindings, key: string, scheme: ControlScheme = 'classic'): boolean {
+  if ((key === 'onFootShortcut' || key === 'cursorShortcut') &&
+      !shortcutAvailable(b, key, bindingDefaults[key])) return false
+  const keys: Bindings['keys'] = scheme === 'standard' ? standardKeys : defaultKeys
+  const defaults = scheme === 'standard' ? standardDefaults : bindingDefaults
+  if (Object.hasOwn(keys, key)) b.keys[key] = [...keys[key]]
+  else if (Object.hasOwn(defaults, key)) Object.assign(b, { [key]: defaults[key as keyof typeof defaults] })
+  return true
 }
 
 // The launcher groups by control type. Runtime dispatch in gameinput/mnk.rs
 // instead depends on the seat, aiming, swimming, menus and stick overrides.
 const onFoot = ['foot', 'aim']
-const movement = [...onFoot, 'swim', 'vehicle', 'boat', 'aircraft']
+const movement = [...onFoot, 'swim', 'vehicle', 'boat']
 const driving = ['vehicle', 'boat']
 const gameplay = [...onFoot, ...driving]
 const navigation = [...gameplay, 'menu']
@@ -47,6 +61,8 @@ export const actionContexts: Record<string, string[]> = {
   Menu: [...movement, 'menu'], View: movement, DpadUp: navigation, DpadDown: navigation,
   DpadLeft: navigation, DpadRight: navigation,
   Headlights: driving, QuickThrow: onFoot, SwitchShoulder: ['aim'], Dive: ['swim'], VehicleAim: driving,
+  Walk: onFoot, Radio: driving, FlightThrottleUp: ['aircraft'], FlightThrottleDown: ['aircraft'],
+  FlightRollLeft: ['aircraft'], FlightRollRight: ['aircraft'], FlightFire: ['aircraft'],
   Horn: driving, Handbrake: ['vehicle'], AircraftYawLeft: ['aircraft'], AircraftYawRight: ['aircraft'],
   AircraftPitchForward: ['aircraft'], AircraftPitchBack: ['aircraft'], AircraftGear: ['aircraft'],
   Focus: gameplay, RightStickMouse: ['stick'], LookUp: ['stick'], LookDown: ['stick'], LookLeft: ['stick'], LookRight: ['stick'],
@@ -70,6 +86,15 @@ function codes(token: string): (number | string)[] {
   return [vk ?? token]
 }
 
+export function shortcutAvailable(b: Bindings, key: 'onFootShortcut' | 'cursorShortcut', value: string): boolean {
+  if (value === 'Off') return true
+  const other = key === 'onFootShortcut' ? b.cursorShortcut : b.onFootShortcut
+  if (value === other || !/^(?:Ctrl\+)?(?:Shift\+)?F(?:[1-6]|11|12)$/.test(value)) return false
+  // Gameplay polls the base key independently of modifiers, including hex VK aliases.
+  const [vk] = codes(value.slice(value.lastIndexOf('+') + 1))
+  return !Object.values(b.keys).some(list => list.some(token => codes(token).includes(vk)))
+}
+
 export type BindingConflict = { index: number; others: string[] }
 
 export function bindingConflicts(keys: Bindings['keys'], single: string[]): Map<string, BindingConflict[]> {
@@ -78,8 +103,13 @@ export function bindingConflicts(keys: Bindings['keys'], single: string[]): Map<
     (single.includes(action) ? list.slice(0, 1) : list).map((token, index) => ({
       action, index, keys: codes(token), contexts: actionContexts[action] ?? [],
     })))
+  // The runtime consumes these seat-specific bindings before routing the same
+  // physical key to its on-foot action. Keep warnings for genuine collisions.
+  const overrides = (a: string, b: string) =>
+    (a === 'Horn' && b === 'DpadRight') || (a === 'Radio' && b === 'RB')
   for (const slot of slots) {
     const others = slots.filter(other => other.action !== slot.action &&
+      !overrides(slot.action, other.action) && !overrides(other.action, slot.action) &&
       slot.keys.some(code => other.keys.includes(code)) &&
       slot.contexts.some(ctx => other.contexts.includes(ctx)))
     if (!others.length) continue

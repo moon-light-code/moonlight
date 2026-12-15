@@ -1,10 +1,10 @@
-import { bindingConflicts } from './settings/bindings'
+import { bindingConflicts, shortcutAvailable } from './settings/bindings'
 import { backendText } from '../backend-text'
 import {
   autoCenterOptions,
   autoPadLayoutControl,
   icons,
-  keybindGroups,
+  keybindGroupsFor,
   promptStyleOptions,
   sprintModeOptions,
 } from '../controls'
@@ -17,6 +17,7 @@ import {
   type AutoCenterMode,
   type Bindings,
   type BindingsPayload,
+  type ControlScheme,
   type PromptStyle,
   type SprintMode,
 } from '../types'
@@ -158,9 +159,12 @@ function applyBindings(payload: BindingsPayload): void {
   state.bindingsState = payload.bindings ?? undefined
   state.bindingsSource = payload.source
   state.bindingsError = payload.error ?? undefined
+  state.scheme = payload.scheme
+  if (payload.gameScheme !== undefined) state.gameScheme = payload.gameScheme
 }
 
 async function refreshBindings(notify = false): Promise<void> {
+  if (state.switchingScheme) return
   if (state.bindingsSaveTimer !== undefined) void persistBindings()
   const pending = state.bindingsRevision
   await state.bindingsQueue
@@ -202,7 +206,7 @@ function persistBindings(label = t('Saved'), reset = false): Promise<void> {
   // revision. A reload starts a new chain and cannot retarget an older edit.
   const expected = state.bindingsSource
   const revision = ++state.bindingsRevision
-  const paths = bindingPaths()
+  const paths = { ...bindingPaths(), scheme: state.scheme }
   const snapshot = reset ? undefined : structuredClone(state.bindingsState)
   state.bindingsLoading = reset
   if (reset) {
@@ -255,6 +259,41 @@ function persistBindings(label = t('Saved'), reset = false): Promise<void> {
   return state.bindingsQueue
 }
 
+async function switchScheme(to: ControlScheme): Promise<void> {
+  if (!state.bindingsState || state.bindingsLoading || state.switchingScheme || (state.scheme === to && state.gameScheme === to)) return
+  if (state.starting || state.process?.active || state.setupBusy || state.runtimeBusy || state.updateInstalling) {
+    setNotice(t('Close the game to change the control scheme.'), true)
+    return
+  }
+  state.switchingScheme = true
+  state.capturingBind = null
+  views.drawSettingsTabContent()
+  try {
+    await views.flushPendingWrites()
+    if (state.bindingsError || !state.bindingsSource || state.updateInstalling || state.starting || state.process?.active) return
+    const payload = await invoke<BindingsPayload>('switch_scheme', {
+      from: state.scheme, to, expected: state.bindingsSource, dataDir: state.config.paths.dataDir,
+    })
+    applyBindings(payload)
+    flashSaved(t('Saved'))
+  } catch (error) {
+    if (error === 'bindings-changed') {
+      state.bindingsState = undefined
+      state.bindingsSource = undefined
+      state.bindingsError = t('Bindings changed on disk. Your edit was not saved. Reload and try again.')
+      setNotice(state.bindingsError, true)
+    } else {
+      setNotice(error, true)
+    }
+  } finally {
+    state.switchingScheme = false
+    if (state.tab === 'Settings' && (state.settingsTab === 'keybinds' || state.search || state.changedOnly)) {
+      views.drawSettingsTabContent()
+      document.querySelector<HTMLButtonElement>('[data-kb-state.scheme][aria-checked="true"]')?.focus({ preventScroll: true })
+    }
+  }
+}
+
 function scheduleBindingsSave(label = t('Saved'), delay = 180): void {
   state.bindingsRevision++
   state.bindingsLoading = false
@@ -268,6 +307,13 @@ function commitCapturedKey(token: string): void {
   if (!state.capturingBind || !state.bindingsState) return
   const { action, index } = state.capturingBind
   state.capturingBind = null
+  // Function keys are sampled by the game even when Ctrl or Shift is held.
+  if (/^F\d+$/.test(token) && [state.bindingsState.onFootShortcut, state.bindingsState.cursorShortcut]
+    .some(chord => chord.split('+').at(-1) === token)) {
+    views.drawSettingsTabContent()
+    setNotice(t('This shortcut is already in use.'), true)
+    return
+  }
   const current = [...(state.bindingsState.keys[action] ?? [])]
   const existingIdx = current.findIndex(k => k.toLowerCase() === token.toLowerCase())
   // Replacing a slot with a key that already belongs to the same action
@@ -291,13 +337,39 @@ function commitCapturedKey(token: string): void {
 }
 
 function renderBindingSwitch(key: keyof Bindings, label: string, description = ''): string {
+  const fixed = key === 'autoPadLayout' && state.scheme === 'standard'
+  if (fixed) description = 'Standard uses your mapped buttons directly. Automatic layout is available in Classic.'
   return `
     <div class="setting-row" data-row-key="${key}">
       <div class="setting-info">
         <div class="setting-label-row"><label class="setting-label" for="kb-bool-${key}">${tx(label)}</label></div>
         ${description ? `<p class="setting-desc">${tx(description)}</p>` : ''}
       </div>
-      <div class="setting-control-cell">${renderSwitch('kb-bool', key, label, Boolean(state.bindingsState?.[key]))}</div>
+      <div class="setting-control-cell">${renderSwitch('kb-bool', key, label, !fixed && Boolean(state.bindingsState?.[key]), fixed)}</div>
+    </div>`
+}
+
+function renderModeShortcut(b: Bindings, key: 'onFootShortcut' | 'cursorShortcut', label: string): string {
+  const values = ['Off', ...['', 'Ctrl+', 'Shift+', 'Ctrl+Shift+'].flatMap(prefix =>
+    [1, 2, 3, 4, 5, 6, 11, 12].map(n => `${prefix}F${n}`))]
+  const options = values.map(value => {
+    const name = value === 'Off' ? t('Off') : value.replace('Ctrl', t('Ctrl')).replace('Shift', t('Shift'))
+    const selected = b[key] === value
+    const disabled = !selected && !shortcutAvailable(b, key, value)
+    return `<option value="${value}"${selected ? ' selected' : ''}${disabled ? ' disabled' : ''}>${esc(name)}</option>`
+  }).join('')
+  return `
+    <div class="setting-row" data-row-key="${key}">
+      <div class="setting-info">
+        <div class="setting-label-row"><label class="setting-label" for="kb-${key}">${esc(label)}</label></div>
+        ${shortcutAvailable(b, key, b[key]) ? '' : `<p class="setting-desc">${tx('This shortcut is already in use.')}</p>`}
+      </div>
+      <div class="setting-control-cell">
+        <div class="select-wrap">
+          <select class="select-native" id="kb-${key}" data-kb-shortcut="${key}">${options}</select>
+          <span class="select-chevron">${icons.chevron}</span>
+        </div>
+      </div>
     </div>`
 }
 
@@ -315,6 +387,9 @@ function renderKeybindsTab(): string {
   const stickSliderPct = Math.max(0, Math.min(100, ((b.sensitivity - 0.01) / (0.5 - 0.01)) * 100))
 
   const conflicts = bindingConflicts(b.keys, state.boot.singleKeyActions)
+  const keybindGroups = keybindGroupsFor(state.scheme)
+  const name = state.scheme === 'standard' ? t('Standard') : t('Classic')
+  const busy = state.switchingScheme || state.starting || !!state.process?.active
   const labels = new Map(keybindGroups.flatMap(g => g.actions.map(a => [a.key, t(a.label)] as const)))
   const groupsHtml = keybindGroups
     .map(group => {
@@ -410,6 +485,32 @@ function renderKeybindsTab(): string {
       </button>
     </div>
 
+    <div class="flat-rows">
+      <div class="setting-row" data-row-key="controlScheme">
+        <div class="setting-info">
+          <div class="setting-label-row"><span class="setting-label">${tx('Control scheme')}</span></div>
+          <p class="setting-desc">${tx('Each scheme remembers its own keys.')}
+            ${busy ? tx('Close the game to change the control scheme.')
+              : state.gameScheme === state.scheme ? tx('In-game scheme matches {0}.', name)
+              : tx('Also select {0} in the game’s controller settings.', name)}</p>
+        </div>
+        <div class="setting-control-cell">
+          ${renderChoices('kb-scheme', 'controlScheme', 'Control scheme', state.scheme, [
+            { value: 'standard', label: 'Standard' },
+            { value: 'classic', label: 'Classic' },
+          ], busy)}
+        </div>
+      </div>
+    </div>
+
+    <div class="adv-section">
+      <h3 class="adv-section-title">${tx('In-game shortcuts')}</h3>
+      <div class="flat-rows">
+        ${renderModeShortcut(b, 'onFootShortcut', t('Toggle on-foot mode'))}
+        ${renderModeShortcut(b, 'cursorShortcut', t('Release cursor or restore camera control'))}
+      </div>
+    </div>
+
     <div class="adv-section">
       <h3 class="adv-section-title">${tx('Mouse, Aim & Sprint')}</h3>
       <div class="flat-rows">
@@ -469,7 +570,7 @@ function renderKeybindsTab(): string {
           'Scroll wheel cycles weapons on foot and items inside the Weapon Wheel (Map zoom and Menus unaffected).')}
 
         ${renderBindingSwitch('keyboardDriving', 'Per-Seat Keyboard Driving & Aircraft',
-          'W/S gas and brake, Space for handbrake, boat jump or cinematic Auto Drive. In flight, W/S control throttle, Shift/Ctrl pitch, Q/E yaw and G landing gear. F5 toggles keyboard driving.')}
+          'Use the assignments under Vehicles & Aircraft.')}
 
         <div class="setting-row" data-row-key="vehicleAutoCenter">
           <div class="setting-info">
@@ -484,6 +585,7 @@ function renderKeybindsTab(): string {
         <div class="setting-row" data-row-key="sprintMode">
           <div class="setting-info">
             <div class="setting-label-row"><span class="setting-label">${tx('Sprint Mode')}</span></div>
+            <p class="setting-desc">${tx('For the dedicated sprint key, use LS on Standard or A on Classic.')}</p>
           </div>
           <div class="setting-control-cell">
             ${renderChoices('kb-sprint', 'sprintMode', 'Sprint Mode', b.sprintMode, sprintModeOptions)}
@@ -496,6 +598,10 @@ function renderKeybindsTab(): string {
 }
 
 function handleBindingClick(button: HTMLButtonElement): boolean {
+  if (button.dataset.kbScheme === 'standard' || button.dataset.kbScheme === 'classic') {
+    void switchScheme(button.dataset.kbScheme)
+    return true
+  }
   if (button.dataset.kbCancel) {
     state.capturingBind = null
     views.drawSettingsTabContent()
@@ -537,7 +643,18 @@ function handleBindingClick(button: HTMLButtonElement): boolean {
 }
 
 function handleBindingChange(target: HTMLInputElement | HTMLSelectElement): boolean {
-  if (target.dataset.kbBool && state.bindingsState) {
+  const shortcut = target.dataset.kbShortcut
+  if ((shortcut === 'onFootShortcut' || shortcut === 'cursorShortcut') && state.bindingsState) {
+    if (!shortcutAvailable(state.bindingsState, shortcut, target.value)) {
+      target.value = state.bindingsState[shortcut]
+      setNotice(t('This shortcut is already in use.'), true)
+      return true
+    }
+    state.bindingsState[shortcut] = target.value
+    views.drawSettingsTabContent()
+    el(`kb-${shortcut}`)?.focus({ preventScroll: true })
+    void persistBindings(t('Keybind saved'))
+  } else if (target.dataset.kbBool && state.bindingsState) {
     const key = target.dataset.kbBool as
       | 'nativeAim'
       | 'invertY'

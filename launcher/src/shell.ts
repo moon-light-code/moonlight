@@ -340,7 +340,7 @@ function renderPane(): void {
 }
 
 async function launchProcess(kind: ProcessKind, playAfter = false): Promise<void> {
-  if (isBusyProcess() || state.setupBusy || state.runtimeBusy || state.modsBusy || state.updateInstalling) return
+  if (isBusyProcess() || state.setupBusy || state.runtimeBusy || state.modsBusy || state.switchingScheme || state.updateInstalling) return
   if (state.boot?.platform?.importPath || (kind !== 'profile' && requiredSetupFailure())) return
   if (kind === 'profile' && state.boot?.platform?.profile === false) return
   if (!pathsReady(kind, state.pathStates)) return
@@ -780,6 +780,8 @@ async function changeLanguage(value: string): Promise<void> {
 }
 
 connectViews({
+  flushPendingWrites,
+  refreshBindings,
   renderPane,
   updateChrome,
   updateTopbarLiveChip,

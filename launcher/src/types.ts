@@ -230,6 +230,8 @@ export interface Bindings {
   menuMouse: boolean
   prompts: PromptStyle
   keyboardDriving: boolean
+  onFootShortcut: string
+  cursorShortcut: string
   vehicleAutoCenter: AutoCenterMode
   nativeActions: boolean
   autoPadLayout: boolean
@@ -238,7 +240,11 @@ export interface Bindings {
   keys: Record<string, string[]>
 }
 
+export type ControlScheme = 'standard' | 'classic'
+
 export interface BindingsPayload {
+  scheme: ControlScheme
+  gameScheme?: ControlScheme | null
   source: { path: string; digest: string | null }
   bindings: Bindings | null
   error: string | null

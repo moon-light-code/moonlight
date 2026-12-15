@@ -8,6 +8,8 @@ type Page = {
 // Bound by the shell before bootstrap. Async operations can request a redraw
 // without importing the shell or depending on another page's implementation.
 type Views = {
+  flushPendingWrites(): Promise<void>
+  refreshBindings(): Promise<void>
   renderPane(): void
   updateChrome(): void
   updateTopbarLiveChip(): void

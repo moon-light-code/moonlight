@@ -1025,7 +1025,7 @@ pub(crate) fn with_alternates(
             let Some(number) = name.strip_prefix(ICON_CLASS).and_then(|_| icon_number(name)) else {
                 continue;
             };
-            if !matches!(number, 16 | 30..=32 | LITERAL_A_ICON | 35..=37)
+            if !matches!(number, 7 | 16 | 30..=32 | LITERAL_A_ICON | 35..=37)
                 || driving_icons & (1 << number) != 0
             {
                 continue;
@@ -1790,6 +1790,7 @@ mod tests {
 
         let own = super::playstation::tests::title_like();
         let normal = [
+            (PadControl::Right, vec![b'E']),
             (PadControl::A, vec![0x10, VK_RETURN]),
             (PadControl::X, vec![0x20, b'X']),
             (PadControl::Y, vec![b'F']),
@@ -1800,6 +1801,7 @@ mod tests {
             (PadControl::A, vec![0x20]),
             (PadControl::X, vec![b'X']),
             (LITERAL_A_SLOT, vec![VK_RETURN]),
+            (PadControl::Right, vec![39]),
         ];
         let draw = |glyph: &dyn Fn(char) -> Option<Glyph>| {
             let driving = draw_key_caps(&own, glyph, &|c| labels_for(Some(&bindings), c)).unwrap();
@@ -1833,6 +1835,9 @@ mod tests {
         });
         assert_eq!(selected(partial, 30), selected(normal, 32));
         assert_eq!(selected(partial, 32).0, super::icon_class(super::alternate_platform(None), 32));
+        let horn = KeyCapLayout::driving_with_literals(Some, &[1]);
+        assert_eq!(selected(horn, 7).0, super::icon_class(super::DRIVE_PLATFORM, 7));
+        assert_ne!(selected(horn, 7).0, selected(normal, 7).0);
         let (literal, enter) = selected(moved, 30);
         assert_eq!(literal, super::icon_class(super::DRIVE_PLATFORM, 33));
         // The title draws its hold indicator separately. The same X icon

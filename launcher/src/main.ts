@@ -368,7 +368,7 @@ function wireEvents(): void {
       state.capturedButton = null
       if (!state.capturingBind) return
       const target = event.target as HTMLElement | null
-      if (target?.closest('[data-kb-cancel], [data-kb-bind-esc], #notice button')) return
+      if (target?.closest('[data-kb-cancel], [data-kb-bind-esc], [data-kb-scheme], #notice button')) return
       event.preventDefault()
       event.stopPropagation()
       const token = mouseButtonToToken(event.button)
@@ -441,6 +441,7 @@ function handleProcessStatus(payload: DiagnosticStatus): void {
   const wasActive = !!state.process?.active
   state.process = payload
   if (state.tab === 'Mods' && wasActive !== state.process.active) renderPane()
+  if (state.tab === 'Settings' && state.settingsTab === 'keybinds' && wasActive !== state.process.active) drawSettingsTabContent()
   if (state.process.active && !wasActive) {
     resetLiveMetrics(state.process.kind)
     if (state.process.kind === 'shaders') beginPreparation()

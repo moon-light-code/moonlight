@@ -1,5 +1,5 @@
 import { pinKeys, type Pin } from '../../runner-settings'
-import { flashSaved } from '../../feedback'
+import { flashSaved, setNotice } from '../../feedback'
 import { t } from '../../i18n'
 import { applyThemeToDocument, buildThemeForPreset, detectActivePreset, hasCustomTokenOverrides } from '../../palette'
 import { flushSettingWrites, saveConfig } from '../../persistence'
@@ -16,7 +16,7 @@ export function changedSettings(sections: Section[]): Set<string> {
   for (const section of sections) {
     for (const key of section.keys) {
       if (section.id === 'keybinds') {
-        if (state.bindingsState && bindingChanged(state.bindingsState, key)) changed.add(key)
+        if (state.bindingsState && bindingChanged(state.bindingsState, key, state.scheme)) changed.add(key)
       } else if (key.startsWith('runner-') && state.config.linux) {
         const id = key.slice(7) as Pin
         if (state.config.linux.pins[id] !== state.boot.platform.defaultPins?.[id]) changed.add(key)
@@ -71,6 +71,7 @@ export async function resetActiveSettingsTab(hooks: ResetHooks): Promise<void> {
   if (state.search.trim() || state.changedOnly || !await confirmSection(section.label)) return
   if (state.updateInstalling || state.tab !== 'Settings' || state.settingsTab !== section.id) return
   if (section.id === 'keybinds') {
+    if (state.bindingsLoading || state.switchingScheme) return
     state.capturingBind = null
     await persistBindings(t('Keybinds reset'), true)
     return
@@ -119,7 +120,10 @@ export async function resetSetting(key: string, hooks: ResetHooks): Promise<void
     views.renderPane()
     await saveConfig(t('Color Theme'))
   } else if (state.bindingsState) {
-    resetBinding(state.bindingsState, key)
+    if (!resetBinding(state.bindingsState, key, state.scheme)) {
+      setNotice(t('This shortcut is already in use.'), true)
+      return
+    }
     void persistBindings(t('Keybind saved'))
   }
   views.drawSettingsTabContent()

@@ -149,7 +149,11 @@ mod tests {
     #[test]
     fn recovers_only_the_captured_parachute_call() {
         let offset = DISPATCH_RVA - FAULT_RVA;
-        let mut image = vec![0u8; offset + DISPATCH_CODE.len()];
+        // A low Windows heap address can underflow when subtracting FAULT_RVA.
+        // Keep the mock image in the 64-bit test executable instead.
+        const SIZE: usize = DISPATCH_RVA - FAULT_RVA + DISPATCH_CODE.len();
+        static IMAGE: std::sync::Mutex<[u8; SIZE]> = std::sync::Mutex::new([0; SIZE]);
+        let mut image = IMAGE.lock().unwrap();
         image[..FAULT_CODE.len()].copy_from_slice(&FAULT_CODE);
         image[offset..].copy_from_slice(&DISPATCH_CODE);
         let base = image.as_ptr() as usize - FAULT_RVA;

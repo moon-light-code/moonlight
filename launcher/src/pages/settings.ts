@@ -153,7 +153,7 @@ export function syncSettingsCounts(): void {
     badge.setAttribute('aria-label', t('{0} changed', count))
     if (id === 'experimental') el('experimental-count')!.textContent = String(keys.length)
     if (active) reset.disabled = id === 'keybinds'
-      ? !state.bindingsSource || state.bindingsLoading || (!count && !state.bindingsError)
+      ? state.switchingScheme || !state.bindingsSource || state.bindingsLoading || (!count && !state.bindingsError)
       : !count
   }
   for (const row of document.querySelectorAll<HTMLElement>('#settings-content [data-row-key]')) {
@@ -191,6 +191,7 @@ function drawSettingsTabContent(): void {
     if (changed && !section.keys.some(key => changed.has(key))) continue
     const block = document.createElement('section')
     block.className = 'settings-group'
+    if (section.id === 'keybinds') block.inert = state.switchingScheme || state.bindingsLoading
     block.innerHTML = renderSection(section, filtering)
     for (const row of block.querySelectorAll<HTMLElement>('.setting-row')) {
       const key = row.dataset.rowKey ?? row.dataset.pathRow!

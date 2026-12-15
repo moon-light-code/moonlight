@@ -799,7 +799,7 @@ fn control_row_view(r: ControlRow) -> (&'static str, String, &'static str, &'sta
             "Keyboard driving",
             if mnk::keyboard_driving_setting() { "on" } else { "off" }.to_owned(),
             "now",
-            "W/S gas/brake or throttle, Shift/Ctrl lean or pitch, Space handbrake/boat jump, Q/E yaw, G gear. F5 toggles.",
+            "Use the vehicle and aircraft keys below. Set the on-foot shortcut in the launcher.",
         ),
         ControlRow::VehicleAutoCenter => (
             "Vehicle auto-center",
@@ -823,6 +823,10 @@ fn control_row_view(r: ControlRow) -> (&'static str, String, &'static str, &'sta
             if mnk::wheel_weapon_switch_enabled() { "on" } else { "off" }.to_owned(),
             "now",
             "Scroll wheel cycles weapons on foot and items inside Weapon Wheel (Map zoom and Menus unaffected).",
+        ),
+        ControlRow::AutoPadLayout if mnk::standard_profile() => (
+            "Automatic controller layout", "off (Standard)".to_owned(), "fixed",
+            "Standard already maps physical buttons. Switch to Classic in the launcher to enable automatic layout.",
         ),
         ControlRow::AutoPadLayout => (
             "Automatic controller layout",
@@ -904,7 +908,8 @@ fn show_controls(s: &State) {
     } else if let Some(ControlRow::Bind(i)) = list.get(at).copied() {
         format!("Default: {}. Applies immediately and saves to bindings.ini.", mnk::CONTROLS[i].default_text)
     } else {
-        "Applies immediately and saves to bindings.ini. Hotkeys: F5 on-foot, F6 cursor, F8 auto-center, [/] sens.".to_owned()
+        let (foot, cursor) = mnk::mode_shortcut_labels();
+        format!("Saved to bindings.ini. On-foot mode ({foot}), cursor ({cursor}), F8 auto-center, [/] sens.")
     };
     let mut effect = wrap(&effect_text, (COLUMNS - 2) as usize);
     effect.resize(EFFECT_ROWS, String::new());

@@ -6,7 +6,7 @@ import ts from 'typescript'
 import { launcherScript, statements } from './launcher-source.mjs'
 
 // Run the actual bindings handlers against a simulated read-only game folder.
-const names = ['bindingPaths', 'applyBindings', 'refreshBindings', 'persistBindings', 'showProcessResult', 'handleProcessStatus']
+const names = ['bindingPaths', 'applyBindings', 'switchScheme', 'refreshBindings', 'persistBindings', 'showProcessResult', 'handleProcessStatus']
 const handlers = statements.filter(node => ts.isFunctionDeclaration(node) && names.includes(node.name?.text))
 assert.equal(handlers.length, names.length)
 const script = new Script(launcherScript(handlers.map(node => node.getText()).join('\n')), { filename: 'launcher:bindings' })
@@ -16,6 +16,7 @@ function fixture() {
   const toolbar = { title: 'game/bindings.ini', textContent: 'game/bindings.ini (will be created on edit)' }
   const calls = [], saved = []
   const state = {
+    switchingScheme: false, scheme: 'classic', gameScheme: null,
     config: { paths }, bindingsRevision: 0, bindingsQueue: Promise.resolve(), bindingsSaveTimer: undefined,
     bindingsState: undefined, bindingsSource: undefined, bindingsLoading: false, bindingsError: undefined, capturingBind: null,
     tab: 'Settings', settingsTab: 'keybinds', savingCount: 0, structuredClone, t: String,
@@ -28,7 +29,7 @@ function fixture() {
       const source = command === 'load_bindings'
         ? { path: 'game/bindings.ini', digest: null }
         : { path: 'data/bindings.ini', digest: 'saved' }
-      return { source, bindings: { keys: {} }, error: null }
+      return { source, scheme: 'standard', bindings: { keys: {} }, error: null }
     },
   }
   script.runInNewContext(state)
@@ -118,4 +119,37 @@ test('only a loaded revision can be reset, including a file that failed to parse
   assert.deepEqual(calls[0], [
     'reset_bindings', '', 'game', 'data', { path: 'game/bindings.ini', digest: 'invalid' },
   ])
+})
+
+test('scheme changes wait for writes and reject a running game or stale data', async () => {
+  const { state: s, calls } = fixture()
+  s.document = { querySelector: () => null }
+  await s.refreshBindings()
+  await s.switchScheme('classic')
+  assert.equal(calls.length, 1)
+  s.process.active = false
+  const pending = Promise.withResolvers()
+  s.flushPendingWrites = () => pending.promise
+  const first = s.switchScheme('classic')
+  assert.equal(s.switchingScheme, true)
+  await s.switchScheme('classic')
+  assert.equal(calls.length, 1)
+  s.bindingsSource.digest = 'fresh'
+  const sent = []
+  s.invoke = (command, args) => {
+    sent.push({ command, args })
+    return { source: args.expected, bindings: s.bindingsState, scheme: args.to, gameScheme: args.to }
+  }
+  pending.resolve()
+  await first
+  assert.equal(sent.length, 1)
+  assert.equal(sent[0].command, 'switch_scheme')
+  assert.equal(sent[0].args.expected.digest, 'fresh')
+  assert.equal(s.scheme, 'classic')
+  assert.equal(s.gameScheme, 'classic')
+  s.invoke = () => Promise.reject('bindings-changed')
+  await s.switchScheme('standard')
+  assert.equal(s.bindingsState, undefined)
+  assert.equal(s.switchingScheme, false)
+  assert.match(s.bindingsError, /changed on disk/)
 })

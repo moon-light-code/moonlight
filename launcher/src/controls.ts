@@ -1,4 +1,4 @@
-import type { Definition, LaunchOptions, PathCheckState, Paths, ProcessKind, SettingsTab } from './types'
+import type { ControlScheme, Definition, LaunchOptions, PathCheckState, Paths, ProcessKind, SettingsTab } from './types'
 
 const requiredPaths: Record<ProcessKind, (keyof Paths)[]> = {
   play: ['gameDir', 'larpExe', 'dataDir', 'cacheDir'],
@@ -398,7 +398,7 @@ export const keybindGroups: KeybindGroupMeta[] = [
     title: 'Native PC Actions',
     actions: [
       { key: 'Headlights', label: 'Headlights', pad: 'Native action', description: 'Toggles vehicle headlights without ducking (H by default).' },
-      { key: 'QuickThrow', label: 'Quick Throw / Detonate', pad: 'Native action', description: 'Throws equipped throwable while aiming and detonates explosives (G by default).' },
+      { key: 'QuickThrow', label: 'Quick Throw / Detonate', pad: 'Native action', description: 'Throws equipped throwable while aiming and detonates explosives (B by default).' },
       { key: 'SwitchShoulder', label: 'Swap Camera Shoulder', pad: 'Native action', description: 'Swaps left/right aiming shoulder without jumping (X by default).' },
       { key: 'Dive', label: 'Dive Underwater', pad: 'Native action', description: 'Dives underwater while swimming (Ctrl by default).' },
       { key: 'VehicleAim', label: 'Drive-By Aim', pad: 'Native action', description: 'Aims from cars and boats without braking or opening the Weapon Wheel (RMB by default).' },
@@ -408,10 +408,16 @@ export const keybindGroups: KeybindGroupMeta[] = [
   {
     title: 'Vehicles & Aircraft',
     actions: [
-      { key: 'Horn', label: 'Horn', pad: 'LS', description: '' },
       { key: 'Handbrake', label: 'Handbrake', pad: 'Car A', description: 'Car handbrake while driving; Space stays Jump on foot and boats.' },
-      { key: 'AircraftYawLeft', label: 'Aircraft Yaw Left', pad: 'Air X', description: 'Rudder yaw left while flying planes, helicopters, or blimps (Q by default).' },
-      { key: 'AircraftYawRight', label: 'Aircraft Yaw Right', pad: 'Air B', description: 'Rudder yaw right while flying planes, helicopters, or blimps (E by default).' },
+      { key: 'Horn', label: 'Horn', pad: 'LS', description: 'Hold at the wheel to sound the horn; outside a vehicle the key keeps its usual action. E by default.' },
+      { key: 'Radio', label: 'Radio / Vehicle Menu', pad: 'D-Left', description: 'At the wheel: opens the radio / vehicle menu (D-Pad Left); outside a vehicle the key keeps its usual action. Q by default.' },
+      { key: 'AircraftYawLeft', label: 'Aircraft Yaw Left', pad: 'Air X', description: 'Rudder yaw left while flying planes, helicopters, or blimps (Q and A by default).' },
+      { key: 'AircraftYawRight', label: 'Aircraft Yaw Right', pad: 'Air B', description: 'Rudder yaw right while flying planes, helicopters, or blimps (E and D by default).' },
+      { key: 'FlightThrottleUp', label: 'Aircraft Throttle Up / Climb', pad: 'RT', description: 'Pilot seat: more throttle, helicopters climb. W by default.' },
+      { key: 'FlightThrottleDown', label: 'Aircraft Throttle Down / Descend', pad: 'LT', description: 'Pilot seat: less throttle or brake, helicopters descend. S by default.' },
+      { key: 'FlightRollLeft', label: 'Aircraft Roll Left', pad: 'LS Left', description: 'Pilot seat: roll left. Num4 by default.' },
+      { key: 'FlightRollRight', label: 'Aircraft Roll Right', pad: 'LS Right', description: 'Pilot seat: roll right. Num6 by default.' },
+      { key: 'FlightFire', label: 'Aircraft Fire', pad: 'RB', description: "Pilot seat: fires the aircraft's weapons. Space by default." },
       { key: 'AircraftPitchForward', label: 'Aircraft Pitch Forward', pad: 'LS Up', description: 'Lower the nose. Bind both pitch directions to use forward/back for throttle.' },
       { key: 'AircraftPitchBack', label: 'Aircraft Pitch Back', pad: 'LS Down', description: 'Raise the nose. Clear either pitch direction to restore forward/back for pitch.' },
       { key: 'AircraftGear', label: 'Aircraft Landing Gear', pad: 'LS', description: 'Toggle landing gear while piloting. This key takes priority over Quick Throw.' },
@@ -425,6 +431,7 @@ export const keybindGroups: KeybindGroupMeta[] = [
       { key: 'MoveLeft', label: 'Move Left / Steer Left', pad: 'LS Left', description: '' },
       { key: 'MoveRight', label: 'Move Right / Steer Right', pad: 'LS Right', description: '' },
       { key: 'Sprint', label: 'Auto-Sprint Key (Optional)', pad: 'Sprint', description: '' },
+      { key: 'Walk', label: 'Walk (hold)', pad: 'LS', description: 'Hold on foot to walk slowly (the left stick is shortened to 40%). G by default.' },
     ],
   },
   {
@@ -432,14 +439,14 @@ export const keybindGroups: KeybindGroupMeta[] = [
     actions: [
       { key: 'RT', label: 'Fire / Attack', pad: 'RT', description: 'Fire or increase throttle. Hold O for 50% in detected trigger minigames. Elsewhere (including single-axis throttle or missed prompts), also hold RightStickMouse (default Alt). With O held, use top-row 9/0 for less/more pressure. Release digits to maintain pressure, O to reset. Bound keys keep their actions.' },
       { key: 'LT', label: 'Aim / Brake', pad: 'LT', description: 'Aim or brake. Hold U for 50% in detected trigger minigames. Elsewhere (including single-axis throttle or missed prompts), also hold RightStickMouse (default Alt). With U held, use top-row 7/8 for less/more pressure. Release digits to maintain pressure, U to reset. Bound keys keep their actions.' },
-      { key: 'A', label: 'Run / Sprint / Confirm', pad: 'A', description: 'Shift sprints. Enter confirms menus.' },
+      { key: 'A', label: 'Run / Sprint / Confirm', pad: 'A', description: 'Sprint on foot or confirm in menus.' },
       { key: 'B', label: 'Reload / Cancel / Melee', pad: 'B', description: '' },
       { key: 'X', label: 'Jump / Climb / Boat Jump', pad: 'X', description: '' },
       { key: 'Y', label: 'Enter / Exit Vehicle', pad: 'Y', description: '' },
       { key: 'LB', label: 'Weapon Wheel', pad: 'LB', description: 'Hold Tab for Weapon Wheel (mouse selects; scroll cycles items).' },
       { key: 'RB', label: 'Cover / Car Fire', pad: 'RB', description: '' },
       { key: 'LS', label: 'Crouch / Gear', pad: 'LS', description: 'Ctrl and Shift only lean while driving.' },
-      { key: 'RS', label: 'Look Behind', pad: 'RS', description: 'Look behind on foot and in vehicles (C or Middle Click).' },
+      { key: 'RS', label: 'Look Behind', pad: 'RS', description: 'Right stick click' },
     ],
   },
   {
@@ -466,6 +473,22 @@ export const keybindGroups: KeybindGroupMeta[] = [
   },
 ]
 
+export function keybindGroupsFor(scheme: ControlScheme): KeybindGroupMeta[] {
+  if (scheme === 'classic') return keybindGroups
+  const standard: Record<string, Pick<KeybindActionMeta, 'label' | 'description'>> = {
+    Sprint: { label: 'Sprint', description: 'Sprint while moving on foot.' },
+    A: { label: 'Jump / Climb / Confirm', description: '' },
+    B: { label: 'Crouch / Cancel', description: '' },
+    X: { label: 'Reload / Melee', description: '' },
+    LS: { label: 'Left stick click', description: 'Use the sprint key for on-foot sprinting only.' },
+  }
+  return keybindGroups.map(group => ({
+    ...group,
+    actions: group.actions.map(action => ({ ...action, ...standard[action.key] })),
+  }))
+}
+
+/** Player-facing primary Graphics tab fields (in clean player priority order). */
 /** Display settings, including the in-game overlay. */
 export const graphicsTabFields: string[] = [
   'console',

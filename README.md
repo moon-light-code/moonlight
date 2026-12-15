@@ -121,7 +121,7 @@ Turn on **Ultrawide** in the launcher's Graphics page (or set `LARP_ULTRAWIDE=1`
 
 ### Native PC Keyboard & Mouse Controls
 
-VODKA ships with native 1:1 raw mouse aiming, context-aware per-seat driving/boat/aircraft controls, surgical native RAGE actions (`H` headlights, `G` quick throw/detonate, `X` swap camera shoulder, `Ctrl` underwater dive, `RMB` drive-by aim without braking, scroll-wheel weapon switching, 0 ms minigame right-stick detection), PC keyboard key-cap / PlayStation button prompts, and a live in-game **`F10 → Controls`** editor (ported from `CNF-Mouse-Keyboard`, `Night6767/NativeKeyboardandMouse`, `Darner`, and `larpcity/larp`, GPL-3.0-or-later).
+VODKA ships with native 1:1 raw mouse aiming, context-aware per-seat driving/boat/aircraft controls, surgical native RAGE actions (`H` headlights, `B` quick throw/detonate on new profiles, `X` swap camera shoulder, `Ctrl` underwater dive, `RMB` drive-by aim without braking, scroll-wheel weapon switching, 0 ms minigame right-stick detection), PC keyboard key-cap / PlayStation button prompts, and a live in-game **`F10 → Controls`** editor (ported from `CNF-Mouse-Keyboard`, `Night6767/NativeKeyboardandMouse`, `Darner`, and `larpcity/larp`, GPL-3.0-or-later).
 
 Keep your current controller scheme. With the default keyboard bindings, use **Shift** to run, **Space** to jump or use the handbrake, **Ctrl** to crouch or lean, **N** for the horn, and **Enter** to confirm menus. For automatic repeated taps, assign **Shift** to **Auto-Sprint Key** and choose **Tap A** under **Sprint Mode**. To mute controller feedback, set **Vibration & Haptics Strength** to **0** in the game's controller settings.
 
@@ -134,9 +134,19 @@ Keep your current controller scheme. With the default keyboard bindings, use **S
 
 Use the top row of number keys. Release the number to keep that pressure, then release **U** or **O** to let go of the trigger. You can hold both triggers at different levels. For example, to steady engine RPM, hold **Alt + O**, tap **9** or **0** until the gauge is in range, then keep holding **Alt + O**. Existing key assignments take priority. In detected two-trigger minigames, the mouse buttons also raise pressure gradually while held and lower it on release.
 
-**Aircraft** — With keyboard driving enabled, pilots use **W/S** for throttle, **Shift/Ctrl** for pitch, **Q/E** for yaw and **G** for landing gear. Throttle follows the forward and back bindings. Choose two non-conflicting pitch keys under **Vehicles & Aircraft** to keep those keys on throttle. If either direction has no usable key, forward and back control pitch instead.
+**Controls and aircraft** — Select **Standard** or **Classic** in the launcher with the game closed. Standard uses physical buttons directly. Classic remembers your automatic layout preference. Each profile keeps its own key assignments. Check **Vehicles & Aircraft** for your active keys.
 
-- **Live hotkeys:** `F5` Force On-Foot toggle · `F6` cursor lock/unlock · `F7` First-Person View · `F8` cycle vehicle camera auto-center (`auto` 1.5 s / `off` / `on`) · `[` / `]` live AimSensitivity · `F9` performance HUD · `F10` settings & live Controls · `Alt+Enter` borderless fullscreen toggle.
+New profiles use **W/S** for throttle, **Num8/Num5** for pitch, **Q/E** or **A/D** for yaw, **Num4/Num6** for roll and **G** for landing gear. Existing layouts keep their keys, including **Shift/Ctrl** for pitch in original profiles. Quick Navigation keeps throttle and landing gear available. When **E** sounds the horn, use **Right Arrow** for D-pad Right with the default bindings.
+
+**Steuerung und Flugzeuge** — Wählen Sie bei geschlossenem Spiel im Launcher **Standard** oder **Klassik**. Standard verwendet die zugewiesenen Tasten direkt. Klassik speichert Ihre Auswahl für die automatische Controller-Belegung. Beide Profile behalten ihre eigenen Tasten. Ihre aktiven Belegungen finden Sie unter **Fahrzeuge & Fluggeräte**.
+
+Neue Profile verwenden **W/S** für Schub, **Num8/Num5** zum Senken und Heben der Nase, **Q/E** oder **A/D** zum Drehen, **Num4/Num6** zum Rollen und **G** für das Fahrwerk. Bestehende Belegungen bleiben erhalten, einschließlich **Umschalt/Strg** für die Nicksteuerung in Originalprofilen. Schub und Fahrwerk bleiben auch in der Schnellnavigation verfügbar. Wenn **E** die Hupe betätigt, verwenden Sie bei der voreingestellten Belegung die **rechte Pfeiltaste** für das Steuerkreuz rechts.
+
+- **Default hotkeys** · `Ctrl+F5` toggle on-foot mode · `Ctrl+F6` release the cursor or restore camera control (both shortcuts show a three-second notice) · `F7` First-Person View · `F8` cycle vehicle camera auto-center (`auto` 1.5 s / `off` / `on`) · `[` / `]` live AimSensitivity · `F9` performance HUD · `F10` settings & live Controls · `Alt+Enter` borderless fullscreen toggle.
+
+In **Settings → Mouse & Keyboard → In-game shortcuts**, choose separate shortcuts for on-foot mode and cursor release. Use F1–F6, F11 or F12 alone or with Ctrl, Shift or both. Choose **Off** to disable a shortcut. Both controller schemes share these shortcuts.
+
+Unter **Einstellungen → Maus & Tastatur → Tastenkürzel im Spiel** können Sie den Fußgängermodus und die Mausfreigabe getrennt belegen. Wählen Sie F1–F6, F11 oder F12 allein, mit Strg, mit Umschalt oder mit beiden Zusatztasten. Mit **Aus** deaktivieren Sie das jeweilige Kürzel. Beide Steuerungsschemata verwenden dieselben Kürzel.
 
 ### Post-Processing & Screen Effects
 

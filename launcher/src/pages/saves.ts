@@ -241,6 +241,7 @@ async function importSaveSource(src: SaveSource): Promise<ImportResult | null> {
       if (status) status.textContent = t('Importing saves…')
       redrawSaves()
       const result = await importSaves(preview, src.label)
+      if (state.bindingsSource && dataDir === state.config.paths.dataDir) await views.refreshBindings()
       state.setupResults[key] = result.message
       rememberBackup(dataDir, result.backupId)
       return result
@@ -290,6 +291,7 @@ async function runSaveAction(name: string, triggerBtn?: HTMLButtonElement): Prom
       if (!await confirmSaveRestore(entry) || saveChangesBlocked() || dataDir !== state.config.paths.dataDir) return
       await changeSaves(name, async () => {
         const undo = await restoreSaves(dataDir, entry.id)
+        if (state.bindingsSource && dataDir === state.config.paths.dataDir) await views.refreshBindings()
         if (dataDir !== state.config.paths.dataDir) return
         for (const src of state.saveSources ?? []) delete state.setupResults['saves:' + JSON.stringify([dataDir, src.dataDir])]
         setNotice(t('Saves restored.'))

@@ -10,6 +10,10 @@ use sha2::{Digest, Sha256};
 
 use crate::settings;
 
+#[path = "../../../crates/larp-hle/src/modules/gameinput/shortcut.rs"]
+mod shortcut;
+use shortcut::Shortcut;
+
 pub const ACTION_KEYS: &[&str] = &[
     "MoveUp",
     "MoveDown",
@@ -37,10 +41,17 @@ pub const ACTION_KEYS: &[&str] = &[
     "SwitchShoulder",
     "Dive",
     "VehicleAim",
-    "Horn",
     "Handbrake",
     "AircraftYawLeft",
     "AircraftYawRight",
+    "Walk",
+    "Horn",
+    "Radio",
+    "FlightThrottleUp",
+    "FlightThrottleDown",
+    "FlightRollLeft",
+    "FlightRollRight",
+    "FlightFire",
     "AircraftPitchForward",
     "AircraftPitchBack",
     "AircraftGear",
@@ -52,6 +63,20 @@ pub const ACTION_KEYS: &[&str] = &[
     "LookRight",
 ];
 
+/// The seat keys vodka.exe reads (walk on foot, horn and radio at the wheel, the
+/// pilot's seat): written after the vehicle keys, `none` when unbound. Older
+/// vodka.exe versions skip these lines.
+const SEAT_ACTIONS: &[&str] = &[
+    "Walk",
+    "Horn",
+    "Radio",
+    "FlightThrottleUp",
+    "FlightThrottleDown",
+    "FlightRollLeft",
+    "FlightRollRight",
+    "FlightFire",
+];
+
 /// These actions have one runtime slot. Older lists use their first key in game.
 pub const SINGLE_KEY_ACTIONS: &[&str] = &[
     "Headlights",
@@ -59,26 +84,30 @@ pub const SINGLE_KEY_ACTIONS: &[&str] = &[
     "SwitchShoulder",
     "Dive",
     "VehicleAim",
-    "Horn",
     "Handbrake",
-    "AircraftYawLeft",
-    "AircraftYawRight",
-    "AircraftGear",
     "RightStickMouse",
 ];
 
 /// Newer native/vehicle/minigame action keys whose defaults are filled in when
-/// loading an older `bindings.ini` that didn't mention them at all.
+/// loading an older `bindings.ini` that didn't mention them at all (vodka.exe
+/// fills in the same defaults).
 const BACKFILL_ACTIONS: &[&str] = &[
     "Headlights",
     "QuickThrow",
     "SwitchShoulder",
     "Dive",
     "VehicleAim",
-    "Horn",
     "Handbrake",
     "AircraftYawLeft",
     "AircraftYawRight",
+    "Walk",
+    "Horn",
+    "Radio",
+    "FlightThrottleUp",
+    "FlightThrottleDown",
+    "FlightRollLeft",
+    "FlightRollRight",
+    "FlightFire",
     "AircraftPitchForward",
     "AircraftPitchBack",
     "AircraftGear",
@@ -94,11 +123,103 @@ pub struct Source {
     pub digest: Option<String>,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct BindingsPayload {
     pub source: Source,
+    pub scheme: Scheme,
     pub bindings: Option<Bindings>,
     pub error: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Scheme {
+    Standard,
+    Classic,
+}
+
+// Keep both layouts in one atomic INI write. The game reads the active keys
+// normally and preserves comment lines when editing individual keys via F10.
+const PROFILE_PREFIX: &str = "# VODKA controls = ";
+
+#[derive(Deserialize, Serialize)]
+struct Profiles {
+    active: Scheme,
+    alternate: Option<KeyMap>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct KeyMap {
+    #[serde(default)]
+    auto_pad_layout: Option<bool>,
+    keys: BTreeMap<String, Vec<String>>,
+    sprint_mode: String,
+}
+
+// CNF v0.7.1-cnf.1 and earlier saved two rows for the same aircraft control.
+// Merge secondary keys once, including explicit clears in the inactive map.
+const LEGACY_FLIGHT: &[(&str, &str)] = &[
+    ("FlightYawLeft", "AircraftYawLeft"),
+    ("FlightYawRight", "AircraftYawRight"),
+    ("FlightPitchDown", "AircraftPitchForward"),
+    ("FlightPitchUp", "AircraftPitchBack"),
+    ("FlightGear", "AircraftGear"),
+];
+
+fn merge_aircraft_keys(keys: &mut BTreeMap<String, Vec<String>>) {
+    for &(legacy, current) in LEGACY_FLIGHT {
+        if let Some(extra) = keys.remove(legacy) {
+            let list = keys.entry(current.to_owned()).or_default();
+            for key in extra {
+                if !list.contains(&key) { list.push(key); }
+            }
+        }
+    }
+}
+
+impl Profiles {
+    fn read(text: &str, bindings: &Bindings) -> Result<Self> {
+        if let Some(value) = text
+            .lines()
+            .find_map(|line| line.trim_start_matches('\u{feff}').strip_prefix(PROFILE_PREFIX))
+        {
+            let mut profiles: Self = serde_json::from_str(value).context("Invalid VODKA controls profile")?;
+            if let Some(other) = &mut profiles.alternate {
+                merge_aircraft_keys(&mut other.keys);
+            }
+            return Ok(profiles);
+        }
+        // Legacy Standard files use the dedicated moving LS sprint and A to jump.
+        let standard = matches!(bindings.sprint_mode.as_str(), "hold" | "click")
+            && !bindings.keys["Sprint"].is_empty()
+            && (bindings.keys["A"].iter().any(|k| k == "Space")
+                || bindings.keys["X"].iter().any(|k| k == "R"));
+        Ok(Self {
+            active: if standard { Scheme::Standard } else { Scheme::Classic },
+            alternate: None,
+        })
+    }
+
+    fn select(&mut self, b: &mut Bindings, target: Scheme) {
+        if self.active == target {
+            return;
+        }
+        let previous = KeyMap {
+            auto_pad_layout: Some(b.auto_pad_layout),
+            keys: b.keys.clone(),
+            sprint_mode: b.sprint_mode.clone(),
+        };
+        if let Some(saved) = self.alternate.take() {
+            b.auto_pad_layout = saved.auto_pad_layout.unwrap_or(target == Scheme::Classic);
+            b.keys = saved.keys;
+            b.sprint_mode = saved.sprint_mode;
+        } else {
+            // Seed only once. Subsequent switches restore the exact edited map.
+            b.convert_scheme(target);
+        }
+        self.active = target;
+        self.alternate = Some(previous);
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -113,6 +234,8 @@ pub struct Bindings {
     pub menu_mouse: bool,
     pub prompts: String,
     pub keyboard_driving: bool,
+    pub on_foot_shortcut: String,
+    pub cursor_shortcut: String,
     pub vehicle_auto_center: String,
     pub native_actions: bool,
     pub auto_pad_layout: bool,
@@ -149,16 +272,24 @@ impl Default for Bindings {
             ("DpadLeft", &["Left"][..]),
             ("DpadRight", &["E", "Right"][..]),
             ("Headlights", &["H"][..]),
-            ("QuickThrow", &["G"][..]),
+            // B, not G: G walks on foot and works the landing gear in aircraft.
+            ("QuickThrow", &["B"][..]),
             ("SwitchShoulder", &["X"][..]),
             ("Dive", &["Ctrl"][..]),
             ("VehicleAim", &["Mouse2"][..]),
-            ("Horn", &["N"][..]),
             ("Handbrake", &["Space"][..]),
-            ("AircraftYawLeft", &["Q"][..]),
-            ("AircraftYawRight", &["E"][..]),
-            ("AircraftPitchForward", &["Shift"][..]),
-            ("AircraftPitchBack", &["Ctrl"][..]),
+            ("AircraftYawLeft", &["Q", "A"][..]),
+            ("AircraftYawRight", &["E", "D"][..]),
+            ("Walk", &["G"][..]),
+            ("Horn", &["E"][..]),
+            ("Radio", &["Q"][..]),
+            ("FlightThrottleUp", &["W"][..]),
+            ("FlightThrottleDown", &["S"][..]),
+            ("FlightRollLeft", &["Num4"][..]),
+            ("FlightRollRight", &["Num6"][..]),
+            ("FlightFire", &["Space"][..]),
+            ("AircraftPitchForward", &["Num8"][..]),
+            ("AircraftPitchBack", &["Num5"][..]),
             ("AircraftGear", &["G"][..]),
             ("Focus", &["CapsLock", "Mouse4"][..]),
             ("RightStickMouse", &["Alt"][..]),
@@ -181,12 +312,44 @@ impl Default for Bindings {
             menu_mouse: true,
             prompts: "auto".to_owned(),
             keyboard_driving: true,
+            on_foot_shortcut: "Ctrl+F5".to_owned(),
+            cursor_shortcut: "Ctrl+F6".to_owned(),
             vehicle_auto_center: "auto".to_owned(),
             native_actions: true,
             auto_pad_layout: true,
             wheel_weapon_switch: true,
             sprint_mode: "tap".to_owned(),
             keys,
+        }
+    }
+}
+
+impl Bindings {
+    fn convert_scheme(&mut self, target: Scheme) {
+        self.auto_pad_layout = target == Scheme::Classic;
+        let before = self.keys.clone();
+        let mapping = match target {
+            Scheme::Standard => {
+                self.sprint_mode = "hold".into();
+                [("Sprint", "A"), ("A", "X"), ("B", "LS"), ("X", "B")]
+            }
+            Scheme::Classic => [("A", "Sprint"), ("X", "A"), ("LS", "B"), ("B", "X")],
+        };
+        let clear = if target == Scheme::Standard { "LS" } else { "Sprint" };
+        self.keys.insert(clear.into(), Vec::new());
+        for (to, from) in mapping {
+            let mut list = before[from].clone();
+            // Menu shortcuts remain on their physical confirm/cancel buttons.
+            list.retain(|k| !matches!((from, k.as_str()), ("A", "Enter") | ("B", "Backspace")));
+            let shortcut = match to {
+                "A" => "Enter",
+                "B" => "Backspace",
+                _ => "",
+            };
+            if before[to].iter().any(|k| k == shortcut) && !list.iter().any(|k| k == shortcut) {
+                list.push(shortcut.into());
+            }
+            self.keys.insert(to.into(), list);
         }
     }
 }
@@ -471,6 +634,8 @@ fn parse_with_extras(text: &str, mut keep: impl FnMut(&str)) -> Result<Bindings>
         menu_mouse: true,
         prompts: defaults.prompts.clone(),
         keyboard_driving: defaults.keyboard_driving,
+        on_foot_shortcut: defaults.on_foot_shortcut.clone(),
+        cursor_shortcut: defaults.cursor_shortcut.clone(),
         vehicle_auto_center: defaults.vehicle_auto_center.clone(),
         native_actions: defaults.native_actions,
         auto_pad_layout: defaults.auto_pad_layout,
@@ -503,6 +668,14 @@ fn parse_with_extras(text: &str, mut keep: impl FnMut(&str)) -> Result<Bindings>
         if key.eq_ignore_ascii_case("Enabled") {
             b.enabled = parse_flag(val)
                 .with_context(|| format!("bindings.ini line {line_no}: invalid Enabled"))?;
+            continue;
+        }
+        if key.eq_ignore_ascii_case("OnFootShortcut") {
+            b.on_foot_shortcut = val.to_owned();
+            continue;
+        }
+        if key.eq_ignore_ascii_case("CursorShortcut") {
+            b.cursor_shortcut = val.to_owned();
             continue;
         }
         if key.eq_ignore_ascii_case("Sensitivity") {
@@ -580,7 +753,8 @@ fn parse_with_extras(text: &str, mut keep: impl FnMut(&str)) -> Result<Bindings>
             continue;
         }
         // The game skips unknown settings. Keep them for newer versions and mods.
-        let Some(action) = canonical_action(key) else {
+        let legacy = LEGACY_FLIGHT.iter().find(|(old, _)| old.eq_ignore_ascii_case(key));
+        let Some(action) = canonical_action(key).or_else(|| legacy.map(|&(old, _)| old)) else {
             keep(raw_line);
             continue;
         };
@@ -588,7 +762,8 @@ fn parse_with_extras(text: &str, mut keep: impl FnMut(&str)) -> Result<Bindings>
         let entry = b.keys.entry(action.to_owned()).or_default();
         // The game uses the last assignment for single-key actions. Combining
         // an alias with its replacement would produce an unreadable key list.
-        if SINGLE_KEY_ACTIONS.contains(&action) {
+        if legacy.is_some() || SINGLE_KEY_ACTIONS.contains(&action) || SEAT_ACTIONS.contains(&action)
+            || matches!(action, "AircraftYawLeft" | "AircraftYawRight" | "AircraftGear") {
             entry.clear();
         }
         // An unbound row adds no key. Only single-key actions clear earlier rows.
@@ -606,6 +781,7 @@ fn parse_with_extras(text: &str, mut keep: impl FnMut(&str)) -> Result<Bindings>
             }
         }
     }
+    normalize_shortcuts(&mut b)?;
     // Match startup recovery without filling intentional gaps in custom maps.
     if seen_actions.is_empty() && b.enabled {
         if !sensitivity_set {
@@ -625,12 +801,33 @@ fn parse_with_extras(text: &str, mut keep: impl FnMut(&str)) -> Result<Bindings>
     // The game reads a missing Focus line as CapsLock alone. Never add the
     // default file's Mouse4 to Focus when the file gives it to another action.
     let focus_mouse_taken = b.keys.values().flatten().any(|key| key == "Mouse4" || key == "0x05");
-    let pitch_explicit = seen_actions.contains("AircraftPitchForward") || seen_actions.contains("AircraftPitchBack");
+    let pitch_explicit = ["AircraftPitchForward", "AircraftPitchBack", "FlightPitchDown", "FlightPitchUp"]
+        .iter().any(|key| seen_actions.contains(key));
     for &action in BACKFILL_ACTIONS {
-        if pitch_explicit && matches!(action, "AircraftPitchForward" | "AircraftPitchBack") {
+        // Only a new profile gets dedicated controls. Reading one action
+        // from an existing map must never bind unrelated actions.
+        if SEAT_ACTIONS.contains(&action) && action != "Horn" {
             continue;
         }
-        if action == "Horn" && horn_key_taken {
+        if !seen_actions.contains(action) {
+            let original = match action {
+                "AircraftPitchForward" if !pitch_explicit => Some("Shift"),
+                "AircraftPitchBack" if !pitch_explicit => Some("Ctrl"),
+                "AircraftGear" if !seen_actions.contains("FlightGear") => Some("G"),
+                "AircraftYawLeft" => Some("Q"),
+                "AircraftYawRight" => Some("E"),
+                "AircraftPitchForward" | "AircraftPitchBack" | "AircraftGear" => continue,
+                _ => None,
+            };
+            if let Some(key) = original {
+                b.keys.insert(action.to_owned(), vec![key.to_owned()]);
+                continue;
+            }
+        }
+        if action == "Horn" && !seen_actions.contains(action) {
+            if !horn_key_taken {
+                b.keys.insert(action.to_owned(), vec!["N".into()]);
+            }
             continue;
         }
         if !seen_actions.contains(action)
@@ -643,10 +840,11 @@ fn parse_with_extras(text: &str, mut keep: impl FnMut(&str)) -> Result<Bindings>
             b.keys.insert(action.to_owned(), keys);
         }
     }
+    merge_aircraft_keys(&mut b.keys);
     // Match runtime migration before an unrelated launcher edit can persist
     // an implicit choice. A missing Focus line is CapsLock alone in game.
     if !explicit_layout && !seen_actions.is_empty() {
-        b.auto_pad_layout = seen_actions.contains("Focus") && defaults.keys.iter().all(|(action, stock)| {
+        let matches = |layout: &Bindings| layout.keys.iter().all(|(action, stock)| {
             let mut effective = Vec::new();
             for key in &b.keys[action] {
                 let key = stock_key_name(key);
@@ -659,11 +857,27 @@ fn parse_with_extras(text: &str, mut keep: impl FnMut(&str)) -> Result<Bindings>
             }
             effective == *stock
         });
+        // The reference file has an explicit AutoPadLayout, so it skips this migration.
+        static LEGACY: std::sync::OnceLock<Bindings> = std::sync::OnceLock::new();
+        let legacy = LEGACY.get_or_init(|| parse(include_str!(
+            "../../../crates/larp-hle/src/modules/gameinput/legacy-defaults.ini"
+        )).expect("legacy bindings"));
+        b.auto_pad_layout = seen_actions.contains("Focus") && (matches(&defaults) || matches(legacy));
     }
     Ok(b)
 }
 
+fn normalize_shortcuts(b: &mut Bindings) -> Result<()> {
+    let foot = Shortcut::parse(&b.on_foot_shortcut).context("Invalid OnFootShortcut")?;
+    let cursor = Shortcut::parse(&b.cursor_shortcut).context("Invalid CursorShortcut")?;
+    ensure!(foot == Shortcut::OFF || foot != cursor, "OnFootShortcut and CursorShortcut must be different");
+    b.on_foot_shortcut = foot.token();
+    b.cursor_shortcut = cursor.token();
+    Ok(())
+}
+
 pub fn validate_and_normalize(mut b: Bindings) -> Result<Bindings> {
+    normalize_shortcuts(&mut b)?;
     ensure!(
         b.sensitivity.is_finite() && b.sensitivity > 0.0 && b.sensitivity <= 5.0,
         "Stick sensitivity must be between 0.005 and 5.0"
@@ -724,7 +938,7 @@ pub fn format_ini(b: &Bindings) -> String {
     ));
     out.push_str("# A-Z, 0-9, named keys (CapsLock, Shift, Ctrl, Alt, Mouse1..5, WheelUp/WheelDown, F1..F12,\n");
     out.push_str("# Num0..Num9, Arrows), or Windows virtual key codes such as 0xA2.\n");
-    out.push_str("# Live hotkeys: F5 = on-foot mode, F6 = cursor lock, F7 = first-person, F8 = auto-center, [/] = AimSensitivity\n");
+    out.push_str("# Choose F1-F6, F11 or F12 with optional Ctrl/Shift, or Off.\n# F7 = first-person, F8 = auto-center, [/] = AimSensitivity\n");
     out.push_str("# Enabled = 0 disables VODKA's mouse and keyboard input.\n");
     out.push_str(&format!("Enabled = {}\n", u8::from(b.enabled)));
     out.push_str(&format!("Sensitivity = {}\n", b.sensitivity));
@@ -734,6 +948,8 @@ pub fn format_ini(b: &Bindings) -> String {
     out.push_str(&format!("MenuMouse = {}\n", u8::from(b.menu_mouse)));
     out.push_str(&format!("Prompts = {}\n", b.prompts));
     out.push_str(&format!("KeyboardDriving = {}\n", u8::from(b.keyboard_driving)));
+    out.push_str(&format!("OnFootShortcut = {}\n", b.on_foot_shortcut));
+    out.push_str(&format!("CursorShortcut = {}\n", b.cursor_shortcut));
     out.push_str(&format!("VehicleAutoCenter = {}\n", b.vehicle_auto_center));
     out.push_str(&format!("NativeActions = {}\n", u8::from(b.native_actions)));
     out.push_str(&format!("AutoPadLayout = {}\n", u8::from(b.auto_pad_layout)));
@@ -755,16 +971,17 @@ pub fn format_ini(b: &Bindings) -> String {
         "SwitchShoulder",
         "Dive",
         "VehicleAim",
-        "Horn",
         "Handbrake",
         "AircraftYawLeft",
         "AircraftYawRight",
         "AircraftPitchForward",
         "AircraftPitchBack",
         "AircraftGear",
-        "Focus",
-        "RightStickMouse",
-    ] {
+    ]
+    .into_iter()
+    .chain(SEAT_ACTIONS.iter().copied())
+    .chain(["Focus", "RightStickMouse"])
+    {
         write_action(&mut out, action, true);
     }
 
@@ -795,7 +1012,7 @@ pub fn format_ini(b: &Bindings) -> String {
         "LookLeft",
         "LookRight",
     ] {
-        write_action(&mut out, action, false);
+        write_action(&mut out, action, action == "LS");
     }
     out
 }
@@ -820,48 +1037,97 @@ pub fn load(path: &Path) -> Result<BindingsPayload> {
     };
     // A malformed file must still have a revision so Reset can repair it
     // without overwriting any subsequent edits.
-    let parsed = original.as_deref().map(parse).transpose();
+    let parsed = (|| -> Result<_> {
+        let mut bindings = original.as_deref().map(parse).transpose()?.unwrap_or_default();
+        let scheme = Profiles::read(original.as_deref().unwrap_or_default(), &bindings)?.active;
+        if scheme == Scheme::Standard { bindings.auto_pad_layout = false; }
+        Ok((bindings, scheme))
+    })();
     Ok(match parsed {
-        Ok(bindings) => BindingsPayload { source, bindings: Some(bindings.unwrap_or_default()), error: None },
-        Err(error) => BindingsPayload { source, bindings: None, error: Some(format!("{error:#}")) },
+        Ok((bindings, scheme)) => BindingsPayload { source, scheme, bindings: Some(bindings), error: None },
+        Err(error) => BindingsPayload {
+            source, scheme: Scheme::Classic, bindings: None, error: Some(format!("{error:#}")),
+        },
     })
 }
 
-/// Only accept the exact bytes loaded in the editor. A missing source can
-/// still be created in the fallback folder, but never over an existing file.
+pub fn save_profile(path: &Path, expected: &Source, bindings: Bindings, scheme: Scheme) -> Result<BindingsPayload> {
+    change(path, expected, Some(bindings), Some(scheme), None)
+}
+
+pub fn switch(path: &Path, expected: &Source, from: Scheme, to: Scheme) -> Result<BindingsPayload> {
+    change(path, expected, None, Some(from), Some(to))
+}
+
 pub fn edit(path: &Path, expected: &Source, bindings: Option<Bindings>) -> Result<BindingsPayload> {
+    change(path, expected, bindings, None, None)
+}
+
+/// Protect both profiles against F10 edits and stale launcher drafts.
+fn change(
+    path: &Path, expected: &Source, bindings: Option<Bindings>,
+    scheme: Option<Scheme>, target: Option<Scheme>,
+) -> Result<BindingsPayload> {
     let original = read(path)?;
     ensure!(original.as_deref().map(digest) == expected.digest, CHANGED);
     let original = original.as_deref().unwrap_or_default();
-    // Preserve sections and unknown assignments from disk without exposing
-    // arbitrary INI lines as writable fields in the frontend payload.
     let mut extras = String::new();
-    let clean = if let Some(bindings) = bindings {
-        let mut clean = validate_and_normalize(bindings)?;
-        if !original.is_empty() {
-            clean.enabled = parse_with_extras(original, |line| {
-                extras.push_str(line);
-                extras.push('\n');
-            })?.enabled;
-        }
-        clean
+    let parsed = if original.is_empty() {
+        Ok(Bindings::default())
     } else {
-        // Reset keeps the on-disk switch even if other settings do not parse.
+        parse_with_extras(original, |line| {
+            extras.push_str(line);
+            extras.push('\n');
+        })
+    };
+    let reset = bindings.is_none() && target.is_none();
+    let on_disk = match parsed {
+        Ok(current) => current,
+        Err(_) if reset => {
+            extras.clear();
+            Bindings::default()
+        }
+        Err(error) => return Err(error),
+    };
+    let mut profiles = Profiles::read(original, &on_disk)?;
+    ensure!(scheme.is_none_or(|s| s == profiles.active), CHANGED);
+    let mut clean = if reset {
         let mut defaults = Bindings::default();
+        if profiles.active == Scheme::Standard {
+            defaults.convert_scheme(Scheme::Standard);
+        }
         if let Some(enabled) = scan_enabled(original) {
             defaults.enabled = enabled;
         }
         defaults
+    } else {
+        let enabled = on_disk.enabled;
+        let mut edited = bindings.unwrap_or(on_disk);
+        if !original.is_empty() {
+            edited.enabled = enabled;
+        }
+        edited
     };
-    write_bindings(path, clean, &extras, expected.digest.as_deref())
+    if let Some(to) = target {
+        profiles.select(&mut clean, to);
+    }
+    if profiles.active == Scheme::Standard { clean.auto_pad_layout = false; }
+    write_bindings(path, validate_and_normalize(clean)?, &extras, profiles, expected.digest.as_deref())
 }
 
 pub fn create_defaults(path: &Path) -> Result<()> {
-    write_bindings(path, Bindings::default(), "", None).map(|_| ())
+    let defaults = Bindings::default();
+    let profiles = Profiles::read("", &defaults)?;
+    write_bindings(path, defaults, "", profiles, None).map(|_| ())
 }
 
-fn write_bindings(path: &Path, clean: Bindings, extras: &str, expected: Option<&str>) -> Result<BindingsPayload> {
+fn write_bindings(
+    path: &Path, clean: Bindings, extras: &str, profiles: Profiles, expected: Option<&str>,
+) -> Result<BindingsPayload> {
     let mut ini = format_ini(&clean);
+    ini.push_str(PROFILE_PREFIX);
+    ini.push_str(&serde_json::to_string(&profiles)?);
+    ini.push('\n');
     ini.push_str(extras);
     let staged = settings::stage_write(path, ini.as_bytes())?;
     if let Some(expected) = expected {
@@ -875,6 +1141,7 @@ fn write_bindings(path: &Path, clean: Bindings, extras: &str, expected: Option<&
         return Err(error).with_context(|| format!("Creating {}", path.display()));
     }
     Ok(BindingsPayload {
+        scheme: profiles.active,
         source: Source { path: path.to_owned(), digest: Some(digest(&ini)) },
         bindings: Some(clean),
         error: None,
@@ -904,6 +1171,122 @@ mod tests {
 
     fn reset(path: &Path) -> Result<BindingsPayload> {
         edit(path, &load(path)?.source, None)
+    }
+
+    fn switch(path: &Path, from: Scheme, to: Scheme) -> Result<BindingsPayload> {
+        super::switch(path, &load(path)?.source, from, to)
+    }
+
+    fn save_profile(path: &Path, bindings: Bindings, scheme: Scheme) -> Result<BindingsPayload> {
+        super::save_profile(path, &load(path)?.source, bindings, scheme)
+    }
+
+    #[test]
+    fn mode_shortcuts_are_shared_and_preserve_both_key_maps() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("bindings.ini");
+        fs::write(&path, "MoveUp = W\nLS = C\nRS = Mouse3\nDive = C\n").unwrap();
+        let mut original = load(&path).unwrap().bindings.unwrap();
+        assert_eq!(original.on_foot_shortcut, "Ctrl+F5");
+        assert_eq!(original.cursor_shortcut, "Ctrl+F6");
+        original.on_foot_shortcut = "F5".into();
+        original.cursor_shortcut = "Shift+F6".into();
+        save_profile(&path, original.clone(), Scheme::Classic).unwrap();
+        let standard = switch(&path, Scheme::Classic, Scheme::Standard).unwrap().bindings.unwrap();
+        assert_eq!(standard.on_foot_shortcut, "F5");
+        assert_eq!(standard.cursor_shortcut, "Shift+F6");
+        assert_eq!(standard.keys["Dive"], ["C"]);
+        let back = switch(&path, Scheme::Standard, Scheme::Classic).unwrap().bindings.unwrap();
+        assert_eq!(back, original);
+        let before = fs::read(&path).unwrap();
+        for invalid in ["F5", "Ctrl+F10", "F6+F5"] {
+            original.cursor_shortcut = invalid.into();
+            assert!(save(&path, original.clone()).is_err());
+            assert_eq!(fs::read(&path).unwrap(), before);
+        }
+        original.on_foot_shortcut = "Off".into();
+        original.cursor_shortcut = "Off".into();
+        save(&path, original.clone()).unwrap();
+        assert_eq!(load(&path).unwrap().bindings.unwrap(), original);
+    }
+
+    #[test]
+    fn switching_profiles_rejects_stale_bindings_after_live_edit() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("bindings.ini");
+        let initial = switch(&path, Scheme::Classic, Scheme::Standard).unwrap();
+        let edited = fs::read_to_string(&path).unwrap().replace("Dive = Ctrl", "Dive = C");
+        fs::write(&path, &edited).unwrap();
+        let stale = super::switch(&path, &initial.source, Scheme::Standard, Scheme::Classic);
+        assert_eq!(stale.unwrap_err().to_string(), CHANGED);
+        assert_eq!(fs::read_to_string(&path).unwrap(), edited);
+        let fresh = switch(&path, Scheme::Standard, Scheme::Classic).unwrap();
+        assert_eq!(fresh.scheme, Scheme::Classic);
+        let back = switch(&path, Scheme::Classic, Scheme::Standard).unwrap();
+        assert_eq!(back.bindings.unwrap().keys["Dive"], ["C"]);
+    }
+
+    #[test]
+    fn switching_legacy_standard_keeps_two_independent_maps_and_live_edits() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("bindings.ini");
+        fs::write(&path, "Enabled = 0\nA = Space\nB = C\nX = R\nSprint = Shift\nSprintMode = hold\n\
+            LS = none\nRS = Mouse3\nDive = C\nWalk = Ctrl\n[Mod]\nExtra = 10\n").unwrap();
+        let first = load(&path).unwrap();
+        assert_eq!(first.scheme, Scheme::Standard);
+        let mut classic = switch(&path, Scheme::Standard, Scheme::Classic).unwrap().bindings.unwrap();
+        assert_eq!(classic.keys["A"], ["Shift"]);
+        assert_eq!(classic.keys["LS"], ["C"]);
+        assert_eq!(classic.keys["X"], ["Space"]);
+        assert_eq!(classic.keys["B"], ["R"]);
+        assert!(classic.keys["Sprint"].is_empty());
+        assert_eq!(classic.keys["Dive"], ["C"]);
+        assert_eq!(classic.keys["RS"], ["Mouse3"]);
+        assert!(!classic.enabled);
+        classic.keys.insert("LS".into(), vec!["Z".into()]);
+        classic.sprint_mode = "tap".into();
+        save_profile(&path, classic.clone(), Scheme::Classic).unwrap();
+        assert!(save_profile(&path, first.bindings.clone().unwrap(), Scheme::Standard).is_err());
+        let text = fs::read_to_string(&path).unwrap().replace("Dive = C", "Dive = Z");
+        fs::write(&path, text).unwrap();
+        classic.keys.insert("Dive".into(), vec!["Z".into()]);
+        let returned = switch(&path, Scheme::Classic, Scheme::Standard).unwrap();
+        assert_eq!(returned.bindings, first.bindings);
+        assert_eq!(returned.scheme, first.scheme);
+        assert_ne!(returned.source.digest, first.source.digest);
+        let mut updated = first.bindings.clone().unwrap();
+        updated.keys.insert("X".into(), vec!["K".into()]);
+        save_profile(&path, updated.clone(), Scheme::Standard).unwrap();
+        assert_eq!(switch(&path, Scheme::Standard, Scheme::Classic).unwrap().bindings.unwrap(), classic);
+        assert_eq!(switch(&path, Scheme::Classic, Scheme::Standard).unwrap().bindings.unwrap(), updated);
+        let text = fs::read_to_string(&path).unwrap();
+        assert_eq!(text.matches(PROFILE_PREFIX).count(), 1);
+        assert!(text.ends_with("[Mod]\nExtra = 10\n"));
+        let reset = reset(&path).unwrap();
+        assert!(fs::read_to_string(&path).unwrap().ends_with("[Mod]\nExtra = 10\n"));
+        assert_eq!(reset.scheme, Scheme::Standard);
+        assert_eq!(reset.bindings.as_ref().unwrap().keys["Sprint"], ["Shift"]);
+        assert_eq!(reset.bindings.as_ref().unwrap().sprint_mode, "hold");
+        assert!(!reset.bindings.as_ref().unwrap().enabled);
+        let restored = switch(&path, Scheme::Standard, Scheme::Classic).unwrap().bindings.unwrap();
+        assert_eq!(restored.keys, classic.keys);
+        assert_eq!(restored.sprint_mode, "tap");
+    }
+
+    #[test]
+    fn new_file_and_classic_migration_preserve_menu_shortcuts() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("bindings.ini");
+        let standard = switch(&path, Scheme::Classic, Scheme::Standard).unwrap();
+        assert_eq!(standard.bindings.as_ref().unwrap().keys["A"], ["Space", "X", "Enter"]);
+        assert_eq!(standard.bindings.as_ref().unwrap().keys["B"], ["Ctrl", "Backspace"]);
+        assert_eq!(standard.bindings.as_ref().unwrap().keys["X"], ["R"]);
+        assert_eq!(standard.bindings.as_ref().unwrap().keys["Sprint"], ["Shift"]);
+        assert_eq!(load(&path).unwrap(), standard);
+        assert_eq!(switch(&path, Scheme::Standard, Scheme::Classic).unwrap().bindings.unwrap(), Bindings::default());
+        fs::write(&path, "A = Shift\n# VODKA controls = invalid\n").unwrap();
+        assert!(switch(&path, Scheme::Classic, Scheme::Standard).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "A = Shift\n# VODKA controls = invalid\n");
     }
 
     #[test]
@@ -956,7 +1339,10 @@ mod tests {
 
     #[test]
     fn legacy_auto_layout_compares_keys_after_backfill_and_respects_explicit_choices() {
-        let legacy = format_ini(&Bindings::default()).lines()
+        let current = format_ini(&Bindings::default()).replace("AutoPadLayout = 1", "");
+        assert!(parse(&current).unwrap().auto_pad_layout);
+        assert!(!parse(&current.replace("Walk = G", "Walk = Z")).unwrap().auto_pad_layout);
+        let legacy = include_str!("../../../crates/larp-hle/src/modules/gameinput/legacy-defaults.ini").lines()
             .filter(|line| !["AutoPadLayout", "Horn", "AircraftPitch", "AircraftGear"]
                 .iter().any(|name| line.starts_with(name)))
             .collect::<Vec<_>>().join("\n");
@@ -1042,7 +1428,11 @@ mod tests {
     #[test]
     fn aircraft_defaults_match_legacy_files_and_custom_bindings_roundtrip() {
         let defaults = Bindings::default();
-        for b in [defaults, parse("MoveUp = Z\nMoveDown = S").unwrap()] {
+        assert_eq!(defaults.keys["AircraftPitchForward"], ["Num8"]);
+        assert_eq!(defaults.keys["AircraftPitchBack"], ["Num5"]);
+        assert_eq!(defaults.keys["AircraftGear"], ["G"]);
+        assert_eq!(parse(&format_ini(&defaults)).unwrap().keys, defaults.keys);
+        for b in [parse("MoveUp = Z\nMoveDown = S").unwrap(), parse("MoveUp = W\nHorn = N").unwrap()] {
             assert_eq!(b.keys["AircraftPitchForward"], ["Shift"]);
             assert_eq!(b.keys["AircraftPitchBack"], ["Ctrl"]);
             assert_eq!(b.keys["AircraftGear"], ["G"]);
@@ -1107,6 +1497,76 @@ mod tests {
         assert_eq!(parsed.keys["Headlights"], vec!["H"]);
         assert_eq!(parsed.keys["Horn"], vec!["N"]);
         assert_eq!(parsed.keys["Focus"], vec!["CapsLock", "Mouse4"]);
+    }
+
+    #[test]
+    fn individual_options_do_not_change_stock_aircraft_or_other_actions() {
+        for extra in ["Walk = Ctrl", "Walk = none", "Radio = Q", "FlightRollLeft = Num4"] {
+            let v = parse(&format!("MoveLeft = A\nQuickThrow = G\n{extra}")).unwrap();
+            assert_eq!(v.keys["AircraftPitchForward"], ["Shift"]);
+            assert_eq!(v.keys["AircraftPitchBack"], ["Ctrl"]);
+            assert_eq!(v.keys["AircraftGear"], ["G"]);
+            assert_eq!(v.keys["AircraftYawLeft"], ["Q"]);
+            for &key in SEAT_ACTIONS {
+                if key != "Horn" && !extra.starts_with(key) { assert!(v.keys[key].is_empty(), "{key}"); }
+            }
+            assert_eq!(parse(&format_ini(&v)).unwrap().keys, v.keys);
+        }
+    }
+
+    #[test]
+    fn migrate_both_maps_and_keep_classic_auto_layout_preference() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("bindings.ini");
+        let legacy = "A = Space\nB = C\nX = R\nAutoPadLayout = 1\nFlightYawLeft = A, Q\nAircraftYawLeft = Q\n\
+                      AircraftPitchForward = none\nFlightPitchDown = Num8\nFlightPitchUp = Num5\n\
+                      AircraftPitchBack = none\nAircraftGear = none\nFlightGear = G\n";
+        let alternate = r#"{"active":"standard","alternate":{"sprint_mode":"tap","keys":{"FlightGear":["Num0"],"AircraftGear":[],"FlightPitchDown":["P"],"AircraftYawLeft":["Z"],"FlightYawLeft":["V"]}}}"#;
+        fs::write(&path, format!("{legacy}{PROFILE_PREFIX}{alternate}\n")).unwrap();
+        let first = load(&path).unwrap().bindings.unwrap();
+        assert!(!first.auto_pad_layout);
+        assert_eq!(first.keys["AircraftYawLeft"], ["Q", "A"]);
+        assert_eq!(first.keys["AircraftPitchForward"], ["Num8"]);
+        assert_eq!(first.keys["AircraftPitchBack"], ["Num5"]);
+        assert_eq!(first.keys["AircraftGear"], ["G"]);
+        let mut classic = switch(&path, Scheme::Standard, Scheme::Classic).unwrap().bindings.unwrap();
+        assert!(classic.auto_pad_layout);
+        assert_eq!(classic.keys["AircraftGear"], ["Num0"]);
+        assert_eq!(classic.keys["AircraftYawLeft"], ["Z", "V"]);
+        classic.auto_pad_layout = false;
+        save_profile(&path, classic.clone(), Scheme::Classic).unwrap();
+        assert_eq!(switch(&path, Scheme::Classic, Scheme::Standard).unwrap().bindings.unwrap(), first);
+        assert_eq!(switch(&path, Scheme::Standard, Scheme::Classic).unwrap().bindings.unwrap(), classic);
+        let saved = fs::read_to_string(path).unwrap();
+        for &(old, _) in LEGACY_FLIGHT { assert!(!saved.contains(old)); }
+    }
+
+    #[test]
+    fn seat_keys_roundtrip_backfill_and_clear() {
+        let def = Bindings::default();
+        let text = format_ini(&def);
+        assert!(text.contains("QuickThrow = B\n"));
+        assert!(text.contains("AircraftYawLeft = Q, A\n"));
+        assert!(text.contains("AircraftYawRight = E, D\n"));
+        assert!(text.contains("Walk = G\n"));
+        assert!(text.contains("Horn = E\n"));
+        assert!(text.contains("Radio = Q\n"));
+        assert!(text.contains("AircraftPitchForward = Num8\n"));
+        assert!(text.contains("FlightFire = Space\n"));
+        for &action in SEAT_ACTIONS {
+            assert!(ACTION_KEYS.contains(&action) && BACKFILL_ACTIONS.contains(&action), "{action}");
+            assert!(!def.keys[action].is_empty(), "{action} has a default");
+        }
+
+        // A single migrated action must not claim any unrelated controls.
+        let old = parse("QuickThrow = G\nHorn = none\nFlightGear = Num0\n").expect("parses");
+        assert!(old.keys["Walk"].is_empty());
+        assert_eq!(old.keys["QuickThrow"], vec!["G"]);
+        assert!(old.keys["Horn"].is_empty());
+        assert_eq!(old.keys["AircraftGear"], vec!["Num0"]);
+        let saved = format_ini(&validate_and_normalize(old.clone()).expect("valid"));
+        assert!(saved.contains("Horn = none\n"));
+        assert_eq!(parse(&saved).expect("saved parses"), validate_and_normalize(old).expect("valid"));
     }
 
     #[test]

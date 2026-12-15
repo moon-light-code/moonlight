@@ -245,7 +245,7 @@ pub fn install_for(blake3_hex: &str, base: usize) {
     if cfg.keyboard_driving {
         KEYBOARD_DRIVING.store(true, Ordering::Relaxed);
         tracing::info!(
-            "vehicle controls: keyboard driving on (W/S gas/brake, Space handbrake / boat jump, Q/E aircraft yaw, F5 on-foot toggle)"
+            "vehicle controls: keyboard driving on (W/S gas/brake, Space handbrake / boat jump, Q/E aircraft yaw)"
         );
     }
     // SAFETY: image of build 1.0.2.1 before title threads start.
