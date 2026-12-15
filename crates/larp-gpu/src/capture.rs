@@ -345,7 +345,18 @@ pub(crate) fn read_back(
     list: &ID3D12GraphicsCommandList,
     texture: &ID3D12Resource,
 ) -> Option<(ID3D12Resource, D3D12_PLACED_SUBRESOURCE_FOOTPRINT)> {
-    read_back_of(device, list, texture, 0)
+    read_back_of(device, list, texture, 0, true)
+}
+
+thread_local! {
+    /// The presented frames' readback buffer, kept between saves: a new
+    /// committed 15 MB readback buffer for every saved frame (every 8th in
+    /// the world) ran NVIDIA's driver out of DMA mapping nodes within ~2.5
+    /// minutes under Wine ("NVRM: intermapRegisterDmaMapping: Failed to
+    /// insert new mapping node", the run killed by the bench watchdog).
+    /// A saved frame is written before the next one is read back (both at
+    /// the present, on the presenting thread), so one buffer serves.
+    static KEPT: std::cell::RefCell<Option<(u64, ID3D12Resource)>> = const { std::cell::RefCell::new(None) };
 }
 
 /// As [`read_back`], of subresource `sub` (the stencil plane of a
@@ -355,6 +366,7 @@ fn read_back_of(
     list: &ID3D12GraphicsCommandList,
     texture: &ID3D12Resource,
     sub: u32,
+    keep: bool,
 ) -> Option<(ID3D12Resource, D3D12_PLACED_SUBRESOURCE_FOOTPRINT)> {
     let mut footprint = D3D12_PLACED_SUBRESOURCE_FOOTPRINT::default();
     let mut total = 0;
@@ -389,21 +401,31 @@ fn read_back_of(
         Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
         ..Default::default()
     };
-    let mut buffer: Option<ID3D12Resource> = None;
+    let kept = if keep { KEPT.with(|k| k.borrow().as_ref().filter(|(size, _)| *size == total).map(|(_, b)| b.clone())) } else { None };
     // SAFETY: plain creation; an open list; locations naming live resources.
     unsafe {
-        device
-            .CreateCommittedResource(
-                &heap,
-                D3D12_HEAP_FLAG_NONE,
-                &desc,
-                D3D12_RESOURCE_STATE_COPY_DEST,
-                None,
-                &mut buffer,
-            )
-            .ok()?;
-        let buffer = buffer?;
-        crate::hostmem::committed(crate::hostmem::Pool::Diagnostics, &heap, &buffer);
+        let buffer = match kept {
+            Some(buffer) => buffer,
+            None => {
+                let mut buffer: Option<ID3D12Resource> = None;
+                device
+                    .CreateCommittedResource(
+                        &heap,
+                        D3D12_HEAP_FLAG_NONE,
+                        &desc,
+                        D3D12_RESOURCE_STATE_COPY_DEST,
+                        None,
+                        &mut buffer,
+                    )
+                    .ok()?;
+                let buffer = buffer?;
+                crate::hostmem::committed(crate::hostmem::Pool::Diagnostics, &heap, &buffer);
+                if keep {
+                    KEPT.with(|k| *k.borrow_mut() = Some((total, buffer.clone())));
+                }
+                buffer
+            }
+        };
         let to = D3D12_TEXTURE_COPY_LOCATION {
             pResource: std::mem::transmute_copy(&buffer),
             Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
@@ -1161,7 +1183,9 @@ fn dump_one(
     let (there, back) = crate::barriers::bracket(copy, crate::barriers::ACCESS_COPY_SOURCE);
     let read = {
         crate::barriers::record_textures(&list.list, &there);
-        let read = read_back(&host.device, &list.list, texture);
+        // A buffer of its own: dumped textures differ in size, and would remake the
+        // presented frames' kept one (`KEPT`) at each.
+        let read = read_back_of(&host.device, &list.list, texture, 0, false);
         // The stencil plane of a depth-stencil target, which the title's
         // lighting reads (material class in the low bits; 0x08 "inside a
         // room", which the lamps of a room are multiplied by): the plane
@@ -1169,7 +1193,7 @@ fn dump_one(
         let stencil = (matches!(d.Format.0, 19..=22 | 44..=47)
             && d.MipLevels == 1
             && d.DepthOrArraySize == 1)
-            .then(|| read_back_of(&host.device, &list.list, texture, 1))
+            .then(|| read_back_of(&host.device, &list.list, texture, 1, false))
             .flatten();
         crate::barriers::record_textures(&list.list, &back);
         (read, stencil)
