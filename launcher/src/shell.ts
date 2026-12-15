@@ -281,6 +281,7 @@ function applyTokenColorChange(tokenKey: string, hexValue: string, fromCoreAccen
   if (!isValidHex(normalized)) return
 
   if (detectActivePreset(state.config.theme) === 'ink') {
+    state.config.theme.ink = true
     const inkTokens = getPreset('ink').tokens
     state.config.theme.colors = { ...inkTokens, ...state.config.theme.colors }
   }

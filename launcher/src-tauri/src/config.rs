@@ -164,6 +164,9 @@ impl Default for LaunchOptions {
 #[serde(default)]
 pub struct Theme {
     pub preset: String,
+    /// Ink uses the Obsidian overlay preset with its own full palette.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub ink: bool,
     pub colors: settings::Values,
 }
 
@@ -171,6 +174,7 @@ impl Default for Theme {
     fn default() -> Self {
         Self {
             preset: "ember".into(),
+            ink: false,
             colors: Default::default(),
         }
     }
@@ -677,6 +681,17 @@ mod tests {
         };
         assert!(migrate_core_exe(&mut paths, None));
         assert_eq!(paths.larp_exe, vodka);
+    }
+
+    #[test]
+    fn ink_base_survives_color_edits_and_older_themes_still_load() {
+        let mut theme: Theme = serde_json::from_str(r#"{"preset":"obsidian","colors":{}}"#).unwrap();
+        assert!(!theme.ink);
+        assert!(serde_json::to_value(&theme).unwrap().get("ink").is_none());
+        theme.ink = true;
+        theme.colors.insert("bg".into(), "#010101".into());
+        let saved = serde_json::to_string(&theme).unwrap();
+        assert_eq!(serde_json::from_str::<Theme>(&saved).unwrap(), theme);
     }
 
     #[test]
