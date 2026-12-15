@@ -730,6 +730,9 @@ impl Pending {
     fn lasting(&self) -> bool {
         self.computes()
             || self.shaders.iter().any(|s| crate::draw::BAKE_PIXEL_SHADERS.contains(&s.hash.as_str()))
+            // The title's shadows: a far cascade is drawn once and kept, so a skipped caster
+            // stays missing (SousaTrashBin/larp 908203b, `LARP_SHADOW_WAIT`).
+            || (self.shaders.iter().any(|s| s.shadow) && crate::cullfirst::shadow_wait())
     }
 
     /// Graphics state of this pipeline, following `base` for quad-mask
@@ -3857,6 +3860,7 @@ mod tests {
             translated: OnceLock::new(),
             unreplaced: OnceLock::new(),
             quad: OnceLock::new(),
+            shadow: false,
         })
     }
 
