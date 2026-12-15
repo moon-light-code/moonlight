@@ -55,6 +55,20 @@ pub enum Target {
     /// The size its model works at, each side as a part of the picture's
     /// (`larp_gpu::dlss::nr::ask_scale`): 1, 0.75, 0.5 or 0.25.
     NeuralRenderingScale,
+    /// Number of chained DLSS 5 passes (`larp_gpu::dlss::nr::ask_passes`): 1 to 3.
+    NeuralRenderingPasses,
+    /// DLSS 5 model style (`larp_gpu::dlss::nr::ask_style`): 0 standard, 1 natural, 2 cinematic.
+    NeuralRenderingStyle,
+    /// DLSS 5 overall blend intensity (`larp_gpu::dlss::nr::ask_intensity`): 0.0 to 1.5.
+    NeuralRenderingIntensity,
+    /// DLSS 5 local structure strength (`larp_gpu::dlss::nr::ask_local_structure`): 0.0 to 1.5.
+    NeuralRenderingLocalStructure,
+    /// DLSS 5 local tone strength (`larp_gpu::dlss::nr::ask_local_tone`): 0.0 to 1.0.
+    NeuralRenderingLocalTone,
+    /// DLSS 5 skin structure strength (`larp_gpu::dlss::nr::ask_skin_structure`): -1.0 (auto) or 0.0 to 1.0.
+    NeuralRenderingSkinStructure,
+    /// DLSS 5 automatic character/foreground mask (`larp_gpu::dlss::nr::ask_auto_mask`): 0 off, 1 on.
+    NeuralRenderingAutoMask,
     /// The pictures frame generation makes to each of the title's frames
     /// (`larp_gpu::dlssfg`): 0 none, 1 to 3.
     FrameGeneration,
@@ -105,6 +119,13 @@ impl Target {
             Target::RayReconstruction => Some("off"),
             Target::NeuralRendering => Some("off"),
             Target::NeuralRenderingScale => Some("100%"),
+            Target::NeuralRenderingPasses => Some("1x"),
+            Target::NeuralRenderingStyle => Some("standard"),
+            Target::NeuralRenderingIntensity => Some("100%"),
+            Target::NeuralRenderingLocalStructure => Some("100%"),
+            Target::NeuralRenderingLocalTone => Some("0%"),
+            Target::NeuralRenderingSkinStructure => Some("auto"),
+            Target::NeuralRenderingAutoMask => Some("on"),
             Target::Sharpener => Some("rcas"),
             Target::Reflex => Some("on"),
             Target::FrameWarp => Some("off"),
@@ -137,6 +158,13 @@ impl Target {
             | Target::RayReconstruction
             | Target::NeuralRendering
             | Target::NeuralRenderingScale
+            | Target::NeuralRenderingPasses
+            | Target::NeuralRenderingStyle
+            | Target::NeuralRenderingIntensity
+            | Target::NeuralRenderingLocalStructure
+            | Target::NeuralRenderingLocalTone
+            | Target::NeuralRenderingSkinStructure
+            | Target::NeuralRenderingAutoMask
             | Target::FrameGeneration
             | Target::FrameGenerator
             | Target::TextureDetail
@@ -545,6 +573,135 @@ pub const SETTINGS: &[Setting] = &[
         about: "Sets the model resolution. Lower settings reduce GPU work and fine detail. The display resolution stays the same.",
         target: Target::NeuralRenderingScale,
         choices: &[c("100%", 1.0), c("75%", 0.75), c("50%", 0.5), c("25%", 0.25)],
+        when: When::Now,
+        env: None,
+    },
+    Setting {
+        key: "neural_rendering_passes",
+        page: Page::Picture,
+        label: "Neural Rendering passes",
+        about: "Chained DLSS 5 passes per frame (1x to 3x, default 1x). More passes strengthen the neural look at higher GPU and VRAM cost.",
+        target: Target::NeuralRenderingPasses,
+        choices: &[c("1x", 1.0), c("2x", 2.0), c("3x", 3.0)],
+        when: When::Now,
+        env: None,
+    },
+    Setting {
+        key: "neural_rendering_style",
+        page: Page::Picture,
+        label: "Neural Rendering style",
+        about: "DLSS 5 look profile: Standard (balanced default), Natural (subtle realism), or Cinematic (stronger contrast and grading). Updates live.",
+        target: Target::NeuralRenderingStyle,
+        choices: &[c("standard", 0.0), c("natural", 1.0), c("cinematic", 2.0)],
+        when: When::Now,
+        env: None,
+    },
+    Setting {
+        key: "neural_rendering_intensity",
+        page: Page::Picture,
+        label: "Neural Rendering intensity",
+        about: "Overall strength of the DLSS 5 neural pass (0% to 150%, default 100%). Updates live without recreating the model.",
+        target: Target::NeuralRenderingIntensity,
+        choices: &[
+            c("0%", 0.0),
+            c("10%", 0.1),
+            c("20%", 0.2),
+            c("30%", 0.3),
+            c("40%", 0.4),
+            c("50%", 0.5),
+            c("60%", 0.6),
+            c("70%", 0.7),
+            c("80%", 0.8),
+            c("90%", 0.9),
+            c("100%", 1.0),
+            c("110%", 1.1),
+            c("120%", 1.2),
+            c("130%", 1.3),
+            c("140%", 1.4),
+            c("150%", 1.5),
+        ],
+        when: When::Now,
+        env: None,
+    },
+    Setting {
+        key: "neural_rendering_local_structure",
+        page: Page::Picture,
+        label: "Neural Rendering structure",
+        about: "Strength of fine surface and micro-contrast detail added by DLSS 5 (0% to 150%, default 100%). Updates live.",
+        target: Target::NeuralRenderingLocalStructure,
+        choices: &[
+            c("0%", 0.0),
+            c("10%", 0.1),
+            c("20%", 0.2),
+            c("30%", 0.3),
+            c("40%", 0.4),
+            c("50%", 0.5),
+            c("60%", 0.6),
+            c("70%", 0.7),
+            c("80%", 0.8),
+            c("90%", 0.9),
+            c("100%", 1.0),
+            c("110%", 1.1),
+            c("120%", 1.2),
+            c("130%", 1.3),
+            c("140%", 1.4),
+            c("150%", 1.5),
+        ],
+        when: When::Now,
+        env: None,
+    },
+    Setting {
+        key: "neural_rendering_local_tone",
+        page: Page::Picture,
+        label: "Neural Rendering local tone",
+        about: "Strength of local contrast and tone adjustment applied by DLSS 5 (0% to 100%, default 0%). Updates live.",
+        target: Target::NeuralRenderingLocalTone,
+        choices: &[
+            c("0%", 0.0),
+            c("10%", 0.1),
+            c("20%", 0.2),
+            c("30%", 0.3),
+            c("40%", 0.4),
+            c("50%", 0.5),
+            c("60%", 0.6),
+            c("70%", 0.7),
+            c("80%", 0.8),
+            c("90%", 0.9),
+            c("100%", 1.0),
+        ],
+        when: When::Now,
+        env: None,
+    },
+    Setting {
+        key: "neural_rendering_skin_structure",
+        page: Page::Picture,
+        label: "Neural Rendering skin detail",
+        about: "Detail strength on character skin (auto lets the model decide; 0% to 100% sets an explicit strength). Updates live.",
+        target: Target::NeuralRenderingSkinStructure,
+        choices: &[
+            c("auto", -1.0),
+            c("0%", 0.0),
+            c("10%", 0.1),
+            c("20%", 0.2),
+            c("30%", 0.3),
+            c("40%", 0.4),
+            c("50%", 0.5),
+            c("60%", 0.6),
+            c("70%", 0.7),
+            c("80%", 0.8),
+            c("90%", 0.9),
+            c("100%", 1.0),
+        ],
+        when: When::Now,
+        env: None,
+    },
+    Setting {
+        key: "neural_rendering_auto_mask",
+        page: Page::Picture,
+        label: "Neural Rendering auto mask",
+        about: "Lets DLSS 5 automatically mask characters and foreground elements (default on). Updates live.",
+        target: Target::NeuralRenderingAutoMask,
+        choices: &[c("off", 0.0), c("on", 1.0)],
         when: When::Now,
         env: None,
     },

@@ -1356,5 +1356,22 @@ export default {
   "You're up to date": "En son sürümü kullanıyorsunuz",
   "Your settings, saves and shader cache are kept.": "Ayarlarınız, oyun kayıtlarınız ve shader önbelleği korunur.",
   "{0} {1} + {0} FG 2×": "{0} {1} + {0} 2× kare oluşturma",
-  "{0} · {1} video memory": "{0} · Ekran kartı belleği: {1}"
+  "{0} · {1} video memory": "{0} · Ekran kartı belleği: {1}",
+  "Standard": "Standart",
+  "Natural": "Doğal",
+  "Cinematic": "Sinematik",
+  "Neural Rendering passes": "Nöral işleme geçiş sayısı",
+  "Neural Rendering style": "Nöral işleme stili",
+  "Neural Rendering intensity": "Nöral işleme yoğunluğu",
+  "Neural Rendering structure": "Nöral işleme yapı detayı",
+  "Neural Rendering local tone": "Nöral işleme yerel ton",
+  "Neural Rendering skin detail": "Nöral işleme cilt detayı",
+  "Neural Rendering auto mask": "Nöral işleme otomatik maske",
+  "Chained DLSS 5 passes per frame (default 1×). Higher counts amplify the effect but cost extra GPU time and VRAM.": "Kare başına zincirleme DLSS 5 geçişi (varsayılan 1×). Daha yüksek değerler etkiyi güçlendirir ancak ek GPU süresi ve VRAM kullanır.",
+  "Model look profile: Standard (balanced default), Natural (subtle realism), or Cinematic (stronger contrast and grading). Updates live in F10.": "Model görünüm profili: Standart (dengeli varsayılan), Doğal (ince gerçekçilik) veya Sinematik (daha güçlü kontrast ve renk). F10 menüsünde anında güncellenir.",
+  "Overall strength of the DLSS 5 neural pass (default 100%). Updates live in F10.": "DLSS 5 nöral geçişinin genel gücü (varsayılan 100%). F10 menüsünde anında güncellenir.",
+  "Fine surface and micro-contrast detail strength (default 100%). Updates live in F10.": "İnce yüzey ve mikro kontrast detay gücü (varsayılan 100%). F10 menüsünde anında güncellenir.",
+  "Local contrast and tone adjustment strength (default 0%). Updates live in F10.": "Yerel kontrast ve ton ayarı gücü (varsayılan 0%). F10 menüsünde anında güncellenir.",
+  "Character skin detail strength (Auto lets the model decide). Updates live in F10.": "Karakter cilt detayı gücü (Otomatik seçildiğinde model karar verir). F10 menüsünde anında güncellenir.",
+  "Automatically masks characters and foreground elements (default On). Updates live in F10.": "Karakterleri ve ön plan öğelerini otomatik olarak maskeler (varsayılan Açık). F10 menüsünde anında güncellenir."
 } satisfies Record<string, string>

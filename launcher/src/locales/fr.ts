@@ -1595,5 +1595,22 @@ export default {
   "You're up to date": "Vous avez la dernière version",
   "Your settings, saves and shader cache are kept.": "Vos paramètres, vos sauvegardes et le cache de shaders seront conservés.",
   "{0} {1} + {0} FG 2×": "{0} {1} + génération d’images {0} 2×",
-  "{0} · {1} video memory": "{0} · {1} de mémoire vidéo"
+  "{0} · {1} video memory": "{0} · {1} de mémoire vidéo",
+  "Standard": "Standard",
+  "Natural": "Naturel",
+  "Cinematic": "Cinématique",
+  "Neural Rendering passes": "Passes du rendu neuronal",
+  "Neural Rendering style": "Style du rendu neuronal",
+  "Neural Rendering intensity": "Intensité du rendu neuronal",
+  "Neural Rendering structure": "Structure du rendu neuronal",
+  "Neural Rendering local tone": "Tonalité locale du rendu neuronal",
+  "Neural Rendering skin detail": "Détail de peau du rendu neuronal",
+  "Neural Rendering auto mask": "Masque auto du rendu neuronal",
+  "Chained DLSS 5 passes per frame (default 1×). Higher counts amplify the effect but cost extra GPU time and VRAM.": "Passes DLSS 5 chaînées par image (1× par défaut). Plus de passes amplifient l’effet mais coûtent davantage de temps GPU et de VRAM.",
+  "Model look profile: Standard (balanced default), Natural (subtle realism), or Cinematic (stronger contrast and grading). Updates live in F10.": "Profil visuel du modèle : Standard (équilibré par défaut), Naturel (réalisme subtil) ou Cinématique (contraste et étalonnage marqués). Actif en direct via F10.",
+  "Overall strength of the DLSS 5 neural pass (default 100%). Updates live in F10.": "Intensité globale de la passe neuronale DLSS 5 (100% par défaut). Actif en direct via F10.",
+  "Fine surface and micro-contrast detail strength (default 100%). Updates live in F10.": "Intensité des détails fins de surface et du micro-contraste (100% par défaut). Actif en direct via F10.",
+  "Local contrast and tone adjustment strength (default 0%). Updates live in F10.": "Intensité du contraste local et de l’ajustement tonal (0% par défaut). Actif en direct via F10.",
+  "Character skin detail strength (Auto lets the model decide). Updates live in F10.": "Intensité des détails de peau des personnages (Auto laisse le modèle décider). Actif en direct via F10.",
+  "Automatically masks characters and foreground elements (default On). Updates live in F10.": "Masque automatiquement les personnages et le premier plan (Activé par défaut). Actif en direct via F10."
 } satisfies Record<string, string>

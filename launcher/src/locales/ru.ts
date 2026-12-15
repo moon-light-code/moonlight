@@ -1608,5 +1608,22 @@ export default {
   "You're up to date": "У вас последняя версия",
   "Your settings, saves and shader cache are kept.": "Настройки, сохранения и кэш шейдеров останутся на месте.",
   "{0} {1} + {0} FG 2×": "{0} «{1}» + генерация кадров {0} 2×",
-  "{0} · {1} video memory": "{0} · видеопамять: {1}"
+  "{0} · {1} video memory": "{0} · видеопамять: {1}",
+  "Standard": "Стандартный",
+  "Natural": "Естественный",
+  "Cinematic": "Кинематографичный",
+  "Neural Rendering passes": "Проходы нейронного рендеринга",
+  "Neural Rendering style": "Стиль нейронного рендеринга",
+  "Neural Rendering intensity": "Интенсивность нейронного рендеринга",
+  "Neural Rendering structure": "Структура нейронного рендеринга",
+  "Neural Rendering local tone": "Локальный тон нейронного рендеринга",
+  "Neural Rendering skin detail": "Детализация кожи нейронного рендеринга",
+  "Neural Rendering auto mask": "Автомаска нейронного рендеринга",
+  "Chained DLSS 5 passes per frame (default 1×). Higher counts amplify the effect but cost extra GPU time and VRAM.": "Цепочка проходов DLSS 5 на кадр (по умолчанию 1×). Большее число усиливает эффект, но требует больше времени GPU и VRAM.",
+  "Model look profile: Standard (balanced default), Natural (subtle realism), or Cinematic (stronger contrast and grading). Updates live in F10.": "Профиль вида модели: Стандартный (сбалансированный), Естественный (мягкий реализм) или Кинематографичный (усиленный контраст и цветокоррекция). Применяется сразу в F10.",
+  "Overall strength of the DLSS 5 neural pass (default 100%). Updates live in F10.": "Общая сила нейронного прохода DLSS 5 (по умолчанию 100%). Применяется сразу в F10.",
+  "Fine surface and micro-contrast detail strength (default 100%). Updates live in F10.": "Сила мелких деталей поверхностей и микроконтраста (по умолчанию 100%). Применяется сразу в F10.",
+  "Local contrast and tone adjustment strength (default 0%). Updates live in F10.": "Сила локального контраста и тональной коррекции (по умолчанию 0%). Применяется сразу в F10.",
+  "Character skin detail strength (Auto lets the model decide). Updates live in F10.": "Сила детализации кожи персонажей («Авто» оставляет выбор модели). Применяется сразу в F10.",
+  "Automatically masks characters and foreground elements (default On). Updates live in F10.": "Автоматически маскирует персонажей и объекты переднего плана (по умолчанию Вкл.). Применяется сразу в F10."
 } satisfies Record<string, string>

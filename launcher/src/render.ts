@@ -41,6 +41,7 @@ const TITLE_CASE: Values = {
   performance: 'Performance',
   'ultra quality': 'Ultra Quality',
   'ultra performance': 'Ultra Performance',
+  '1x': '1×',
   '2x': '2×',
   '3x': '3×',
   '4x': '4×',
@@ -242,7 +243,17 @@ function getFieldDimState(key: string): { disabled: boolean; offHint?: string } 
     }
     if (key === 'frame_warp_reach' && !enabled) return { disabled: true }
   }
-  if (key === 'neural_rendering' || key === 'neural_rendering_scale') {
+  const nrSubKeys = [
+    'neural_rendering_scale',
+    'neural_rendering_passes',
+    'neural_rendering_style',
+    'neural_rendering_intensity',
+    'neural_rendering_local_structure',
+    'neural_rendering_local_tone',
+    'neural_rendering_skin_structure',
+    'neural_rendering_auto_mask',
+  ]
+  if (key === 'neural_rendering' || nrSubKeys.includes(key)) {
     // A stale preference must always be switchable off. The runtime checks
     // the selected adapter, model signature and driver before collecting guides.
     const enabled = settingValue('neural_rendering') === 'on'
@@ -256,7 +267,7 @@ function getFieldDimState(key: string): { disabled: boolean; offHint?: string } 
     if (!['default', 'dlss', 'fsr', 'xess'].includes(up)) {
       return { disabled: true, offHint: t('Choose DLSS, FSR or XeSS to adjust this.') }
     }
-    if (key === 'neural_rendering_scale' && !enabled) return { disabled: true }
+    if (nrSubKeys.includes(key) && !enabled) return { disabled: true }
   }
   if (!isNvidiaGpu() && ['dlssPreset', 'dlssInt8', 'ray_reconstruction', 'reflex', 'mfgUnlocker', 'useMfgUnlocker'].includes(key)) {
     return { disabled: true, offHint: t('DLSS needs an RTX card. FSR works on most GPUs.') }

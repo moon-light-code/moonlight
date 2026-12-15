@@ -1356,5 +1356,22 @@ export default {
   "You're up to date": "Du bist auf dem neuesten Stand",
   "Your settings, saves and shader cache are kept.": "Deine Einstellungen, Spielstände und der Shader-Cache bleiben erhalten.",
   "{0} {1} + {0} FG 2×": "{0} {1} + {0} FG (2×)",
-  "{0} · {1} video memory": "{0} · {1} Grafikspeicher"
+  "{0} · {1} video memory": "{0} · {1} Grafikspeicher",
+  "Standard": "Standard",
+  "Natural": "Natürlich",
+  "Cinematic": "Filmisch",
+  "Neural Rendering passes": "Neural-Rendering-Durchläufe",
+  "Neural Rendering style": "Neural-Rendering-Stil",
+  "Neural Rendering intensity": "Neural-Rendering-Intensität",
+  "Neural Rendering structure": "Neural-Rendering-Struktur",
+  "Neural Rendering local tone": "Neural-Rendering-Lokalkontrast",
+  "Neural Rendering skin detail": "Neural-Rendering-Hautdetails",
+  "Neural Rendering auto mask": "Neural-Rendering-Automaske",
+  "Chained DLSS 5 passes per frame (default 1×). Higher counts amplify the effect but cost extra GPU time and VRAM.": "Verkettete DLSS 5-Durchläufe pro Frame (Standard 1×). Mehr Durchläufe verstärken den Effekt, kosten aber zusätzliche GPU-Zeit und VRAM.",
+  "Model look profile: Standard (balanced default), Natural (subtle realism), or Cinematic (stronger contrast and grading). Updates live in F10.": "Darstellungsprofil: Standard (ausgewogen), Natürlich (dezenter Realismus) oder Filmisch (stärkerer Kontrast und Look). Live in F10 änderbar.",
+  "Overall strength of the DLSS 5 neural pass (default 100%). Updates live in F10.": "Gesamtstärke des neuronalen DLSS 5-Durchlaufs (Standard 100%). Live in F10 änderbar.",
+  "Fine surface and micro-contrast detail strength (default 100%). Updates live in F10.": "Stärke feiner Oberflächen- und Mikrokontrast-Details (Standard 100%). Live in F10 änderbar.",
+  "Local contrast and tone adjustment strength (default 0%). Updates live in F10.": "Stärke der lokalen Kontrast- und Tonwertanpassung (Standard 0%). Live in F10 änderbar.",
+  "Character skin detail strength (Auto lets the model decide). Updates live in F10.": "Detailstärke für Charakterhaut (Auto überlässt die Wahl dem Modell). Live in F10 änderbar.",
+  "Automatically masks characters and foreground elements (default On). Updates live in F10.": "Maskiert Charaktere und Vordergrundelemente automatisch (Standard Ein). Live in F10 änderbar."
 } satisfies Record<string, string>
