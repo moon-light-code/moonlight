@@ -110,22 +110,61 @@ pub extern "system" fn CreateWindowExA(
     hwnd
 }
 
+fn selected_work_area() -> Option<RECT> {
+    use windows_sys::Win32::Graphics::Gdi::{
+        EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFOEXW,
+    };
+
+    struct Search {
+        device: String,
+        area: Option<RECT>,
+    }
+    unsafe extern "system" fn visit(mon: HMONITOR, _: HDC, _: *mut RECT, data: LPARAM) -> i32 {
+        // SAFETY: EnumDisplayMonitors calls us synchronously with our live Search.
+        let search = unsafe { &mut *(data as *mut Search) };
+        let mut info = MONITORINFOEXW::default();
+        info.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
+        // SAFETY: the monitor comes from the enumeration and cbSize includes szDevice.
+        if unsafe { GetMonitorInfoW(mon, &mut info.monitorInfo) } != 0 {
+            let end = info.szDevice.iter().position(|&c| c == 0).unwrap_or(info.szDevice.len());
+            if String::from_utf16_lossy(&info.szDevice[..end]).eq_ignore_ascii_case(&search.device) {
+                search.area = Some(info.monitorInfo.rcWork);
+                return 0;
+            }
+        }
+        1
+    }
+    let number = std::env::var("LARP_MONITOR").ok()?.trim().parse::<u32>().ok()?;
+    let mut search = Search { device: format!(r"\\.\DISPLAY{number}"), area: None };
+    // SAFETY: no DC or clipping rectangle, and search lives until enumeration returns.
+    unsafe { EnumDisplayMonitors(std::ptr::null_mut(), std::ptr::null(), Some(visit), (&raw mut search) as LPARAM) };
+    search.area
+}
+
 /// A console title sizes its window to its render target (
 /// the title: 3840x2160 on a Series X), which can exceed the host's screen.
 /// A top-level window larger than the work area is shrunk to fit, keeping
 /// its proportions, and centred; what it shows is scaled to it (the swap
 /// chain stretches).
 fn fit(parent: HWND, x: i32, y: i32, width: i32, height: i32) -> (i32, i32, i32, i32) {
+    if !parent.is_null() || width <= 0 || height <= 0 {
+        return (x, y, width, height);
+    }
+    if let Some(area) = selected_work_area() {
+        return centered(&area, width, height);
+    }
     let mut area = RECT::default();
     // SAFETY: `area` receives the primary monitor's work area.
     let known =
         unsafe { wm::SystemParametersInfoW(wm::SPI_GETWORKAREA, 0, (&raw mut area).cast(), 0) };
-    let fitted = fit_into(&area, width, height);
-    if !parent.is_null() || known == 0 || fitted == (width, height) {
+    if known == 0 || (width <= area.right - area.left && height <= area.bottom - area.top) {
         return (x, y, width, height);
     }
-    tracing::debug!(width, height, to = ?fitted, "title window: fitted to the screen");
-    let (w, h) = fitted;
+    centered(&area, width, height)
+}
+
+fn centered(area: &RECT, width: i32, height: i32) -> (i32, i32, i32, i32) {
+    let (w, h) = fit_into(area, width, height);
     let left = area.left + (area.right - area.left - w) / 2;
     let top = area.top + (area.bottom - area.top - h) / 2;
     (left, top, w, h)
@@ -146,6 +185,14 @@ fn fit_into(area: &RECT, width: i32, height: i32) -> (i32, i32) {
         (f64::from(width) * scale) as i32,
         (f64::from(height) * scale) as i32,
     )
+}
+
+#[test]
+fn selected_monitor_centers_in_negative_desktop_coordinates() {
+    let area = RECT { left: -1920, top: -100, right: 0, bottom: 980 };
+    assert_eq!(centered(&area, 1280, 720), (-1600, 80, 1280, 720));
+    assert_eq!(centered(&area, 3840, 2160), (-1920, -100, 1920, 1080));
+    assert_eq!(centered(&area, 1600, 1200), (-1680, -100, 1440, 1080));
 }
 
 /// Puts our procedure in front of the title's.

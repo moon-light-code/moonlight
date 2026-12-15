@@ -113,6 +113,10 @@ Close the game before switching mods on or off. The next launch uses the enabled
 
 For command-line use, `LARP_MODS_DIR` adds a search folder and `LARP_NO_MODS=1` disables native mods. Native loading is based on LarpCity.
 
+### Game monitor
+
+To start the game on another monitor, set the Windows user environment variable `LARP_MONITOR` to the number in its device name, then restart the launcher. For example, use `2` for `\\.\DISPLAY2`. To list the names in PowerShell, run `Add-Type -AssemblyName System.Windows.Forms` followed by `[System.Windows.Forms.Screen]::AllScreens | Select-Object DeviceName, Bounds, Primary`. Unset the variable to restore normal placement. If the display is disconnected, normal placement applies automatically.
+
 ### Ultrawide (built-in VI-Ultrawide)
 
 Turn on **Ultrawide** in the launcher's Graphics page (or set `LARP_ULTRAWIDE=1`) to play at your monitor's own resolution: 21:9, 32:9 or any other shape, with the HUD and menus laid out for it and the loading art fitted. It is [VI-Ultrawide](https://github.com/outcome/VI-Ultrawide) by **outcome**, built into `vodka.exe` (no `dxgi.dll` needed). Its options (a fixed `res_x`/`res_y` instead of the monitor's, `fov_scale`, `hud_scale`, `disable_upscaling`, ...) are in `ultrawide\uw-options.ini` beside `vodka.exe`, created on the first start with it on. Off by default; 16:9 players need nothing.
