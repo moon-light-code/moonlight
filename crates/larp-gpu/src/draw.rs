@@ -4428,7 +4428,7 @@ impl State {
         let Some(p) = crate::pipeline::peek_host_pipeline(self.pipeline as This) else {
             return false;
         };
-        self.masked_out_with(p)
+        self.masked_out_with(&p)
     }
 
     fn masked_out_with(&mut self, p: &HostPipeline) -> bool {
@@ -4448,13 +4448,13 @@ impl State {
     /// sample mask leaves out pixels of the quad, with their bits for its
     /// pixel stage; `p` itself otherwise, and while the variant is being made
     /// or when it cannot be (drawn whole, as without the mask).
-    fn quad_pipeline<'p>(&mut self, p: &'p HostPipeline) -> &'p HostPipeline {
+    fn quad_pipeline(&mut self, p: &HostPipeline) -> Option<std::sync::Arc<HostPipeline>> {
         #[cfg(feature = "diagnostics")]
         if self.quad_mask.is_some() {
             self.quad_used();
         }
         let Quad::Pixels(pixels, _partial) = self.quad_class(p) else {
-            return p;
+            return None;
         };
         #[cfg(feature = "diagnostics")]
         {
@@ -4469,12 +4469,12 @@ impl State {
                 #[cfg(feature = "diagnostics")]
                 quad_count(QuadN::Variant, 1);
                 self.quad_bits = pixels;
-                v
+                Some(v)
             }
             _ => {
                 #[cfg(feature = "diagnostics")]
                 quad_count(QuadN::Whole, 1);
-                p
+                None
             }
         }
     }
@@ -5022,7 +5022,7 @@ impl State {
 
     /// Requests the bound pipeline once, before deciding which inputs a
     /// direct draw or mesh dispatch needs. Its lifetime is the title pipeline's.
-    fn direct_pipeline<'p>(pipeline: This, mesh: bool) -> Option<&'p HostPipeline> {
+    fn direct_pipeline(pipeline: This, mesh: bool) -> Option<std::sync::Arc<HostPipeline>> {
         if crate::pipeline::is_skipped(pipeline) {
             return None;
         }
@@ -5046,7 +5046,7 @@ impl State {
         let p = Self::direct_pipeline(self.pipeline as This, mesh)?;
         self.prepare_with(
             list,
-            p,
+            &p,
             false,
             #[cfg(feature = "diagnostics")]
             PrepPath::Direct,
@@ -5067,7 +5067,8 @@ impl State {
             // Its geometry stage or zero-GS expansion assumes rectangle lists.
             once!("rectangle pipeline: drawn with another topology");
         }
-        let p = self.quad_pipeline(p);
+        let quad = self.quad_pipeline(p);
+        let p = quad.as_deref().unwrap_or(p);
         if !self.bind(list, p, false) {
             #[cfg(feature = "diagnostics")]
             my_counter_shard().failed(path, PrepFailure::Bind);
@@ -6612,15 +6613,15 @@ impl State {
             once!("dispatch: dropped, with a graphics pipeline");
             return;
         }
-        if !self.bind(list, p, true) {
+        if !self.bind(list, &p, true) {
             #[cfg(feature = "diagnostics")]
             my_counter_shard().failed(PrepPath::Direct, PrepFailure::Bind);
             DROPPED.fetch_add(1, Ordering::Relaxed);
             return;
         }
-        self.observe_rr_dispatch(p);
+        self.observe_rr_dispatch(&p);
         let asked = [x, y, z];
-        let [x, y, z] = if threads { groups_of(p, asked) } else { asked };
+        let [x, y, z] = if threads { groups_of(&p, asked) } else { asked };
         #[cfg(feature = "diagnostics")]
         if threads {
             let all = |n: [u32; 3]| n.iter().map(|n| u64::from(*n)).product();
@@ -10536,7 +10537,10 @@ impl State {
         #[cfg(feature = "diagnostics")]
         self.trace("indexed", indices, first);
         let draw = resolve_indexed(self.topology, || {
-            Self::direct_pipeline(self.pipeline as This, false).map(|p| (p, p.rects))
+            Self::direct_pipeline(self.pipeline as This, false).map(|p| {
+                let rects = p.rects;
+                (p, rects)
+            })
         });
         let prepared = match draw {
             IndexedDraw::Unavailable => None,
@@ -10550,11 +10554,11 @@ impl State {
             // just made by direct_pipeline. Do not draw the whole rectangle
             // if the mask suppresses it and the quad variant is still cold.
             IndexedDraw::Ready { pipeline, .. }
-                if self.quad_mask.is_some() && self.masked_out_with(pipeline) => return,
+                if self.quad_mask.is_some() && self.masked_out_with(&pipeline) => return,
             IndexedDraw::Ready { pipeline, expand_rects } => self
                 .prepare_with(
                     list,
-                    pipeline,
+                    &pipeline,
                     !expand_rects,
                     #[cfg(feature = "diagnostics")]
                     PrepPath::Direct,
@@ -10707,7 +10711,7 @@ impl State {
         };
         // Keep the refresh, bounds checks, capture and dispatch on the same record.
         let water = if kind == DISPATCH && max == 1 && count.is_none() {
-            self.water_arguments(p, &records, args.span())
+            self.water_arguments(&p, &records, args.span())
         } else {
             None
         };
@@ -10844,12 +10848,12 @@ impl State {
         let ran = match exec_kind {
             DRAW | INDEXED | MESH => self.prepare_with(
                 list,
-                p,
+                &p,
                 exec_kind == INDEXED,
                 #[cfg(feature = "diagnostics")]
                 PrepPath::Indirect,
             ),
-            DISPATCH => self.bind(list, p, true),
+            DISPATCH => self.bind(list, &p, true),
             _ => false,
         };
         if !ran {
@@ -10862,7 +10866,7 @@ impl State {
             return false;
         }
         if exec_kind == DISPATCH {
-            self.observe_rr_dispatch(p);
+            self.observe_rr_dispatch(&p);
         }
         // Any dispatch/mesh or storing draw could modify indirect buffers read later.
         if matches!(kind, DISPATCH | MESH) || p.stages.iter().any(|s| s.translated().stores) {

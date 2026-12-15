@@ -782,6 +782,7 @@ fn sweep() {
         return;
     }
     crate::pipeline::save_lists_soon();
+    crate::pipeline::evict_cold_graphics();
     crate::drivercache::start();
     crate::shadow::let_go_idle();
     crate::heaps::trim_idle_card_spare();
