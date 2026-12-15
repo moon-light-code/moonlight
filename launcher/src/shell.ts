@@ -371,7 +371,13 @@ async function launchProcess(kind: ProcessKind, playAfter = false): Promise<void
   } catch (error) {
     if (kind === 'shaders') setPlayWhenDone(false)
     state.telemetry.startedAt = null
-    setNotice(error, true)
+    if (typeof error === 'string' && error.startsWith('missing-agility-core:')) {
+      setNotice(`Missing or empty Agility SDK file (D3D12\\D3D12Core.dll) — ${state.config.paths.larpExe}`, true, [
+        { label: 'Open Runtimes', action: 'notice-open-runtimes', primary: true },
+      ])
+    } else {
+      setNotice(error, true)
+    }
   } finally {
     state.starting = false
     updateChrome()

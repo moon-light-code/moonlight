@@ -1,5 +1,24 @@
 use super::*;
 
+#[cfg(any(windows, test))]
+fn has_agility_core(root: &Path) -> bool {
+    root.join("D3D12").join("D3D12Core.dll").metadata().is_ok_and(|m| m.is_file() && m.len() > 0)
+}
+
+#[test]
+fn agility_core_is_relative_to_the_selected_runner() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("D3D12Core.dll"), [1]).unwrap();
+    assert!(!has_agility_core(root));
+    fs::create_dir(root.join("D3D12")).unwrap();
+    let core = root.join("D3D12/D3D12Core.dll");
+    fs::write(&core, []).unwrap();
+    assert!(!has_agility_core(root));
+    fs::write(&core, [1]).unwrap();
+    assert!(has_agility_core(root));
+}
+
 /// Warns in Logs before Play / Prepare Shaders when foreign
 /// files (such as Victory/ReVictory or LarpCity shader packs) are mixed into
 /// VODKA's `shader-replace/` folder.
@@ -118,6 +137,10 @@ impl Runner {
         let mut config = config;
         let ctx = LaunchContext::new(&mut config, kind)?;
         let root = runtime_dir(&config.paths.larp_exe)?;
+        #[cfg(windows)]
+        if kind != Kind::Profile {
+            ensure!(has_agility_core(&root), "missing-agility-core: D3D12Core.dll is missing or empty");
+        }
         let launcher = crate::shortcut::launcher_path(&app)?;
         let installation = crate::instance::lock_runner(&app, &root, &launcher)?;
         let vendor = crate::hardware::detect().vendor_id;
