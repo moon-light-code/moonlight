@@ -703,6 +703,11 @@ pub(crate) struct State {
     /// from ([`InputKey`]); none: the next draw that reads them records them.
     input_vertex: Option<InputKey>,
     input_index: Option<InputKey>,
+    /// The vertex buffer views set on host list `host_vertex.0`
+    /// ([`HostList::id`]), slot by slot: a recording sets only the run of
+    /// slots that differ (each set is a `vkCmdBindVertexBuffers2` in
+    /// vkd3d-proton). List 0: nothing known, the next recording sets them all.
+    host_vertex: (u64, [D3D12_VERTEX_BUFFER_VIEW; 32]),
     /// The host copies those recordings named (whether the index buffer's,
     /// the copy, the address and bytes asked): a draw that records nothing
     /// again still notes its use of each ([`crate::shadow::Shadow::used_by`]).
@@ -766,7 +771,13 @@ pub(crate) struct State {
     /// (`promoted_srvs`, `promoted_table_srvs`, `promoted_bundle`, `promoted_cbvs`),
     /// invalidated in O(1) on any epoch, write, texture-readiness, heap, or reset change.
     promoted_stage_cache: PromotedStageCache,
+    /// Root constants' buffers of slots that changed kind or of lists reset,
+    /// kept for the next slot that takes constants ([`ROOT_SPARE`] at most).
+    root_spare: Vec<Vec<u32>>,
 }
+
+/// The most buffers [`State`]'s `root_spare` keeps.
+const ROOT_SPARE: usize = 8;
 
 /// Free-threaded D3D12 `IUnknown` hold buffered on `State` until list close/cut.
 pub(crate) struct KeptUnk(pub(crate) usize, pub(crate) windows::core::IUnknown);
@@ -1292,6 +1303,32 @@ impl PromotedTableSlot {
         }
         Ok((self.slot, self.bias))
     }
+}
+
+/// Whether a vertex buffer recording sets only the run of slots that differ
+/// from what the host list has (`State::host_vertex`);
+/// `LARP_VERTEX_DIFF=0` sets every slot from 0 each time, as before (for
+/// A/B runs).
+fn vertex_diff() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = !std::env::var_os("LARP_VERTEX_DIFF").is_some_and(|v| v == "0");
+        tracing::debug!("vertex buffers set {}", if on { "by the run of slots that differ" } else { "whole at every recording (diff off)" });
+        on
+    })
+}
+
+/// The slots `[first, end)` of `views` to set on a host list that has
+/// `bound` (`None`: not known, all of them): the run from the first that
+/// differs to the last. `None`: nothing to set.
+fn slots_to_set<V: PartialEq>(views: &[V], bound: Option<&[V]>) -> Option<(usize, usize)> {
+    let Some(bound) = bound else {
+        return (!views.is_empty()).then_some((0, views.len()));
+    };
+    let differs = |i: &usize| views[*i] != bound[*i];
+    let first = (0..views.len()).find(differs)?;
+    let last = (first..views.len()).rfind(differs)?;
+    Some((first, last + 1))
 }
 
 const PROMOTED_STAGE_SETS: usize = 32;
@@ -1952,6 +1989,7 @@ impl State {
         self.memo.clear();
         self.input_vertex = None;
         self.input_index = None;
+        self.host_vertex.0 = 0;
         self.input_copies.clear();
         // The staged slots its lists named may be given back.
         self.live.end();
@@ -3955,12 +3993,25 @@ fn root_uav_slot(
     Some(vacant.insert((index, shadow)))
 }
 
-fn set(roots: &mut Vec<Root>, slot: u32, root: Root) {
+/// `root` at `slot` of `roots`; a buffer of constants it replaces kept in
+/// `spare` ([`spare_constants`]).
+fn set(roots: &mut Vec<Root>, spare: &mut Vec<Vec<u32>>, slot: u32, root: Root) {
     let slot = slot as usize;
     if roots.len() <= slot {
         roots.resize(slot + 1, Root::None);
     }
-    roots[slot] = root;
+    if let Root::Constants(c) = std::mem::replace(&mut roots[slot], root) {
+        spare_constants(spare, c);
+    }
+}
+
+/// Keeps `c`, emptied, for a slot that takes constants next, unless `spare`
+/// holds [`ROOT_SPARE`] already.
+fn spare_constants(spare: &mut Vec<Vec<u32>>, mut c: Vec<u32>) {
+    if spare.len() < ROOT_SPARE && c.capacity() > 0 {
+        c.clear();
+        spare.push(c);
+    }
 }
 
 // A missing record compacts target_views. A later, shorter binding can
@@ -4111,6 +4162,7 @@ impl State {
             memo,
             input_vertex,
             input_index,
+            host_vertex,
             input_copies,
             rect_indirect_cache,
             fed_held,
@@ -4134,12 +4186,19 @@ impl State {
             bundle_slots,
             bundle_scratch,
             promoted_stage_cache,
+            root_spare,
         } = self;
         for &(heap, first, n) in dynamic.iter() {
             crate::descriptor::release_dynamic(heap, first, n);
         }
         *pipeline = 0;
         *heaps = [0; 2];
+        // The root constants' buffers kept for the list's next sets.
+        for root in graphics.drain(..).chain(compute.drain(..)) {
+            if let Root::Constants(c) = root {
+                spare_constants(root_spare, c);
+            }
+        }
         graphics.reuse();
         compute.reuse();
         *vertex = [VertexView::default(); 32];
@@ -4211,6 +4270,7 @@ impl State {
         memo.clear();
         *input_vertex = None;
         *input_index = None;
+        host_vertex.0 = 0;
         input_copies.clear();
         *rect_indirect_cache = None;
         *fed_held = (0, 0);
@@ -4497,12 +4557,9 @@ impl State {
         }
     }
 
-    fn roots(&mut self, compute: bool) -> &mut Vec<Root> {
-        if compute {
-            &mut self.compute
-        } else {
-            &mut self.graphics
-        }
+    fn roots(&mut self, compute: bool) -> (&mut Vec<Root>, &mut Vec<Vec<u32>>) {
+        let roots = if compute { &mut self.compute } else { &mut self.graphics };
+        (roots, &mut self.root_spare)
     }
 
     /// The title binds the view table at `handle` at root parameter `slot`:
@@ -4542,18 +4599,22 @@ impl State {
             at.built.prior |= at.built.made;
             (at.table, at.described, at.built.made) = (handle, crate::tablefill::unfilled(handle), false);
         }
-        set(self.roots(compute), slot, Root::Table(handle));
+        let (roots, spare) = self.roots(compute);
+        set(roots, spare, slot, Root::Table(handle));
     }
 
     pub(crate) fn set_view(&mut self, compute: bool, slot: u32, address: u64, size: u64) {
-        set(self.roots(compute), slot, Root::View(address, size));
+        let (roots, spare) = self.roots(compute);
+        set(roots, spare, slot, Root::View(address, size));
     }
 
     pub(crate) fn set_constants(&mut self, compute: bool, slot: u32, values: &[u32], offset: u32) {
-        let roots = self.roots(compute);
+        let (roots, spare) = self.roots(compute);
         let s = slot as usize;
         if !matches!(roots.get(s), Some(Root::Constants(_))) {
-            set(roots, slot, Root::Constants(Vec::new()));
+            // A kept buffer, not a new allocation at the resize below.
+            let c = spare.pop().unwrap_or_default();
+            set(roots, spare, slot, Root::Constants(c));
         }
         if let Root::Constants(c) = &mut roots[s] {
             let end = offset as usize + values.len();
@@ -4832,6 +4893,7 @@ impl State {
         self.host_heaps = [0; 2];
         self.input_vertex = None;
         self.input_index = None;
+        self.host_vertex.0 = 0;
         self.host_topology = None;
         self.pending_replay = true;
         self.dirty_targets |= dirty_targets;
@@ -5117,7 +5179,11 @@ impl State {
         INPUT_SETS[usize::from(vertex_stands && index_stands)].fetch_add(1, Ordering::Relaxed);
         if !vertex_stands {
             self.input_vertex = None;
-            self.input_copies.retain(|c| c.0);
+            // The vertex copies recorded before, their `Arc`s kept for a slot
+            // that names the same copy again (no atomic increment for it,
+            // nor the decrement of dropping the old one).
+            let mut spare: smallvec::SmallVec<[std::sync::Arc<crate::shadow::Shadow>; 8]> =
+                self.input_copies.extract_if(.., |c| !c.0).map(|c| c.1).collect();
             // Whether every slot the layout reads got its host copy (one
             // without is asked again by the next draw).
             let mut whole = true;
@@ -5134,7 +5200,8 @@ impl State {
                 let Ok(shadow) = self.memo.find_ref(v.address, u64::from(v.size), Asker::Vertex) else {
                     return false;
                 };
-                let Some(shadow) = shadow.cloned() else {
+                // Borrowed: `refresh` clones only when it records a new step.
+                let Some(shadow) = shadow else {
                     whole = false;
                     continue;
                 };
@@ -5144,13 +5211,24 @@ impl State {
                     SizeInBytes: v.size,
                     StrideInBytes: v.stride,
                 };
+                let shadow = match spare.iter().position(|s| std::sync::Arc::ptr_eq(s, shadow)) {
+                    Some(at) => spare.swap_remove(at),
+                    None => shadow.clone(),
+                };
                 self.input_copies.push((false, shadow, v.address, u64::from(v.size)));
             }
-            // SAFETY: an open list; the views name live host buffers.
-            unsafe {
-                if count > 0 {
-                    l.IASetVertexBuffers(0, Some(&views[..count]));
-                }
+            // Only the run of slots that differ from what the host list has
+            // (all of them on a list not known): a cache drop that found the
+            // same copies again sets nothing. Slots past `count` keep what
+            // they had, as they did when every recording set `0..count`.
+            let list_id = list.id();
+            let bound = &mut self.host_vertex;
+            let known = bound.0 == list_id && vertex_diff();
+            if let Some((first, end)) = slots_to_set(&views[..count], known.then_some(&bound.1[..])) {
+                // SAFETY: an open list; the views name live host buffers.
+                unsafe { l.IASetVertexBuffers(first as u32, Some(&views[first..end])) };
+                bound.1[first..end].copy_from_slice(&views[first..end]);
+                bound.0 = list_id;
             }
             if whole {
                 self.input_vertex = Some(vertex_key);
@@ -5158,10 +5236,16 @@ impl State {
         }
         if !index_stands {
             self.input_index = None;
-            self.input_copies.retain(|c| !c.0);
+            // The index copy recorded before, its `Arc` kept as for the
+            // vertex copies.
+            let old = self.input_copies.iter().position(|c| c.0).map(|at| self.input_copies.swap_remove(at).1);
             let v = self.index;
-            let Some(shadow) = self.memo.find(v.address, u64::from(v.size), Asker::Index) else {
+            let Some(shadow) = self.memo.find_ref(v.address, u64::from(v.size), Asker::Index).ok().flatten() else {
                 return false;
+            };
+            let shadow = match old {
+                Some(old) if std::sync::Arc::ptr_eq(&old, shadow) => old,
+                _ => shadow.clone(),
             };
             shadow.refresh(list, v.address, u64::from(v.size), Ask::sized(Who::Index, u64::from(v.size)));
             let view = D3D12_INDEX_BUFFER_VIEW {
@@ -10369,6 +10453,7 @@ impl State {
         if cpu_rects {
             // (the expansion set vertex buffers of its own on the host list)
             self.input_vertex = None;
+            self.host_vertex.0 = 0;
         }
         if ran {
             let (count, from) = if cpu_rects {
@@ -11500,9 +11585,8 @@ fn readable(
     if found == drawstat::OTHER && view.is_buffer() {
         found = drawstat::BUFFER_NONE;
     }
-    // A texture view's host side, asked by the uses below that read it
-    // (`crate::descriptor::host::TextureSide`) unless it was kept.
-    let mut asked = None;
+    // A texture view's host side, kept or asked by the uses below that read
+    // it (`crate::descriptor::host::TextureSide`), borrowed either way.
     match (view, kind) {
         (View::Shader(resource, _), ResourceType::Srv) => {
             #[cfg(feature = "diagnostics")]
@@ -11514,8 +11598,8 @@ fn readable(
             // another format that is a view of the texture the host writes
             // there (`crate::formatviews`), its host copy, and an alias.
             let side = match kept {
-                Some(kept) => &kept.side,
-                None => &*asked.insert(crate::descriptor::host::TextureSide::of(view, placed.is_some())),
+                Some(kept) => kept.side.as_ref(),
+                None => crate::descriptor::host::TextureSideRef::of(view, placed.is_some()),
             };
             #[cfg(feature = "diagnostics")]
             drawstat::add(drawstat::TEXTURE_RESOLVED, u64::from(side.copy.is_some()));
@@ -11579,8 +11663,8 @@ fn readable(
             crate::capture::note_target(*resource as This);
             // Its host side: its host copy and a depth texture's twin.
             let side = match kept {
-                Some(kept) => &kept.side,
-                None => &*asked.insert(crate::descriptor::host::TextureSide::of(view, placed.is_some())),
+                Some(kept) => kept.side.as_ref(),
+                None => crate::descriptor::host::TextureSideRef::of(view, placed.is_some()),
             };
             #[cfg(feature = "diagnostics")]
             if let Some(copy) = &side.copy {
@@ -11802,6 +11886,22 @@ pub(crate) fn depth_bounds(list: &HostList, min: f32, max: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn vertex_slots_set_are_the_run_that_differs() {
+        let bound = [1, 2, 3, 4, 5];
+        // A list not known: every slot, from 0.
+        assert_eq!(slots_to_set(&[1, 2, 3], None), Some((0, 3)));
+        assert_eq!(slots_to_set::<u32>(&[], None), None);
+        // The same views, also fewer than are bound: nothing.
+        assert_eq!(slots_to_set(&bound, Some(&bound)), None);
+        assert_eq!(slots_to_set(&[1, 2], Some(&bound)), None);
+        assert_eq!(slots_to_set(&[], Some(&bound)), None);
+        // One slot, then a run with a slot between that stands.
+        assert_eq!(slots_to_set(&[1, 2, 9], Some(&bound)), Some((2, 3)));
+        assert_eq!(slots_to_set(&[9, 2, 3], Some(&bound)), Some((0, 1)));
+        assert_eq!(slots_to_set(&[1, 9, 3, 9, 5], Some(&bound)), Some((1, 4)));
+    }
 
     #[test]
     fn promoted_texture_write_refreshes_only_texture_readiness_and_keeps_both_slots() {

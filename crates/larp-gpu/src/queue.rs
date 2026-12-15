@@ -157,7 +157,8 @@ fn watch_values() {
                 stands = STANDS_AT_VALUE.1.wait(stands).unwrap_or_else(|e| e.into_inner());
             }
         }
-        std::thread::sleep(VALUE_WATCH);
+        // (Under Wine `std`'s sleep is four wineserver calls each 100 us.)
+        crate::host::short_sleep(VALUE_WATCH);
         // Without a wait for a lock a looker holds: it looks itself.
         let met = WAITING.try_lock().is_ok_and(|waiting| {
             waiting.iter().any(|&q| {

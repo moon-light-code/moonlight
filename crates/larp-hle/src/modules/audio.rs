@@ -1295,7 +1295,15 @@ fn wake_decoder_slot(index: u32) {
                         // A 256-byte output block lasts 2.7 ms at 48 kHz mono.
                         // Even an enable between the scan and park leaves a
                         // token: the bit is published before the owner's unpark.
-                        let rest_ms = if active == 0 { 20 } else { 2 };
+                        // With no enabled voice the timeout is only a backstop
+                        // against a missed wake; under Wine each wake of this
+                        // TIME_CRITICAL thread costs wineserver round trips, so
+                        // the backstop is longer there. Windows keeps 20 ms.
+                        let rest_ms = match active {
+                            0 if larp_gpu::on_wine() => 200,
+                            0 => 20,
+                            _ => 2,
+                        };
                         std::thread::park_timeout(Duration::from_millis(rest_ms));
                         #[cfg(feature = "diagnostics")]
                         if active > 0 {

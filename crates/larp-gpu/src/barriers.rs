@@ -1139,7 +1139,9 @@ impl Read {
     fn texture(&mut self, r: &TextureRecord) {
         use windows::core::Interface;
         let resource = r.resource as crate::object::This;
-        let Some((copy, twin)) = (!resource.is_null()).then(|| crate::resource::host_side(resource)).flatten() else {
+        // By reference: the `Arc`s are cloned only when pushed (an entry's
+        // copy is usually already in `copies`).
+        let Some((copy, twin)) = crate::resource::host_side_ref(resource) else {
             self.refused += 1;
             return;
         };
@@ -1150,10 +1152,10 @@ impl Read {
         }
         let depth_unordered = crate::resource::depth_and_unordered(resource);
         let resource = copy.texture.as_raw();
-        let at = match self.copies.iter().position(|c| std::sync::Arc::ptr_eq(c, &copy)) {
+        let at = match self.copies.iter().position(|c| std::sync::Arc::ptr_eq(c, copy)) {
             Some(at) => at,
             None => {
-                self.copies.push(copy);
+                self.copies.push(copy.clone());
                 self.copies.len() - 1
             }
         };
@@ -1169,7 +1171,7 @@ impl Read {
                 self.take(Global { sync: r.sync, access: r.access });
             }
             if let Some(into_twin) = copy {
-                self.twins.push((into_twin, at, twin, r.sub));
+                self.twins.push((into_twin, at, twin.clone(), r.sub));
             }
         }
         self.push_texture(at, resource, r, depth_unordered);

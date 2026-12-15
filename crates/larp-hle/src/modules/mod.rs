@@ -27,6 +27,7 @@ pub mod waits;
 pub mod xasync;
 pub mod xg;
 pub mod xgame;
+pub mod crtmem;
 pub mod xgameruntime;
 pub mod xgamesave;
 pub mod xgameui;
@@ -56,6 +57,7 @@ pub(crate) fn all() -> Vec<HleModule> {
         net::module(),
         placement::module(),
         waits::module(),
+        crtmem::module(),
         xmem::module(),
         xsystem::module(),
     ]

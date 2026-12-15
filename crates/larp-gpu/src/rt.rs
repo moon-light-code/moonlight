@@ -1609,8 +1609,15 @@ pub(crate) fn size_copied(l: &HostList, to: usize, from: usize, len: u64) -> boo
 }
 
 fn map() -> std::sync::RwLockWriteGuard<'static, Option<Structures>> {
-    MAP.write().unwrap_or_else(|e| e.into_inner())
+    let guard = MAP.write().unwrap_or_else(|e| e.into_inner());
+    MAP_EPOCH.fetch_add(1, Ordering::Relaxed);
+    guard
 }
+
+/// Changes of [`MAP`]: bumped under its write lock by every taker ([`map`]), so what a reader
+/// saw under the read lock with the count read beside it stands while the count is unchanged
+/// ([`heap_structures`]' memo).
+static MAP_EPOCH: AtomicU64 = AtomicU64::new(0);
 
 #[inline]
 fn map_read() -> std::sync::RwLockReadGuard<'static, Option<Structures>> {
@@ -2341,9 +2348,7 @@ fn unbuilt_rt_guard_defaults_to_radeon_only() {
 /// A dispatch of the program `hash` dropped by [`drop_unbuilt`]'s rule: said once per program.
 fn dropped_unbuilt(hash: &str, title: u64, why: &str) {
     static SAID: Mutex<Vec<String>> = Mutex::new(Vec::new());
-    let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
-    if !said.iter().any(|h| h == hash) {
-        said.push(hash.to_owned());
+    if first_said(&SAID, hash) {
         tracing::warn!(
             hash,
             title = format_args!("{title:#x}"),
@@ -2351,6 +2356,38 @@ fn dropped_unbuilt(hash: &str, title: u64, why: &str) {
             "host ray tracing: a dispatch over structures nothing has built is dropped (LARP_DROP_UNBUILT_RT=0 runs it)"
         );
     }
+}
+
+/// Once per program for a warning said once per program (`said`: the programs it was said
+/// of): whether `hash` is new to it. A thread asks the shared list only the first time it meets
+/// the program for that warning, so a bind of a program said before takes no shared lock and
+/// compares no strings. (Its own set holds a hash of the pair: a collision would only leave a
+/// warning unsaid.)
+fn first_said(said: &'static Mutex<Vec<String>>, hash: &str) -> bool {
+    use std::hash::{Hash, Hasher};
+    thread_local! {
+        static SEEN: std::cell::RefCell<std::collections::HashSet<u64>> =
+            std::cell::RefCell::new(std::collections::HashSet::new());
+    }
+    let key = {
+        let mut h = std::hash::DefaultHasher::new();
+        (std::ptr::from_ref(said) as usize).hash(&mut h);
+        hash.hash(&mut h);
+        h.finish()
+    };
+    if SEEN.with_borrow(|s| s.contains(&key)) {
+        return false;
+    }
+    let first = {
+        let mut said = said.lock().unwrap_or_else(|e| e.into_inner());
+        let first = !said.iter().any(|h| h == hash);
+        if first {
+            said.push(hash.to_owned());
+        }
+        first
+    };
+    SEEN.with_borrow_mut(|s| s.insert(key));
+    first
 }
 
 // ---- the prebuilt structures' buffers ----
@@ -3036,14 +3073,19 @@ fn slots_snapshot() -> (SlotsSeen, u64) {
 /// keeps and the titles whose readers it keeps are the registry's as this pass sees it; then
 /// every distinct title's readers ([`readers_into`]) are appended to `held`. What the slots
 /// showed before a read again is returned, to be dropped by the caller with no lock held.
+///
+/// Also the epochs ([`SLOTS_EPOCH`], [`MAP_EPOCH`]) `slots` and the readers stand at: both are
+/// read under their locks, which every change takes.
 fn slot_owners(
     slots: &mut SlotsSeen,
     epoch: u64,
     held: &mut smallvec::SmallVec<[Arc<Generation>; 16]>,
-) -> SlotsSeen {
+) -> (SlotsSeen, (u64, u64)) {
     let guard = map_read();
     let heap = heap_slots();
-    let retired = if SLOTS_EPOCH.load(Ordering::Relaxed) == epoch {
+    let now = SLOTS_EPOCH.load(Ordering::Relaxed);
+    let stands = (now, MAP_EPOCH.load(Ordering::Relaxed));
+    let retired = if now == epoch {
         SlotsSeen::new()
     } else {
         std::mem::replace(slots, read_slots(heap.as_ref()))
@@ -3061,7 +3103,51 @@ fn slot_owners(
             }
         }
     }
-    retired
+    (retired, stands)
+}
+
+/// The last full pass of [`heap_structures`] on this thread: the list it kept for (its id, new
+/// at every reset), the epochs it stood at ([`slot_owners`]), the slots it read (handle and
+/// title address) and how many showed a structure. While the list and both epochs are the
+/// same, the list already keeps all a full pass would give it again (its keeps are once per
+/// object), so a dispatch only asks the slots' records again.
+struct HeapMemo {
+    list: u64,
+    stands: (u64, u64),
+    slots: smallvec::SmallVec<[(u64, u64); 16]>,
+    shown: usize,
+}
+
+/// Whether [`heap_memo`] is used; `LARP_RT_HEAP_MEMO=0` makes every dispatch take the full
+/// pass, as before (for A/B runs).
+fn heap_memo_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = !std::env::var_os("LARP_RT_HEAP_MEMO").is_some_and(|v| v == "0");
+        tracing::debug!("host ray tracing: heap structure passes {}", if on { "memoised per list" } else { "full at every dispatch (memo off)" });
+        on
+    })
+}
+
+thread_local! {
+    static HEAP_MEMO: std::cell::RefCell<Option<HeapMemo>> = const { std::cell::RefCell::new(None) };
+}
+
+/// [`heap_structures`] without the full pass, if this thread's memo ([`HeapMemo`]) stands for
+/// `list`: every slot it read still named by its record. The count of slots that showed a
+/// structure then.
+fn heap_memo(list: &HostList) -> Option<usize> {
+    if !heap_memo_on() {
+        return None;
+    }
+    HEAP_MEMO.with_borrow(|m| {
+        let m = m.as_ref()?;
+        let stands = (SLOTS_EPOCH.load(Ordering::Relaxed), MAP_EPOCH.load(Ordering::Relaxed));
+        (m.list == list.id()
+            && m.stands == stands
+            && m.slots.iter().all(|&(handle, title)| crate::descriptor::structure_view_at(handle) == Some(title)))
+        .then_some(m.shown)
+    })
 }
 
 /// At a bind of a program that picks structures from the view heap (`shader_replace`, a
@@ -3076,6 +3162,13 @@ pub(crate) fn heap_structures(list: &HostList, hash: &str) -> bool {
     }
     list.note_rt_read();
     H[H_DISPATCHES].fetch_add(1, Ordering::Relaxed);
+    // Nothing changed since this list's last pass on this thread: it keeps all it would keep.
+    if let Some(shown) = heap_memo(list) {
+        if shown == 0 {
+            none_shown(hash);
+        }
+        return true;
+    }
     // One lock for the slots: what each shows, and the epoch it was read at.
     let (mut slots, mut epoch) = slots_snapshot();
     // A slot the title wrote with another view since is let go of here. The title writes
@@ -3106,9 +3199,18 @@ pub(crate) fn heap_structures(list: &HostList, hash: &str) -> bool {
     // give is kept, and what a read again replaced dropped, after both are
     // let go of.
     let mut held: smallvec::SmallVec<[Arc<Generation>; 16]> = smallvec::SmallVec::new();
-    let retired = slot_owners(&mut slots, epoch, &mut held);
+    let (retired, stands) = slot_owners(&mut slots, epoch, &mut held);
     drop(retired);
     let shown = slots.iter().filter(|slot| slot.now.is_some()).count();
+    // Remembered only if every slot shows something: a slot not made is made again by the
+    // next dispatch's full pass.
+    let memo = (shown == slots.len() && heap_memo_on()).then(|| HeapMemo {
+        list: list.id(),
+        stands,
+        slots: slots.iter().map(|slot| (slot.handle, slot.title)).collect(),
+        shown,
+    });
+    HEAP_MEMO.with_borrow_mut(|m| *m = memo);
     for slot in slots {
         match slot.now {
             Some(SlotNow::Generation(g)) => keep_generation(list, g),
@@ -3120,17 +3222,22 @@ pub(crate) fn heap_structures(list: &HostList, hash: &str) -> bool {
         keep_generation(list, g);
     }
     if shown == 0 {
-        H[H_NONE_SHOWN].fetch_add(1, Ordering::Relaxed);
-        static ONCE: std::sync::Once = std::sync::Once::new();
-        ONCE.call_once(|| {
-            tracing::warn!(
-                hash,
-                "host ray tracing: a program that picks structures from the view heap is dispatched while no heap slot \
-                 shows a structure: a slot its records name holds no structure view of the layer's"
-            );
-        });
+        none_shown(hash);
     }
     true
+}
+
+/// A dispatch of [`heap_structures`] while no heap slot shows a structure: counted, said once.
+fn none_shown(hash: &str) {
+    H[H_NONE_SHOWN].fetch_add(1, Ordering::Relaxed);
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        tracing::warn!(
+            hash,
+            "host ray tracing: a program that picks structures from the view heap is dispatched while no heap slot \
+             shows a structure: a slot its records name holds no structure view of the layer's"
+        );
+    });
 }
 
 /// The slots showing a host top level and the empty one, and the [`H`] counts.
@@ -3165,9 +3272,7 @@ pub(crate) fn counters() -> Option<u64> {
 pub(crate) fn walks_bound(hash: &str) {
     count(hash, P_WALKS_BOUND);
     static SAID: Mutex<Vec<String>> = Mutex::new(Vec::new());
-    let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
-    if !said.iter().any(|h| h == hash) {
-        said.push(hash.to_owned());
+    if first_said(&SAID, hash) {
         tracing::warn!(hash, "host ray tracing: a program with query sites runs with its walks (its translation says why)");
     }
 }
@@ -3190,9 +3295,7 @@ pub(crate) fn walks_unbuilt(hash: &str) -> bool {
         dropped_unbuilt(hash, 0, "its walks of the console's structures, which nothing builds");
     } else {
         static SAID: Mutex<Vec<String>> = Mutex::new(Vec::new());
-        let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
-        if !said.iter().any(|h| h == hash) {
-            said.push(hash.to_owned());
+        if first_said(&SAID, hash) {
             tracing::warn!(
                 hash,
                 "host ray tracing: a program runs with its walks of the console's structures, which nothing builds"
@@ -8147,7 +8250,7 @@ mod cpu_overhaul_tests {
         // A concurrent show() retargets the slot before the final pass.
         heap_slots_mut().get_or_insert_with(Default::default).by_handle.insert(handle, (new_title, Some(shown(&new))));
         let mut held = smallvec::SmallVec::new();
-        let retired = slot_owners(&mut slots, epoch, &mut held);
+        let (retired, _) = slot_owners(&mut slots, epoch, &mut held);
         assert!(retired.iter().any(|s| s.handle == handle && s.title == old_title), "the earlier read is handed back");
         let slot = slots.iter().find(|s| s.handle == handle).unwrap();
         assert_eq!(slot.title, new_title);
@@ -8159,7 +8262,7 @@ mod cpu_overhaul_tests {
         // tests may move the epoch meanwhile: the outcome is checked, not the path).
         let (mut again, at) = slots_snapshot();
         held.clear();
-        drop(slot_owners(&mut again, at, &mut held));
+        drop(slot_owners(&mut again, at, &mut held).0);
         assert!(again.iter().any(|s| s.handle == handle && s.title == new_title));
         assert!(held.iter().any(|g| Arc::ptr_eq(g, &new)));
         drop((slots, again, held));

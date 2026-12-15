@@ -2378,6 +2378,18 @@ impl Shadow {
         Shadow::new_with_tracking(buffer, data, gpu, start, len, true)
     }
 
+    /// A host copy of `[start, start + len)` with no device behind it, for
+    /// tests of what is recorded about copies: its buffer is never called.
+    #[cfg(test)]
+    pub(crate) fn without_device(start: u64, len: u64) -> std::mem::ManuallyDrop<Arc<Shadow>> {
+        use windows::core::Interface;
+        // SAFETY: a pointer that is not null, which is all the type asks.
+        // Nothing calls through it: the test only compares and clones the
+        // `Arc`, and the count kept here never lets the copy drop.
+        let buffer = unsafe { ID3D12Resource::from_raw(std::ptr::dangling_mut::<usize>().cast()) };
+        std::mem::ManuallyDrop::new(Arc::new(Shadow::new_with_tracking(buffer, std::ptr::null_mut(), 0, start, len, false)))
+    }
+
     fn new_with_tracking(
         buffer: ID3D12Resource,
         data: *mut u8,

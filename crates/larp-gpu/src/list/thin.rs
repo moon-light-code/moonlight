@@ -618,7 +618,15 @@ impl PriorityMode {
 
 fn priority_mode() -> PriorityMode {
     static MODE: OnceLock<PriorityMode> = OnceLock::new();
-    *MODE.get_or_init(|| PriorityMode::parse(std::env::var("LARP_THIN_PRIORITY").ok().as_deref()))
+    *MODE.get_or_init(|| match std::env::var("LARP_THIN_PRIORITY").ok() {
+        Some(asked) => PriorityMode::parse(Some(&asked)),
+        // Under Wine every SetThreadPriority is a wineserver round trip, and
+        // Wine leaves the Linux scheduler's nice level alone unless it was
+        // given rights to change it: demand boosts cost server time on each
+        // blocked submission and buy no scheduling. Stay at NORMAL there.
+        None if crate::host::on_wine() => PriorityMode::Normal,
+        None => PriorityMode::Demand,
+    })
 }
 
 #[inline]
@@ -1323,6 +1331,15 @@ fn threads() -> usize {
     // (+2.20 FPS / +5.4%) because 10 translators oversubscribe 6 physical cores
     // alongside the Xbox title threads. Half logical cores (6 on 12T, 8 on 16T+)
     // keeps both title and translator threads off each other's cores.
+    //
+    // Under Wine the host adds threads of its own on top (vkd3d-proton's
+    // submission and fence threads, wineserver), so a third of the logical
+    // processors there: 4 on 6C/12T measured +3.7 median FPS, 10th
+    // percentile 36 -> 43 FPS and worst interval 13 -> 39 FPS against 6
+    // (Ryzen 5 7600X, RX 7900 XT, same scene).
+    if crate::host::on_wine() {
+        return (cpus / 3).clamp(2, 8);
+    }
     (cpus / 2).clamp(2, 8)
 }
 

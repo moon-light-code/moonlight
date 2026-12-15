@@ -1963,25 +1963,19 @@ pub(crate) extern "system" fn copy(
         return;
     };
     // Each range as (start, count); a null size array means one descriptor
-    // per range.
-    let ranges = |n: u32, starts: *const u64, sizes: *const u32| -> Vec<(u64, u32)> {
-        (0..n as usize)
-            .map(|i| {
-                // SAFETY: the title passes `n` starts and sizes (or null sizes).
-                unsafe {
-                    (
-                        *starts.add(i),
-                        if sizes.is_null() { 1 } else { *sizes.add(i) },
-                    )
-                }
-            })
-            .collect()
-    };
+    // per range. Read in place: no allocation on the title's thread.
+    fn ranges(n: u32, starts: *const u64, sizes: *const u32) -> impl Iterator<Item = (u64, u32)> {
+        (0..n as usize).map(move |i| {
+            // SAFETY: the title passes `n` starts and sizes (or null sizes),
+            // live for the length of its call.
+            unsafe { (*starts.add(i), if sizes.is_null() { 1 } else { *sizes.add(i) }) }
+        })
+    }
     if dst_starts.is_null() || src_starts.is_null() {
         return;
     }
     let src = ranges(src_ranges, src_starts, src_sizes);
-    let mut dst = ranges(dst_ranges, dst_starts, dst_sizes).into_iter();
+    let mut dst = ranges(dst_ranges, dst_starts, dst_sizes);
     let (mut to, mut room) = dst.next().unwrap_or((0, 0));
     for (mut from, mut left) in src {
         while left > 0 {

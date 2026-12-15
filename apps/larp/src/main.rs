@@ -247,6 +247,93 @@ enum Console {
     SeriesS,
 }
 
+/// Profile collection for PGO builds (`-Cprofile-generate` plus `--features pgo-dump`).
+///
+/// The test harness ends a run by killing the process, and the LLVM profile
+/// runtime writes its file only on a clean exit. This thread resets the
+/// counters once gameplay has started (so menus and shader compilation do not
+/// skew the profile) and writes the profile once, at a set time.
+#[cfg(feature = "pgo-dump")]
+mod pgo_dump {
+    use std::time::{Duration, Instant};
+
+    unsafe extern "C" {
+        fn __llvm_profile_reset_counters();
+        fn __llvm_profile_write_file() -> i32;
+        fn __llvm_profile_get_filename() -> *const std::ffi::c_char;
+    }
+
+    /// The file the profile runtime will write (after `%p` and friends).
+    fn filename() -> String {
+        // SAFETY: the runtime returns a NUL-terminated string it owns, or null.
+        unsafe {
+            let p = __llvm_profile_get_filename();
+            if p.is_null() {
+                return String::new();
+            }
+            std::ffi::CStr::from_ptr(p).to_string_lossy().into_owned()
+        }
+    }
+
+    fn secs(name: &str, default: u64) -> u64 {
+        std::env::var(name)
+            .ok()
+            .and_then(|v| v.trim().parse().ok())
+            .unwrap_or(default)
+    }
+
+    pub fn spawn() {
+        let reset_at = secs("LARP_PGO_RESET_AT_SECS", 240);
+        let asked_dump_at = secs("LARP_PGO_DUMP_AT_SECS", 690);
+        if asked_dump_at <= reset_at {
+            tracing::warn!(
+                reset_at,
+                dump_at = asked_dump_at,
+                "pgo: LARP_PGO_DUMP_AT_SECS must be later than LARP_PGO_RESET_AT_SECS; \
+                 the profile would hold almost no data"
+            );
+        }
+        let dump_at = asked_dump_at.max(reset_at);
+        let start = Instant::now();
+        tracing::info!(reset_at, dump_at, "pgo: profile dump armed");
+        let spawned = std::thread::Builder::new()
+            .name("larp-pgo-dump".into())
+            .spawn(move || {
+                let wait_until = |t: u64| {
+                    let at = start + Duration::from_secs(t);
+                    if let Some(d) = at.checked_duration_since(Instant::now()) {
+                        std::thread::sleep(d);
+                    }
+                };
+                wait_until(reset_at);
+                // SAFETY: provided by the profiler runtime that
+                // `-Cprofile-generate` links in; safe to call at any time.
+                unsafe { __llvm_profile_reset_counters() };
+                tracing::info!("pgo: counters reset");
+                wait_until(dump_at);
+                // Written once only: a merging (`%m`) profile file would count
+                // repeated writes of the same counters more than once.
+                // SAFETY: as above.
+                let rc = unsafe { __llvm_profile_write_file() };
+                let file = filename();
+                if rc == 0 {
+                    tracing::info!(file, "pgo: profile written");
+                } else {
+                    let os = std::io::Error::last_os_error();
+                    // Can this process create a file there at all?
+                    let probe = format!("{file}.probe");
+                    let made = std::fs::write(&probe, b"probe").map(|()| "ok".to_owned());
+                    let probe_result = made.unwrap_or_else(|e| e.to_string());
+                    tracing::error!(rc, file, %os, probe, probe_result, "pgo: profile write failed");
+                    let _ = std::fs::remove_file(&probe);
+                }
+            });
+        if let Err(e) = spawned {
+            tracing::error!(%e, "pgo: cannot start the dump thread");
+        }
+    }
+}
+
 fn main() -> Result<()> {
     #[cfg(windows)]
     tune_allocator();
@@ -269,6 +356,8 @@ fn main() -> Result<()> {
     std::hint::black_box("VODKA-CPU:x86-64-v3;");
     // Logs the whole marker so link-time optimisation cannot drop its text.
     tracing::info!(build = std::hint::black_box(BUILD_ID), "vodka build");
+    #[cfg(feature = "pgo-dump")]
+    pgo_dump::spawn();
     larp_tracy::thread_name("larp-main");
     larp_tracy::wait_for_profiler();
     let cli = Cli::parse();

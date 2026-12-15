@@ -30,15 +30,30 @@ const SIXTIETH: Duration = Duration::from_micros(16_667);
 /// Windows `sleep()` timer overshoot (~0.5–1.5 ms) for smooth 30/40/60 FPS cap
 /// frame pacing.
 const SPIN_MARGIN: Duration = Duration::from_micros(1500);
+/// The spin tail under Wine: [`crate::host::short_sleep`] is an in-process
+/// `NtDelayExecution` there and overshoots by tens of microseconds, so a
+/// 1.5 ms spin would burn about a tenth of a core per frame at a 60 cap.
+const WINE_SPIN_MARGIN: Duration = Duration::from_micros(250);
+
+/// The spin tail for this host (`LARP_FRAME_SPIN_US` overrides it).
+fn spin_margin() -> Duration {
+    static MARGIN: std::sync::OnceLock<Duration> = std::sync::OnceLock::new();
+    *MARGIN.get_or_init(|| {
+        if let Some(us) = std::env::var("LARP_FRAME_SPIN_US").ok().and_then(|v| v.trim().parse::<u64>().ok()) {
+            return Duration::from_micros(us.min(5_000));
+        }
+        if crate::host::on_wine() { WINE_SPIN_MARGIN } else { SPIN_MARGIN }
+    })
+}
 
 /// Splits a wait duration into `(coarse_sleep, spin_tail)`: sleeps up to
-/// [`SPIN_MARGIN`] before the deadline and spins the remaining tail.
-fn sleep_spin_split(wait: Duration) -> (Duration, Duration) {
+/// `margin` before the deadline and spins the remaining tail.
+fn sleep_spin_split(wait: Duration, margin: Duration) -> (Duration, Duration) {
     if wait.is_zero() {
         return (Duration::ZERO, Duration::ZERO);
     }
-    if wait > SPIN_MARGIN {
-        (wait - SPIN_MARGIN, SPIN_MARGIN)
+    if wait > margin {
+        (wait - margin, margin)
     } else {
         (Duration::ZERO, wait)
     }
@@ -53,9 +68,9 @@ fn sleep_then_spin(wait: Duration) {
     let Some(deadline) = Instant::now().checked_add(wait) else {
         return;
     };
-    let (coarse, _) = sleep_spin_split(wait);
+    let (coarse, _) = sleep_spin_split(wait, spin_margin());
     if !coarse.is_zero() {
-        std::thread::sleep(coarse);
+        crate::host::short_sleep(coarse);
     }
     while Instant::now() < deadline {
         std::hint::spin_loop();
@@ -350,21 +365,21 @@ mod tests {
 
     #[test]
     fn sleep_spin_split_keeps_zero_overhead_and_caps_spin_tail_at_1500us() {
-        assert_eq!(sleep_spin_split(Duration::ZERO), (Duration::ZERO, Duration::ZERO));
+        assert_eq!(sleep_spin_split(Duration::ZERO, SPIN_MARGIN), (Duration::ZERO, Duration::ZERO));
         assert_eq!(
-            sleep_spin_split(Duration::from_micros(500)),
+            sleep_spin_split(Duration::from_micros(500), SPIN_MARGIN),
             (Duration::ZERO, Duration::from_micros(500))
         );
         assert_eq!(
-            sleep_spin_split(Duration::from_micros(1500)),
+            sleep_spin_split(Duration::from_micros(1500), SPIN_MARGIN),
             (Duration::ZERO, Duration::from_micros(1500))
         );
         assert_eq!(
-            sleep_spin_split(Duration::from_micros(1501)),
+            sleep_spin_split(Duration::from_micros(1501), SPIN_MARGIN),
             (Duration::from_micros(1), Duration::from_micros(1500))
         );
         assert_eq!(
-            sleep_spin_split(SIXTIETH),
+            sleep_spin_split(SIXTIETH, SPIN_MARGIN),
             (Duration::from_micros(16_667 - 1500), Duration::from_micros(1500))
         );
 

@@ -134,6 +134,19 @@ pub(crate) enum C {
     TimedOutsideFirstUs,
     /// Timing run: commands past a list's timestamps (not timed).
     UntimedCommands,
+    /// Steps of the lists submitted (`crate::host`'s `Step`), walked by
+    /// the submission's checks and its copies.
+    Steps,
+    /// Refreshes asked while recording that widened a step already pushed
+    /// for their copy instead of pushing one (`Deferred::refresh`), and the
+    /// bytes they asked.
+    Coalesced,
+    CoalescedBytes,
+    /// Title copies deferred while recording (`HostList::defer_copy`) that
+    /// ended the list's refreshes and moved its `refresh_epoch` (they write
+    /// title memory a refresh read), and those that left them standing.
+    CopyEpochEnded,
+    CopyEpochKept,
 }
 const COUNTERS: usize = 80;
 static COUNT: [AtomicU64; COUNTERS] = [const { AtomicU64::new(0) }; COUNTERS];
@@ -1169,7 +1182,9 @@ pub(crate) fn log(frames: f64) {
         "copies per frame: {:.1} submissions; {:.0} title copies {:.1} MB; {:.0} refreshes {:.1} MB, \
          {:.0} skipped {:.1} MB; {:.0} runs {:.1} ms; {:.0} queries {:.2} ms, moves {:.2} ms, \
          {:.2} MB unmapped; {:.0} page faults; {:.0} watches {:.2} ms, {:.1} MB checked, {:.1} MB \
-         unchanged; {:.1} fallbacks; {:.0} guard faults",
+         unchanged; {:.1} fallbacks; {:.0} guard faults; {:.0} steps submitted, {:.0} refresh asks \
+         coalesced into earlier steps ({:.1} MB asked); {:.0} recorded title copies ended a list's \
+         refreshes, {:.0} left them standing",
         c[C::Submissions as usize],
         c[C::Copies as usize],
         mb(c[C::CopyBytes as usize]),
@@ -1190,6 +1205,11 @@ pub(crate) fn log(frames: f64) {
         mb(c[C::Unchanged as usize]),
         c[C::Fallbacks as usize],
         c[C::GuardFaults as usize],
+        c[C::Steps as usize],
+        c[C::Coalesced as usize],
+        mb(c[C::CoalescedBytes as usize]),
+        c[C::CopyEpochEnded as usize],
+        c[C::CopyEpochKept as usize],
     );
     tracing::debug!(
         "recording per frame ({frames:.0} frames): {:.0} list calls {:.1} ms (all recording \

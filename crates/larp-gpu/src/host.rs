@@ -4714,9 +4714,24 @@ struct Deferred {
     /// What else the list's commands need alive until it has run: a DLSS
     /// feature it evaluated (`crate::dlss`).
     held: Vec<Box<dyn std::any::Any + Send>>,
-    /// Buffer ranges refreshed since the last title copy (host copy,
-    /// address, bytes): refreshing them again would find the same bytes.
+    /// Buffer ranges refreshed since the last title copy that wrote one of
+    /// them (host copy, address, bytes): refreshing them again would find
+    /// the same bytes.
     refreshed: FastSet<(usize, usize, usize)>,
+    /// The title memory of `refreshed`'s ranges and of the fills since
+    /// ([`HostList::defer_fill`]), as `[from, to)` in order,
+    /// those that meet joined: a title copy that writes none of it leaves
+    /// `refreshed` (and the list's `refresh_epoch`, with the caches of
+    /// `crate::draw` keyed on it) standing ([`HostList::defer_copy`]).
+    /// Emptied with `refreshed`.
+    asked: Vec<(usize, usize)>,
+    /// Where in `copies` each host copy's latest `Step::Refresh` (key: the
+    /// copy's pointer) and `Step::Exact` (key: the pointer with bit 0 set)
+    /// are, since `refreshed` was last emptied, a `Step::Copy` was pushed
+    /// or a `Step::GpuWrite` of that copy: an ask whose range meets that
+    /// step's widens it instead of pushing another step
+    /// ([`Deferred::refresh`]). Emptied with `refreshed`.
+    latest: FastMap<usize, usize>,
     /// Textures the list has used ([`HostList::first_use`]).
     textures: FastSet<usize>,
     /// Bottom-of-pipe writes, done once the list has run: address, what,
@@ -4766,6 +4781,78 @@ struct Deferred {
     ends_at_write: bool,
 }
 
+/// The bytes apart two plain refreshes of one host copy may lie and still
+/// be joined into one step ([`Deferred::refresh`]), or `None` with the
+/// joining off: `LARP_REFRESH_COALESCE=0` (for A/B runs), and with
+/// `LARP_ASK_WHY=1`, which keeps every ask apart (diagnostics).
+/// `LARP_REFRESH_GAP=<bytes>` sets the gap (default 0: only ranges that
+/// overlap or touch). Bytes in a gap are refreshed at submission either
+/// way (the copy's span in `Batch`), but the checks of submissions sent
+/// ahead take a wider step as a wider read.
+fn coalesce_gap() -> Option<usize> {
+    static GAP: std::sync::OnceLock<Option<usize>> = std::sync::OnceLock::new();
+    *GAP.get_or_init(|| {
+        let off = std::env::var_os("LARP_REFRESH_COALESCE").is_some_and(|v| v == "0");
+        #[cfg(feature = "diagnostics")]
+        let off = off || crate::askwhy::on();
+        let gap = std::env::var("LARP_REFRESH_GAP").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(0);
+        if off {
+            tracing::debug!("refreshes of a host copy kept one step per ask (coalescing off)");
+            None
+        } else {
+            tracing::debug!("refreshes of a host copy coalesced into one step where their ranges meet (gap {gap} bytes)");
+            Some(gap)
+        }
+    })
+}
+
+/// Whether a title copy ends a list's refreshes only when it writes title
+/// memory one of them read ([`Deferred::copy_pushed`]); `LARP_COPY_EPOCH_RANGES=0`
+/// ends them at every copy, as before (for A/B runs).
+fn copy_epoch_ranges() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = !std::env::var_os("LARP_COPY_EPOCH_RANGES").is_some_and(|v| v == "0");
+        if on {
+            tracing::debug!("title copies end a list's refreshes only where they write what one read");
+        } else {
+            tracing::debug!("title copies end a list's refreshes at every copy (ranges off)");
+        }
+        on
+    })
+}
+
+/// Joins `[from, to)` into `ranges` (in order, those that meet joined, as
+/// [`touches`] reads them). A range at or after the last one, the usual
+/// case for rings and for title addresses asked in order, takes no search.
+fn join_range(ranges: &mut Vec<(usize, usize)>, from: usize, to: usize) {
+    if from >= to {
+        return;
+    }
+    if let Some(last) = ranges.last_mut()
+        && from >= last.0
+    {
+        if from <= last.1 {
+            last.1 = last.1.max(to);
+            return;
+        }
+        ranges.push((from, to));
+        return;
+    }
+    if ranges.is_empty() {
+        ranges.push((from, to));
+        return;
+    }
+    let first = ranges.partition_point(|&(_, b)| b < from);
+    let after = first + ranges[first..].partition_point(|&(a, _)| a <= to);
+    if first == after {
+        ranges.insert(first, (from, to));
+    } else {
+        ranges[first] = (from.min(ranges[first].0), to.max(ranges[after - 1].1));
+        ranges.drain(first + 1..after);
+    }
+}
+
 /// Batched handle for deferring multiple buffer refreshes / owned holds under one
 /// [`HostList::deferred`] lock acquisition.
 pub(crate) struct DeferredRefreshBatch<'a> {
@@ -4777,11 +4864,7 @@ impl DeferredRefreshBatch<'_> {
     #[inline]
     pub(crate) fn refresh(&mut self, shadow: &std::sync::Arc<crate::shadow::Shadow>, address: u64, len: u64, ask: Ask) {
         let len = len.min(shadow.left(address)) as usize;
-        let address = address as usize;
-        let key = (std::sync::Arc::as_ptr(shadow) as usize, address, len);
-        if self.deferred.refreshed.insert(key) {
-            self.deferred.copies.push(Step::Refresh(shadow.clone(), address, len, ask));
-        }
+        self.deferred.refresh(shadow, address as usize, len, ask, false);
     }
 
     #[inline]
@@ -4822,20 +4905,99 @@ impl Deferred {
 }
 
 impl Deferred {
-    fn note_gpu_write(&mut self, address: usize, len: usize) {
-        let end = address.saturating_add(len);
-        if address >= end {
+    /// `refreshed` is emptied (a title copy or work that may write title
+    /// memory was pushed): the steps after it start anew.
+    fn refreshes_end(&mut self) {
+        self.refreshed.clear();
+        self.asked.clear();
+        self.latest.clear();
+    }
+
+    /// A title copy into `[dst, dst + len)` was pushed: whether it ended
+    /// `refreshed` (it writes title memory a refresh since the last end
+    /// read, or ranges are not kept: [`copy_epoch_ranges`]). Either way
+    /// `latest` ends: a refresh asked after the copy must not widen a step
+    /// done before it.
+    fn copy_pushed(&mut self, dst: usize, len: usize) -> bool {
+        if !copy_epoch_ranges() || touches(&self.asked, dst, dst.saturating_add(len)) {
+            self.refreshes_end();
+            true
+        } else {
+            self.latest.clear();
+            false
+        }
+    }
+
+    /// A `Step::GpuWrite` of `shadow` was pushed: the submission does the
+    /// copy's pending refreshes before it, so later asks of that copy start
+    /// a new step.
+    fn gpu_write_pushed(&mut self, shadow: &std::sync::Arc<crate::shadow::Shadow>) {
+        if !self.latest.is_empty() {
+            let copy = std::sync::Arc::as_ptr(shadow) as usize;
+            self.latest.remove(&copy);
+            self.latest.remove(&(copy | 1));
+        }
+    }
+
+    /// A plain refresh (`exact` false: `Step::Refresh`) or an exact one
+    /// (`Step::Exact`) of `len` bytes at `address` of `shadow`, once per
+    /// range until `refreshed` is emptied.
+    ///
+    /// Coalesced: when the range meets that of the copy's latest step of
+    /// the same kind (overlaps or touches; a plain one also within
+    /// [`coalesce_gap`] bytes), that step is widened to cover both instead
+    /// of a new step being pushed. Constant rings move the address every
+    /// draw, so the dedup key above almost never repeats, and each draw's
+    /// root views pushed a step with a clone of the copy (an atomic on a
+    /// line the translators share), walked again by every check at
+    /// submission. The submission does the same work either way: its
+    /// `Batch` already gathers every plain refresh of a copy into one span
+    /// and joins the exact ranges (`Shadow::take_exact`), and it does them
+    /// before a `Step::Copy` or `Step::Run` (which end `latest` here) and
+    /// before a `Step::GpuWrite` of the copy (which ends the copy's
+    /// entries, [`HostList::defer_gpu_write`]). With an exact refresh only
+    /// ranges that meet are joined: the gap would be copied whole with
+    /// nothing asked of the guards.
+    #[inline]
+    fn refresh(&mut self, shadow: &std::sync::Arc<crate::shadow::Shadow>, address: usize, len: usize, ask: Ask, exact: bool) {
+        let copy = std::sync::Arc::as_ptr(shadow) as usize;
+        // Apart from a plain refresh of the same range.
+        let key = (copy, address, if exact { len | 1 << 63 } else { len });
+        if !self.refreshed.insert(key) {
             return;
         }
-        let ranges = &mut self.gpu_writes;
-        let first = ranges.partition_point(|&(_, b)| b < address);
-        let after = first + ranges[first..].partition_point(|&(a, _)| a <= end);
-        if first == after {
-            ranges.insert(first, (address, end));
-        } else {
-            ranges[first] = (address.min(ranges[first].0), end.max(ranges[after - 1].1));
-            ranges.drain(first + 1..after);
+        if copy_epoch_ranges() {
+            join_range(&mut self.asked, address, address.saturating_add(len));
         }
+        let slot = copy | usize::from(exact);
+        if let Some(gap) = coalesce_gap()
+            && let Some(&at) = self.latest.get(&slot)
+            && let Some(Step::Refresh(_, from, bytes, _) | Step::Exact(_, from, bytes, _)) = self.copies.get_mut(at)
+        {
+            let gap = if exact { 0 } else { gap };
+            let (a, b) = (*from, *from + *bytes);
+            let end = address + len;
+            if address <= b.saturating_add(gap) && a <= end.saturating_add(gap) {
+                let (lo, hi) = (a.min(address), b.max(end));
+                (*from, *bytes) = (lo, hi - lo);
+                #[cfg(feature = "diagnostics")]
+                {
+                    crate::copystat::add(crate::copystat::C::Coalesced, 1);
+                    crate::copystat::add(crate::copystat::C::CoalescedBytes, len as u64);
+                }
+                return;
+            }
+        }
+        self.latest.insert(slot, self.copies.len());
+        self.copies.push(if exact {
+            Step::Exact(shadow.clone(), address, len, ask)
+        } else {
+            Step::Refresh(shadow.clone(), address, len, ask)
+        });
+    }
+
+    fn note_gpu_write(&mut self, address: usize, len: usize) {
+        join_range(&mut self.gpu_writes, address, address.saturating_add(len));
     }
 
     /// What dropping it and taking a new one did, keeping the containers'
@@ -4852,6 +5014,8 @@ impl Deferred {
             copies_held,
             held,
             refreshed,
+            asked,
+            latest,
             textures,
             writes,
             backs,
@@ -4880,6 +5044,8 @@ impl Deferred {
         copies_held.reuse();
         held.reuse();
         refreshed.reuse();
+        asked.reuse();
+        latest.reuse();
         textures.reuse();
         writes.reuse();
         backs.reuse();
@@ -13439,16 +13605,32 @@ impl HostList {
     ///
     /// Each copy is done at submission through the kernel, which reports a
     /// page that is not there instead of faulting (`copy_mapped`), tells
-    /// the write watch and the guards, and ends the refreshes gathered so
-    /// far: a call into the kernel for some 480 bytes, 14,042 times a frame
+    /// the write watch and the guards, and may end the refreshes gathered
+    /// so far: a call into the kernel for some 480 bytes, 14,042 times a frame
     /// in one run (6.8 MB; "moves 19 ms" with the refreshes' own reads).
+    ///
+    /// The refreshes gathered so far end (and `refresh_epoch` moves, with
+    /// the caches `crate::draw` keys on it) only when the copy writes title
+    /// memory one of them read ([`Deferred::copy_pushed`]): a copy into
+    /// memory no draw of this list has read yet leaves every refresh asked
+    /// reading what it would read after the copy, and every view made on it
+    /// standing. Ending them at each copy cost the list most of its caching
+    /// when copies come between draws.
     pub(crate) fn defer_copy(&self, dst: *mut u8, src: *const u8, len: usize, from: StepFrom) {
         let mut deferred = self.deferred();
         deferred
             .copies
             .push(Step::Copy(dst as usize, src as usize, len, from));
-        deferred.refreshed.clear();
-        self.refresh_epoch.fetch_add(1, Ordering::Relaxed);
+        let ended = deferred.copy_pushed(dst as usize, len);
+        if ended {
+            self.refresh_epoch.fetch_add(1, Ordering::Relaxed);
+        }
+        drop(deferred);
+        #[cfg(feature = "diagnostics")]
+        crate::copystat::add(
+            if ended { crate::copystat::C::CopyEpochEnded } else { crate::copystat::C::CopyEpochKept },
+            1,
+        );
     }
 
     /// `len` bytes of the host copy `shadow` from title
@@ -13625,10 +13807,19 @@ impl HostList {
     /// constant view whose source is in the transient pool:
     /// `crate::fillclose`.)
     pub(crate) fn defer_fill(&self, dst: *mut u8, src: *const u8, len: usize, from: StepFrom) {
+        let title = src as usize;
         // A piece's address is not memory: its system copy is read
         // (`crate::pieces`).
         let src = crate::pieces::readable(src as u64, len as u64, crate::pieces::Reader::Fill) as *const u8;
         let mut deferred = self.deferred();
+        // `crate::draw` keeps the filled upload memory on `refresh_epoch`
+        // (`cbv_gpu_cache`, `fed_srv_pad_cache`): a title copy over the title
+        // bytes read here must move the epoch, as it does over a refresh's
+        // ([`Deferred::copy_pushed`]), or a later draw binds what the fill
+        // read before the copy.
+        if copy_epoch_ranges() {
+            join_range(&mut deferred.asked, title, title.saturating_add(len));
+        }
         if deferred.at_close.hold(dst as usize, src as usize, len, from) {
             return;
         }
@@ -13660,13 +13851,7 @@ impl HostList {
         len: usize,
         ask: Ask,
     ) {
-        let mut deferred = self.deferred();
-        let key = (std::sync::Arc::as_ptr(shadow) as usize, address, len);
-        if deferred.refreshed.insert(key) {
-            deferred
-                .copies
-                .push(Step::Refresh(shadow.clone(), address, len, ask));
-        }
+        self.deferred().refresh(shadow, address, len, ask, false);
     }
 
     /// Runs `f` with a [`DeferredRefreshBatch`] holding `self`'s deferred lock once.
@@ -13687,12 +13872,7 @@ impl HostList {
         len: usize,
         ask: Ask,
     ) {
-        let mut deferred = self.deferred();
-        // Apart from a plain refresh of the same range.
-        let key = (std::sync::Arc::as_ptr(shadow) as usize, address, len | 1 << 63);
-        if deferred.refreshed.insert(key) {
-            deferred.copies.push(Step::Exact(shadow.clone(), address, len, ask));
-        }
+        self.deferred().refresh(shadow, address, len, ask, true);
     }
 
     /// Shaders of the list write `[address, address + len)` of a buffer's
@@ -13705,6 +13885,7 @@ impl HostList {
     ) {
         let mut deferred = self.deferred();
         deferred.copies.push(Step::GpuWrite(shadow.clone(), address, len));
+        deferred.gpu_write_pushed(shadow);
         deferred.note_gpu_write(address, len);
         self.mark_dirty(DIRTY_GPU_WRITES);
     }
@@ -14273,7 +14454,7 @@ impl HostList {
     pub(crate) fn defer(&self, work: impl Fn() + Send + 'static) {
         let mut deferred = self.deferred();
         deferred.copies.push(Step::Run(Box::new(work)));
-        deferred.refreshed.clear();
+        deferred.refreshes_end();
         self.refresh_epoch.fetch_add(1, Ordering::Relaxed);
     }
 
@@ -14302,6 +14483,8 @@ impl HostList {
         crate::texlevels::submitted(std::ptr::from_ref(self) as usize, started());
         {
             let mut deferred = self.deferred();
+            #[cfg(feature = "diagnostics")]
+            add(C::Steps, deferred.copies.len() as u64);
             // Fills held for a close that did not come; with the check,
             // those done at the close against their sources now.
             deferred.at_close.run(false);
@@ -15149,8 +15332,39 @@ unsafe extern "system" {
     ) -> i32;
 }
 
+#[link(name = "ntdll", kind = "raw-dylib")]
+unsafe extern "system" {
+    /// `(alertable, interval)`: a negative interval is relative, in 100 ns units.
+    fn NtDelayExecution(alertable: u8, interval: *const i64) -> i32;
+}
+
+/// A short, non-alertable sleep for polling loops and frame pacing.
+///
+/// On Windows this is [`std::thread::sleep`]. Under Wine, `std`'s sleep
+/// creates, sets, waits on and closes a high-resolution waitable timer on
+/// every call: four wineserver round trips, through the one server thread
+/// that also serves the title's own synchronisation. A non-alertable
+/// `NtDelayExecution` stays inside the process under Wine (a plain
+/// `select`/`nanosleep` timeout), and is precise to tens of microseconds.
+pub fn short_sleep(wait: std::time::Duration) {
+    if wait.is_zero() {
+        return;
+    }
+    if !on_wine() {
+        std::thread::sleep(wait);
+        return;
+    }
+    // Round up so a sleep never ends early; clamp what does not fit.
+    let ticks = wait.as_nanos().div_ceil(100).min(i64::MAX as u128) as i64;
+    let interval = -ticks;
+    // SAFETY: `interval` lives across the call; non-alertable, so no APC runs.
+    unsafe {
+        NtDelayExecution(0, &interval);
+    }
+}
+
 /// Whether we run under Wine (ntdll exports `wine_get_version`).
-pub(crate) fn on_wine() -> bool {
+pub fn on_wine() -> bool {
     static WINE: OnceLock<bool> = OnceLock::new();
     *WINE.get_or_init(|| {
         use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleA, GetProcAddress};
@@ -19513,6 +19727,111 @@ mod removal_report_tests {
         assert_eq!(deferred.gpu_writes, [(8, 48), (usize::MAX - 8, usize::MAX)]);
         deferred.clear();
         assert!(deferred.gpu_writes.is_empty());
+    }
+
+    #[test]
+    fn title_copies_end_refreshes_only_over_what_they_read() {
+        if !copy_epoch_ranges() {
+            return;
+        }
+        let mut deferred = Deferred::default();
+        // As `Deferred::refresh` notes them, rings asked in order among them.
+        for (address, end) in [(0x1000, 0x1100), (0x1100, 0x1200), (0x3000, 0x3040), (0x2000, 0x2100)] {
+            deferred.refreshed.insert((1, address, end - address));
+            join_range(&mut deferred.asked, address, end);
+        }
+        assert_eq!(deferred.asked, [(0x1000, 0x1200), (0x2000, 0x2100), (0x3000, 0x3040)]);
+        deferred.latest.insert(1, 0);
+        // Beside what was read (touching is not writing it): refreshes stand,
+        // `latest` ends.
+        assert!(!deferred.copy_pushed(0x1200, 0x100));
+        assert!(!deferred.copy_pushed(0x0f00, 0x100));
+        assert!(!deferred.copy_pushed(0x2100, 0xf00));
+        assert!(!deferred.copy_pushed(0x2000, 0));
+        assert_eq!(deferred.refreshed.len(), 4);
+        assert!(deferred.latest.is_empty());
+        // Over one byte of it: all end.
+        assert!(deferred.copy_pushed(0x303f, 0x10));
+        assert!(deferred.refreshed.is_empty() && deferred.asked.is_empty());
+        // Nothing read since: a copy anywhere leaves them standing.
+        assert!(!deferred.copy_pushed(0x303f, 0x10));
+    }
+
+    /// The refresh steps of `deferred`: whether exact, address, bytes.
+    fn refresh_steps(deferred: &Deferred) -> Vec<(bool, usize, usize)> {
+        let step = |s: &Step| match s {
+            Step::Refresh(_, at, len, _) => Some((false, *at, *len)),
+            Step::Exact(_, at, len, _) => Some((true, *at, *len)),
+            _ => None,
+        };
+        deferred.copies.iter().filter_map(step).collect()
+    }
+
+    #[test]
+    fn refreshes_of_a_copy_widen_its_latest_step_where_they_meet() {
+        if coalesce_gap() != Some(0) {
+            return;
+        }
+        let copy = crate::shadow::Shadow::without_device(0x1000, 0x1000);
+        let ask = Ask::sizeless(crate::askwhy::Who::RootSrv);
+        let mut deferred = Deferred::default();
+        deferred.refresh(&copy, 0x1100, 0x100, ask, false);
+        // Touching after, overlapping before, inside.
+        deferred.refresh(&copy, 0x1200, 0x40, ask, false);
+        deferred.refresh(&copy, 0x10c0, 0x80, ask, false);
+        deferred.refresh(&copy, 0x1180, 0x10, ask, false);
+        assert_eq!(refresh_steps(&deferred), [(false, 0x10c0, 0x180)]);
+        // An exact one keeps steps of its own, and so does a range apart,
+        // which is then the latest.
+        deferred.refresh(&copy, 0x1100, 0x100, ask, true);
+        deferred.refresh(&copy, 0x1400, 0x40, ask, false);
+        deferred.refresh(&copy, 0x1440, 0x40, ask, false);
+        deferred.refresh(&copy, 0x1200, 0x20, ask, true);
+        assert_eq!(refresh_steps(&deferred), [(false, 0x10c0, 0x180), (true, 0x1100, 0x120), (false, 0x1400, 0x80)]);
+        // Another copy of the same bytes is not joined.
+        let other = crate::shadow::Shadow::without_device(0x1000, 0x1000);
+        deferred.refresh(&other, 0x1480, 0x40, ask, false);
+        assert_eq!(refresh_steps(&deferred).len(), 4);
+    }
+
+    #[test]
+    fn refreshes_do_not_widen_a_step_before_a_copy_or_gpu_write() {
+        if coalesce_gap() != Some(0) || !copy_epoch_ranges() {
+            return;
+        }
+        let (copy, other) =
+            (crate::shadow::Shadow::without_device(0x1000, 0x1000), crate::shadow::Shadow::without_device(0x3000, 0x1000));
+        let ask = Ask::sizeless(crate::askwhy::Who::RootSrv);
+        let mut deferred = Deferred::default();
+        deferred.refresh(&copy, 0x1000, 0x100, ask, false);
+        // A title copy over bytes not asked yet: what was asked stands, and
+        // the bytes it wrote are asked in a step after it.
+        assert!(!deferred.copy_pushed(0x1100, 0x100));
+        deferred.refresh(&copy, 0x1000, 0x100, ask, false);
+        deferred.refresh(&copy, 0x1100, 0x100, ask, false);
+        assert_eq!(refresh_steps(&deferred), [(false, 0x1000, 0x100), (false, 0x1100, 0x100)]);
+        // Over bytes asked: they are asked again, after it.
+        assert!(deferred.copy_pushed(0x1080, 0x10));
+        deferred.refresh(&copy, 0x1000, 0x100, ask, false);
+        assert_eq!(refresh_steps(&deferred)[2..], [(false, 0x1000, 0x100)]);
+        // A shader write of the copy, after a plain and an exact refresh:
+        // both kinds start anew, another copy's latest step does not.
+        deferred.refresh(&copy, 0x1800, 0x40, ask, true);
+        deferred.refresh(&other, 0x3000, 0x40, ask, false);
+        deferred.gpu_write_pushed(&copy);
+        deferred.refresh(&copy, 0x1100, 0x40, ask, false);
+        deferred.refresh(&copy, 0x1840, 0x40, ask, true);
+        deferred.refresh(&other, 0x3040, 0x40, ask, false);
+        assert_eq!(
+            refresh_steps(&deferred)[2..],
+            [
+                (false, 0x1000, 0x100),
+                (true, 0x1800, 0x40),
+                (false, 0x3000, 0x80),
+                (false, 0x1100, 0x40),
+                (true, 0x1840, 0x40)
+            ]
+        );
     }
 
     #[cfg(windows)]
