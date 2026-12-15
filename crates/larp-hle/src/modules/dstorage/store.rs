@@ -155,10 +155,25 @@ impl Store {
             queue: Mutex::new(VecDeque::new()),
             wake: Condvar::new(),
             writing: AtomicBool::new(true),
-            full: AtomicBool::new(false),
+            full: AtomicBool::new(cap < HEADER + RECORD_HEAD as u64),
             pending: AtomicU64::new(0),
             dropped: AtomicU64::new(0),
             over_cap: AtomicU64::new(0),
+        }
+    }
+
+    // When even the fixed record header cannot fit, no queued decode
+    // can be appended. Keep the writer's file handles open for exclusion
+    // and continue serving existing hits. Serialize with delayed puts.
+    fn check_room(&self, end: u64) {
+        if self.cap.saturating_sub(end) < RECORD_HEAD as u64 {
+            let discarded = {
+                let mut queue = self.queue.lock().unwrap_or_else(|e| e.into_inner());
+                self.full.store(true, Relaxed);
+                std::mem::take(&mut *queue)
+            };
+            self.over_cap.fetch_add(discarded.len() as u64, Relaxed);
+            drop(discarded);
         }
     }
 
@@ -395,6 +410,7 @@ fn load(store: &Store, dir: &Path) -> std::io::Result<Files> {
     if data_len > data_end {
         data.set_len(data_end)?;
     }
+    store.check_room(data_end);
     let entries: usize = maps.iter().map(IndexMap::len).sum();
     store.entries.store(entries as u64, Relaxed);
     DATA_END.store(data_end, Relaxed);
@@ -554,6 +570,7 @@ fn append_batch(
 
     write_all_at(&files.index, index_buf, files.index_end)?;
     files.data_end = next_data_end;
+    store.check_room(files.data_end);
     files.index_end += index_buf.len() as u64;
     let stored_count = committed.len() as u64;
     // Only reorder the in-memory publication, after both writes succeed.
@@ -895,6 +912,10 @@ impl Wanted<'_> {
         if !store.writing.load(Acquire) {
             return;
         }
+        if store.full.load(Relaxed) {
+            store.over_cap.fetch_add(1, Relaxed);
+            return;
+        }
         let was_empty = queue.is_empty();
         queue.push_back(entry);
         drop(queue);
@@ -1062,6 +1083,48 @@ mod tests {
         wanted(4).put(delayed);
         assert!(store.queue.lock().unwrap().is_empty());
         assert_eq!(store.pending.load(Relaxed), 0);
+    }
+
+    #[test]
+    fn writer_admission_accounts_for_the_fixed_record_header() {
+        let store = Store::new(Path::new(""), 4096);
+        store.check_room(4096 - RECORD_HEAD as u64);
+        assert!(!store.full.load(Relaxed));
+        store.check_room(4096 - RECORD_HEAD as u64 + 1);
+        assert!(store.full.load(Relaxed));
+        assert!(Store::new(Path::new(""), 0).full.load(Relaxed));
+    }
+
+    #[test]
+    fn reopening_over_cap_releases_queued_payloads_and_still_serves_hits() {
+        let dir = TempDir::new("lowered-cap");
+        let file = fake_file("textures.rpf");
+        let entry = make_entry(&file, 0, &[7; 4096]);
+        let original = Store::new(&dir.0, 64 << 20);
+        let mut files = load(&original, &dir.0).unwrap();
+        assert!(matches!(
+            append_entry(&original, &mut files, &entry, &mut Vec::new()).unwrap(),
+            WriteOutcome::Stored
+        ));
+        let length = files.data_end;
+        drop(files);
+
+        static LOCAL: OnceLock<Store> = OnceLock::new();
+        let store = LOCAL.get_or_init(|| Store::new(&dir.0, length - 1));
+        let wanted = Wanted { key: entry.key, file: &file };
+        let other = || Wanted { key: fake_key(&file, 8192, 4), file: &file };
+        other().put(store.keep(&[1; 4]).unwrap());
+        let delayed = store.keep(&[2; 4]).unwrap();
+        let reopened = load(store, &dir.0).unwrap();
+        assert!(store.full.load(Relaxed));
+        assert_eq!(store.pending.load(Relaxed), 4);
+        other().put(delayed);
+        assert!(store.keep(&[3; 4]).is_none());
+        assert_eq!(store.pending.load(Relaxed), 0);
+        assert!(store.queue.lock().unwrap().is_empty());
+        assert_eq!(reopened.data.metadata().unwrap().len(), length);
+        assert_eq!(wanted.get_from(store).unwrap().bytes(), &[7; 4096]);
+        READER.with(|c| c.borrow_mut().open = None);
     }
 
     #[test]
@@ -1414,6 +1477,22 @@ mod tests {
             assert_eq!(batch.iter().map(|entry| entry.bytes.data.len()).collect::<Vec<_>>(), expected);
         }
         assert!(queue.is_empty());
+    }
+
+    #[test]
+    fn exact_fit_batch_closes_admission_before_another_decode() {
+        let dir = TempDir::new("batch-exact-fit");
+        let file = fake_file("batch.rpf");
+        let entry = make_entry(&file, 0x100, &[7; 4096]);
+        let cap = HEADER + (RECORD_HEAD + entry.path.len() + entry.bytes.data.len()) as u64;
+        static EXACT: OnceLock<Store> = OnceLock::new();
+        let store = EXACT.get_or_init(|| Store::new(&dir.0, cap));
+        let mut files = load(store, &dir.0).unwrap();
+        assert!(!store.full.load(Relaxed));
+        append_batch(store, &mut files, &[entry], &mut Vec::new(), &mut Vec::new()).unwrap();
+        assert_eq!(files.data_end, cap);
+        assert!(store.full.load(Relaxed));
+        assert!(store.keep(&[1; 4]).is_none());
     }
 
     #[test]
