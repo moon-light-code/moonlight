@@ -785,6 +785,7 @@ export default {
   "Only when Upscaler is set to DLSS or Auto (FSR/XeSS handle sharpening).": "アップスケーラーが DLSS または「自動」の場合のみ (FSR/XeSS は独自にシャープ化します)。",
   "Only when Upscaler is set to DLSS or Auto.": "アップスケーラーが DLSS または「自動」の場合のみ。",
   "Only {0} GB free on the shader cache drive: keep at least 20 GB free.": "シェーダーキャッシュのドライブに {0} GB しか空きがありません。20 GB 以上の空きを確保してください。",
+  "Only {0} GB free on {1}, where your graphics driver may cache shaders. Keep at least 10 GB free.": "グラフィックスドライバーがシェーダーをキャッシュする可能性のある {1} の空き容量は {0} GB です。10 GB 以上の空き容量を確保してください。",
   "Open Graphics Settings": "グラフィックス設定を開く",
   "Open Logs Folder": "ログフォルダーを開く",
   "Open Runtimes": "ランタイムを開く",

@@ -427,6 +427,27 @@ function requiredMessages() {
   return [...required].filter(key => /[a-z]/i.test(key) && !brands.test(key))
 }
 
+test('PC Setup localizes low driver cache space alongside RAM and project cache details', async () => {
+  const warning = 'Only {0} GB free on {1}, where your graphics driver may cache shaders. Keep at least 10 GB free.'
+  const project = 'Only {0} GB free on the shader cache drive: keep at least 20 GB free.'
+  for (const code of ['en', ...languages]) {
+    await setLanguage(code, null)
+    if (code !== 'en') assert.notEqual(t(warning), warning, code)
+    for (const location of ['C:', '%LOCALAPPDATA%\\NVIDIA\\DXCache', '%LOCALAPPDATA%\\AMD\\DxcCache', '%LOCALAPPDATA%\\D3DSCache']) {
+      const source = warning.replace('{0}', '4').replace('{1}', location)
+      const translated = t(warning, '4', location)
+      assert.equal(backendText(source), translated, code)
+      for (const suffix of [project, '{0} GB free on the shader cache drive.']) {
+        assert.equal(
+          backendText('32 GB RAM. ' + source + ' ' + suffix.replace('{0}', '15')),
+          [t('{0} GB RAM.', '32'), translated, t(suffix, '15')].join(' '),
+          code,
+        )
+      }
+    }
+  }
+})
+
 test('startup recovery renders localized notices and opens only the relevant destination', async () => {
   const names = [
     'refineFailureNotice', 'setNotice', 'renderNotice', 'renderNoticeActions', 'runAction', 'normalizeTab', 'selectTab', 'refreshRuntimes', 'selectSettingsSection',

@@ -968,6 +968,7 @@ export default {
   "Only when Upscaler is set to DLSS or Auto (FSR/XeSS handle sharpening).": "Доступно для DLSS или режима «Авто». FSR и XeSS повышают резкость самостоятельно.",
   "Only when Upscaler is set to DLSS or Auto.": "Доступно, если выбрано DLSS или «Авто».",
   "Only {0} GB free on the shader cache drive: keep at least 20 GB free.": "На диске с кэшем шейдеров свободно только {0} ГБ. Освободите не менее 20 ГБ.",
+  "Only {0} GB free on {1}, where your graphics driver may cache shaders. Keep at least 10 GB free.": "На {1} свободно только {0} ГБ. Видеодрайвер может хранить здесь кэш шейдеров. Оставьте свободными не менее 10 ГБ.",
   "Open Folder": "Открыть папку",
   "Open Graphics Settings": "Открыть настройки графики",
   "Open LarpCity releases": "Открыть релизы LarpCity",

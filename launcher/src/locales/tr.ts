@@ -864,6 +864,7 @@ export default {
   "Only when Upscaler is set to DLSS or Auto (FSR/XeSS handle sharpening).": "Yalnızca çözünürlük yükseltici DLSS veya Otomatik olarak ayarlandığında kullanılabilir (FSR/XeSS keskinleştirmeyi kendisi yapar).",
   "Only when Upscaler is set to DLSS or Auto.": "Yalnızca çözünürlük yükseltici DLSS veya Otomatik olarak ayarlandığında kullanılabilir.",
   "Only {0} GB free on the shader cache drive: keep at least 20 GB free.": "Shader önbelleğinin bulunduğu sürücüde yalnızca {0} GB boş alan var. En az 20 GB boş alan bırakın.",
+  "Only {0} GB free on {1}, where your graphics driver may cache shaders. Keep at least 10 GB free.": "Grafik sürücüsünün shader önbelleği için kullanabileceği {1} konumunda yalnızca {0} GB boş alan var. En az 10 GB boş alan bırakın.",
   "Open Folder": "Klasörü aç",
   "Open Graphics Settings": "Grafik ayarlarını aç",
   "Open LarpCity releases": "LarpCity sürümlerini aç",
