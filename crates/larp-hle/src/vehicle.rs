@@ -393,6 +393,22 @@ pub(crate) fn in_world() -> bool {
     base != 0 && in_play(base)
 }
 
+/// Lets [`seat`], [`playing`] and [`is_cinematic_camera_active`] read the
+/// image at `base` for a reader that is not one of this module's options
+/// (`crate::fov`).
+///
+/// # Safety
+/// `base` is the mapped build 1.0.2.1 image.
+pub unsafe fn know_image(base: usize) {
+    BASE.store(base, Ordering::Release);
+}
+
+/// The title is in play: no front end, pause or map.
+pub fn playing() -> bool {
+    let base = BASE.load(Ordering::Acquire);
+    base != 0 && in_play(base)
+}
+
 /// Where the local player sits (`None` on foot, out of play, or unhooked).
 pub fn seat() -> Seat {
     static LAST: AtomicU8 = AtomicU8::new(0);
