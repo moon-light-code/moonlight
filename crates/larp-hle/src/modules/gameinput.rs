@@ -365,17 +365,21 @@ fn merged(pads: &[Option<PadState>]) -> PadState {
 }
 
 /// A pad with the keyboard's stand-in state on top: its buttons added, and
-/// a trigger or stick the keys drive taking the keys' value while held.
+/// a trigger or stick the keys drive taking the keys' value while held. The
+/// right stick is the mouse's too, which can hold a tiny value indefinitely
+/// (#2731), so there the stick pushed furthest wins, as a pair.
 fn with_keys(pad: PadState, keys: &PadState) -> PadState {
     let or = |pad: f32, key: f32| if key != 0.0 { key } else { pad };
+    let reach = |p: &PadState| p.right_x * p.right_x + p.right_y * p.right_y;
+    let right = if reach(keys) > reach(&pad) { keys } else { &pad };
     PadState {
         buttons: pad.buttons | keys.buttons,
         left_trigger: or(pad.left_trigger, keys.left_trigger),
         right_trigger: or(pad.right_trigger, keys.right_trigger),
         left_x: or(pad.left_x, keys.left_x),
         left_y: or(pad.left_y, keys.left_y),
-        right_x: or(pad.right_x, keys.right_x),
-        right_y: or(pad.right_y, keys.right_y),
+        right_x: right.right_x,
+        right_y: right.right_y,
     }
 }
 

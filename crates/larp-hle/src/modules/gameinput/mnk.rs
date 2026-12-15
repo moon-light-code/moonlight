@@ -3854,6 +3854,33 @@ mod tests {
         }
     }
 
+    /// #2731: the positional mouse stick holds its last value, so one mouse
+    /// count (a desk shaken by rumble) replaced the pad's right stick for as
+    /// long as the title kept the mouse on that stick.
+    #[test]
+    fn a_nudged_mouse_does_not_take_the_right_stick_from_a_pad() {
+        use super::super::with_keys;
+        let mut mouse = Mouse::default();
+        mouse.update_positional_stick([1, 1], 0.0015);
+        let typed = PadState { right_x: mouse.stick[0], right_y: mouse.stick[1], ..Default::default() };
+        assert!(typed.right_x != 0.0 && typed.right_y != 0.0);
+
+        let pushed = PadState { right_x: 0.9, right_y: -0.3, ..Default::default() };
+        let pad = with_keys(pushed, &typed);
+        assert_eq!((pad.right_x, pad.right_y), (0.9, -0.3));
+
+        // A pad at rest, even one that drifts, leaves the stick to the mouse.
+        mouse.update_positional_stick([6000, 0], 0.0015);
+        let typed = PadState { right_x: mouse.stick[0], right_y: mouse.stick[1], ..Default::default() };
+        let drift = PadState { right_x: -0.04, right_y: 0.03, ..Default::default() };
+        let pad = with_keys(drift, &typed);
+        assert_eq!((pad.right_x, pad.right_y), (typed.right_x, typed.right_y));
+        // Never one axis from each: that would turn the stick to a third angle.
+        let keys = PadState { right_x: 1.0, ..Default::default() };
+        let pad = with_keys(PadState { right_y: 0.5, ..Default::default() }, &keys);
+        assert_eq!((pad.right_x, pad.right_y), (1.0, 0.0));
+    }
+
     #[test]
     fn sprint_prompt_prefers_the_key_that_confirms_in_menus() {
         let a_keys = |b: &Bindings| {
