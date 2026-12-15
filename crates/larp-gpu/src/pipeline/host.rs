@@ -917,6 +917,55 @@ fn nvidia_lean_compute_guard(shaders: &[Arc<Shader>], host_nvidia: bool) -> bool
     host_nvidia && matches!(shaders, [cs] if cs.stage == "compute" && SUN_TILE_HASHES.contains(&cs.hash.as_str()))
 }
 
+/// Which stages of a pipeline run their translation with nothing promoted
+/// (`Shader::unpromoted_translated`): bit `i` for stage `i` of
+/// [`HostPipeline::build`]'s stages (the vertex or mesh stage first).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct LeanStages(u8);
+
+impl LeanStages {
+    const NONE: Self = Self(0);
+    const ALL: Self = Self(u8::MAX);
+
+    /// Whether stage `i` runs unpromoted.
+    fn of(self, i: usize) -> bool {
+        i < 8 && self.0 & (1 << i) != 0
+    }
+
+    fn any(self) -> bool {
+        self.0 != 0
+    }
+
+    /// What to build next when the root signature still passes 64 DWORDs
+    /// with `self`, `promoted[i]` saying whether stage `i`'s promoted
+    /// translation has promotions to give up: one such stage at a time
+    /// (the first stage first, so a pixel stage keeps its promoted program
+    /// where that is enough), then every stage. A mesh pipeline links its
+    /// stages' signatures together, so it goes to every stage at once
+    /// (#2674: one pipeline 2 DWORDs over lost the promotions of both).
+    fn next(self, promoted: &[bool], mesh: bool) -> Self {
+        let singles = promoted.iter().enumerate().filter(|&(i, &p)| p && i < 8).map(|(i, _)| Self(1 << i));
+        let candidates: Vec<Self> = if mesh || promoted.len() < 2 {
+            vec![Self::ALL]
+        } else {
+            singles.chain(std::iter::once(Self::ALL)).collect()
+        };
+        match candidates.iter().position(|&c| c == self) {
+            Some(at) => candidates.get(at + 1).copied().unwrap_or(Self::ALL),
+            None if self == Self::NONE => candidates[0],
+            None => Self::ALL,
+        }
+    }
+}
+
+/// The root-budget retry of [`HostPipeline::build`]: with the root signature
+/// over 64 DWORDs (`over_budget`) under `lean`, the stages to build lean
+/// next, or `None` when no stage has promotions left to give up.
+fn root_budget_retry(lean: LeanStages, promoted: &[bool], mesh: bool, over_budget: bool) -> Option<LeanStages> {
+    let reducible = promoted.iter().enumerate().any(|(i, &p)| p && !lean.of(i));
+    (over_budget && reducible).then(|| lean.next(promoted, mesh))
+}
+
 /// Retry only an invalid layout that still has promotions to remove.
 /// A lean build cannot take this path again.
 fn retry_lean(can_reduce: bool, error: &windows::core::Error) -> bool {
@@ -939,25 +988,25 @@ impl HostPipeline {
     /// state `g`, or for one compute shader. With `quad`, the quad mask
     /// variant of the graphics one (`super::quad_pipeline`).
     pub(crate) fn new(shaders: &[Arc<Shader>], g: Option<&GraphicsState>, quad: bool) -> Option<HostPipeline> {
-        let lean = nvidia_lean_compute_guard(shaders, larp_shader::emit::host_nvidia());
-        if lean {
+        let guarded = nvidia_lean_compute_guard(shaders, larp_shader::emit::host_nvidia());
+        if guarded {
             static LOGGED: std::sync::Once = std::sync::Once::new();
             LOGGED.call_once(|| {
                 tracing::info!(?shaders, "v0.7.3 NVIDIA sun-tile guard active: using unpromoted bindings");
             });
         }
-        Self::build(shaders, g, quad, false, lean)
+        Self::build(shaders, g, quad, false, if guarded { LeanStages::ALL } else { LeanStages::NONE })
     }
 
     /// With `fallback`, replaced stages run their translation instead; with
-    /// `lean`, every stage including a quad mask variant runs its translation with
-    /// nothing promoted.
+    /// `lean`, the stages it names (a quad mask variant included) run their
+    /// translation with nothing promoted.
     fn build(
         shaders: &[Arc<Shader>],
         g: Option<&GraphicsState>,
         quad: bool,
         fallback: bool,
-        lean: bool,
+        lean: LeanStages,
     ) -> Option<HostPipeline> {
         let _zone = larp_tracy::zone!("host pipeline", "{shaders:?}");
         // For the report when the host device is removed: what this thread
@@ -1016,22 +1065,25 @@ impl HostPipeline {
             }
         }
         let can_fallback = !fallback
-            && !lean
+            && !lean.any()
             && stages.iter().any(|&(s, _, q)| !q && s.translated().is_some_and(|t| t.replaced));
-        for &(s, _, quad) in &stages {
-            translation(s, quad, fallback, lean)?;
+        for (i, &(s, _, quad)) in stages.iter().enumerate() {
+            translation(s, quad, fallback, lean.of(i))?;
         }
-        let mut dxils: Vec<Option<Arc<[u8]>>> =
-            stages.iter().map(|&(s, _, quad)| s.dxil_bytes_for(quad, fallback, lean)).collect();
+        let mut dxils: Vec<Option<Arc<[u8]>>> = stages
+            .iter()
+            .enumerate()
+            .map(|(i, &(s, _, quad))| s.dxil_bytes_for(quad, fallback, lean.of(i)))
+            .collect();
         if dxils.iter().any(Option::is_none) {
             tracing::warn!(?shaders, "host pipeline: shader DXIL unavailable");
             return None;
         }
         if let Some(ms) = mesh.filter(|_| dxils.len() == 2) {
-            let original = translation(ms, false, fallback, lean)?;
+            let original = translation(ms, false, fallback, lean.of(0))?;
             if !original.replaced && !ms.container.is_empty() {
                 let linked = larp_shader::emit::link_mesh(
-                    &ms.container, dxils[0].as_deref()?, dxils[1].as_deref()?, lean,
+                    &ms.container, dxils[0].as_deref()?, dxils[1].as_deref()?, lean.of(0),
                 );
                 match linked {
                     Ok(None) => {}
@@ -1042,9 +1094,9 @@ impl HostPipeline {
                         }
                         dxils[0] = Some(Arc::from(bytes));
                         let (ps, _, masked) = stages[1];
-                        let pixel = translation(ps, masked, fallback, lean)?;
+                        let pixel = translation(ps, masked, fallback, lean.of(1))?;
                         if !pixel.replaced && !ps.container.is_empty() {
-                            let mut compact = larp_shader::emit::link_pixel(&ps.container, masked, lean)
+                            let mut compact = larp_shader::emit::link_pixel(&ps.container, masked, lean.of(1))
                                 .map_err(|e| tracing::warn!(?shaders, %e, "pixel signature link failed")).ok()?;
                             let bytes = std::mem::take(&mut compact.dxil);
                             if compact != pixel.host {
@@ -1066,7 +1118,8 @@ impl HostPipeline {
         let host = host()?;
         let any_stage_stores = stages
             .iter()
-            .any(|&(s, _, quad)| translation(s, quad, fallback, lean).is_none_or(|t| t.stores));
+            .enumerate()
+            .any(|(i, &(s, _, quad))| translation(s, quad, fallback, lean.of(i)).is_none_or(|t| t.stores));
         // System root SRVs bound to the same GPU VA in every stage (the heap's
         // shifts/strides tables and the title-memory directory): when both
         // stages of a graphics pipeline declare one, share a single root
@@ -1081,8 +1134,8 @@ impl HostPipeline {
             compute.is_none()
                 && stages.len() >= 2
                 && is_shared_sys_srv(slot)
-                && stages.iter().all(|&(s, _, q)| {
-                    translation(s, q, fallback, lean).is_some_and(|tr| tr.host.root_srvs.contains(&slot))
+                && stages.iter().enumerate().all(|(i, &(s, _, q))| {
+                    translation(s, q, fallback, lean.of(i)).is_some_and(|tr| tr.host.root_srvs.contains(&slot))
                 })
         };
         let mut shared_sys_srvs: Vec<(u8, u32)> = Vec::new();
@@ -1096,11 +1149,12 @@ impl HostPipeline {
         // Where the driver keeps the static samplers (`super::samplers`).
         let mut places: Vec<u8> = Vec::new();
         let mut bound = Vec::new();
-        for &(shader, visibility, quad) in &stages {
-            let translated = translation(shader, quad, fallback, lean)?;
+        for (i, &(shader, visibility, quad)) in stages.iter().enumerate() {
+            let stage_lean = lean.of(i);
+            let translated = translation(shader, quad, fallback, stage_lean)?;
             let t = &translated.host;
             let stage_fallback =
-                fallback && !quad && !lean && shader.translated().is_some_and(|t| t.replaced);
+                fallback && !quad && !stage_lean && shader.translated().is_some_and(|t| t.replaced);
             let mut stage = Stage {
                 shader: shader.clone(),
                 user_data: None,
@@ -1117,11 +1171,11 @@ impl HostPipeline {
                 walks_listed: !t.root_srvs.iter().any(|&s| larp_shader::emit::sites::is_rtas_slot(s))
                     && u64::from_str_radix(&shader.hash, 16).is_ok_and(larp_shader::emit::sites::listed),
                 heap_structures: !stage_fallback
-                    && !lean
+                    && !stage_lean
                     && crate::shader_replace::heap_structures(&shader.hash),
                 quad,
                 fallback: stage_fallback,
-                lean,
+                lean: stage_lean,
                 plan: translated.plan(),
             };
             let dwords = t.user_data_dwords();
@@ -1489,7 +1543,7 @@ impl HostPipeline {
             && mesh.is_none()
             && g.is_some_and(|g| g.topology.0 == RECTANGLES)
             && stages.first().is_some_and(|&(vs_shader, _, vs_quad)| {
-                let Some(vs_t) = translation(vs_shader, vs_quad, fallback, lean) else {
+                let Some(vs_t) = translation(vs_shader, vs_quad, fallback, lean.of(0)) else {
                     return false;
                 };
                 let ps_dxil = dxils.get(1).and_then(|o| o.as_deref());
@@ -1499,21 +1553,29 @@ impl HostPipeline {
             compute.is_none() && mesh.is_none() && !zero_gs_rect && g.is_some_and(|g| !g.inputs.is_empty());
         let flags = root_flags(compute.is_some(), mesh.is_some(), has_pixel, has_inputs, host.mesh_shaders());
         let root_dwords = root_param_dwords(&params);
-        let can_reduce = !lean && bound.iter().any(|stage| stage.translated().host.has_promotions());
+        let can_reduce = bound.iter().any(|stage| !stage.lean && stage.translated().host.has_promotions());
         if root_dwords > larp_shader::emit::ROOT_SIGNATURE_DWORDS
             && can_reduce
             && larp_shader::emit::root_budget_guard()
+            // Give up promotions one stage at a time before all of them.
+            && let promoted = stages
+                .iter()
+                .map(|&(s, _, q)| translation(s, q, fallback, false).is_some_and(|t| t.host.has_promotions()))
+                .collect::<Vec<bool>>()
+            && let Some(next) = root_budget_retry(lean, &promoted, mesh.is_some(), true)
         {
             static SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
             if !SAID.swap(true, std::sync::atomic::Ordering::Relaxed) {
                 tracing::warn!(
                     ?shaders,
                     root_dwords,
+                    ?lean,
+                    ?next,
                     "host root signature: its stages' parameters pass 64 DWORDs with promoted bindings, the pipeline \
-                     is made from the translations without them (said once)"
+                     is made again with the stages `next` names on their translations without them (said once)"
                 );
             }
-            return Self::build(shaders, g, quad, fallback, true);
+            return Self::build(shaders, g, quad, fallback, next);
         }
         if root_dwords > larp_shader::emit::ROOT_SIGNATURE_DWORDS {
             return refuse("root signature still exceeds 64 DWORDs", shaders);
@@ -1537,7 +1599,7 @@ impl HostPipeline {
                     samplers = samplers.len(),
                     "host root signature: retrying invalid layout without promotions"
                 );
-                return Self::build(shaders, g, quad, fallback, true);
+                return Self::build(shaders, g, quad, fallback, LeanStages::ALL);
             }
             Err(e) => {
                 tracing::warn!(
@@ -1545,7 +1607,7 @@ impl HostPipeline {
                     ?shaders,
                     root_dwords,
                     quad,
-                    lean,
+                    ?lean,
                     samplers = samplers.len(),
                     "host root signature: refused"
                 );
@@ -1564,7 +1626,7 @@ impl HostPipeline {
                 Self::build(shaders, g, quad, true, lean)
             } else if retry_lean(can_reduce, &error) {
                 tracing::warn!(%error, ?shaders, kind, root_dwords, quad, "host pipeline: retrying without promotions");
-                Self::build(shaders, g, quad, fallback, true)
+                Self::build(shaders, g, quad, fallback, LeanStages::ALL)
             } else {
                 tracing::warn!(%error, ?shaders, kind, "host pipeline: refused");
                 None
@@ -2357,6 +2419,67 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// #2674: a pipeline over 64 root DWORDs gives up one stage's promotions
+    /// at a time (the first stage first) before every stage's; a mesh
+    /// pipeline, whose stages are linked, all at once.
+    #[test]
+    fn root_budget_gives_up_one_stage_at_a_time() {
+        let (vs, ps) = (LeanStages(1), LeanStages(2));
+        let both = [true, true];
+        assert_eq!(LeanStages::NONE.next(&both, false), vs);
+        assert_eq!(vs.next(&both, false), ps);
+        assert_eq!(ps.next(&both, false), LeanStages::ALL);
+        assert_eq!(LeanStages::ALL.next(&both, false), LeanStages::ALL);
+        // Only the pixel stage has promotions: it alone, then all.
+        assert_eq!(LeanStages::NONE.next(&[false, true], false), ps);
+        assert_eq!(ps.next(&[false, true], false), LeanStages::ALL);
+        // Mesh pipelines and single stages: all at once, as before.
+        assert_eq!(LeanStages::NONE.next(&both, true), LeanStages::ALL);
+        assert_eq!(LeanStages::NONE.next(&[true], false), LeanStages::ALL);
+        assert!(vs.of(0) && !vs.of(1) && !ps.of(0) && ps.of(1));
+        assert!(LeanStages::ALL.of(2) && !LeanStages::NONE.any());
+    }
+
+    /// The retry chain `build` follows through `root_budget_retry`, with
+    /// `dwords` standing in for the root signature each build would make.
+    fn root_budget_chain(promoted: &[bool], mesh: bool, dwords: impl Fn(LeanStages) -> u32) -> Vec<LeanStages> {
+        let mut lean = LeanStages::NONE;
+        let mut tried = vec![lean];
+        while let Some(next) =
+            root_budget_retry(lean, promoted, mesh, dwords(lean) > larp_shader::emit::ROOT_SIGNATURE_DWORDS)
+        {
+            assert!(tried.len() < 8, "root budget retries must end: {tried:?}");
+            lean = next;
+            tried.push(lean);
+        }
+        tried
+    }
+
+    #[test]
+    fn root_budget_retry_stops_at_the_first_stage_set_that_fits() {
+        let max = larp_shader::emit::ROOT_SIGNATURE_DWORDS;
+        let (none, vs, ps, all) = (LeanStages::NONE, LeanStages(1), LeanStages(2), LeanStages::ALL);
+        // Each lean stage saves 2 DWORDs; the pipeline starts 2 over.
+        let cost = |l: LeanStages| max + 2 - 2 * (l.of(0) as u32) - 2 * (l.of(1) as u32);
+        // #2674: a mixed pipeline (only the vertex stage lean) is what fits.
+        assert_eq!(root_budget_chain(&[true, true], false, cost), [none, vs]);
+        // Losing the vertex stage's promotions is not enough: then the pixel's alone.
+        let pixel_heavy = |l: LeanStages| max + 3 - (l.of(0) as u32) - 4 * (l.of(1) as u32);
+        assert_eq!(root_budget_chain(&[true, true], false, pixel_heavy), [none, vs, ps]);
+        // Neither alone fits: every stage.
+        let both = |l: LeanStages| max + 3 - 2 * (l.of(0) as u32) - 2 * (l.of(1) as u32);
+        assert_eq!(root_budget_chain(&[true, true], false, both), [none, vs, ps, all]);
+        // Still over with everything lean: no further retry.
+        assert_eq!(root_budget_chain(&[true, true], false, |_| max + 9), [none, vs, ps, all]);
+        // Only the pixel stage has promotions: it alone, nothing left after it.
+        // Mesh pipelines: every stage at once, as before.
+        assert_eq!(root_budget_chain(&[false, true], false, |_| max + 9), [none, ps]);
+        assert_eq!(root_budget_chain(&[true, true], true, |_| max + 9), [none, all]);
+        // Within budget, or nothing promoted: built as is.
+        assert_eq!(root_budget_chain(&[true, true], false, |_| max), [none]);
+        assert_eq!(root_budget_chain(&[false, false], false, |_| max + 9), [none]);
     }
 
     #[test]
