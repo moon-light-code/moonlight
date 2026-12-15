@@ -2979,6 +2979,12 @@ fn worker_plan(
     }
 }
 
+// Native Windows reports both physical RAM and commit headroom. Keep the
+// existing opt-in on Wine and respect explicit settings on either host.
+fn recover_by_default(setting: Option<&std::ffi::OsStr>, wine: bool) -> bool {
+    setting.map_or(!wine, |value| value == "1")
+}
+
 /// `LARP_PIPELINE_WORKERS` (or `LARP_PRELOAD_THREADS` / `LARP_PRELOAD_CPU`:
 /// `low`, `medium`, `high`, `max`, or a number) overrides both counts.
 fn worker_count() -> WorkerPlan {
@@ -3000,7 +3006,7 @@ fn worker_count() -> WorkerPlan {
     let in_world = std::env::var("LARP_IN_WORLD_PIPELINE_WORKERS")
         .ok().and_then(|n| n.trim().parse::<usize>().ok());
     let recover = startup_active()
-        && std::env::var_os("LARP_PIPELINE_RECOVERY").is_some_and(|v| v == "1")
+        && recover_by_default(std::env::var_os("LARP_PIPELINE_RECOVERY").as_deref(), crate::host::on_wine())
         && !QUEUE.lock().unwrap_or_else(|e| e.into_inner()).reserves_retired;
     let plan = worker_plan(logical, ram_gib, asked, larp_shader::emit::host_is_amd(), avail_phys, in_world, recover);
     tracing::info!(
@@ -3044,13 +3050,16 @@ impl StartupRecovery {
 
     fn observe(&mut self, headroom: Option<u64>, now: Instant) {
         let Some(bytes) = headroom else {
+            self.slots = self.initial;
             self.healthy = None;
             return;
         };
-        // Drop speculative additions in the pressure band. BulkLimit
-        // still cuts the fitted pool to two or one immediately.
-        if bytes < RESUME_BYTES {
-            self.slots = self.initial;
+        // A reserve needs the same headroom to take another job as it did
+        // to start. Existing compiles finish. BulkLimit can still cut the
+        // initially fitted pool to two or one under pressure.
+        let affordable = (bytes / PHYS_PER_WORKER) as usize;
+        if affordable < self.slots {
+            self.slots = self.initial.max(affordable);
             self.healthy = None;
             return;
         }
@@ -4120,6 +4129,39 @@ mod tests {
             let (steady, held) = fit_to_free_ram((12, 16), Some(avail));
             assert!(held >= steady, "{avail}");
         }
+    }
+
+    #[test]
+    fn startup_reserves_default_to_native_windows_and_allow_opt_out() {
+        assert!(recover_by_default(None, false));
+        assert!(!recover_by_default(None, true));
+        for wine in [false, true] {
+            assert!(recover_by_default(Some("1".as_ref()), wine));
+            assert!(!recover_by_default(Some("0".as_ref()), wine));
+            assert!(!recover_by_default(Some("invalid".as_ref()), wine));
+        }
+    }
+
+    #[test]
+    fn startup_reserves_need_current_headroom_on_every_claim() {
+        let mut queue = Queue::new();
+        let pending = Arc::new(Pending::new(Vec::new(), None));
+        assert_eq!(queue.push(&pending, QUEUED), Some(true));
+        queue.finish_spawning(5, 8);
+        let room = 7 * PHYS_PER_WORKER;
+        for sample in [Some((room - 1, room)), Some((room, room - 1)), None] {
+            let r = queue.recovery.as_mut().unwrap();
+            r.slots = 7;
+            r.healthy = Some((Instant::now(), Instant::now()));
+            assert!(queue.pause_for_memory(6, || sample));
+            let r = queue.recovery.as_ref().unwrap();
+            assert_eq!(r.slots, if sample.is_some() { 6 } else { 5 });
+            assert!(r.healthy.is_none());
+            assert!(!queue.pause_for_memory(4, || sample));
+            // A single better sample must not immediately grant a slot.
+            assert!(queue.pause_for_memory(6, || Some((room, room))));
+        }
+        assert!(Arc::ptr_eq(&queue.pop(0).unwrap(), &pending));
     }
 
     #[test]
