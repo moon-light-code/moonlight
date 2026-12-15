@@ -95,6 +95,17 @@ test('search combines translated and source hints, keys, raw settings, and safel
   await setLanguage('en', null)
 })
 
+test('both DLSS 5 spellings find neural rendering and its resolution', () => {
+  for (const query of ['DLSS5', 'dlss5', 'DLSS 5']) {
+    for (const key of ['neural_rendering', 'neural_rendering_scale']) {
+      assert.ok(matchesTerms(searchAliases(key), searchTerms(query)), key + ' ' + query)
+    }
+  }
+  const scale = { label: 'Neural Rendering resolution' }
+  assert.ok(matchesTerms(searchAliases('neural_rendering_scale', scale), searchTerms('DLSS5 resolution')))
+  assert.ok(!matchesTerms(searchAliases('frame_generation'), searchTerms('DLSS5')))
+})
+
 test('binding row defaults exactly match Rust, with the non-editable enabled flag left untouched', () => {
   const defaults = bindings.split('impl Default for Bindings')[1].split('fn default_path')[0]
   const expected = Object.fromEntries([...defaults.matchAll(/\("(\w+)", &(\[[^\]]*\])\[\.\.\]\)/g)].map(m => [m[1], JSON.parse(m[2])]))
