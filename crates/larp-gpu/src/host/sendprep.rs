@@ -255,9 +255,15 @@ struct Prefix {
 
 impl Prefix {
     fn take(&mut self, summaries: &[Summary]) {
-        let writes = || summaries.iter().flat_map(|s| s.writes.iter().copied());
-        super::join_ranges(&mut self.written, writes().map(|(_, a, b)| (a, b)));
-        super::join_copy_ranges(&mut self.by_copy, writes());
+        self.take_including(summaries, std::iter::empty);
+    }
+
+    fn take_including<I>(&mut self, summaries: &[Summary], extra: impl FnOnce() -> I)
+    where
+        I: Iterator<Item = (usize, usize, usize)>,
+    {
+        let writes = summaries.iter().flat_map(|s| s.writes.iter().copied()).chain(extra());
+        super::join_writes(&mut self.written, &mut self.by_copy, writes);
         super::join_ranges(
             &mut self.read,
             summaries.iter().flat_map(|s| s.reads.iter().map(|&(_, a, b, _)| (a, b))),
@@ -354,6 +360,7 @@ fn plan(lists: &[This]) -> Plan {
 }
 
 fn plan_with(lists: &[This], threshold: u64) -> Plan {
+    let snapshot;
     let mut seen = super::FastSet::<This>::default();
     if lists.iter().copied().filter(|list| !list.is_null()).any(|list| !seen.insert(list)) {
         add(CUT_TWICE, 1);
@@ -363,11 +370,12 @@ fn plan_with(lists: &[This], threshold: u64) -> Plan {
     let counts: Vec<usize> = hosts.iter().map(Vec::len).collect();
     let (written, by_copy) = {
         let line = super::line();
-        (line.written.clone(), line.by_copy.clone())
+        snapshot = line.snapshot();
+        (snapshot.written.as_slice(), snapshot.by_copy.as_slice())
     };
     let mut textures = TextureWrites::new();
     let sums: Vec<Summary> = lists.iter().zip(&hosts).map(|(&list, hosts)| {
-        let mut summary = summary(hosts, Some((&written, &by_copy)), &mut textures);
+        let mut summary = summary(hosts, Some((written, by_copy)), &mut textures);
         // Keep setup syncs in the first group because they order the whole
         // submission behind earlier work on the other queue.
         summary.run |= crate::list::has_setup_sync(list);
@@ -681,20 +689,18 @@ pub(super) fn sent(sent: &super::Sent, runs: usize) {
             return;
         }
         // Check against this group's actual write ranges, including
-        // the card copies that preparation added.
+        // the card copies that preparation added. Join the planned and
+        // actual writes together once for each index.
         let mut p = Prefix::default();
-        p.take(&call.summaries[call.bounds[g]..end]);
-        let more: Vec<(usize, usize, usize)> = back
-            .iter()
-            .flat_map(|(s, r)| {
-                let o = std::sync::Arc::as_ptr(s) as usize;
-                r.iter().map(move |&(a, b)| (o, a, b))
-            })
-            .chain(backs.iter().map(|&(a, b)| (0, a, b)))
-            .chain(super::closed_in_line(closed))
-            .collect();
-        super::join_ranges(&mut p.written, more.iter().map(|&(_, a, b)| (a, b)));
-        super::join_copy_ranges(&mut p.by_copy, more);
+        p.take_including(&call.summaries[call.bounds[g]..end], || {
+            back.iter()
+                .flat_map(|(s, r)| {
+                    let o = std::sync::Arc::as_ptr(s) as usize;
+                    r.iter().map(move |&(a, b)| (o, a, b))
+                })
+                .chain(backs.iter().map(|&(a, b)| (0, a, b)))
+                .chain(super::closed_in_line(closed))
+        });
         if let Some(why) = rest_reason(&p, rest) {
             add(DEP_UNSENT, 1);
             said("sent_with_unsent_dependency", format_args!("group {g} of {}: {}", call.bounds.len() - 1, reason_name(why)));
@@ -769,6 +775,28 @@ fn say(d: &[u64; N], frames: f64, when: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pending_writes_keep_owner_boundaries_when_actual_ranges_extend_the_prefix() {
+        let mut prefix = Prefix::default();
+        prefix.take(&[Summary {
+            writes: vec![(3, 10, 20), (3, 20, 30), (8, 30, 30)],
+            ..Summary::default()
+        }]);
+        assert_eq!(prefix.written, [(10, 30)]);
+        assert!(!meets_other(&prefix, 3, 10, 30));
+        // A one-shot source models the actual writes added during preparation.
+        let actual = vec![(0, 25, 45), (9, 80, 90), (7, 42, 42)];
+        prefix.take_including(&[Summary {
+            writes: vec![(9, 90, 95)],
+            ..Summary::default()
+        }], || actual.into_iter());
+        prefix.take(&[Summary::default()]);
+        assert_eq!(prefix.written, [(10, 45), (80, 95)]);
+        assert_eq!(prefix.by_copy, [(0, 25, 45), (3, 10, 30), (9, 80, 95)]);
+        assert!(meets_other(&prefix, 3, 25, 26));
+        assert!(!meets_other(&prefix, 3, 24, 25));
+    }
 
     #[test]
     fn only_heavy_batches_are_split_at_title_list_boundaries() {

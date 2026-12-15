@@ -5237,6 +5237,21 @@ fn closed_in_line(closed: &[Closed]) -> impl Iterator<Item = (usize, usize, usiz
         .flat_map(|(_, ranges, from)| ranges.iter().map(move |&(a, b)| (std::sync::Arc::as_ptr(from) as usize, a, b)))
 }
 
+/// The same owner and address for both indices, on submit and after landing.
+fn flight_writes<'a>(
+    back: &'a [Declared],
+    backs: &'a [(usize, usize)],
+    closed: &'a [Closed],
+) -> impl Iterator<Item = (usize, usize, usize)> + 'a {
+    back.iter()
+        .flat_map(|(shadow, ranges)| {
+            let owner = std::sync::Arc::as_ptr(shadow) as usize;
+            ranges.iter().map(move |&(a, b)| (owner, a, b))
+        })
+        .chain(backs.iter().map(|&(a, b)| (0, a, b)))
+        .chain(closed_in_line(closed))
+}
+
 /// A landed flight's declared ranges released: each declared range of a
 /// copy once ([`crate::shadow::Shadow::copy_back_done`]), whether its
 /// shaders write it (`back`), its card copies do ([`Closed`]), or both.
@@ -5790,6 +5805,7 @@ enum Late {
     Signal(crate::fence::FenceRef, u64),
 }
 
+#[cfg_attr(test, derive(Default))]
 struct Line {
     line: Vec<Late>,
     /// The title memory the flights' shaders and read-backs may write
@@ -5841,6 +5857,39 @@ static LINE_MOVED: std::sync::Condvar = std::sync::Condvar::new();
 
 fn line() -> std::sync::MutexGuard<'static, Line> {
     LINE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Planning and dependency checks need an immutable view after releasing
+/// the line lock. Each call still copies the current ranges under that
+/// lock. Only the storage is reused, never a previous view of the line.
+struct WriteSnapshot {
+    written: Vec<(usize, usize)>,
+    by_copy: Vec<(usize, usize, usize)>,
+}
+
+thread_local! {
+    static WRITE_SCRATCH: std::cell::Cell<(Vec<(usize, usize)>, Vec<(usize, usize, usize)>)> =
+        const { std::cell::Cell::new((Vec::new(), Vec::new())) };
+}
+
+impl Drop for WriteSnapshot {
+    fn drop(&mut self) {
+        self.written.reuse();
+        self.by_copy.reuse();
+        let _ = WRITE_SCRATCH.try_with(|slot| {
+            slot.set((std::mem::take(&mut self.written), std::mem::take(&mut self.by_copy)));
+        });
+    }
+}
+
+impl Line {
+    fn snapshot(&self) -> WriteSnapshot {
+        // Taking the scratch leaves an empty pair for a nested query.
+        let (mut written, mut by_copy) = WRITE_SCRATCH.take();
+        written.extend_from_slice(&self.written);
+        by_copy.extend_from_slice(&self.by_copy);
+        WriteSnapshot { written, by_copy }
+    }
 }
 
 /// Why flights were settled ([`LATE_STATS`]' places from 2 on).
@@ -5927,10 +5976,7 @@ impl ReadSettle {
 
     fn begin(runs: &[&HostList]) -> Self {
         READ_SETTLES[1].fetch_add(Self::flying(), Ordering::Relaxed);
-        let (written, by_copy) = {
-            let line = line();
-            (line.written.clone(), line.by_copy.clone())
-        };
+        let snapshot = line().snapshot();
         let (mut before, mut total) = (None, 0u64);
         for list in runs {
             for step in &list.deferred().copies {
@@ -5939,7 +5985,7 @@ impl ReadSettle {
                     && blocked_by(&written, &by_copy, &[item], false).is_some()
                 {
                     before = Some(total);
-                    read_first(step, &written, &by_copy);
+                    read_first(step, &snapshot.written, &snapshot.by_copy);
                 }
                 total += 1;
             }
@@ -6004,23 +6050,12 @@ fn in_air_disjoint(from: usize, to: usize) -> bool {
     min >= max || to <= min || from >= max
 }
 
-/// The line's `written` and `by_copy` are these now.
+/// The line's `written` and `by_copy` are these now. The sorted union
+/// covers every owner, so the two endpoints give the complete bounds.
 fn in_air_changed(written: &[(usize, usize)], by_copy: &[(usize, usize, usize)]) {
+    let min = written.first().map_or(usize::MAX, |r| r.0);
+    let max = written.last().map_or(0, |r| r.1);
     let mut now = IN_AIR.write().unwrap_or_else(|e| e.into_inner());
-    let mut min = usize::MAX;
-    let mut max = 0usize;
-    for &(a, b) in written {
-        if a < b {
-            min = min.min(a);
-            max = max.max(b);
-        }
-    }
-    for &(_, a, b) in by_copy {
-        if a < b {
-            min = min.min(a);
-            max = max.max(b);
-        }
-    }
     let seq = IN_AIR_SEQ.load(Ordering::Relaxed);
     IN_AIR_SEQ.store(seq.wrapping_add(1), Ordering::Relaxed);
     std::sync::atomic::fence(Ordering::Release);
@@ -6817,6 +6852,26 @@ fn join_copy_ranges(
         }
     }
     ranges.truncate(kept);
+}
+
+/// Feed both retained indices directly. They are already joined on entry.
+/// Do not re-sort an existing prefix for a submission with no new writes.
+fn join_writes(
+    written: &mut Vec<(usize, usize)>,
+    by_copy: &mut Vec<(usize, usize, usize)>,
+    writes: impl IntoIterator<Item = (usize, usize, usize)>,
+) {
+    let before = written.len();
+    for (owner, a, b) in writes {
+        if a < b {
+            written.push((a, b));
+            by_copy.push((owner, a, b));
+        }
+    }
+    if written.len() != before {
+        join_ranges(written, []);
+        join_copy_ranges(by_copy, []);
+    }
 }
 
 /// Whether anything is in the air.
@@ -10489,26 +10544,12 @@ impl Host {
             written.clear();
             by_copy.clear();
             *lists = 0;
-            let mut ranges = Vec::new();
-            let mut copy_ranges = Vec::new();
-            for item in items.iter() {
-                if let Late::Run(flight) = item {
-                    *lists += flight.order.len().max(1);
-                    for (shadow, r) in &flight.back {
-                        let owner = std::sync::Arc::as_ptr(shadow) as usize;
-                        ranges.extend(r.iter().copied());
-                        copy_ranges.extend(r.iter().map(|&(a, b)| (owner, a, b)));
-                    }
-                    ranges.extend(flight.backs.iter().copied());
-                    copy_ranges.extend(flight.backs.iter().map(|&(a, b)| (0, a, b)));
-                    for (owner, a, b) in closed_in_line(&flight.closed) {
-                        ranges.push((a, b));
-                        copy_ranges.push((owner, a, b));
-                    }
-                }
-            }
-            join_ranges(written, ranges);
-            join_copy_ranges(by_copy, copy_ranges);
+            let pending = items.iter().filter_map(|item| {
+                let Late::Run(flight) = item else { return None };
+                *lists += flight.order.len().max(1);
+                Some(flight)
+            });
+            join_writes(written, by_copy, pending.flat_map(|f| flight_writes(&f.back, &f.backs, &f.closed)));
             in_air_changed(written, by_copy);
             *settling = false;
             // What queues hold is looked at by the helper thread (it takes
@@ -11097,25 +11138,7 @@ impl Host {
         let most = {
             let mut line = line();
             let Line { line: items, written, by_copy, lists: flying, .. } = &mut *line;
-            join_ranges(
-                written,
-                sent.back
-                    .iter()
-                    .flat_map(|(_, ranges)| ranges.iter().copied())
-                    .chain(sent.backs.iter().copied())
-                    .chain(closed_in_line(&sent.closed).map(|(_, a, b)| (a, b))),
-            );
-            join_copy_ranges(
-                by_copy,
-                sent.back
-                    .iter()
-                    .flat_map(|(shadow, ranges)| {
-                        let owner = std::sync::Arc::as_ptr(shadow) as usize;
-                        ranges.iter().map(move |&(a, b)| (owner, a, b))
-                    })
-                    .chain(sent.backs.iter().map(|&(a, b)| (0, a, b)))
-                    .chain(closed_in_line(&sent.closed)),
-            );
+            join_writes(written, by_copy, flight_writes(&sent.back, &sent.backs, &sent.closed));
             in_air_changed(written, by_copy);
             *flying += order.len();
             items.push(Late::Run(Flight {
@@ -11208,25 +11231,7 @@ impl Host {
         {
             let mut line = line();
             let Line { line: items, written, by_copy, lists: flying, .. } = &mut *line;
-            join_ranges(
-                written,
-                sent.back
-                    .iter()
-                    .flat_map(|(_, ranges)| ranges.iter().copied())
-                    .chain(sent.backs.iter().copied())
-                    .chain(closed_in_line(&sent.closed).map(|(_, a, b)| (a, b))),
-            );
-            join_copy_ranges(
-                by_copy,
-                sent.back
-                    .iter()
-                    .flat_map(|(shadow, ranges)| {
-                        let owner = std::sync::Arc::as_ptr(shadow) as usize;
-                        ranges.iter().map(move |&(a, b)| (owner, a, b))
-                    })
-                    .chain(sent.backs.iter().map(|&(a, b)| (0, a, b)))
-                    .chain(closed_in_line(&sent.closed)),
-            );
+            join_writes(written, by_copy, flight_writes(&sent.back, &sent.backs, &sent.closed));
             in_air_changed(written, by_copy);
             *flying += 1;
             items.push(Late::Run(Flight {
@@ -19167,6 +19172,55 @@ mod lazy_touch_and_submit_tests {
 
 #[cfg(test)]
 pub(crate) mod wait_test_support;
+
+#[cfg(test)]
+mod pending_write_tests {
+    use super::*;
+
+    #[test]
+    fn snapshots_keep_nested_queries_independent_and_recycle_only_bounded_storage() {
+        WRITE_SCRATCH.set((Vec::new(), Vec::new()));
+        let mut line = Line::default();
+        line.written.push((10, 20));
+        line.by_copy.push((3, 10, 20));
+        let outer = line.snapshot();
+        let buffers = (outer.written.as_ptr(), outer.by_copy.as_ptr());
+        line.written.clear();
+        line.by_copy.clear();
+        let nested = line.snapshot();
+        assert!(nested.written.is_empty() && nested.by_copy.is_empty());
+        drop(nested);
+        assert_eq!(outer.written, [(10, 20)]);
+        assert_eq!(outer.by_copy, [(3, 10, 20)]);
+        drop(outer);
+        let mut next = line.snapshot();
+        assert!(next.written.is_empty() && next.by_copy.is_empty());
+        assert_eq!((next.written.as_ptr(), next.by_copy.as_ptr()), buffers);
+        next.written.reserve(KEEP_BYTES / std::mem::size_of::<(usize, usize)>() + 1);
+        drop(next);
+        assert_eq!(line.snapshot().written.capacity(), 0);
+    }
+
+    #[test]
+    fn write_union_includes_every_owner_on_append_and_rebuild() {
+        let writes = [(4, 20, 40), (1, 10, 25), (1, 25, 30), (4, 39, 60), (0, 7, 7), (0, 5, 2)];
+        let mut written = Vec::with_capacity(16);
+        let mut by_copy = Vec::with_capacity(16);
+        let storage = (written.as_ptr(), by_copy.as_ptr());
+        for batch in writes.chunks(2) {
+            join_writes(&mut written, &mut by_copy, batch.iter().copied());
+        }
+        join_writes(&mut written, &mut by_copy, flight_writes(&[], &[(80, 90)], &[]));
+        assert_eq!(written, [(10, 60), (80, 90)]);
+        assert_eq!(by_copy, [(0, 80, 90), (1, 10, 30), (4, 20, 60)]);
+        written.clear();
+        by_copy.clear();
+        join_writes(&mut written, &mut by_copy, writes);
+        assert_eq!(written, [(10, 60)]);
+        assert_eq!(by_copy, [(1, 10, 30), (4, 20, 60)]);
+        assert_eq!(storage, (written.as_ptr(), by_copy.as_ptr()));
+    }
+}
 
 #[cfg(test)]
 mod in_air_seqlock_tests {
