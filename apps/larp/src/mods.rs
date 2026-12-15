@@ -17,6 +17,8 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
+use larp_gpu::overlay::mods::Count;
+
 /// Plugin hosts that load the `.asi` files beside them themselves.
 const ASI_HOSTS: &[&str] = &["vicehook.dll"];
 
@@ -50,6 +52,24 @@ fn load_library(path: &Path) -> Result<(), u32> {
     } else {
         Ok(())
     }
+}
+
+/// Whether the file at `path` is a loaded module of this process.
+#[cfg(windows)]
+fn is_loaded(path: &Path) -> bool {
+    use std::os::windows::ffi::OsStrExt;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetModuleHandleW(name: *const u16) -> *mut std::ffi::c_void;
+    }
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+    // SAFETY: a NUL-terminated UTF-16 path; the handle is only compared with null.
+    !unsafe { GetModuleHandleW(wide.as_ptr()) }.is_null()
+}
+
+#[cfg(not(windows))]
+fn is_loaded(_path: &Path) -> bool {
+    false
 }
 
 #[cfg(not(windows))]
@@ -199,12 +219,20 @@ fn unlisted_resolution() -> Option<(u32, u32)> {
     (!larp_game::settings::title_lists(w, h)).then_some((w, h))
 }
 
-/// Loads the `.dll` and `.asi` mods ([`mod_dirs`], [`load_folders`]), unless
-/// `LARP_NO_MODS=1`.
+/// Loads the `.dll` and `.asi` mods ([`load_native`]) and shows their count,
+/// and VISE's plugins' ([`vise_count`]), while the title loads
+/// ([`larp_gpu::overlay::mods`]).
 pub fn load_mods() {
+    larp_gpu::overlay::mods::show(vec![load_native(), vise_count()]);
+}
+
+/// Loads the `.dll` and `.asi` mods ([`mod_dirs`], [`load_folders`]), unless
+/// `LARP_NO_MODS=1`, and counts them.
+fn load_native() -> Count {
+    let mut count = Count { label: "Mods loaded", of: 0, loaded: Box::new(|| 0) };
     if std::env::var("LARP_NO_MODS").is_ok_and(|v| v.trim() == "1") {
         tracing::info!("mods: off (LARP_NO_MODS=1)");
-        return;
+        return count;
     }
     let folders: Vec<Vec<PathBuf>> = mod_dirs()
         .iter()
@@ -217,13 +245,18 @@ pub fn load_mods() {
                 .collect()
         })
         .collect();
+    let (mut loaded, mut failed) = (0, 0);
+    // Counted once their host has loaded them.
+    let mut left: Vec<PathBuf> = Vec::new();
     load_folders(folders, load_library, |event| match event {
         ModEvent::Loaded(dll) => {
+            loaded += 1;
             let name = file_stem(&dll);
             tracing::info!(mod_name = %name, path = %dll.display(), "mod loaded");
             eprintln!("Mod {name} loaded ({}).", dll.display());
         }
         ModEvent::Failed(dll, code) => {
+            failed += 1;
             let name = file_stem(&dll);
             tracing::warn!(mod_name = %name, path = %dll.display(), error = code, "mod failed to load");
             eprintln!("Mod {name} did not load (Windows error {code}): running without it.");
@@ -233,13 +266,56 @@ pub fn load_mods() {
             let host_file = host.file_name().unwrap_or_default().to_string_lossy();
             tracing::info!(mod_name = %name, path = %asi.display(), host = %host.display(), "mod left to its plugin host");
             eprintln!("Mod {name}: left to {host_file}, which loads the .asi files beside it.");
+            left.push(asi);
         }
     });
+    count.of = loaded + failed + left.len();
+    count.loaded = Box::new(move || loaded + left.iter().filter(|asi| is_loaded(asi)).count());
+    count
+}
+
+/// VISE's enabled plugins, when VISE is installed and on beside `vodka.exe`
+/// (`vise_core.dll` and the `xinput1_4.dll` proxy; the launcher switches it
+/// off by renaming the proxy): the `.asi` files in its plugin folder, counted
+/// once VISE has loaded them. `LARP_NO_MODS` does not turn VISE off. Its Luau
+/// scripts are not counted: they are not modules, so whether they ran is not
+/// known here.
+fn vise_count() -> Count {
+    let plugins: Vec<PathBuf> = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(Path::to_owned))
+        .filter(|dir| dir.join("vise_core.dll").is_file() && dir.join("xinput1_4.dll").is_file())
+        .and_then(|dir| {
+            let ini = std::fs::read_to_string(dir.join("vise.ini")).unwrap_or_default();
+            std::fs::read_dir(dir.join(vise_plugins_dir(&ini))).ok()
+        })
+        .map(|entries| entries.flatten().map(|e| e.path()).filter(|p| p.is_file() && has_ext(p, "asi")).collect())
+        .unwrap_or_default();
+    if !plugins.is_empty() {
+        tracing::info!(plugins = plugins.len(), "mods: VISE plugins found");
+    }
+    Count { label: "VISE plugins loaded", of: plugins.len(), loaded: Box::new(move || plugins.iter().filter(|p| is_loaded(p)).count()) }
+}
+
+/// VISE's plugin folder, relative to `vodka.exe`: `plugins_dir` in
+/// `vise.ini` (keys in any case, `;` and `#` comments, as VISE reads it),
+/// else `plugins`.
+fn vise_plugins_dir(ini: &str) -> &str {
+    let mut dir = "plugins";
+    for line in ini.trim_start_matches('\u{feff}').lines() {
+        let line = line.split([';', '#']).next().unwrap_or_default().trim_ascii();
+        if let Some((key, value)) = line.split_once('=')
+            && key.trim_ascii().eq_ignore_ascii_case("plugins_dir")
+        {
+            dir = value.trim_ascii();
+        }
+    }
+    dir
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{ModEvent, load_folders};
+    use super::{ModEvent, load_folders, vise_plugins_dir};
     use std::path::PathBuf;
 
     fn run(folders: Vec<Vec<&str>>, fail: &[&str]) -> Vec<ModEvent> {
@@ -281,5 +357,12 @@ mod tests {
             events,
             vec![ModEvent::Failed("m/ViceHook.dll".into(), 126), ModEvent::Loaded("m/x.asi".into())]
         );
+    }
+
+    #[test]
+    fn vise_plugin_folder_comes_from_its_ini() {
+        assert_eq!(vise_plugins_dir(""), "plugins");
+        assert_eq!(vise_plugins_dir("\u{feff}[core]\nPLUGINS_DIR = mods\\vise ; comment\n"), "mods\\vise");
+        assert_eq!(vise_plugins_dir("# plugins_dir = x\nscripts_dir = s\n"), "plugins");
     }
 }

@@ -107,7 +107,7 @@ The launcher's **PC Setup** page checks the usual causes of crashes and low fram
 
 Open **Mods** in the launcher and select **Open folder**. Copy trusted `.dll` or `.asi` files directly into the `mods` folder beside `vodka.exe`. Return to the launcher to refresh the list. Mods can access your files and run code on your PC.
 
-Close the game before switching mods on or off. The next launch uses the enabled files. Check **Console** for load errors. The optional extra folder is searched first. Duplicate names can be skipped, and ViceHook manages nearby ASI files.
+Close the game before switching mods on or off. The next launch uses the enabled files. Check **Console** for load errors. While the game loads, a panel at the bottom of the screen shows how many mods loaded (`Mods loaded 1 / 1`) and, with VISE on, how many of its plugins loaded (`VISE plugins loaded 3 / 3`); a file that failed counts only in the total. Luau scripts are not counted. The optional extra folder is searched first. Duplicate names can be skipped, and ViceHook manages nearby ASI files.
 
 **Native mods** and **VISE** are separate. Disabling native mods leaves VISE active. If VISE is installed, manage its loader, plugins and scripts in its own section. Luau scripts need `vise-luau.asi`. The launcher leaves conflicting files alone.
 

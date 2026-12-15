@@ -18,7 +18,8 @@ larp-loader.workspace = true
 larp-hle.workspace = true
 larp-shader = { workspace = true, features = ["host"] }
 larp-game.workspace = true
-# Only for the diagnostics build's counting allocator (`main.rs` `HEAP`).
+# The mod count's panel (`mods.rs`), and the diagnostics build's counting
+# allocator (`main.rs` `HEAP`).
 larp-gpu.workspace = true
 mimalloc.workspace = true
 anyhow.workspace = true
