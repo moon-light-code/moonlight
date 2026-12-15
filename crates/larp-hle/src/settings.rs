@@ -282,7 +282,8 @@ fn env(s: &Setting) -> Option<(String, f64)> {
             }
             _ => None,
         },
-        Target::FirstPersonFov | Target::NeuralRendering | Target::NeuralRenderingScale | Target::RainFix => None,
+        Target::FirstPersonFov | Target::NeuralRendering | Target::NeuralRenderingScale | Target::RainFix
+        | Target::SwapFaceButtons => None,
         Target::DrawScale => parse_scale_env(&text, 0.20, 1.50),
         Target::CrowdDensity | Target::TrafficDensity => parse_scale_env(&text, 0.0, 1.50),
         Target::PanelScale => parse_panel_scale_env(&text),
@@ -342,6 +343,7 @@ fn ours(target: Target, value: Option<f64>) {
         Target::CrowdDensity => crate::population::set_crowd(value.map(|v| v as f32)),
         Target::TrafficDensity => crate::population::set_traffic(value.map(|v| v as f32)),
         Target::RainFix => RAIN_FIX.store(value.map_or(0, |v| if v == 0.0 { 1 } else { 2 }), Ordering::Relaxed),
+        Target::SwapFaceButtons => crate::modules::gameinput::set_swap_face_buttons(value == Some(1.0)),
         Target::PanelScale => larp_gpu::overlay::ask_panel_scale((value.unwrap_or(1.0) * 100.0).round() as u32),
         Target::Field { .. } | Target::OutputSize { .. } | Target::DrawScale => {}
     }
@@ -373,6 +375,7 @@ fn ours_status(target: Target) -> String {
         | Target::ScreenEffect(_)
         | Target::DrawScale
         | Target::PanelScale
+        | Target::SwapFaceButtons
         | Target::Field { .. }
         | Target::OutputSize { .. } => String::new(),
     }
@@ -788,7 +791,8 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             | Target::CrowdDensity
             | Target::TrafficDensity
             | Target::PanelScale
-            | Target::RainFix => None,
+            | Target::RainFix
+            | Target::SwapFaceButtons => None,
         }
     }
 }
@@ -830,7 +834,8 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             | Target::CrowdDensity
             | Target::TrafficDensity
             | Target::PanelScale
-            | Target::RainFix => {}
+            | Target::RainFix
+            | Target::SwapFaceButtons => {}
         }
     }
 }

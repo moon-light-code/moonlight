@@ -568,6 +568,8 @@ export default {
   "Restores missing rain in free roam on build 1.0.2.1. Missions and cutscenes keep their own weather.": "1.0.2.1 sürümünde serbest dolaşımda yağmurun yağmaması sorununu giderir. Görevlerde ve ara sahnelerde hava durumu değişmez.",
   "Rain Fix override (F10)": "Yağmur ayarını geçersiz kıl (F10)",
   "Auto follows the launcher toggle. On or Off overrides it and is saved by F10.": "Otomatik mod başlatıcıdaki ayarı kullanır. F10 menüsünde Açık veya Kapalı seçilirse bu seçim kaydedilir ve öncelikli olur.",
+  "Swap A/B and X/Y": "A/B ve X/Y tuşlarını değiştir",
+  "For controllers with Nintendo button labels. PlayStation controllers are not affected.": "Tuş etiketleri Nintendo düzeninde olan kontrol cihazları içindir. PlayStation kontrol cihazlarını etkilemez.",
   "Dynamic Weather Fix (Experimental)": "Dinamik hava durumu düzeltmesi (deneysel)",
   "Dynamic changes color with the game.": "Dinamik modda renk oyuna göre değişir.",
   "Elapsed": "Geçen süre",

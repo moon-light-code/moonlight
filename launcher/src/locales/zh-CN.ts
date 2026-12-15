@@ -597,6 +597,8 @@ export default {
   "Restores missing rain in free roam on build 1.0.2.1. Missions and cutscenes keep their own weather.": "修复 1.0.2.1 版本中自由探索时本应下雨却没有雨的问题。任务和过场动画的天气保持不变。",
   "Rain Fix override (F10)": "覆盖降雨修复设置（F10）",
   "Auto follows the launcher toggle. On or Off overrides it and is saved by F10.": "选择“自动”时沿用启动器设置。在 F10 菜单中选择“开”或“关”会优先使用并保存该选项。",
+  "Swap A/B and X/Y": "互换 A/B 和 X/Y",
+  "For controllers with Nintendo button labels. PlayStation controllers are not affected.": "适用于采用 Nintendo 按键标识的控制器。不影响 PlayStation 控制器。",
   "Dynamic Weather Fix (Experimental)": "动态天气修复（实验性）",
   "Dynamic changes color with the game.": "选择「动态」后，灯条颜色会随游戏变化。",
   "Dynamic follows the game (police lights flash red and blue, as on PS5).": "「动态」会跟随游戏变化，例如像 PS5 版一样以红蓝交替闪烁模拟警灯。",

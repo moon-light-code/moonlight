@@ -602,6 +602,8 @@ export default {
   "Restores missing rain in free roam on build 1.0.2.1. Missions and cutscenes keep their own weather.": "빌드 1.0.2.1에서 자유 탐험 중 비가 내리지 않는 문제를 수정합니다. 임무와 컷신의 날씨는 그대로 유지됩니다.",
   "Rain Fix override (F10)": "비 효과 수정 설정 재정의 (F10)",
   "Auto follows the launcher toggle. On or Off overrides it and is saved by F10.": "자동은 런처 설정을 따릅니다. F10 메뉴에서 켜기 또는 끄기를 선택하면 해당 설정이 우선 적용되고 저장됩니다.",
+  "Swap A/B and X/Y": "A/B 및 X/Y 서로 바꾸기",
+  "For controllers with Nintendo button labels. PlayStation controllers are not affected.": "버튼 표기가 Nintendo 방식인 컨트롤러용입니다. PlayStation 컨트롤러에는 영향을 주지 않습니다.",
   "Dynamic Weather Fix (Experimental)": "동적 날씨 수정 (실험적)",
   "Dynamic changes color with the game.": "동적 모드에서는 게임 상황에 따라 색상이 바뀝니다.",
   "Dynamic follows the game (police lights flash red and blue, as on PS5).": "동적 모드는 게임 상황에 연동됩니다 (PS5처럼 경찰 추격 시 빨강/파랑 점멸).",

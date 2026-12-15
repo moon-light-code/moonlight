@@ -527,6 +527,8 @@ export default {
   "Restores missing rain in free roam on build 1.0.2.1. Missions and cutscenes keep their own weather.": "ビルド 1.0.2.1 のフリーロームで雨が降らない問題を修正します。ミッションやカットシーンの天候は変わりません。",
   "Rain Fix override (F10)": "雨の修正の上書き (F10)",
   "Auto follows the launcher toggle. On or Off overrides it and is saved by F10.": "「自動」ではランチャーの設定に従います。F10 メニューでオンまたはオフを選ぶと、その設定が優先され、保存されます。",
+  "Swap A/B and X/Y": "A/B と X/Y を入れ替え",
+  "For controllers with Nintendo button labels. PlayStation controllers are not affected.": "ボタン表記が Nintendo 配列のコントローラー向けです。PlayStation コントローラーには影響しません。",
   "Dynamic Weather Fix (Experimental)": "動的天候の修正 (試験的)",
   "Elapsed": "経過時間",
   "Ember": "エンバー",

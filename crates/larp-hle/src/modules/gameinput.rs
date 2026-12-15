@@ -22,7 +22,7 @@ use std::collections::VecDeque;
 use std::ffi::c_void;
 use std::ops::Deref;
 use std::ptr::NonNull;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Condvar, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::thread::ThreadId;
 use std::time::{Duration, Instant};
@@ -110,6 +110,40 @@ const FALLBACK_BUTTONS: [(u8, u32); 14] = [
     (b'F', LEFT_STICK),
     (b'H', RIGHT_STICK),
 ];
+
+/// `swap_face_buttons`: A with B and X with Y, for pads labelled as Nintendo's.
+static SWAP_FACE_BUTTONS: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn set_swap_face_buttons(on: bool) {
+    SWAP_FACE_BUTTONS.store(on, Ordering::Relaxed);
+}
+
+fn swap_face_buttons(buttons: u32) -> u32 {
+    (buttons & !(A | B | X | Y)) | (buttons & (A | X)) << 1 | (buttons & (B | Y)) >> 1
+}
+
+/// Which host slots swap their face buttons now. A slot follows the setting
+/// only while none of its four is down: the A that turns the option on in the
+/// F10 menu would otherwise become B on the next poll and close the menu.
+#[derive(Default)]
+struct FaceSwap([bool; PADS]);
+
+impl FaceSwap {
+    fn apply(&mut self, on: bool, pads: &mut [Option<PadState>; PADS], ps_slots: &[bool; PADS]) {
+        for ((active, pad), &playstation) in self.0.iter_mut().zip(pads).zip(ps_slots) {
+            let Some(pad) = pad else {
+                *active = on;
+                continue;
+            };
+            if pad.buttons & (A | B | X | Y) == 0 {
+                *active = on;
+            }
+            if *active && !playstation {
+                pad.buttons = swap_face_buttons(pad.buttons);
+            }
+        }
+    }
+}
 
 /// A gamepad reading: triggers 0 to 1, sticks -1 to 1 (up positive).
 #[repr(C)]
@@ -613,6 +647,116 @@ fn menu_input(
             larp_gpu::framewarp::record_stick(pad.right_x, pad.right_y);
         }
         (pad, keys)
+    }
+}
+
+#[test]
+fn face_buttons_swap_in_pairs_and_leave_the_rest_alone() {
+    for (from, to) in [(A, B), (B, A), (X, Y), (Y, X), (A | X, B | Y), (A | B, A | B), (0, 0)] {
+        assert_eq!(swap_face_buttons(from), to);
+        assert_eq!(swap_face_buttons(swap_face_buttons(from)), from);
+    }
+    let rest = !(A | B | X | Y);
+    assert_eq!(swap_face_buttons(rest), rest);
+}
+
+#[test]
+fn face_swap_waits_for_release_and_skips_playstation_pads() {
+    let mut swap = FaceSwap::default();
+    let mut poll = |on, buttons| {
+        let mut pads = [Some(PadState { buttons, left_x: 0.5, ..Default::default() }); PADS];
+        pads[3] = None;
+        let mut ps_slots = [false; PADS];
+        ps_slots[1] = true;
+        swap.apply(on, &mut pads, &ps_slots);
+        assert_eq!(pads[3], None);
+        assert_eq!(pads[0], pads[2]);
+        assert_eq!(pads[0].unwrap().left_x, 0.5);
+        assert_eq!(pads[1].unwrap().buttons, buttons, "a PlayStation pad keeps its layout");
+        pads[0].unwrap().buttons
+    };
+    assert_eq!(poll(false, A), A);
+    // Turned on with A held, as in the F10 menu: no B until A is let go.
+    assert_eq!(poll(true, A), A);
+    assert_eq!(poll(true, A | UP), A | UP);
+    assert_eq!(poll(true, UP), UP);
+    assert_eq!(poll(true, A), B);
+    assert_eq!(poll(true, X | LEFT_SHOULDER), Y | LEFT_SHOULDER);
+    // And off again with a button held: it ends as the button it began as.
+    assert_eq!(poll(false, X), Y);
+    assert_eq!(poll(false, 0), 0);
+    assert_eq!(poll(false, X), X);
+}
+
+#[test]
+fn the_saved_face_swap_reaches_the_readings_the_title_gets() {
+    use std::sync::Arc;
+
+    struct Pads(Arc<AtomicU32>);
+    impl Source for Pads {
+        fn pad(&mut self, slot: usize) -> Option<(PadState, u32)> {
+            (slot < 2).then(|| {
+                // Slot 1 is a PlayStation pad, at rest until bit 31 moves the press there.
+                let held = self.0.load(Ordering::Relaxed);
+                let buttons = if (held >> 31) as usize == slot { held & !(1 << 31) } else { 0 };
+                (PadState { buttons, ..Default::default() }, slot as u32)
+            })
+        }
+        fn pad_is_playstation(&self, slot: usize) -> bool {
+            slot == 1
+        }
+        fn keys(&mut self) -> Vec<KeyState> {
+            Vec::new()
+        }
+        fn rumbler(&self) -> Rumbler {
+            Box::new(|_, _| {})
+        }
+    }
+
+    // A poll reads live settings and the host's devices: give it a process of
+    // its own, with no PlayStation HID reads and no bindings file.
+    const CHILD: &str = "LARP_TEST_FACE_SWAP";
+    if std::env::var_os(CHILD).is_none() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", std::thread::current().name().unwrap(), "--nocapture"])
+            .env(CHILD, "1")
+            .env("LARP_DUALSENSE", "0")
+            .env("LARP_MNK", "0")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("1 passed;"),
+            "{stdout}{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
+
+    let held = Arc::new(AtomicU32::new(0));
+    let hub = Hub::new(Box::new(Pads(held.clone())));
+    let (mut auto, mut reports, mut swap) = (AutoHid::default(), Vec::new(), FaceSwap::default());
+    let mut press = |buttons| {
+        for buttons in [0, buttons] {
+            held.store(buttons, Ordering::Relaxed);
+            hub.poll(&mut auto, &mut reports, &mut swap);
+        }
+        match &hub.state().slots[PAD].history.back().unwrap().value {
+            Value::Pad(pad) => pad.buttons,
+            Value::Keys(_) => unreachable!(),
+        }
+    };
+    const PLAYSTATION: u32 = 1 << 31;
+    for (from, to) in [(A, B), (B, A), (X, Y), (Y, X), (UP | A, UP | B)] {
+        assert_eq!(press(from), from, "off by default");
+        // As saved by an earlier run.
+        let path = std::env::temp_dir().join(format!("larp-swap-{}.ini", std::process::id()));
+        std::fs::write(&path, "[picture]\nswap_face_buttons = on\n").unwrap();
+        crate::settings::load(path.clone());
+        std::fs::remove_file(path).unwrap();
+        assert_eq!(press(from), to);
+        assert_eq!(press(PLAYSTATION | from), from, "a PlayStation pad keeps its layout");
+        set_swap_face_buttons(false);
     }
 }
 
@@ -1683,13 +1827,14 @@ impl Hub {
         larp_gpu::queue::on_present(stats::presented);
         let mut auto = AutoHid::default();
         let mut reports = Vec::new();
-        hub.poll(&mut auto, &mut reports);
+        let mut swap = FaceSwap::default();
+        hub.poll(&mut auto, &mut reports, &mut swap);
         std::thread::spawn(move || {
             larp_tracy::thread_name("gameinput: poll");
             super::placement::title_thread();
             loop {
                 std::thread::sleep(POLL);
-                hub.poll(&mut auto, &mut reports);
+                hub.poll(&mut auto, &mut reports, &mut swap);
             }
         });
         std::thread::spawn(move || {
@@ -1732,25 +1877,28 @@ impl Hub {
     }
 
     /// Reads the host once; device callbacks run on the calling thread.
-    fn poll(&self, auto: &mut AutoHid, reports: &mut Vec<(u64, PadState)>) {
+    fn poll(&self, auto: &mut AutoHid, reports: &mut Vec<(u64, PadState)>, swap: &mut FaceSwap) {
         stats::poll_begins();
         let mode = playstation::mode();
-        let (mut pads, host_ids, ps_slots, keys, scripted, script_b) = {
+        let (sampled, mut pads, host_ids, ps_slots, keys, scripted, script_b) = {
             let asked = Instant::now();
             let mut source = lock(&self.source);
             let wait = asked.elapsed();
             let samples: [_; PADS] = std::array::from_fn(|slot| source.pad(slot));
-            let pads = samples.map(|sample| sample.map(|(pad, _)| pad));
+            let sampled = samples.map(|sample| sample.map(|(pad, _)| pad));
             let host_ids = samples.map(|sample| sample.map_or(0, |(_, id)| id));
             let ps_slots: [bool; PADS] = std::array::from_fn(|slot| source.pad_is_playstation(slot));
+            let mut pads = sampled;
+            swap.apply(SWAP_FACE_BUTTONS.load(Ordering::Relaxed), &mut pads, &ps_slots);
             let mut scripted = pads[0];
             let script_b = source.apply_script(&mut scripted);
             let typed = Instant::now();
             let keys = source.keys();
             stats::poll_host(wait, typed.elapsed());
-            (pads, host_ids, ps_slots, keys, scripted, script_b)
+            (sampled, pads, host_ids, ps_slots, keys, scripted, script_b)
         };
-        auto.sample_into(mode, &pads, &ps_slots, reports, playstation::pads_into);
+        // Matching HID presses with a remapper's copies needs the pads as read.
+        auto.sample_into(mode, &sampled, &ps_slots, reports, playstation::pads_into);
         {
             let mut targets = lock(&self.motor_targets);
             if mode == playstation::Mode::Native {
@@ -1760,7 +1908,7 @@ impl Hub {
                     tracing::info!(active, "native PlayStation input");
                 }
             }
-            auto.motor_targets(mode, &pads, reports, &mut targets);
+            auto.motor_targets(mode, &sampled, reports, &mut targets);
         }
         let activity = host_activity(&pads, &ps_slots);
         let physical_zero = pads[0];

@@ -593,6 +593,8 @@ export default {
   "Restores missing rain in free roam on build 1.0.2.1. Missions and cutscenes keep their own weather.": "Behebt fehlenden Regen im freien Spiel in Version 1.0.2.1. Das Wetter in Missionen und Zwischensequenzen bleibt unverändert.",
   "Rain Fix override (F10)": "Regenkorrektur überschreiben (F10)",
   "Auto follows the launcher toggle. On or Off overrides it and is saved by F10.": "„Automatisch“ übernimmt die Einstellung des Launchers. „Ein“ oder „Aus“ hat Vorrang und wird im F10-Menü gespeichert.",
+  "Swap A/B and X/Y": "A/B und X/Y tauschen",
+  "For controllers with Nintendo button labels. PlayStation controllers are not affected.": "Für Controller mit Nintendo-Tastenbeschriftung. PlayStation-Controller sind nicht betroffen.",
   "Dynamic Weather Fix (Experimental)": "Korrektur für dynamisches Wetter (experimentell)",
   "Dynamic changes color with the game.": "„Dynamisch“ passt die Farbe dem Spiel an.",
   "Elapsed": "Laufzeit",

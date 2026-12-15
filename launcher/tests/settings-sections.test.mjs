@@ -61,6 +61,12 @@ test('Game pairs the experimental rain toggle with its live F10 override', () =>
   assert.equal(regular.find(m => m[1] === 'rain_fix')[3], 'Now')
 })
 
+test('Controller holds the face button swap as a live title setting', () => {
+  const controller = settingsSections(definitions).find(s => s.id === 'controller')
+  assert.ok(controller.keys.includes('swap_face_buttons'))
+  assert.equal(regular.find(m => m[1] === 'swap_face_buttons')[3], 'Now')
+})
+
 test('percentage sliders round-trip all runtime choices, including irregular steps and 100% defaults', () => {
   assert.deepEqual([...percentageKeys].sort(), ['crowd_density', 'draw_scale', 'panel_scale', 'traffic_density'])
   for (const key of percentageKeys) {

@@ -634,6 +634,8 @@ export default {
   "Restores missing rain in free roam on build 1.0.2.1. Missions and cutscenes keep their own weather.": "Rétablit la pluie manquante en mode libre dans la version 1.0.2.1. Les missions et les cinématiques conservent leur propre météo.",
   "Rain Fix override (F10)": "Priorité du réglage de pluie (F10)",
   "Auto follows the launcher toggle. On or Off overrides it and is saved by F10.": "Le mode auto suit le réglage du lanceur. Le choix Activé ou Désactivé dans le menu F10 est prioritaire et mémorisé.",
+  "Swap A/B and X/Y": "Inverser A/B et X/Y",
+  "For controllers with Nintendo button labels. PlayStation controllers are not affected.": "Pour les manettes dont les boutons suivent la disposition Nintendo. Les manettes PlayStation ne sont pas concernées.",
   "Dynamic Weather Fix (Experimental)": "Correctif météo dynamique (Expérimental)",
   "Dynamic changes color with the game.": "En mode « Dynamique », la couleur change au fil du jeu.",
   "Dynamic follows the game (police lights flash red and blue, as on PS5).": "Dynamique suit le jeu (les gyrophares de police clignotent en rouge et bleu, comme sur PS5).",
