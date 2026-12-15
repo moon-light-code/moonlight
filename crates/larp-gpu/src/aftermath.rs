@@ -406,3 +406,27 @@ unsafe extern "C" fn on_description(add: AddDescription, _user: *mut c_void) {
     // callback returns, as it asks.
     unsafe { add(KEY_APPLICATION, c"larp".as_ptr()) };
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{ok, said};
+
+    #[test]
+    fn distinguishes_aftermath_successes_warnings_and_failures() {
+        assert!(ok(0));
+        assert!(ok(1), "positive SDK results are warnings, not failures");
+        assert!(!ok(0xBAD0_0001));
+        assert!(!ok(0xBAD0_0014));
+        assert!(!ok(0xBAD0_FFFF));
+    }
+
+    #[test]
+    fn names_known_nvidia_initialization_failures() {
+        assert_eq!(said(0xBAD0_0003), "not an NVIDIA card (result 0xbad00003)");
+        assert_eq!(
+            said(0xBAD0_0014),
+            "this D3D12 runtime is not supported (result 0xbad00014)"
+        );
+        assert_eq!(said(0xBAD0_0002), "result 0xbad00002");
+    }
+}
