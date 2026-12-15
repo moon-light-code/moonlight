@@ -44,6 +44,10 @@ To watch the opening videos, turn off **Settings → Game & Paths → Skip Intro
 
 **Go back to an older version** in **Settings → Game & Paths → Previous versions**. Select an eligible stable release from v0.4.15 onward, then confirm **Install and restart**. This changes the VODKA launcher and runtime together. Game files, saves and caches stay in place. Older launchers may ignore newer settings, so keep a copy of custom settings and shaders. Use **Check updates** to return to the latest release.
 
+### Exit to desktop
+
+On game build 1.0.2.1, open **Pause → Game → Exit Game** while saving is available. Save first if you want to keep your progress. Confirming uses the same shutdown path as closing the game window. Set `LARP_EXIT_GAME=0` before starting VODKA to restore the original menu.
+
 ### First-person camera
 
 First-person FOV requires the supported 1.0.2.1 game executable. Open **Settings → Graphics → First-person FOV** or use **F10 → Picture** in the game. Select **Default** to keep the original camera, or choose 70° to 120°. The number is the base horizontal angle on a 16:9 screen. Zoom and camera effects can change the visible angle. **F7** switches camera mode on supported builds.
