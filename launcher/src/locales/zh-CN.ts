@@ -156,6 +156,7 @@ export default {
   "Open Logs and check the last error before the game closed.": "请打开“日志”，查看游戏退出前的最后一条错误。",
   "Review the PC checks in System.": "请在“系统”中查看电脑检查项目。",
   "The compiler ran out of memory.": "编译器内存不足。",
+  "The compiler reported an internal error and stopped.": "编译器报告内部错误并已停止运行。",
   "The crash occurred in a graphics driver or frame generation component.": "崩溃发生在显卡驱动程序或帧生成组件中。",
   "The crash occurred in the AMD shader compiler.": "AMD 着色器编译器崩溃。",
   "The game closed unexpectedly. The exit code alone does not explain why.": "游戏意外退出。仅凭退出代码无法确定原因。",

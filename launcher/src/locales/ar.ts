@@ -155,6 +155,7 @@ export default {
   "Open Logs and check the last error before the game closed.": "افتح «السجلات» وراجع آخر خطأ قبل إغلاق اللعبة.",
   "Review the PC checks in System.": "راجع فحوصات الكمبيوتر في «النظام».",
   "The compiler ran out of memory.": "نفدت الذاكرة المتاحة للمترجم.",
+  "The compiler reported an internal error and stopped.": "أبلغ المترجم البرمجي عن خطأ داخلي وتوقف.",
   "The crash occurred in a graphics driver or frame generation component.": "وقع العطل في برنامج تشغيل الرسومات أو أحد مكونات توليد الإطارات.",
   "The crash occurred in the AMD shader compiler.": "تعطّل مترجم المظللات من AMD.",
   "The game closed unexpectedly. The exit code alone does not explain why.": "أُغلقت اللعبة بشكل غير متوقع. لا يكفي رمز الخروج وحده لتحديد السبب.",

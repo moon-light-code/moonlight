@@ -192,6 +192,7 @@ export default {
   "Open Logs and check the last error before the game closed.": "Öffne „Protokolle“ und prüfe den letzten Fehler vor dem Spielabbruch.",
   "Review the PC checks in System.": "Sieh dir die PC-Prüfung unter „System“ an.",
   "The compiler ran out of memory.": "Dem Compiler ging der Speicher aus.",
+  "The compiler reported an internal error and stopped.": "Der Compiler hat einen internen Fehler gemeldet und wurde beendet.",
   "The crash occurred in a graphics driver or frame generation component.": "Der Absturz trat im Grafiktreiber oder in einer Komponente zur Frame-Generierung auf.",
   "The crash occurred in the AMD shader compiler.": "Der AMD-Shader-Compiler ist abgestürzt.",
   "The game closed unexpectedly. The exit code alone does not explain why.": "Das Spiel wurde unerwartet beendet. Der Exitcode allein erklärt die Ursache nicht.",

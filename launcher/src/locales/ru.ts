@@ -153,6 +153,7 @@ export default {
   "Open Logs and check the last error before the game closed.": "Откройте «Журналы» и проверьте последнюю ошибку перед закрытием игры.",
   "Review the PC checks in System.": "Просмотрите результаты проверок ПК в разделе «Система».",
   "The compiler ran out of memory.": "Компилятору не хватило памяти.",
+  "The compiler reported an internal error and stopped.": "Компилятор сообщил о внутренней ошибке и завершил работу.",
   "The crash occurred in a graphics driver or frame generation component.": "Сбой в видеодрайвере или компоненте генерации кадров.",
   "The crash occurred in the AMD shader compiler.": "Сбой компилятора шейдеров AMD.",
   "The game closed unexpectedly. The exit code alone does not explain why.": "Игра неожиданно закрылась. По одному коду выхода причину не определить.",

@@ -155,6 +155,7 @@ export default {
   "Open Logs and check the last error before the game closed.": "Günlükler bölümünü açıp oyun kapanmadan önceki son hatayı kontrol edin.",
   "Review the PC checks in System.": "Sistem bölümündeki PC denetimlerini inceleyin.",
   "The compiler ran out of memory.": "Derleyici için yeterli bellek kalmadı.",
+  "The compiler reported an internal error and stopped.": "Derleyici bir iç hata bildirdi ve durdu.",
   "The crash occurred in a graphics driver or frame generation component.": "Çökme, grafik sürücüsünde veya kare oluşturma bileşeninde meydana geldi.",
   "The crash occurred in the AMD shader compiler.": "AMD shader derleyicisi çöktü.",
   "The game closed unexpectedly. The exit code alone does not explain why.": "Oyun beklenmedik şekilde kapandı. Çıkış kodu tek başına nedeni açıklamıyor.",

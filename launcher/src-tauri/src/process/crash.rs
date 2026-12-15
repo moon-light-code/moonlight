@@ -50,6 +50,7 @@ struct Evidence<'a> {
     startup: Option<StartupError>,
     image: Option<ImageError>,
     panic: bool,
+    compiler_error: bool,
     archive: bool,
     watchdog: bool,
 }
@@ -86,6 +87,7 @@ const RULES: &[Rule] = &[
     Rule("game-build", |e| e.startup == Some(StartupError::GameBuild), Likely, "VODKA could not recognize this game build.", &[VERIFY, UPDATE]),
     Rule("malformed-image", |e| e.image == Some(ImageError::Malformed), Likely, "VODKA could not read the executable image.", &[SYSTEM, VERIFY]),
     Rule("load-image", |e| e.image == Some(ImageError::Load), Likely, "Windows could not load the cached game image.", &[LOGS, VERIFY, UPDATE]),
+    Rule("compiler-error", |e| e.compiler_error, Likely, "The compiler reported an internal error and stopped.", &[LOGS, UPDATE]),
     Rule("panic", |e| e.panic, Likely, "VODKA stopped on an internal error.", &[UPDATE]),
     Rule("archive", |e| e.archive, Likely, "The game repeatedly failed to read an archive.", &[VERIFY, "Check the storage drive for errors."]),
     Rule("watchdog", |e| e.watchdog, Likely, "The game may have timed out waiting for a frame or shader compilation.", &["Try Play again to reuse completed shaders.", "Close memory-intensive apps."]),
@@ -130,6 +132,10 @@ pub(super) fn classify(
         image: (hex == 1 && tail.is_empty() && diagnostics.panic.is_none())
             .then_some(diagnostics.image_error)
             .flatten(),
+        compiler_error: hex == 0xc000_0409
+            && diagnostics.terminal_compiler_error
+            && diagnostics.panic.is_none()
+            && tail.is_empty(),
         panic: matches!(hex, 101 | 0xc000_0409)
             && ((diagnostics.panic.is_some() && tail.is_empty())
                 || tail.starts_with("larp: panic on thread ")),
@@ -186,6 +192,33 @@ mod tests {
             d.startup_error(Kind::Play, code, &tail),
             vendor,
         )
+    }
+
+    #[test]
+    fn fast_fail_needs_a_terminal_compiler_error_without_a_stronger_fault() {
+        let marker = "internal compiler error, abnormal program termination";
+        let stamped = format!("2026-12-14T11:24:59.003Z  {marker}");
+        let code = 0xc000_0409;
+        assert_eq!(
+            card(code, &["loading", marker, ""], None).id,
+            "compiler-error"
+        );
+        assert_eq!(card(code, &[&stamped], None).id, "compiler-error");
+        assert_ne!(card(1, &[marker], None).id, "compiler-error");
+        assert_ne!(
+            card(code, &[marker, "continued"], None).id,
+            "compiler-error"
+        );
+        assert_ne!(
+            card(code, &[&format!("title said: {marker}")], None).id,
+            "compiler-error"
+        );
+        assert_eq!(
+            card(code, &["thread panicked at src/lib.rs", marker], None).id,
+            "panic"
+        );
+        let fault = "larp: unhandled exception 0xc0000409 at game.exe+0x100";
+        assert_ne!(card(code, &[fault, marker], None).id, "compiler-error");
     }
 
     #[test]

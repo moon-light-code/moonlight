@@ -157,6 +157,7 @@ export default {
   "Open Logs and check the last error before the game closed.": "로그를 열고 게임 종료 직전의 마지막 오류를 확인하세요.",
   "Review the PC checks in System.": "시스템에서 PC 점검 항목을 확인하세요.",
   "The compiler ran out of memory.": "컴파일러에 필요한 메모리가 부족했습니다.",
+  "The compiler reported an internal error and stopped.": "컴파일러가 내부 오류를 보고하고 중지되었습니다.",
   "The crash occurred in a graphics driver or frame generation component.": "그래픽 드라이버 또는 프레임 생성 구성 요소에서 비정상 종료가 발생했습니다.",
   "The crash occurred in the AMD shader compiler.": "AMD 셰이더 컴파일러가 비정상 종료되었습니다.",
   "The game closed unexpectedly. The exit code alone does not explain why.": "게임이 예기치 않게 종료되었습니다. 종료 코드만으로는 원인을 알 수 없습니다.",
