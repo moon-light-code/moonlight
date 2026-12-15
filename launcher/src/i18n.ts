@@ -15,6 +15,7 @@ export const LAUNCHER_LANGUAGES: readonly [Language, string][] = [
   ['pl', 'Polski'],
   ['tr', 'Türkçe'],
   ['ko', '한국어'],
+  ['vi', 'Tiếng Việt'],
 ]
 
 type Locale = Exclude<Language, 'auto'>
@@ -35,6 +36,7 @@ const catalogs: Record<Locale, () => Promise<Messages>> = {
   'pl': async () => (await import('./locales/pl')).default,
   'tr': async () => (await import('./locales/tr')).default,
   'ko': async () => (await import('./locales/ko')).default,
+  'vi': async () => (await import('./locales/vi')).default,
 }
 
 let language: Locale = 'en'
