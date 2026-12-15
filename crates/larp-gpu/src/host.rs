@@ -27,6 +27,17 @@ mod cardwait;
 mod sweepfree;
 pub(crate) mod sendprep;
 
+/// PCI vendor id of Intel adapters (Alchemist, Battlemage, integrated).
+pub(crate) const INTEL_VENDOR: u32 = 0x8086;
+
+static HOST_INTEL_VENDOR: AtomicBool = AtomicBool::new(false);
+
+/// Whether the selected host adapter's PCI vendor is Intel (`0x8086`),
+/// under Windows and under Wine/Proton alike.
+pub(crate) fn is_intel_vendor() -> bool {
+    HOST_INTEL_VENDOR.load(Ordering::Relaxed)
+}
+
 /// Resource states without the console's own bits (compression hints from
 /// bit 25 up), which the host rejects.
 pub(crate) fn pc_state(state: u32) -> u32 {
@@ -2328,6 +2339,8 @@ fn create(usage: HostUse) -> Result<Host, DeviceFailure> {
         let adapter = selected.cast::<IDXGIAdapter3>().ok();
         let nvidia = desc.VendorId == 0x10de;
         let amd = desc.VendorId == 0x1002;
+        let intel = desc.VendorId == INTEL_VENDOR;
+        HOST_INTEL_VENDOR.store(intel, Ordering::Relaxed);
         let rdna2 = amd && larp_shader::emit::rdna2_device(desc.DeviceId);
         // Set these before any worker, heap probe, or translation cache key
         // is made (vodka-rdna 830c64b, 48f5910). The console DXGI shim
