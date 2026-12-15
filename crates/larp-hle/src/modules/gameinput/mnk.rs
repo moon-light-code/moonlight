@@ -589,6 +589,9 @@ struct Bindings {
     /// Buttons needing filtered keys when no driving action claims them.
     land_literals: Vec<u8>,
     boat_literals: Vec<u8>,
+    /// Pad X at the wheel when the handbrake, horn or lean takes every key
+    /// bound to it (`X = Space`); 0 when one is left or the key is in use.
+    land_x: u8,
     horn: u8,
     /// Aircraft yaw left / right keys (`Seat::AircraftPilot` -> `X` / `B`; default Q / E).
     aircraft_yaw_left: u8,
@@ -977,6 +980,7 @@ fn decode_bindings(file: &str) -> Result<(Bindings, bool, bool), String> {
         handbrake: 0x20,
         land_literals: Vec::new(),
         boat_literals: Vec::new(),
+        land_x: 0,
         horn: b'N',
         aircraft_yaw_left: b'Q',
         aircraft_yaw_right: b'E',
@@ -1159,31 +1163,29 @@ fn decode_bindings(file: &str) -> Result<(Bindings, bool, bool), String> {
         | if b.axes[0].is_empty() { 0 } else { LT }
         | if b.axes[1].is_empty() { 0 } else { RT };
     b.flight = FlightControls::resolve(&b);
-    let occupied = |key| {
-        b.buttons.iter().any(|&(vk, _)| vk == key)
-            || b.axes.iter().any(|axis| axis.contains(&key))
-            || b.sprint.contains(&key)
-            || b.focus.contains(&key)
-            || [
-                b.handbrake, b.aircraft_yaw_left, b.aircraft_yaw_right, b.aircraft_gear, b.right_stick_mouse,
-                b.native_actions.headlights, b.native_actions.quick_throw, b.native_actions.switch_shoulder,
-                b.native_actions.dive, b.native_actions.vehicle_aim,
-            ].contains(&key)
-    };
     // Older files do not declare Horn. Never take N from another action
     // (especially Y, which exits the vehicle). Honour an explicit choice.
-    if !horn_explicit && occupied(b'N') {
+    if !horn_explicit && in_use(&b, b'N') {
         b.horn = 0;
     }
     // Leave explicitly disabled triggers and custom bindings alone.
-    let light_key = |axis: usize, key| {
-        if b.axes[axis].is_empty() || key == b.horn || occupied(key) { 0 } else { key }
+    let light_key = |b: &Bindings, axis: usize, key| {
+        if b.axes[axis].is_empty() || key == b.horn || in_use(b, key) { 0 } else { key }
     };
-    b.light_triggers = [light_key(0, b'U'), light_key(1, b'O')];
+    b.light_triggers = [light_key(&b, 0, b'U'), light_key(&b, 1, b'O')];
     b.trigger_trim = [
-        [light_key(0, b'7'), light_key(0, b'8')],
-        [light_key(1, b'9'), light_key(1, b'0')],
+        [light_key(&b, 0, b'7'), light_key(&b, 0, b'8')],
+        [light_key(&b, 1, b'9'), light_key(&b, 1, b'0')],
     ];
+    // The phone's Reminders, among others, needs pad X at the wheel (#2846).
+    // SwitchShoulder has the same key, but acts only on foot. An X left
+    // unbound on purpose stays so.
+    let bound_x = b.buttons.iter().any(|&(vk, bit)| bit == X && reserved_land_key(&b, vk));
+    let shoulder = std::mem::take(&mut b.native_actions.switch_shoulder);
+    if bound_x && literal_keys(&b, X).next().is_none() && !reserved_land_key(&b, b'X') && !in_use(&b, b'X') {
+        b.land_x = b'X';
+    }
+    b.native_actions.switch_shoulder = shoulder;
     // Lean and horn consume keys on both seats. Boats keep the land
     // handbrake key (normally Space for X). Only substitute a filtered
     // cap on a boat if the usual first key really is taken there.
@@ -1556,6 +1558,19 @@ fn driving_caps(b: &Bindings, seat: Seat, layout: PadLayout) -> larp_game::promp
     }, literal)
 }
 
+/// Whether a binding other than Horn has `key`.
+fn in_use(b: &Bindings, key: u8) -> bool {
+    b.buttons.iter().any(|&(vk, _)| vk == key)
+        || b.axes.iter().any(|axis| axis.contains(&key))
+        || b.sprint.contains(&key)
+        || b.focus.contains(&key)
+        || [
+            b.handbrake, b.aircraft_yaw_left, b.aircraft_yaw_right, b.aircraft_gear, b.right_stick_mouse,
+            b.native_actions.headlights, b.native_actions.quick_throw, b.native_actions.switch_shoulder,
+            b.native_actions.dive, b.native_actions.vehicle_aim,
+        ].contains(&key)
+}
+
 fn lean_key(vk: u8) -> bool {
     matches!(vk, 0x10 | 0x11 | 0xA0..=0xA3)
 }
@@ -1594,12 +1609,14 @@ fn driving_keys_of(b: &Bindings) -> Vec<(larp_core::pad::PadControl, Vec<u8>)> {
             fire.push(vk);
         }
     }
-    let literal = |bit| literal_keys(b, bit).collect();
+    let literal = |bit| literal_keys(b, bit).collect::<Vec<_>>();
+    let mut x = literal(X);
+    x.extend((b.land_x != 0).then_some(b.land_x));
     vec![
         (C::LeftStick, horn),
         (C::A, key(b.handbrake)),
         (larp_game::prompts::LITERAL_A_SLOT, literal(A)),
-        (C::X, literal(X)),
+        (C::X, x),
         (C::B, literal(B)),
         (C::LeftTrigger, b.axes[4].clone()),
         (C::RightTrigger, b.axes[5].clone()),
@@ -2254,6 +2271,9 @@ fn eval_pad(
     }
     if handbrake_active && held(b.handbrake) {
         vehicle_actions |= A;
+    }
+    if driving_shortcuts && seat == Seat::Driver && b.land_x != 0 && held(b.land_x) {
+        buttons |= X;
     }
     if yaw_left_vk != 0 && other_held(yaw_left_vk) {
         buttons |= X;
@@ -4412,14 +4432,47 @@ mod tests {
             let layout = PadLayout::with_routes(&[(action, 7)]);
             assert_eq!(driving_caps(&b, Seat::Driver, layout).driving_label(7), Some(action));
         }
-        for text in ["X = none", "X = Space", "X = Space, Ctrl, WheelUp"] {
+        for text in ["X = none", "X = Space\nRB = X", "X = Space, Ctrl, WheelUp\nHorn = X"] {
             let b = parse(text).unwrap();
-            assert!(driving_keys_of(&b).contains(&(C::X, Vec::new())));
+            assert!(driving_keys_of(&b).contains(&(C::X, Vec::new())), "{text}");
         }
         for text in ["X = none", "X = Space, X\nHandbrake = none", "X = Space, X\nHandbrake = J"] {
             let b = parse(text).unwrap();
             assert_eq!(driving_caps(&b, Seat::Driver, PadLayout::default()).driving_label(7), None);
         }
+    }
+
+    #[test]
+    fn pad_x_keeps_a_key_at_the_wheel_when_the_handbrake_takes_its_only_one() {
+        use larp_core::pad::PadControl as C;
+        let pad = |b: &Bindings, seat, cinematic, vk| {
+            eval_pad(
+                b, |key| key == vk, &[], seat, cinematic, false, UiMode::None, PadState::default(), 0, [0.0; 2],
+                GameplayControls::default(),
+            ).buttons
+        };
+        // #2846: the phone's Reminders is pad X, and Space is the handbrake.
+        for text in ["X = Space", "X = Space, Ctrl, WheelUp", "SwitchShoulder = X\nX = Space"] {
+            let b = parse(text).unwrap();
+            assert!(driving_keys_of(&b).contains(&(C::X, vec![b'X'])), "{text}");
+            assert_eq!(driving_caps(&b, Seat::Driver, PadLayout::default()).driving_label(7), Some(7), "{text}");
+            assert_eq!(pad(&b, Seat::Driver, false, b'X'), X, "{text}");
+            assert_eq!(pad(&b, Seat::Driver, false, b' '), A, "the handbrake stays: {text}");
+            // Where Space is pad X itself, the key adds nothing.
+            for (seat, cinematic) in [(Seat::None, false), (Seat::BoatDriver, false), (Seat::Driver, true)] {
+                assert_eq!(pad(&b, seat, cinematic, b' '), X, "{text} {seat:?}");
+                assert_eq!(pad(&b, seat, cinematic, b'X'), 0, "{text} {seat:?}");
+            }
+        }
+        // The player's own choices win: another key for X, the key elsewhere, or no X.
+        for (text, expected) in [
+            ("X = Space, K", 0), ("X = none", 0), ("X = Space\nRB = X", RIGHT_SHOULDER), ("X = Space\nHorn = X", LEFT_STICK),
+            ("X = Space\nHandbrake = J", 0), ("X = Space\nHeadlights = X", 0),
+        ] {
+            let b = parse(text).unwrap();
+            assert_eq!((b.land_x, pad(&b, Seat::Driver, false, b'X')), (0, expected), "{text}");
+        }
+        assert_eq!(parse("X = Space, X").unwrap().land_x, 0);
     }
 
     #[test]
