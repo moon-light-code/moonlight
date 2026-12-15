@@ -7,6 +7,7 @@
 //! ([`key`], F7; or a file named `now` in the folder).
 
 use std::path::PathBuf;
+mod live;
 
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
@@ -82,6 +83,42 @@ fn recorded(window: u64) -> Option<u64> {
     }
 }
 
+// Run in a child so cached environment settings and NOW cannot affect other tests.
+#[test]
+fn live_request_reaches_listed_frame() {
+    use std::fs;
+    const CHILD: &str = "VODKA_LISTED_TEST_CHILD";
+    if std::env::var_os(CHILD).is_some() {
+        assert!(!listed(40));
+        assert!(!listed(41));
+        assert!(listed(42));
+        assert!(!listed(43));
+        return;
+    }
+    let root = std::env::temp_dir().join(format!("vodka-listed-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    let live = root.join("live");
+    let captures = root.join("captures");
+    fs::create_dir(&live).unwrap();
+    fs::create_dir(&captures).unwrap();
+    let id = "0123456789abcdef0123456789abcdef";
+    fs::write(live.join("request"), format!("{id} capture")).unwrap();
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .arg("live_request_reaches_listed_frame")
+        .env(CHILD, "1")
+        .env("VODKA_DEBUG_SESSION", &root)
+        .env("LARP_CAPTURE", &captures)
+        .env_remove("LARP_CAPTURE_FRAMES")
+        .status().unwrap();
+    assert!(status.success());
+    let ack = live.join(format!("{id}.ack"));
+    assert_eq!(fs::read_to_string(&ack).unwrap(), "42");
+    fs::remove_file(ack).unwrap();
+    fs::remove_dir(live).unwrap();
+    fs::remove_dir(captures).unwrap();
+    fs::remove_dir(root).unwrap();
+}
+
 /// Frames listed in `LARP_CAPTURE_FRAMES` (comma-separated): saved
 /// too, and their draws traced at debug level.
 pub(crate) fn listed(n: u64) -> bool {
@@ -105,9 +142,11 @@ pub(crate) fn listed(n: u64) -> bool {
     use std::sync::atomic::Ordering::Relaxed;
     if CHECKED.swap(n, Relaxed) != n
         && let Some(f) = folder()
-        && std::fs::remove_file(f.join("now")).is_ok()
     {
-        NOW.store(n + 2, Relaxed);
+        let requested = live::poll(n);
+        if std::fs::remove_file(f.join("now")).is_ok() || requested.is_some() {
+            NOW.store(n + 2, Relaxed);
+        }
     }
     let on_demand = on_demand(n);
     let first = WORLD.load(std::sync::atomic::Ordering::Relaxed);
