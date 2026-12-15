@@ -26,6 +26,8 @@ use crate::hostmem::Pool;
 mod cardwait;
 mod sweepfree;
 pub(crate) mod sendprep;
+mod group_actions;
+use group_actions::{plan_group_actions, GroupAction};
 
 /// Resource states without the console's own bits (compression hints from
 /// bit 25 up), which the host rejects.
@@ -18505,35 +18507,6 @@ fn queue_prelude<T>(work: &mut Vec<PreludeWork<T>>, sync: bool, mut fills: Vec<T
 /// A compare shares the open copy-back list when there is one.
 fn new_tail_list_if_needed<T>(has_copybacks: bool, make: impl FnOnce() -> T) -> Option<T> {
     (!has_copybacks).then(make)
-}
-
-/// Action for one group boundary in [`Host::send_groups`].
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum GroupAction {
-    /// Submit `lists[start..end]` and signal a fresh fence value.
-    ExecuteAndSignal(usize, usize),
-    /// No lists ran since the previous group boundary: reuse its fence mark.
-    ReusePreviousMark,
-    /// Leading empty boundary before any list ran: signal the queue as-is.
-    SignalEmpty,
-}
-
-/// Plans `ExecuteCommandLists` slices and fence signals for `ends`, avoiding
-/// redundant `Signal` calls when skipped no-op lists collapse adjacent write
-/// boundaries onto the same `lists` index.
-fn plan_group_actions(ends: &[usize]) -> impl Iterator<Item = GroupAction> + '_ {
-    let mut start = 0;
-    ends.iter().enumerate().map(move |(group, &end)| {
-        if start != end {
-            let action = GroupAction::ExecuteAndSignal(start, end);
-            start = end;
-            action
-        } else if group != 0 {
-            GroupAction::ReusePreviousMark
-        } else {
-            GroupAction::SignalEmpty
-        }
-    })
 }
 
 #[cfg(test)]
