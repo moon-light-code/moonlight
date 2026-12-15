@@ -2551,6 +2551,16 @@ mod tests {
         // SAFETY: the empty signature has no parameter or sampler pointers to follow.
         if let Err(e) = unsafe { D3D12SerializeVersionedRootSignature(&probe, &mut None, None) } {
             assert_eq!(e.code(), windows::Win32::Foundation::E_INVALIDARG);
+            // Attribute the refusal to the two flags: the same empty 1.1
+            // signature without them must serialize, otherwise an unrelated
+            // E_INVALIDARG would silently weaken the mesh check below.
+            let bare = D3D12_VERSIONED_ROOT_SIGNATURE_DESC {
+                Version: D3D_ROOT_SIGNATURE_VERSION_1_1,
+                Anonymous: D3D12_VERSIONED_ROOT_SIGNATURE_DESC_0 { Desc_1_1: D3D12_ROOT_SIGNATURE_DESC1::default() },
+            };
+            // SAFETY: as above, no parameter or sampler pointers.
+            unsafe { D3D12SerializeVersionedRootSignature(&bare, &mut None, None) }
+                .expect("the serializer refuses an empty 1.1 root signature, not only the heap indexing flags");
             flags &= !heap_flags;
         }
         let desc = D3D12_VERSIONED_ROOT_SIGNATURE_DESC {
