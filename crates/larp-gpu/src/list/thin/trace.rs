@@ -75,8 +75,8 @@ pub(super) struct RecordingTrace {
     dropped_until: Option<Instant>,
 }
 
-pub(super) fn last_done(slots: &[Option<Arc<Recording>>], submit: Instant) -> Option<Arc<RecordingTrace>> {
-    slots.iter().flatten().filter_map(|r| {
+pub(super) fn last_done(slots: &[(usize, Arc<Recording>)], submit: Instant) -> Option<Arc<RecordingTrace>> {
+    slots.iter().filter_map(|(_, r)| {
         let inner = held(&r.inner);
         let t = inner.trace.as_ref()?;
         (t.finished? >= submit).then(|| Arc::clone(t))
@@ -338,7 +338,7 @@ mod tests {
             r
         };
         let last = job(Some(base + us(9)));
-        let slots = [None, Some(job(None)), Some(last.clone()), Some(job(Some(base + us(4))))];
+        let slots = [(1, job(None)), (2, last.clone()), (3, job(Some(base + us(4))))];
         assert!(last_done(&slots, base + us(10)).is_none());
         assert_eq!(last_done(&slots, base).unwrap().finished, Some(base + us(9)));
         let snapshot = last_done(&slots, base + us(9)).unwrap();

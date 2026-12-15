@@ -169,7 +169,7 @@ unsafe fn com_release(ptr: This) {
     release(ptr);
 }
 
-fn release_refs(refs: Vec<usize>) {
+fn release_refs(refs: impl IntoIterator<Item = usize>) {
     for ptr in refs {
         // SAFETY: every entry came from `Front::retain`, which called `com_add_ref`.
         unsafe { com_release(ptr as This) };
@@ -186,9 +186,13 @@ pub(super) struct Front {
     /// by `words` that have been `AddRef`d on the title thread and will move
     /// into [`Recording`]'s `inner.refs` at [`Self::hand_over`].
     refs: Vec<usize>,
-    /// Last object retained for this recording (avoids redundant atomics on
-    /// repeated binds of the same PSO/heap).
-    last_ref: usize,
+    /// Direct-mapped cache of COM objects already retained for the current
+    /// recording (avoids redundant `AddRef`/`Release` atomics on repeated
+    /// binds of PSOs, descriptor heaps, buffers, and textures).
+    /// Entries stay pinned in `refs` or `inner.refs` across worker pauses.
+    /// Only CLOSE or abandonment releases them, and `begin` clears the
+    /// cache via `leave` before accepting binds for a new recording.
+    retained_cache: [usize; 32],
     closed: bool,
     submitted: bool,
     /// Blocks [`allocate_upload`] handed out while nothing was recorded (the
@@ -212,13 +216,16 @@ impl Front {
             return;
         }
         let addr = ptr as usize;
-        if addr == self.last_ref {
+        // Ignore the low address bits and take the top 5 bits of
+        // a Knuth multiplicative hash for a 32-entry direct-mapped cache.
+        let slot = (((addr >> 4) as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 59) as usize;
+        if self.retained_cache[slot] == addr {
             return;
         }
         // SAFETY: title is actively passing this COM pointer into a list call.
         unsafe { com_add_ref(ptr) };
         self.refs.push(addr);
-        self.last_ref = addr;
+        self.retained_cache[slot] = addr;
     }
 
     /// Lets go of the recording there is: one never submitted is not run
@@ -238,10 +245,10 @@ impl Front {
             }
         }
         self.words.clear();
-        self.last_ref = 0;
-        let refs = std::mem::take(&mut self.refs);
-        if !refs.is_empty() {
-            release_refs(refs);
+        self.retained_cache.fill(0);
+        release_refs(self.refs.drain(..));
+        if self.refs.capacity() > 1024 {
+            self.refs.shrink_to(256);
         }
     }
 
@@ -272,24 +279,48 @@ impl Front {
         }
     }
 
+    /// Appends raw bytes padded to an 8-byte word boundary without zero-filling
+    /// words that will be immediately overwritten.
+    ///
+    /// Caller must have reserved at least `blob.len().div_ceil(8)` words in
+    /// `self.words`.
+    #[inline]
+    fn push_blob_reserved(&mut self, blob: &[u8]) {
+        let words = blob.len().div_ceil(8);
+        if words == 0 {
+            return;
+        }
+        let from = self.words.len();
+        assert!(self.words.capacity() - from >= words);
+        // SAFETY: caller reserved `words` u64s; when `blob.len()` is not a
+        // multiple of 8 we zero the trailing word before copying `blob.len()`
+        // bytes, so every byte in `from..from + words` is initialized before
+        // advancing `len`.
+        unsafe {
+            let dst = self.words.as_mut_ptr().add(from);
+            if blob.len() & 7 != 0 {
+                dst.add(words - 1).write(0);
+            }
+            std::ptr::copy_nonoverlapping(blob.as_ptr(), dst.cast::<u8>(), blob.len());
+            self.words.set_len(from + words);
+        }
+    }
+
     /// [`Self::put`] of some words and then the bytes of some things.
     fn put_with(&mut self, op: u64, args: &[u64], blobs: &[&[u8]]) {
         if self.closed || self.recording.is_none() {
             return;
         }
-        let at = self.words.len();
-        self.words.push(0);
+        let mut payload_words = args.len();
+        for blob in blobs {
+            payload_words += blob.len().div_ceil(8);
+        }
+        self.words.reserve(1 + payload_words);
+        self.words.push(op | (payload_words as u64) << 16);
         self.words.extend_from_slice(args);
         for blob in blobs {
-            let from = self.words.len();
-            self.words.resize(from + blob.len().div_ceil(8), 0);
-            // SAFETY: the words just made hold the bytes; plain data.
-            unsafe {
-                std::ptr::copy_nonoverlapping(blob.as_ptr(), self.words.as_mut_ptr().add(from).cast(), blob.len())
-            };
+            self.push_blob_reserved(blob);
         }
-        let len = (self.words.len() - at - 1) as u64;
-        self.words[at] = op | len << 16;
         if self.words.len() >= chunk() {
             self.hand_over();
         }
@@ -308,15 +339,12 @@ impl Front {
             std::mem::replace(&mut self.words, take_word_buf())
         };
         let word_count = words.len() as u64;
-        let refs = std::mem::take(&mut self.refs);
         let schedule = {
             let mut inner = held(&recording.inner);
             inner.chunks.push(words);
             inner.advance_by(&recording.handed_words, word_count);
             inner.advance(&recording.handed);
-            if !refs.is_empty() {
-                inner.refs.extend(refs);
-            }
+            inner.refs.append(&mut self.refs);
             let newly_scheduled = !std::mem::replace(&mut inner.scheduled, true);
             if newly_scheduled && let Some(t) = inner.trace_mut() {
                 t.queued = Some(std::time::Instant::now());
@@ -1508,6 +1536,24 @@ fn promote_pending(
     (first, wake)
 }
 
+fn resolve_slots(out: &mut Vec<This>, slots: Vec<(usize, Arc<Recording>)>) {
+    if !slots.is_empty() {
+        // Only a missing translated back is dropped. Plain lists may themselves be null.
+        let mut slots = slots.into_iter().peekable();
+        let mut index = 0;
+        out.retain_mut(|entry| {
+            let slot = slots.next_if(|(at, _)| *at == index);
+            index += 1;
+            if let Some((_, recording)) = slot {
+                *entry = recording.back();
+                !entry.is_null()
+            } else {
+                true
+            }
+        });
+    }
+}
+
 /// The lists of ours for the title lists of a submission, in order, each
 /// translated to its end (lists not written down as they are).
 ///
@@ -1528,7 +1574,7 @@ pub(crate) fn submitted(lists: &[This]) -> Vec<This> {
     let mut inline_lists = 0usize;
     let mut waits = 0usize;
     let mut out = Vec::with_capacity(lists.len());
-    let mut slots: Vec<Option<Arc<Recording>>> = Vec::with_capacity(lists.len());
+    let mut slots: Vec<(usize, Arc<Recording>)> = Vec::new();
     let mut pending: Vec<Arc<Recording>> = Vec::new();
     // Pre-mark every incomplete recording in this batch before closing any list
     // so workers waking or hitting a chunk boundary immediately see the full
@@ -1547,7 +1593,6 @@ pub(crate) fn submitted(lists: &[This]) -> Vec<This> {
     for &l in lists {
         if !is_front(l) {
             out.push(l);
-            slots.push(None);
             continue;
         }
         let mut front = locked_front(l);
@@ -1558,12 +1603,19 @@ pub(crate) fn submitted(lists: &[This]) -> Vec<This> {
         }
         front.close();
         front.submitted = true;
-        if let Some(recording) = front.recording.clone() {
+        if let Some(recording) = &front.recording {
             if !recording.done() {
                 pending.push(recording.clone());
+            } else if threshold == 0 {
+                // Tracing needs the recording's timing data even if it just finished.
+                let back = recording.back();
+                if !back.is_null() {
+                    out.push(back);
+                }
+                continue;
             }
+            slots.push((out.len(), recording.clone()));
             out.push(std::ptr::null());
-            slots.push(Some(recording));
         }
     }
     let closed_us = if threshold != 0 { thin_t0.elapsed().as_micros() as u64 } else { 0 };
@@ -1648,24 +1700,7 @@ pub(crate) fn submitted(lists: &[This]) -> Vec<This> {
     } else {
         None
     };
-    // Resolve placeholders in submission order in the original output buffer.
-    // Only a missing translated list removes a slot, so written never passes i.
-    let mut written = 0;
-    for (i, slot) in slots.into_iter().enumerate() {
-        let list = match slot {
-            None => out[i],
-            Some(recording) => {
-                let back = recording.back();
-                if back.is_null() {
-                    continue;
-                }
-                back
-            }
-        };
-        out[written] = list;
-        written += 1;
-    }
-    out.truncate(written);
+    resolve_slots(&mut out, slots);
     let total_us = thin_t0.elapsed().as_micros() as u64;
     crate::host::note_hitch_us(crate::host::HITCH_THIN_WAIT, total_us);
     if threshold != 0 && total_us >= threshold {
@@ -2061,26 +2096,45 @@ const MOST_RECORDS: u32 = 1024;
 /// unknown, too many): null groups, which `crate::barriers` takes as a full
 /// barrier.
 extern "system" fn barrier_groups(this: This, count: u32, groups: *const u8) {
+    let f = front(this);
+    if f.closed || f.recording.is_none() {
+        return;
+    }
+    let mut payload_words = 2usize;
     let carried = !groups.is_null() && count > 0 && count <= MOST_GROUPS && {
         // SAFETY: the title passes `count` groups.
         let gs = unsafe { std::slice::from_raw_parts(groups.cast::<Group>(), count as usize) };
-        gs.iter().all(|g| {
-            group_record_size(g.kind).is_some() && (g.count == 0 || (!g.records.is_null() && g.count <= MOST_RECORDS))
-        })
+        let mut ok = true;
+        payload_words += gs.len();
+        for g in gs {
+            let Some(size) = group_record_size(g.kind) else {
+                ok = false;
+                break;
+            };
+            if g.count != 0 && (g.records.is_null() || g.count > MOST_RECORDS) {
+                ok = false;
+                break;
+            }
+            payload_words += (size * g.count as usize).div_ceil(8);
+        }
+        ok
     };
     if !carried {
-        front(this).put(BARRIER_GROUPS, &[u64::from(count), 0]);
+        f.put(BARRIER_GROUPS, &[u64::from(count), 0]);
         return;
     }
     // SAFETY: as above.
     let gs = unsafe { std::slice::from_raw_parts(groups.cast::<Group>(), count as usize) };
-    let f = front(this);
-    let mut args: smallvec::SmallVec<[u64; 10]> = smallvec::SmallVec::with_capacity(2 + gs.len());
-    args.push(u64::from(count));
-    args.push(1);
-    let mut blobs: smallvec::SmallVec<[&[u8]; 8]> = smallvec::SmallVec::with_capacity(gs.len());
+    // Write header, `[count, 1]`, group heads, and record blobs straight into
+    // `f.words` with zero intermediate `Vec` allocations.
+    f.words.reserve(1 + payload_words);
+    f.words.push(BARRIER_GROUPS | (payload_words as u64) << 16);
+    f.words.push(u64::from(count));
+    f.words.push(1);
     for g in gs {
-        args.push(u64::from(g.kind) | u64::from(g.count) << 32);
+        f.words.push(u64::from(g.kind) | u64::from(g.count) << 32);
+    }
+    for g in gs {
         let size = group_record_size(g.kind).unwrap_or(0);
         let bytes = bytes_of(g.records, size * g.count as usize);
         // Retain every `ID3D12Resource*` referenced by texture (offset 24, stride 64)
@@ -2098,9 +2152,11 @@ extern "system" fn barrier_groups(this: This, count: u32, groups: *const u8) {
                 f.retain(raw as This);
             }
         }
-        blobs.push(bytes);
+        f.push_blob_reserved(bytes);
     }
-    f.put_with(BARRIER_GROUPS, &args, &blobs);
+    if f.words.len() >= chunk() {
+        f.hand_over();
+    }
 }
 
 extern "system" fn viewports(this: This, count: u32, items: *const D3D12_VIEWPORT) {
@@ -3347,6 +3403,46 @@ mod chunk_tests {
     }
 
     #[test]
+    fn retained_address_is_pinned_across_a_pause_and_rebound_after_reset() {
+        // The default table counts references without freeing this stack object.
+        static TABLE: Table<8> = Table(object::missing_table::<{ object::PIPELINE }, 8>());
+        let object = Object::new(&TABLE);
+        let ptr = &raw const object;
+        assert_eq!(object::add_ref(ptr), 1);
+        let mut front = Front::default();
+        front.begin(0, std::ptr::null());
+        let recording = front.recording.clone().unwrap();
+        held(&recording.inner).scheduled = true;
+        front.retain(ptr);
+        front.refs.reserve(2048);
+        let capacity = front.refs.capacity();
+        front.hand_over();
+        assert_eq!(front.refs.capacity(), capacity);
+        assert!(recording.run(true).is_none());
+        assert!(!recording.done());
+        assert_eq!(object::add_ref(ptr), 3, "the worker still holds its pin");
+        assert_eq!(object::release(ptr), 2);
+        front.retain(ptr);
+        assert!(front.refs.is_empty(), "the recording already owns this reference");
+
+        held(&recording.inner).scheduled = true;
+        front.close();
+        assert!(recording.run(false).is_none());
+        assert!(recording.done());
+        assert_eq!(object::release(ptr), 0, "CLOSE released the recording's pin");
+
+        // Recreate a title reference at exactly the same address.
+        assert_eq!(object::add_ref(ptr), 1);
+        front.begin(0, std::ptr::null());
+        assert!(front.refs.capacity() < capacity, "reset trims oversized storage even after handoff");
+        front.retain(ptr);
+        assert_eq!(object::release(ptr), 1, "new recording must take a fresh pin");
+        front.leave();
+        assert_eq!(object::add_ref(ptr), 1);
+        assert_eq!(object::release(ptr), 0);
+    }
+
+    #[test]
     fn hand_over_counts_nonempty_chunks_across_a_pause() {
         let mut front = Front::default();
         front.begin(0, std::ptr::null());
@@ -3562,6 +3658,221 @@ mod upload_tests {
         // so idle back-lists cannot hoard Bind/upload VRAM.
         assert!(super::BACKS_MOST <= 48);
         assert!(super::BACKS_MOST * 2 <= 96);
+    }
+
+    #[test]
+    fn put_with_packs_unaligned_blobs_with_zero_trailing_padding() {
+        let mut list = closed_list();
+        let front = list.thin.get_mut().unwrap();
+        front.begin(0, std::ptr::null());
+        front.words.clear();
+        // Pre-dirty spare capacity so any missed tail-zero would show up as 0xAA.
+        front.words.resize(128, 0xaaaa_aaaa_aaaa_aaaa);
+        front.words.clear();
+
+        let lengths = [0usize, 1, 3, 7, 8, 9, 13, 16, 25];
+        let mut blobs_owned: Vec<Vec<u8>> = Vec::new();
+        for (idx, &len) in lengths.iter().enumerate() {
+            blobs_owned.push((0..len).map(|i| ((idx * 31 + i + 1) & 0xff) as u8).collect());
+        }
+        let blob_refs: Vec<&[u8]> = blobs_owned.iter().map(Vec::as_slice).collect();
+        let args = [0x1111_2222_3333_4444u64, 0x5555_6666_7777_8888u64];
+        front.put_with(0x0042, &args, &blob_refs);
+
+        let expected_payload: usize = args.len() + lengths.iter().map(|l| l.div_ceil(8)).sum::<usize>();
+        assert_eq!(front.words.len(), 1 + expected_payload);
+        assert_eq!(front.words[0], 0x0042 | (expected_payload as u64) << 16);
+        assert_eq!(&front.words[1..3], &args);
+
+        let mut cursor = 3usize;
+        for blob in &blobs_owned {
+            let wcount = blob.len().div_ceil(8);
+            let word_slice = &front.words[cursor..cursor + wcount];
+            let byte_slice = unsafe { std::slice::from_raw_parts(word_slice.as_ptr().cast::<u8>(), wcount * 8) };
+            assert_eq!(&byte_slice[..blob.len()], blob.as_slice());
+            assert!(
+                byte_slice[blob.len()..].iter().all(|&b| b == 0),
+                "trailing padding bytes for len={} must be zeroed",
+                blob.len()
+            );
+            cursor += wcount;
+        }
+        front.leave();
+    }
+
+    #[test]
+    fn retain_cache_deduplicates_interleaved_com_objects_and_preserves_capacity() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        #[repr(C)]
+        struct CounterObj {
+            object: Object,
+            drops: *const AtomicU32,
+        }
+        impl Drop for CounterObj {
+            fn drop(&mut self) {
+                unsafe { (*self.drops).fetch_add(1, Ordering::SeqCst) };
+            }
+        }
+        extern "system" fn counter_release(this: This) -> u32 {
+            object::release_boxed::<CounterObj>(this)
+        }
+        static COUNTER_TABLE: Table<8> = {
+            let mut f = object::missing_table::<{ object::PIPELINE }, 8>();
+            f[2] = counter_release as *const ();
+            Table(f)
+        };
+
+        let drops = AtomicU32::new(0);
+        let objs: Vec<This> = (0..4)
+            .map(|_| {
+                let p = Box::into_raw(Box::new(CounterObj {
+                    object: Object::new(&COUNTER_TABLE),
+                    drops: &drops,
+                }))
+                .cast_const()
+                .cast::<Object>();
+                object::add_ref(p);
+                p
+            })
+            .collect();
+
+        let mut list = closed_list();
+        let front = list.thin.get_mut().unwrap();
+        front.begin(0, std::ptr::null());
+        // Allocator-dependent collisions can evict an entry. Rebind the
+        // surviving objects in reverse order to test hits without assuming addresses.
+        for &obj in &objs {
+            front.retain(obj);
+        }
+        let cached = front.retained_cache;
+        for &obj in objs.iter().rev() {
+            if cached.contains(&(obj as usize)) {
+                front.retain(obj);
+            }
+        }
+        assert_eq!(front.refs.len(), objs.len());
+        let cap_before = front.refs.capacity();
+        assert!(cap_before > 0);
+        // Simulate releasing title refs while still pinned in Front::refs.
+        for &obj in &objs {
+            counter_release(obj);
+        }
+        assert_eq!(drops.load(Ordering::SeqCst), 0, "all objects must remain pinned");
+        front.leave();
+        assert_eq!(drops.load(Ordering::SeqCst), 4, "leave must release every pinned object");
+        assert!(front.refs.is_empty());
+        assert_eq!(front.refs.capacity(), cap_before, "leave preserves refs capacity");
+    }
+
+    #[test]
+    fn barrier_groups_encodes_stream_and_retains_resources() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        #[repr(C)]
+        struct ResObj {
+            object: Object,
+            dropped: *const AtomicBool,
+        }
+        impl Drop for ResObj {
+            fn drop(&mut self) {
+                unsafe { (*self.dropped).store(true, Ordering::SeqCst) };
+            }
+        }
+        extern "system" fn res_release(this: This) -> u32 {
+            object::release_boxed::<ResObj>(this)
+        }
+        static RES_TABLE: Table<8> = {
+            let mut f = object::missing_table::<{ object::RESOURCE }, 8>();
+            f[2] = res_release as *const ();
+            Table(f)
+        };
+
+        let tex_dropped = AtomicBool::new(false);
+        let buf_dropped = AtomicBool::new(false);
+        let tex = Box::into_raw(Box::new(ResObj { object: Object::new(&RES_TABLE), dropped: &tex_dropped }))
+            .cast_const()
+            .cast::<Object>();
+        let buf = Box::into_raw(Box::new(ResObj { object: Object::new(&RES_TABLE), dropped: &buf_dropped }))
+            .cast_const()
+            .cast::<Object>();
+        object::add_ref(tex);
+        object::add_ref(buf);
+
+        let global_rec = [0x11u8; 16];
+        let mut tex_rec = [0x22u8; 64];
+        tex_rec[24..24 + size_of::<usize>()].copy_from_slice(&(tex as usize).to_ne_bytes());
+        let mut buf_rec = [0x33u8; 40];
+        buf_rec[16..16 + size_of::<usize>()].copy_from_slice(&(buf as usize).to_ne_bytes());
+
+        let groups = [
+            super::Group { kind: 0, count: 1, records: global_rec.as_ptr() },
+            super::Group { kind: 1, count: 1, records: tex_rec.as_ptr() },
+            super::Group { kind: 2, count: 1, records: buf_rec.as_ptr() },
+        ];
+
+        let mut list = closed_list();
+        list.thin.get_mut().unwrap().begin(0, std::ptr::null());
+        list.thin.get_mut().unwrap().words.clear();
+
+        let this: This = (&raw mut *list).cast_const().cast();
+        super::barrier_groups(this, groups.len() as u32, groups.as_ptr().cast());
+
+        let front = list.thin.get_mut().unwrap();
+        // Expected payload: 2 ([count, 1]) + 3 heads + 2 (16B) + 8 (64B) + 5 (40B) = 20 words.
+        assert_eq!(front.words.len(), 21);
+        assert_eq!(front.words[0], super::BARRIER_GROUPS | (20u64 << 16));
+        assert_eq!(front.words[1], 3);
+        assert_eq!(front.words[2], 1);
+        assert_eq!(front.words[3], 1u64 << 32);
+        assert_eq!(front.words[4], 1u64 | (1u64 << 32));
+        assert_eq!(front.words[5], 2u64 | (1u64 << 32));
+        assert_eq!(front.refs.len(), 2);
+
+        // A collision evicts the texture, so both lookups then miss on replay.
+        let collision = !front.retained_cache.contains(&(tex as usize));
+        let this: This = (&raw mut *list).cast_const().cast();
+        super::barrier_groups(this, groups.len() as u32, groups.as_ptr().cast());
+        assert_eq!(list.thin.get_mut().unwrap().refs.len(), if collision { 4 } else { 2 });
+
+        res_release(tex);
+        res_release(buf);
+        assert!(!tex_dropped.load(Ordering::SeqCst));
+        assert!(!buf_dropped.load(Ordering::SeqCst));
+        list.thin.get_mut().unwrap().leave();
+        assert!(tex_dropped.load(Ordering::SeqCst));
+        assert!(buf_dropped.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn mixed_slots_keep_plain_nulls_and_skip_missing_backs() {
+        let plain = std::ptr::null();
+        let back = 0x1234_5670usize as This;
+        let missing = std::sync::Arc::new(super::Recording::new(0));
+        let ready = std::sync::Arc::new(super::Recording::new(0));
+        ready.back_ptr.store(back as usize, std::sync::atomic::Ordering::Release);
+        let mut out = vec![plain; 5];
+        super::resolve_slots(&mut out, vec![(1, missing), (3, ready)]);
+        assert_eq!(out, [plain, plain, back, plain]);
+    }
+
+    #[test]
+    fn submitted_fast_path_handles_done_front_and_plain_null_lists() {
+        let mut front_list = closed_list();
+        front_list.object = Object::new(&NEWER_THIN_FUNCTIONS);
+        front_list.thin.get_mut().unwrap().begin(0, std::ptr::null());
+        // Mark the recording already done with a synthetic back pointer so we
+        // test the completed recording path in `submitted()` without spawning workers.
+        let fake_back: This = 0x1234_5670usize as This;
+        {
+            let rec = front_list.thin.get_mut().unwrap().recording.as_ref().unwrap();
+            rec.back_ptr.store(fake_back as usize, std::sync::atomic::Ordering::Release);
+            rec.done.store(true, std::sync::atomic::Ordering::Release);
+            front_list.thin.get_mut().unwrap().closed = true;
+        }
+        let front_this: This = (&raw mut *front_list).cast_const().cast();
+        let plain_null: This = std::ptr::null();
+        let out = super::submitted(&[plain_null, front_this]);
+        assert_eq!(out, vec![plain_null, fake_back]);
+        front_list.thin.get_mut().unwrap().leave();
     }
 
     #[test]
