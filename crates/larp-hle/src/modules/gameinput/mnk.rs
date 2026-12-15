@@ -12,7 +12,9 @@
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering::Acquire, Ordering::Relaxed, Ordering::Release};
+use std::sync::atomic::{
+    AtomicBool, AtomicI32, AtomicU8, AtomicU32, AtomicU64, Ordering::Acquire, Ordering::Relaxed, Ordering::Release,
+};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -279,12 +281,20 @@ fn wheel() -> MutexGuard<'static, Wheel> {
 }
 
 /// A `WM_MOUSEWHEEL` delta from the window procedure: counted while mouse
-/// and keyboard is on, the window has the focus and F10 is closed.
-pub(crate) fn wheel_scroll(hwnd: HWND, delta: i32) {
-    if enabled() && !MENU_OPEN.load(Relaxed) && unsafe { wm::GetForegroundWindow() } == hwnd {
-        wheel().scroll(delta);
-        crate::native_actions::note_wheel(delta);
+/// and keyboard is on, the window has the focus and F10 is closed. True when
+/// the cruise throttle took it, so neither the bindings, weapon switching nor
+/// the title see it.
+pub(crate) fn wheel_scroll(hwnd: HWND, delta: i32) -> bool {
+    if !enabled() || MENU_OPEN.load(Relaxed) || unsafe { wm::GetForegroundWindow() } != hwnd {
+        return false;
     }
+    if CRUISE_ARMED.load(Relaxed) {
+        CRUISE_WHEEL.fetch_add(delta, Relaxed);
+        return true;
+    }
+    wheel().scroll(delta);
+    crate::native_actions::note_wheel(delta);
+    false
 }
 
 /// True while mouse button `vk` (`1..=6`) is held in-world (combining `WM_*BUTTONDOWN`
@@ -458,7 +468,7 @@ pub(crate) const CONTROLS: &[ControlMeta] = &[
     ControlMeta { key: "SwitchShoulder", aliases: &["switch_shoulder"], label: "Switch Shoulder (Aiming)", about: "Native PC camera shoulder swap while aiming on foot without jumping (requires NativeActions=1).", default_text: "X" },
     ControlMeta { key: "Dive", aliases: &["dive"], label: "Swim Dive (Native)", about: "Native PC underwater dive key while swimming (requires NativeActions=1).", default_text: "Ctrl" },
     ControlMeta { key: "VehicleAim", aliases: &["vehicle_aim"], label: "Vehicle Drive-By Aim", about: "Native PC car/boat drive-by aim without braking or opening Weapon Wheel (requires NativeActions=1).", default_text: "Mouse2" },
-    ControlMeta { key: "RightStickMouse", aliases: &["right_stick_mouse"], label: "Mouse -> Right Stick", about: "Hold under NativeAim=1 for a steady 360-degree Right Stick with mouse (hotwiring/lockpicking/fishing).", default_text: "Alt" },
+    ControlMeta { key: "RightStickMouse", aliases: &["right_stick_mouse"], label: "Mouse -> Right Stick", about: "Hold under NativeAim=1 for a steady 360-degree Right Stick with mouse (hotwiring/lockpicking/fishing). With CruiseThrottle on (F10, off by default), hold + wheel in a car or boat sets a cruise throttle; brake or leaving the seat cancels.", default_text: "Alt" },
     ControlMeta { key: "LookUp", aliases: &[], label: "Right Stick Up (Minigame)", about: "Keyboard Right Stick up fallback. Hold the mouse right-stick modifier (default Alt) for full WASD in vehicles.", default_text: "I" },
     ControlMeta { key: "LookDown", aliases: &[], label: "Right Stick Down (Minigame)", about: "Keyboard Right Stick down fallback (hotwiring/lockpicking).", default_text: "K" },
     ControlMeta { key: "LookLeft", aliases: &[], label: "Right Stick Left (Minigame)", about: "Keyboard Right Stick left fallback (hotwiring/lockpicking).", default_text: "J" },
@@ -484,6 +494,9 @@ KeyboardDriving = 1
 VehicleAutoCenter = auto
 NativeActions = 1
 WheelWeaponSwitch = 1
+# Set to 1 so Alt (RightStickMouse) + wheel in a car or boat holds a throttle; CruiseStep = percent per notch.
+CruiseThrottle = 0
+CruiseStep = 5
 Headlights = H
 QuickThrow = G
 SwitchShoulder = X
@@ -581,6 +594,7 @@ struct Bindings {
     prompts: PromptMode,
     /// Follow the game's on-foot button layout unless the user mapped it directly.
     auto_pad_layout: bool,
+    cruise: CruiseSettings,
     /// 1-button Focus / Special (`LS + RS` simultaneously; default CapsLock).
     focus: Vec<u8>,
     /// Land-vehicle handbrake key (`Seat::Driver` -> `A`; default Space; yields to `X`
@@ -973,6 +987,7 @@ fn decode_bindings(file: &str) -> Result<(Bindings, bool, bool), String> {
         native_actions: NativeActionSettings::default(),
         prompts: PromptMode::default(),
         auto_pad_layout: true,
+        cruise: CruiseSettings::default(),
         focus: vec![0x14],
         handbrake: 0x20,
         land_literals: Vec::new(),
@@ -1051,6 +1066,14 @@ fn decode_bindings(file: &str) -> Result<(Bindings, bool, bool), String> {
         }
         if out.eq_ignore_ascii_case("WheelWeaponSwitch") || out.eq_ignore_ascii_case("wheel_weapon_switch") {
             b.native_actions.wheel_weapon_switch = flag(input).ok_or_else(err)?;
+            continue;
+        }
+        if out.eq_ignore_ascii_case("CruiseThrottle") || out.eq_ignore_ascii_case("cruise_throttle") {
+            b.cruise.on = flag(input).ok_or_else(err)?;
+            continue;
+        }
+        if out.eq_ignore_ascii_case("CruiseStep") || out.eq_ignore_ascii_case("cruise_step") {
+            b.cruise.step = CruiseSettings::parse_step(input).ok_or_else(err)?;
             continue;
         }
         let mut single = || {
@@ -1741,6 +1764,23 @@ pub(crate) fn set_wheel_weapon_switch_enabled(on: bool) -> Result<PathBuf, Strin
     mutate_key("WheelWeaponSwitch", &["wheel_weapon_switch"], if on { "1" } else { "0" })
 }
 
+pub(crate) fn cruise_throttle_enabled() -> bool {
+    load_bindings().map_or(CruiseSettings::default().on, |b| b.cruise.on)
+}
+
+pub(crate) fn set_cruise_throttle_enabled(on: bool) -> Result<PathBuf, String> {
+    mutate_key("CruiseThrottle", &["cruise_throttle"], if on { "1" } else { "0" })
+}
+
+/// Cruise throttle percent per wheel notch.
+pub(crate) fn cruise_step() -> u8 {
+    load_bindings().map_or(CruiseSettings::default().step, |b| b.cruise.step)
+}
+
+pub(crate) fn set_cruise_step(percent: u8) -> Result<PathBuf, String> {
+    mutate_key("CruiseStep", &["cruise_step"], &percent.to_string())
+}
+
 pub(crate) fn auto_pad_layout_enabled() -> bool {
     load_bindings().is_some_and(|b| b.auto_pad_layout)
 }
@@ -1947,6 +1987,8 @@ impl AnalogTriggers {
 
 // Defer a rescan as a whole if it would move a continuous press. Mixing
 // individual old and new routes can collide and has no unique prompt inverse.
+// A cruise floor held into this sample (`cruising`) is a continuous
+// accelerator press.
 #[derive(Default)]
 struct HeldLayout {
     seat: Option<Seat>,
@@ -1957,6 +1999,7 @@ struct HeldLayout {
 impl HeldLayout {
     fn select(
         &mut self, b: &Bindings, seat: Seat, next: PadLayout, keys: &[KeyState], held: impl Fn(u8) -> bool,
+        cruising: bool,
     ) -> PadLayout {
         let mut down = [0u64; 4];
         let index = |vk: u8| (usize::from(vk / 64), 1u64 << (vk % 64));
@@ -1983,6 +2026,7 @@ impl HeldLayout {
                 axis(0, 9) || axis(1, 12) || (moved(6) && b.sprint.iter().copied().any(continuous))
             } else {
                 axis(4, 9) || axis(5, 12) || axis(0, 9)
+                    || (cruising && moved(12))
                     || (moved(10) && continuous(b.horn))
                     || (seat == Seat::Driver && moved(6) && continuous(b.handbrake))
                     || b.axes[1].iter().any(|&vk| continuous(vk) && moved(if is_mouse_button(vk) { 11 } else { 12 }))
@@ -1996,11 +2040,148 @@ impl HeldLayout {
     }
 }
 
+/// Set each sample: the wheel sets the cruise throttle instead of scrolling.
+static CRUISE_ARMED: AtomicBool = AtomicBool::new(false);
+/// Wheel delta scrolled while `CRUISE_ARMED`, not yet applied.
+static CRUISE_WHEEL: AtomicI32 = AtomicI32::new(0);
+
+/// `CruiseThrottle` / `CruiseStep` in bindings.ini.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct CruiseSettings {
+    /// Off: Alt + wheel scrolls as without the cruise throttle.
+    on: bool,
+    /// Percent per wheel notch, `1..=100`.
+    step: u8,
+}
+
+impl Default for CruiseSettings {
+    // Off unless asked for: on, it takes Alt + wheel in driver seats.
+    fn default() -> Self {
+        Self { on: false, step: DEFAULT_CRUISE_STEP }
+    }
+}
+
+/// `CruiseStep` when bindings.ini gives none; as in [`DEFAULT_BINDINGS_INI`].
+const DEFAULT_CRUISE_STEP: u8 = 5;
+
+impl CruiseSettings {
+    fn parse_step(input: &str) -> Option<u8> {
+        input.trim().trim_end_matches('%').trim_end().parse::<u8>().ok().filter(|s| (1..=100).contains(s))
+    }
+}
+
+/// The steps F10 offers for `CruiseStep`; a hand-edited file may hold any `1..=100`.
+pub(crate) const CRUISE_STEPS: [u8; 4] = [1, 2, 5, 10];
+
+/// The seats a cruise throttle drives from: a land or boat driver's.
+fn cruise_seat(seat: Seat) -> bool {
+    matches!(seat, Seat::Driver | Seat::BoatDriver)
+}
+
+/// The wheel sets the cruise throttle while it is on and `RightStickMouse`
+/// is held in a [`cruise_seat`].
+fn cruise_wheel(cfg: CruiseSettings, rs_mouse_held: bool, actual_seat: Seat) -> bool {
+    cfg.on && rs_mouse_held && cruise_seat(actual_seat)
+}
+
+/// XInput's trigger threshold (`XINPUT_GAMEPAD_TRIGGER_THRESHOLD`, 30 / 255).
+const HOST_TRIGGER_THRESHOLD: f32 = 30.0 / 255.0;
+
+/// The physical control the vehicle layout gives logical source `source`
+/// (`PAD_SOURCES` order: 9 = LT, 12 = RT).
+fn vehicle_control(layout: PadLayout, source: u8) -> u32 {
+    PAD_SOURCES[usize::from(layout.source(source))]
+}
+
+/// The logical vehicle brake (LT before layout routing) as keyboard driving
+/// makes it: an LT key that is neither a mouse button nor the native
+/// `VehicleAim` key (`vehicle_held`), or `MoveDown` (`held`).
+fn vehicle_brake(b: &Bindings, vehicle_held: impl Fn(u8) -> bool, held: impl Fn(u8) -> bool) -> bool {
+    let aim = b.native_actions.vehicle_aim;
+    b.axes[0].iter().copied().any(|vk| {
+        !is_mouse_button(vk) && !(b.native_actions.enabled && vk == aim) && vehicle_held(vk)
+    }) || b.axes[4].iter().copied().any(held)
+}
+
+/// The host controller drives the vehicle: either trigger past XInput's
+/// threshold, or the button `layout` gives the logical accelerator or brake.
+/// Cruise then yields, since the merge (`with_keys`) prefers any nonzero
+/// keyboard trigger over the controller's.
+fn host_drives(host: &PadState, layout: PadLayout) -> bool {
+    let pedals = (vehicle_control(layout, 9) | vehicle_control(layout, 12)) & !(LT | RT);
+    host.left_trigger > HOST_TRIGGER_THRESHOLD
+        || host.right_trigger > HOST_TRIGGER_THRESHOLD
+        || host.buttons & pedals != 0
+}
+
+/// Cruise throttle: a floor under the logical accelerator, `CruiseStep`
+/// percent per wheel notch. It stays when the modifier is let go; full
+/// throttle (W) still goes over it. The logical brake, the host controller
+/// driving, leaving the seat, turning it off or a capture reset (with
+/// `Mouse`) drops it.
+#[derive(Default)]
+struct Cruise {
+    /// The floor in percent, `0..=100`.
+    percent: u8,
+    /// Delta short of a whole notch.
+    rest: i32,
+    seat: Seat,
+}
+
+impl Cruise {
+    /// A floor is held in `seat`.
+    fn holds(&self, seat: Seat) -> bool {
+        self.percent != 0 && self.seat == seat
+    }
+
+    /// One sample in `seat` (the actual seat) with `delta` the wheel taken
+    /// while armed and `stop` the logical brake or the host controller
+    /// driving. The floor goes to the physical control `layout` gives the
+    /// logical accelerator (RT): an analog trigger. A layout putting the
+    /// accelerator on a digital button gets none, since a button cannot hold
+    /// a partial throttle.
+    fn sample(
+        &mut self, cfg: CruiseSettings, seat: Seat, delta: i32, stop: bool, layout: PadLayout, pad: &mut PadState,
+    ) {
+        let before = self.percent;
+        let driver = cfg.on && cruise_seat(seat);
+        if !driver || stop || seat != self.seat {
+            self.percent = 0;
+            self.rest = 0;
+        }
+        self.seat = seat;
+        if driver && !stop && delta != 0 {
+            // A turn the other way drops what was left of a notch.
+            if self.rest != 0 && (delta < 0) != (self.rest < 0) {
+                self.rest = 0;
+            }
+            self.rest = self.rest.saturating_add(delta);
+            let notches = self.rest / WHEEL_DELTA;
+            self.rest %= WHEEL_DELTA;
+            let percent = i32::from(self.percent).saturating_add(notches.saturating_mul(i32::from(cfg.step)));
+            self.percent = percent.clamp(0, 100) as u8;
+        }
+        if self.percent != before {
+            tracing::info!(percent = self.percent, "mouse and keyboard: cruise throttle");
+        }
+        if self.percent == 0 {
+            return;
+        }
+        let level = f32::from(self.percent) / 100.0;
+        match vehicle_control(layout, 12) {
+            RT => pad.right_trigger = pad.right_trigger.max(level),
+            LT => pad.left_trigger = pad.left_trigger.max(level),
+            _ => {}
+        }
+    }
+}
+
 #[derive(Default)]
 struct Mouse {
     window: usize,
     routing: HeldLayout,
     triggers: AnalogTriggers,
+    cruise: Cruise,
     velocity: [f32; 2],
     stick: [f32; 2],
     /// Positional 360-degree virtual stick for Weapon Wheel (`Tab`), `Alt`
@@ -2319,11 +2500,8 @@ fn eval_pad(
             left_trigger = left_trigger.max(move_down);
             right_trigger = right_trigger.max(move_up);
         } else {
-            let aim = b.native_actions.vehicle_aim;
             let vehicle_held = |vk| !driving_key(vk) && held(vk);
-            let brake = b.axes[0].iter().copied().any(|vk| {
-                !is_mouse_button(vk) && !(b.native_actions.enabled && vk == aim) && vehicle_held(vk)
-            });
+            let brake = vehicle_brake(b, vehicle_held, &held);
             let gas = b.axes[1].iter().copied().any(|vk| !is_mouse_button(vk) && vehicle_held(vk));
             let firing = b.axes[1].iter().copied().any(|vk| is_mouse_button(vk) && vehicle_held(vk));
             if !radial_wheel && firing {
@@ -2336,7 +2514,7 @@ fn eval_pad(
             }
             let (mapped, lt, rt) = gameplay_controls.route(
                 vehicle_actions,
-                f32::from(u8::from(brake)).max(move_down),
+                f32::from(u8::from(brake)),
                 f32::from(u8::from(gas)).max(move_up),
             );
             buttons |= mapped;
@@ -2413,7 +2591,7 @@ pub(super) struct Sample {
 
 /// The pad mouse and keyboard make now, `keys` the keyboard's held keys as
 /// the poll has them; `None` while off.
-pub(super) fn sample(keys: &[KeyState], taps: &mut Taps) -> Option<Sample> {
+pub(super) fn sample(keys: &[KeyState], host: &PadState, taps: &mut Taps) -> Option<Sample> {
     let b = load_bindings()?;
     let b = b.as_ref();
     let mut m = mouse();
@@ -2431,6 +2609,8 @@ pub(super) fn sample(keys: &[KeyState], taps: &mut Taps) -> Option<Sample> {
         *m = Mouse::default();
         *wheel() = Wheel::default();
         crate::native_actions::clear_wheel();
+        CRUISE_ARMED.store(false, Relaxed);
+        CRUISE_WHEEL.store(0, Relaxed);
         forget_buttons();
         return Some(Sample { pad: PadState::default(), retain_taps: false });
     }
@@ -2496,6 +2676,7 @@ pub(super) fn sample(keys: &[KeyState], taps: &mut Taps) -> Option<Sample> {
     crate::mouselook::set_right_stick_override(rs_mouse);
     let true_cinematic = crate::vehicle::is_true_cinematic_camera_active();
     let actual_seat = if in_world { crate::vehicle::seat() } else { Seat::None };
+    CRUISE_ARMED.store(cruise_wheel(b.cruise, rs_mouse_held, actual_seat), Relaxed);
     let context = crate::native_actions::right_stick_context(|| actual_seat);
     let aiming = b.axes[0].iter().copied().any(&held);
     let camera_locked = in_world && !unlocked && !radial_wheel
@@ -2584,10 +2765,14 @@ pub(super) fn sample(keys: &[KeyState], taps: &mut Taps) -> Option<Sample> {
     let mut gameplay_controls = GameplayControls::default();
     // Menus, quick navigation, F5 and physical pads retain their own icons.
     let route_driving = in_world && driving && !radial_wheel && !quick_nav && !any_cinematic;
-    let selected = if (on_foot && b.auto_pad_layout) || route_driving {
-        let detected = crate::native_actions::pad_layout(seat);
+    // Cruise drives from the routed vehicle layout, kept also while the keys
+    // route as on foot (`RightStickMouse`) or not at all.
+    let cruise_routing = b.cruise.on && cruise_seat(actual_seat);
+    let selected = if (on_foot && b.auto_pad_layout) || route_driving || cruise_routing {
+        let detected = crate::native_actions::pad_layout(actual_seat);
         let next = if on_foot { on_foot_layout(b, detected) } else { detected };
-        m.routing.select(b, seat, next, keys, held)
+        let cruising = m.cruise.holds(actual_seat);
+        m.routing.select(b, actual_seat, next, keys, held, cruising)
     } else {
         m.routing = HeldLayout::default();
         PadLayout::default()
@@ -2622,7 +2807,17 @@ pub(super) fn sample(keys: &[KeyState], taps: &mut Taps) -> Option<Sample> {
         m.stick,
         gameplay_controls,
     );
-    Some(m.triggers.finish(pad, on_foot && !unlocked))
+    let mut out = m.triggers.finish(pad, on_foot && !unlocked);
+    let stop = cruise_stop(b, held, m.triggers.pressure[0].is_some(), host, selected);
+    let delta = CRUISE_WHEEL.swap(0, Relaxed);
+    m.cruise.sample(b.cruise, actual_seat, delta, stop, selected, &mut out.pad);
+    Some(out)
+}
+
+/// Cruise yields to the logical brake (its keys, also under
+/// `RightStickMouse`, or a light LT hold) and to the host controller driving.
+fn cruise_stop(b: &Bindings, held: impl Fn(u8) -> bool, light_lt: bool, host: &PadState, layout: PadLayout) -> bool {
+    vehicle_brake(b, &held, &held) || light_lt || host_drives(host, layout)
 }
 
 
@@ -2941,7 +3136,9 @@ pub(crate) fn window_message(hwnd: *mut std::ffi::c_void, message: u32, wparam: 
             }
         }
         wm::WM_MOUSEWHEEL if !larp_gpu::pipeline::holding_input() => {
-            wheel_scroll(hwnd, i32::from((wparam >> 16) as u16 as i16));
+            if wheel_scroll(hwnd, i32::from((wparam >> 16) as u16 as i16)) {
+                return Some(0);
+            }
         }
         wm::WM_KILLFOCUS => {
             LATCHED.lose_focus();
@@ -3462,6 +3659,270 @@ mod tests {
             assert_eq!(press(100, &[0xA4, b'U', b'O', b'8', b'0']), [0.625; 2]);
             assert_eq!(press(200, &[]), [0.0; 2]);
         }
+    }
+
+    /// Stock bindings with `CruiseThrottle = 1`.
+    fn cruise_bindings() -> Bindings {
+        let mut b = stock_bindings();
+        b.cruise.on = true;
+        b
+    }
+
+    /// A driving sample as `sample` makes it in `seat` with the vehicle
+    /// `layout` detected and the `host` pad; `wheel` is scrolled first and
+    /// taken as `wheel_scroll` takes it.
+    fn cruise_pad(
+        mouse: &mut Mouse, b: &Bindings, seat: Seat, vks: &[u8], wheel: i32, layout: PadLayout, host: PadState,
+    ) -> PadState {
+        let keys: Vec<_> = vks.iter().copied().map(ks).collect();
+        let held = |vk| key_held(&keys, vk);
+        let manual = manual_stick_held(b, false, held);
+        let control = control_seat(seat, true, manual, StickContext::Idle);
+        let mode = TriggerMode::select(true, seat, false, manual);
+        let down = [0, 1].map(|i| b.axes[i].iter().copied().any(held));
+        mouse.triggers.step(Instant::now(), mode, down, mode.trim(b, held));
+        let cruising = mouse.cruise.holds(seat);
+        let layout = mouse.routing.select(b, seat, layout, &keys, held, cruising);
+        let controls = GameplayControls {
+            // `RightStickMouse` routes the keys as on foot, without the layout.
+            layout: if cruise_seat(control) { layout } else { PadLayout::default() },
+            blocked_triggers: mouse.triggers.held_over,
+            ..Default::default()
+        };
+        let pad = eval_pad(
+            b, held, &keys, control, false, false, UiMode::None, PadState::default(), 0, [0.0; 2], controls,
+        );
+        let mut pad = mouse.triggers.finish(pad, true).pad;
+        let stop = cruise_stop(b, held, mouse.triggers.pressure[0].is_some(), &host, layout);
+        let delta = if cruise_wheel(b.cruise, manual, seat) { wheel } else { 0 };
+        mouse.cruise.sample(b.cruise, seat, delta, stop, layout, &mut pad);
+        pad
+    }
+
+    /// `cruise_pad` with the identity layout and no host pad; `[LT, RT]`.
+    fn cruise_sample(mouse: &mut Mouse, b: &Bindings, seat: Seat, vks: &[u8], wheel: i32) -> [f32; 2] {
+        let pad = cruise_pad(mouse, b, seat, vks, wheel, PadLayout::default(), PadState::default());
+        [pad.left_trigger, pad.right_trigger]
+    }
+
+    #[test]
+    fn cruise_settings_parse_with_defaults_for_old_files() {
+        let off = CruiseSettings { on: false, step: 5 };
+        assert_eq!(CruiseSettings::default(), off);
+        assert_eq!(parse(DEFAULT_BINDINGS_INI).unwrap().cruise, off);
+        // A file from before the setting: defaults, like every other preference.
+        assert_eq!(parse("MoveUp = W\n").unwrap().cruise, off);
+        assert_eq!(stock_bindings().cruise, off);
+        let b = parse("MoveUp = W\nCruiseThrottle = off\nCruiseStep = 10\n").unwrap();
+        assert_eq!(b.cruise, CruiseSettings { on: false, step: 10 });
+        let b = parse("MoveUp = W\ncruise_throttle = yes\ncruise_step = 2%\n").unwrap();
+        assert_eq!(b.cruise, CruiseSettings { on: true, step: 2 });
+        for bad in ["CruiseThrottle = maybe", "CruiseStep = 0", "CruiseStep = 101", "CruiseStep = fast"] {
+            assert!(parse_bindings(&format!("MoveUp = W\n{bad}"), true).is_err(), "{bad}");
+        }
+        assert!(CRUISE_STEPS.iter().all(|&s| CruiseSettings::parse_step(&s.to_string()) == Some(s)));
+    }
+
+    #[test]
+    fn cruise_is_off_by_default_and_leaves_alt_wheel_alone() {
+        let b = stock_bindings();
+        let mut mouse = Mouse::default();
+        for seat in [Seat::Driver, Seat::BoatDriver] {
+            assert!(!cruise_wheel(b.cruise, true, seat));
+            assert_eq!(cruise_sample(&mut mouse, &b, seat, &[0xA4], 120 * 4), [0.0; 2]);
+            assert_eq!(cruise_sample(&mut mouse, &b, seat, &[], 0), [0.0; 2]);
+        }
+    }
+
+    #[test]
+    fn cruise_follows_remapped_vehicle_layouts() {
+        let b = cruise_bindings();
+        let idle = PadState::default();
+        // LT -> LB: S brakes on LB and still cancels; the floor stays on RT.
+        let lb_brake = PadLayout::with_routes(&[(9, 8)]);
+        let mut mouse = Mouse::default();
+        let mut drive = |vks: &[u8], wheel| cruise_pad(&mut mouse, &b, Seat::Driver, vks, wheel, lb_brake, idle);
+        assert_eq!(drive(&[0xA4], 120 * 6).right_trigger, 0.3);
+        assert_eq!(drive(&[], 0).right_trigger, 0.3);
+        let pad = drive(b"S", 0);
+        assert_eq!((pad.buttons & LEFT_SHOULDER, pad.left_trigger, pad.right_trigger), (LEFT_SHOULDER, 0.0, 0.0));
+        assert_eq!(drive(&[], 0).right_trigger, 0.0);
+
+        // Gas on X, attack on RT: a button cannot hold a partial throttle, and
+        // the floor never reaches the attack input.
+        let x_gas = PadLayout::with_routes(&[(12, 7), (11, 12)]);
+        let mut mouse = Mouse::default();
+        let mut drive = |vks: &[u8], wheel| cruise_pad(&mut mouse, &b, Seat::Driver, vks, wheel, x_gas, idle);
+        for vks in [&[0xA4][..], &[][..]] {
+            let pad = drive(vks, 120 * 3);
+            assert_eq!((pad.buttons & X, pad.left_trigger, pad.right_trigger), (0, 0.0, 0.0));
+        }
+        assert_eq!(drive(b"W", 0).buttons & X, X);
+
+        // Swapped triggers: the floor goes to the accelerator on LT, and S
+        // (brake on RT) cancels it.
+        let swapped = PadLayout::with_routes(&[(12, 9), (9, 12)]);
+        let mut mouse = Mouse::default();
+        let mut drive = |vks: &[u8], wheel| {
+            let pad = cruise_pad(&mut mouse, &b, Seat::Driver, vks, wheel, swapped, idle);
+            [pad.left_trigger, pad.right_trigger]
+        };
+        assert_eq!(drive(&[0xA4], 120 * 4), [0.2, 0.0]);
+        assert_eq!(drive(&[], 0), [0.2, 0.0]);
+        assert_eq!(drive(b"W", 0), [1.0, 0.0]);
+        assert_eq!(drive(b"S", 0), [0.0, 1.0]);
+        assert_eq!(drive(&[], 0), [0.0; 2]);
+    }
+
+    #[test]
+    fn a_held_cruise_floor_keeps_one_trigger_through_a_remap() {
+        let b = cruise_bindings();
+        let identity = PadLayout::default();
+        let swapped = PadLayout::with_routes(&[(12, 9), (9, 12)]);
+        let mut mouse = Mouse::default();
+        let mut drive = |vks: &[u8], wheel, layout| {
+            let pad = cruise_pad(&mut mouse, &b, Seat::Driver, vks, wheel, layout, PadState::default());
+            [pad.left_trigger, pad.right_trigger]
+        };
+        assert_eq!(drive(&[0xA4], 120 * 4, identity), [0.0, 0.2]);
+        // The rescan waits for the floor: it, W over it and the modifier stay on RT.
+        assert_eq!(drive(&[0xA4], 0, swapped), [0.0, 0.2]);
+        assert_eq!(drive(&[], 0, swapped), [0.0, 0.2]);
+        assert_eq!(drive(b"W", 0, swapped), [0.0, 1.0]);
+        assert_eq!(drive(&[0xA4], 120, swapped), [0.0, 0.25]);
+        // S still brakes on LT and releases the floor; then the remap applies.
+        assert_eq!(drive(b"S", 0, swapped), [1.0, 0.0]);
+        assert_eq!(drive(&[], 0, swapped), [0.0; 2]);
+        assert_eq!(drive(b"W", 0, swapped), [1.0, 0.0]);
+        assert_eq!(drive(&[0xA4], 120 * 2, swapped), [0.1, 0.0]);
+        assert_eq!(drive(&[], 0, swapped), [0.1, 0.0]);
+    }
+
+    #[test]
+    fn host_controller_wins_over_cruise_after_the_merge() {
+        use super::super::with_keys;
+        let b = cruise_bindings();
+        let idle = PadState::default();
+        let mut mouse = Mouse::default();
+        let mut merged = |vks: &[u8], wheel, layout, host: PadState| {
+            with_keys(host, &cruise_pad(&mut mouse, &b, Seat::Driver, vks, wheel, layout, host))
+        };
+        let identity = PadLayout::default();
+        assert_eq!(merged(&[0xA4], 120 * 5, identity, idle).right_trigger, 0.25);
+        // A full controller squeeze reaches the title, and cruise is gone after it.
+        let squeeze = PadState { right_trigger: 1.0, ..idle };
+        assert_eq!(merged(&[], 0, identity, squeeze).right_trigger, 1.0);
+        assert_eq!(merged(&[], 0, identity, idle).right_trigger, 0.0);
+        // The controller's brake cancels it.
+        assert_eq!(merged(&[0xA4], 120 * 5, identity, idle).right_trigger, 0.25);
+        let brake = merged(&[], 0, identity, PadState { left_trigger: 0.6, ..idle });
+        assert_eq!((brake.left_trigger, brake.right_trigger), (0.6, 0.0));
+        assert_eq!(merged(&[], 0, identity, idle).right_trigger, 0.0);
+        // Steering and resting trigger noise below XInput's threshold leave it.
+        assert_eq!(merged(&[0xA4], 120, identity, idle).right_trigger, 0.05);
+        let steer = PadState { left_trigger: 0.1, right_trigger: 0.1, left_x: 0.8, ..idle };
+        assert_eq!(merged(&[], 0, identity, steer).right_trigger, 0.05);
+        // With the brake on LB, the controller's LB cancels it.
+        let lb_brake = PadLayout::with_routes(&[(9, 8)]);
+        assert_eq!(merged(&[], 0, lb_brake, PadState { buttons: LEFT_SHOULDER, ..idle }).right_trigger, 0.0);
+        assert_eq!(merged(&[], 0, lb_brake, idle).right_trigger, 0.0);
+    }
+
+    #[test]
+    fn cruise_step_sets_percent_per_notch() {
+        for (step, up_three, down_three) in [(1u8, 0.03, 0.97), (2, 0.06, 0.94), (10, 0.3, 0.7)] {
+            let mut b = cruise_bindings();
+            b.cruise.step = step;
+            let mut mouse = Mouse::default();
+            let mut cruise = |vks: &[u8], wheel| cruise_sample(&mut mouse, &b, Seat::Driver, vks, wheel)[1];
+            assert_eq!(cruise(&[0xA4], 360), up_three);
+            assert_eq!(cruise(&[0xA4], 120 * 200), 1.0);
+            assert_eq!(cruise(&[0xA4], -360), down_three);
+            assert_eq!(cruise(&[], 0), down_three);
+        }
+    }
+
+    #[test]
+    fn cruise_off_leaves_the_wheel_alone_and_drops_a_held_floor() {
+        let mut b = cruise_bindings();
+        let mut mouse = Mouse::default();
+        assert_eq!(cruise_sample(&mut mouse, &b, Seat::Driver, &[0xA4], 120 * 4), [0.0, 0.2]);
+        b.cruise.on = false;
+        for seat in [Seat::Driver, Seat::BoatDriver] {
+            // Not armed: wheel_scroll hands the wheel to the bindings and weapon switching.
+            assert!(!cruise_wheel(b.cruise, true, seat));
+        }
+        assert_eq!(cruise_sample(&mut mouse, &b, Seat::Driver, &[], 0), [0.0; 2]);
+        assert_eq!(cruise_sample(&mut mouse, &b, Seat::Driver, &[0xA4], 120 * 4), [0.0; 2]);
+        b.cruise.on = true;
+        assert_eq!(cruise_sample(&mut mouse, &b, Seat::Driver, &[], 0), [0.0; 2]);
+        assert_eq!(cruise_sample(&mut mouse, &b, Seat::Driver, &[0xA4], 120), [0.0, 0.05]);
+    }
+
+    #[test]
+    fn cruise_wheel_steps_five_percent_and_clamps_in_driver_seats() {
+        let b = cruise_bindings();
+        for seat in [Seat::Driver, Seat::BoatDriver] {
+            let mut mouse = Mouse::default();
+            let mut cruise = |vks: &[u8], wheel| cruise_sample(&mut mouse, &b, seat, vks, wheel)[1];
+            assert_eq!(cruise(&[0xA4], 120), 0.05);
+            assert_eq!(cruise(&[0xA4], 240), 0.15);
+            assert_eq!(cruise(&[0xA4], 60), 0.15);
+            assert_eq!(cruise(&[0xA4], 60), 0.2);
+            assert_eq!(cruise(&[0xA4], 120 * 30), 1.0);
+            assert_eq!(cruise(&[0xA4], -120), 0.95);
+            assert_eq!(cruise(&[0xA4], -360), 0.8);
+            assert_eq!(cruise(&[0xA4], -120 * 30), 0.0);
+            assert_eq!(cruise(&[0xA4], -120), 0.0);
+            assert_eq!(cruise(&[0xA4], 120), 0.05);
+            assert_eq!(cruise(&[], 0), 0.05);
+        }
+    }
+
+    #[test]
+    fn cruise_wheel_needs_the_modifier_and_persists_under_full_throttle() {
+        let b = cruise_bindings();
+        let mut mouse = Mouse::default();
+        let mut cruise = |vks: &[u8], wheel| cruise_sample(&mut mouse, &b, Seat::Driver, vks, wheel);
+        assert_eq!(cruise(&[], 120 * 5), [0.0; 2]);
+        assert_eq!(cruise(&[0xA4], 120 * 5), [0.0, 0.25]);
+        assert_eq!(cruise(&[], 0), [0.0, 0.25]);
+        assert_eq!(cruise(&[], 120), [0.0, 0.25]);
+        assert_eq!(cruise(b"W", 0), [0.0, 1.0]);
+        assert_eq!(cruise(&[], 0), [0.0, 0.25]);
+    }
+
+    #[test]
+    fn cruise_drops_on_brake_seat_change_and_reset() {
+        let b = cruise_bindings();
+        let mut mouse = Mouse::default();
+        assert_eq!(cruise_sample(&mut mouse, &b, Seat::Driver, &[0xA4], 120 * 6), [0.0, 0.3]);
+        assert_eq!(cruise_sample(&mut mouse, &b, Seat::Driver, b"S", 0), [1.0, 0.0]);
+        assert_eq!(cruise_sample(&mut mouse, &b, Seat::Driver, &[], 0), [0.0; 2]);
+        // Braking discards wheel scrolled at the same time.
+        assert_eq!(cruise_sample(&mut mouse, &b, Seat::Driver, &[0xA4, b'U'], 120), [0.5, 0.0]);
+        assert_eq!(cruise_sample(&mut mouse, &b, Seat::Driver, &[], 0), [0.0; 2]);
+        for next in [Seat::BoatDriver, Seat::Passenger, Seat::AircraftPilot, Seat::None] {
+            assert_eq!(cruise_sample(&mut mouse, &b, Seat::Driver, &[0xA4], 120), [0.0, 0.05]);
+            assert_eq!(cruise_sample(&mut mouse, &b, next, &[], 0), [0.0; 2]);
+            assert_eq!(cruise_sample(&mut mouse, &b, Seat::Driver, &[], 0), [0.0; 2]);
+        }
+        assert_eq!(cruise_sample(&mut mouse, &b, Seat::Driver, &[0xA4], 120), [0.0, 0.05]);
+        // sample resets Mouse on focus loss, settings and window changes.
+        mouse = Mouse::default();
+        assert_eq!(cruise_sample(&mut mouse, &b, Seat::Driver, &[], 0), [0.0; 2]);
+    }
+
+    #[test]
+    fn cruise_wheel_is_ignored_on_foot_and_in_other_seats() {
+        let b = cruise_bindings();
+        for seat in [Seat::None, Seat::Passenger, Seat::AircraftPilot] {
+            assert!(!cruise_wheel(b.cruise, true, seat));
+            let mut mouse = Mouse::default();
+            assert_eq!(cruise_sample(&mut mouse, &b, seat, &[0xA4], 120 * 4)[1], 0.0);
+            assert_eq!(cruise_sample(&mut mouse, &b, seat, &[], 0)[1], 0.0);
+        }
+        assert!(cruise_wheel(b.cruise, true, Seat::Driver) && !cruise_wheel(b.cruise, false, Seat::Driver));
     }
 
     #[test]
@@ -4057,7 +4518,7 @@ mod tests {
             let mut sample = |next, down: &[u8]| {
                 let keys = down.iter().copied().map(ks).collect::<Vec<_>>();
                 let held = |vk| key_held(&keys, vk);
-                let layout = state.select(&b, Seat::None, on_foot_layout(&b, next), &keys, held);
+                let layout = state.select(&b, Seat::None, on_foot_layout(&b, next), &keys, held, false);
                 let caps = foot_caps(layout);
                 let pad = eval_pad(
                     &b, held, &keys, Seat::None, false, false, UiMode::None, PadState::default(),
@@ -4087,7 +4548,7 @@ mod tests {
         let mut state = HeldLayout::default();
         let mut select = |seat, layout, vks: &[u8]| {
             let keys = vks.iter().copied().map(ks).collect::<Vec<_>>();
-            state.select(&b, seat, layout, &keys, |vk| key_held(&keys, vk))
+            state.select(&b, seat, layout, &keys, |vk| key_held(&keys, vk), false)
         };
         assert_eq!(select(Seat::None, classic, &[0xa0]), classic);
         assert_eq!(select(Seat::None, standard, &[0xa1]), standard);

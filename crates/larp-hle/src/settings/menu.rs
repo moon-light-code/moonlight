@@ -81,6 +81,8 @@ enum ControlRow {
     VehicleAutoCenter,
     NativeActions,
     WheelWeaponSwitch,
+    CruiseThrottle,
+    CruiseStep,
     AutoPadLayout,
     PromptStyle,
     Bind(usize),
@@ -97,6 +99,8 @@ fn control_rows() -> Vec<ControlRow> {
         ControlRow::VehicleAutoCenter,
         ControlRow::NativeActions,
         ControlRow::WheelWeaponSwitch,
+        ControlRow::CruiseThrottle,
+        ControlRow::CruiseStep,
         ControlRow::AutoPadLayout,
         ControlRow::PromptStyle,
     ];
@@ -387,7 +391,9 @@ fn control_choice_count(row: ControlRow) -> usize {
         | ControlRow::KeyboardDriving
         | ControlRow::NativeActions
         | ControlRow::AutoPadLayout
-        | ControlRow::WheelWeaponSwitch => 2,
+        | ControlRow::WheelWeaponSwitch
+        | ControlRow::CruiseThrottle => 2,
+        ControlRow::CruiseStep => mnk::CRUISE_STEPS.len(),
         ControlRow::SprintMode => mnk::SprintMode::ALL.len(),
         ControlRow::VehicleAutoCenter => 3,
         ControlRow::PromptStyle => mnk::PromptMode::ALL.len(),
@@ -412,6 +418,14 @@ fn control_current_idx(row: ControlRow) -> usize {
         },
         ControlRow::NativeActions => usize::from(mnk::native_actions_enabled()),
         ControlRow::WheelWeaponSwitch => usize::from(mnk::wheel_weapon_switch_enabled()),
+        ControlRow::CruiseThrottle => usize::from(mnk::cruise_throttle_enabled()),
+        ControlRow::CruiseStep => {
+            let step = mnk::cruise_step();
+            // A hand-edited step opens on the nearest offered one.
+            (0..mnk::CRUISE_STEPS.len())
+                .min_by_key(|&i| mnk::CRUISE_STEPS[i].abs_diff(step))
+                .unwrap_or(0)
+        }
         ControlRow::AutoPadLayout => usize::from(mnk::auto_pad_layout_enabled()),
         ControlRow::PromptStyle => mnk::PromptMode::ALL
             .iter()
@@ -419,6 +433,11 @@ fn control_current_idx(row: ControlRow) -> usize {
             .unwrap_or(0),
         ControlRow::Bind(_) | ControlRow::ResetDefaults => 0,
     }
+}
+
+/// The `CruiseStep` choice `idx` (the last for one past the end).
+fn cruise_step_at(idx: usize) -> u8 {
+    mnk::CRUISE_STEPS[idx.min(mnk::CRUISE_STEPS.len() - 1)]
 }
 
 fn control_choice_text(row: ControlRow, idx: usize) -> String {
@@ -433,9 +452,11 @@ fn control_choice_text(row: ControlRow, idx: usize) -> String {
         | ControlRow::KeyboardDriving
         | ControlRow::NativeActions
         | ControlRow::AutoPadLayout
-        | ControlRow::WheelWeaponSwitch => {
+        | ControlRow::WheelWeaponSwitch
+        | ControlRow::CruiseThrottle => {
             if idx != 0 { "on" } else { "off" }.to_owned()
         }
+        ControlRow::CruiseStep => format!("{}%", cruise_step_at(idx)),
         ControlRow::SprintMode => mnk::SprintMode::ALL
             .get(idx)
             .copied()
@@ -515,6 +536,16 @@ fn apply_control_choice(s: &mut State, row: ControlRow, idx: usize) {
                     file_label(&p)
                 )
             })
+        }
+        ControlRow::CruiseThrottle => {
+            let on = idx != 0;
+            mnk::set_cruise_throttle_enabled(on).map(|p| {
+                format!("CruiseThrottle -> {} ({})", if on { "on" } else { "off" }, file_label(&p))
+            })
+        }
+        ControlRow::CruiseStep => {
+            let step = cruise_step_at(idx);
+            mnk::set_cruise_step(step).map(|p| format!("CruiseStep -> {step}% ({})", file_label(&p)))
         }
         ControlRow::AutoPadLayout => {
             let on = idx != 0;
@@ -824,6 +855,18 @@ fn control_row_view(r: ControlRow) -> (&'static str, String, &'static str, &'sta
             "now",
             "Scroll wheel cycles weapons on foot and items inside Weapon Wheel (Map zoom and Menus unaffected).",
         ),
+        ControlRow::CruiseThrottle => (
+            "Cruise throttle (Alt + wheel)",
+            if mnk::cruise_throttle_enabled() { "on" } else { "off" }.to_owned(),
+            "now",
+            "Off by default; set on here to use it. Then in a car or boat hold Alt and scroll to hold a throttle; W still floors it, braking, a controller trigger or leaving the seat cancels. Off: Alt + wheel scrolls as before.",
+        ),
+        ControlRow::CruiseStep => (
+            "Cruise step",
+            format!("{}%", mnk::cruise_step()),
+            "now",
+            "Cruise throttle change per wheel notch.",
+        ),
         ControlRow::AutoPadLayout => (
             "Automatic controller layout",
             if mnk::auto_pad_layout_enabled() { "on" } else { "off" }.to_owned(),
@@ -1109,6 +1152,20 @@ mod tests {
         assert_eq!(control_choice_text(ControlRow::AutoPadLayout, 0), "off");
         assert_eq!(control_choice_text(ControlRow::AutoPadLayout, 1), "on");
         assert!(!mnk::CONTROLS.iter().any(|m| m.key == "AutoPadLayout"));
+    }
+
+    #[test]
+    fn cruise_throttle_rows_are_settings_outside_the_action_list() {
+        let rows = control_rows();
+        assert_eq!(rows.iter().filter(|r| matches!(r, ControlRow::CruiseThrottle)).count(), 1);
+        assert_eq!(rows.iter().filter(|r| matches!(r, ControlRow::CruiseStep)).count(), 1);
+        assert_eq!(control_choice_count(ControlRow::CruiseThrottle), 2);
+        assert_eq!(control_choice_text(ControlRow::CruiseThrottle, 0), "off");
+        assert_eq!(control_choice_text(ControlRow::CruiseThrottle, 1), "on");
+        assert_eq!(control_choice_count(ControlRow::CruiseStep), 4);
+        let steps: Vec<_> = (0..4).map(|i| control_choice_text(ControlRow::CruiseStep, i)).collect();
+        assert_eq!(steps, ["1%", "2%", "5%", "10%"]);
+        assert!(!mnk::CONTROLS.iter().any(|m| m.key.starts_with("Cruise")));
     }
 
     #[test]
