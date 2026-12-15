@@ -204,6 +204,17 @@ fn wanted_now() -> u8 {
         }
         return Mode::Off as u8;
     }
+    if !crate::streamline::active() && crate::dlssfg::generated_each() > 0 && !reflex_with_xefg() {
+        if wanted != Mode::Off as u8 {
+            static SAID: AtomicBool = AtomicBool::new(false);
+            if !SAID.swap(true, Relaxed) {
+                tracing::info!(
+                    "Reflex: paused while layer-paced frame generation doubles DXGI presents (prevents 50-99ms NvAPI_D3D_Sleep stalls)"
+                );
+            }
+        }
+        return Mode::Off as u8;
+    }
     if wanted == Mode::Off as u8 && crate::streamline::active() && crate::dlssfg::dlss_wanted() {
         Mode::On as u8
     } else {
