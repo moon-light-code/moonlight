@@ -3918,7 +3918,25 @@ fn buffer_srv_on(
         let mut start = offset;
         if element == 0 || offset % element != 0 {
             let grid = (element > 0).then(|| shadow.on_element(address, element)).flatten();
-            let Some((grid, at, bytes)) = grid else {
+
+            // Off-grid view: null faults under vkd3d (#53).
+            // Round down to an element, e.g. 30640 -> 30636.
+            let round_down = element > 0 && grid.is_none() && crate::host::on_wine();
+            if round_down {
+                once!(offset, element, "buffer view: not on an element, rounded down (Wine)");
+                start = offset - offset % element;
+            }
+
+            if let Some((grid, at, bytes)) = grid {
+                #[cfg(feature = "diagnostics")]
+                {
+                    use crate::nullviews::{BUFFER_MADE, MADE_ON_GRID, MADE_ON_GRID_12};
+                    BUFFER_MADE[MADE_ON_GRID].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    BUFFER_MADE[MADE_ON_GRID_12].fetch_add(u64::from(element == 12), std::sync::atomic::Ordering::Relaxed);
+                }
+                start = at;
+                on_grid = Some((grid, bytes));
+            } else if !round_down {
                 once!(
                     offset,
                     element,
@@ -3932,15 +3950,7 @@ fn buffer_srv_on(
                 left_null(why, false, address, len, element, buffer.FirstElement);
                 null_buffer(why);
                 return None;
-            };
-            #[cfg(feature = "diagnostics")]
-            {
-                use crate::nullviews::{BUFFER_MADE, MADE_ON_GRID, MADE_ON_GRID_12};
-                BUFFER_MADE[MADE_ON_GRID].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                BUFFER_MADE[MADE_ON_GRID_12].fetch_add(u64::from(element == 12), std::sync::atomic::Ordering::Relaxed);
             }
-            start = at;
-            on_grid = Some((grid, bytes));
         }
         buffer.FirstElement += start / element;
     }
@@ -4073,6 +4083,14 @@ fn buffer_uav_inner(
         buffer.NumElements = with_slack(buffer.NumElements, unit);
     }
     buffer.NumElements = elements_inside(buffer.FirstElement, buffer.NumElements, unit, width);
+
+    // Empty view: null faults under vkd3d (#53).
+    // Keep one element, so reads stay in bounds.
+    let inside = buffer.FirstElement < width / unit.max(1);
+    if buffer.NumElements == 0 && inside && crate::host::on_wine() {
+        buffer.NumElements = 1;
+    }
+
     let (first, count, stride) = (buffer.FirstElement, buffer.NumElements, buffer.StructureByteStride);
     let raw = buffer.Flags.0 & D3D12_BUFFER_UAV_FLAG_RAW.0 != 0;
     if window.is_some() {
