@@ -50,6 +50,20 @@ function Test-RuntimeArray {
     if (-not (Get-VerificationError $file $hash 'Example')) { throw 'Partial publisher name was accepted.' }
     $result.Status = 'NotTrusted'
     if (-not (Get-VerificationError $file $hash 'Example Corp')) { throw 'Untrusted signature was accepted.' }
+
+    # The same file listed in an installed driver's catalog (#2010).
+    function Get-EmbeddedSigner { $embedded }
+    $embedded = 'CN=Example Corp, O=Example Corp'
+    $result = @{ Status = 'Valid'; SignatureType = 'Catalog'; SignerCertificate = @{ Subject = 'CN=Catalog Publisher' } }
+    if (Get-VerificationError $file $hash 'Example Corp') { throw "The file's own publisher was rejected behind a catalog." }
+    if (-not (Get-VerificationError $file $hash 'Example')) { throw 'Partial publisher name was accepted behind a catalog.' }
+    $embedded = ''
+    if (-not (Get-VerificationError $file $hash 'Example Corp')) { throw 'A file without its own signature was accepted.' }
+    $embedded = 'CN=Example Corp, O=Example Corp'
+    $result.Status = 'NotTrusted'
+    if (-not (Get-VerificationError $file $hash 'Example Corp')) { throw 'Untrusted catalog was accepted.' }
+    $result = @{ Status = 'Valid'; SignatureType = 'Authenticode'; SignerCertificate = @{ Subject = 'CN=Other Corp' } }
+    if (-not (Get-VerificationError $file $hash 'Example Corp')) { throw "Another publisher's signature was accepted." }
 }
 
 try {

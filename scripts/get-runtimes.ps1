@@ -153,6 +153,14 @@ $runtimes = @{
     }
 }
 
+function Get-EmbeddedSigner([string]$Path) {
+    try {
+        [Security.Cryptography.X509Certificates.X509Certificate]::CreateFromSignedFile($Path).Subject
+    } catch {
+        '' # no signature of its own
+    }
+}
+
 function Get-VerificationError {
     param([string]$Path, [string]$Sha256, [string]$Signer)
 
@@ -170,8 +178,14 @@ function Get-VerificationError {
     if ($actual -ne $Sha256) { return "SHA-256 is $actual, expected $Sha256" }
     if ($Signer -and [IO.Path]::GetExtension($Path) -eq '.dll') {
         $signature = Get-AuthenticodeSignature -LiteralPath $Path
-        if ($signature.Status -ne 'Valid' -or
-            $signature.SignerCertificate.Subject -notmatch ('^CN=' + [regex]::Escape($Signer) + '(,|$)')) {
+        $publisher = '^CN=' + [regex]::Escape($Signer) + '(,|$)'
+        $subject = $signature.SignerCertificate.Subject
+        # When an installed driver's catalog lists this same file, Windows reports the
+        # catalog's signer (Microsoft's hardware program) in place of the file's own (#2010).
+        if ($signature.SignatureType -eq 'Catalog' -and $subject -notmatch $publisher) {
+            $subject = Get-EmbeddedSigner $Path
+        }
+        if ($signature.Status -ne 'Valid' -or $subject -notmatch $publisher) {
             return "expected a valid Authenticode signature from $Signer (status: $($signature.Status))"
         }
     }
