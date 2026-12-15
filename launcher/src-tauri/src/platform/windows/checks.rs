@@ -497,11 +497,93 @@ pub(crate) fn check_memory(facts: &Facts, cache_dir: &Path) -> Check {
     Check::new("memory", title, status, notes.join(" "))
 }
 
+/// Best effort only. Per-process counters can include shared allocations,
+/// so never subtract their sum from the adapter budget.
+fn check_gpu_apps() -> Check {
+    let detail = gpu_app_snapshot().unwrap_or_else(|| "GPU process counters unavailable or timed out.".to_owned());
+    Check::new("gpuapps", "Dedicated GPU memory by app", Status::Info, detail)
+}
+
+fn gpu_app_detail(text: &str) -> String {
+    let apps = text.lines().map(str::trim).filter(|s| !s.is_empty()).take(3).collect::<Vec<_>>();
+    if apps.is_empty() {
+        return "No matching apps found among the sampled processes (128 MiB minimum).".to_owned();
+    }
+    format!("Your session across all GPUs (snapshot). Redact app names before sharing this report: {}.", apps.join(", "))
+}
+
+#[test]
+fn gpu_app_report_distinguishes_empty_samples_and_warns_before_sharing_names() {
+    assert!(gpu_app_detail(" \r\n").contains("No matching apps"));
+    let detail = gpu_app_detail("a.exe (250 MiB)\r\n\nb.exe (150 MiB)\r\n");
+    assert!(detail.contains("Redact app names"));
+    assert!(detail.ends_with("a.exe (250 MiB), b.exe (150 MiB)."));
+}
+
+fn gpu_app_snapshot() -> Option<String> {
+    use std::{process::Stdio, time::{Duration, Instant}};
+
+    let script = r#"
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+$owner = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+$usage = @{}
+Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUProcessMemory -OperationTimeoutSec 2 |
+    ForEach-Object {
+        if ($_.Name -match '^pid_(\d+)_') {
+            $id = [int]$Matches[1]
+            $usage[$id] = [uint64]$usage[$id] + [uint64]$_.DedicatedUsage
+        }
+    }
+$session = (Get-Process -Id $PID).SessionId
+$shown = 0
+foreach ($item in ($usage.GetEnumerator() | Sort-Object Value -Descending | Select-Object -First 10)) {
+    if ($item.Value -lt 128MB -or $shown -ge 3) { break }
+    if ($item.Key -in 0,4,$PID,$launcher) { continue }
+    try {
+        $app = Get-CimInstance Win32_Process -Filter "ProcessId=$($item.Key) AND SessionId=$session" -OperationTimeoutSec 1
+        if (!$app) { continue }
+        $sid = Invoke-CimMethod -InputObject $app -MethodName GetOwnerSid -OperationTimeoutSec 1
+        if ($sid.Sid -ne $owner) { continue }
+        '{0} ({1} MiB)' -f $app.Name, [math]::Floor($item.Value / 1MB)
+        $shown++
+    } catch { continue }
+}
+"#;
+    let query = format!("$launcher = {}
+{script}", std::process::id());
+    let mut child = command("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &query])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let start = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => break,
+            Ok(Some(_)) => return None,
+            Ok(None) if start.elapsed() < Duration::from_secs(3) => {
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
+    let output = child.wait_with_output().ok()?;
+    let text = std::str::from_utf8(&output.stdout).ok()?.trim();
+    Some(gpu_app_detail(text))
+}
+
 /// Every check, for the launcher's config and the settings it read.
 pub(crate) fn run_checks(config: &Config, root: &Path, console: &str, texture: &str) -> Vec<Check> {
     let facts = facts();
     let procs = processes();
     let mut checks = vec![check_gpu(&facts)];
+    checks.push(check_gpu_apps());
     checks.extend(check_driver(&facts));
     checks.extend(check_preset(&facts, console, texture));
     checks.push(check_pagefile(&facts));
