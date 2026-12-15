@@ -308,11 +308,23 @@ impl Bools {
         let mask = self.buckets.len() - 1;
         let mut cur = self.buckets[h & mask];
         while cur != u32::MAX {
-            let entry = self.nodes[cur as usize];
+            // A chain entry is always a node of this table, so an entry that is not one
+            // means the table itself is inconsistent (a report of #2067 walked index
+            // 4026531839 in a table of 2524 nodes). That is a translation that failed,
+            // not a reason to take the process down: the caller sees `overflow` and
+            // fails this one shader, and every node handed out from here on is one.
+            let Some(&entry) = self.nodes.get(cur as usize) else {
+                self.overflow = true;
+                return Bool::FALSE;
+            };
             if entry.0 == v && entry.1 == lo && entry.2 == hi {
                 return Bool(cur);
             }
-            cur = self.next[cur as usize];
+            let Some(&following) = self.next.get(cur as usize) else {
+                self.overflow = true;
+                return Bool::FALSE;
+            };
+            cur = following;
         }
         if self.nodes.len() >= MAX_NODES {
             // The caller fails once it sees `overflow`.
@@ -1888,5 +1900,35 @@ mod worker_unwind {
 
         fail_translation();
         assert!(LIVE_QUADS.get());
+    }
+}
+
+#[cfg(test)]
+mod inconsistent_table {
+    use super::{Atom, Bool, Bools};
+
+    /// A chain entry that is not a node of the table (issue #2067 walked index
+    /// 4026531839 in a table of 2524 nodes) fails the table, so the shader is refused as
+    /// too large: the walk does not index `nodes` and panic in a pipeline worker.
+    #[test]
+    fn a_chain_entry_that_is_not_a_node_fails_the_table() {
+        let mut b = Bools::new();
+        b.atom(Atom::Constant(0b10), 0);
+        assert!(!b.overflowed());
+        b.buckets.fill(0xEFFF_FFFF);
+        let made = b.mk(0, Bool::FALSE, Bool::TRUE);
+        assert!(b.overflowed());
+        assert_eq!(made, Bool::FALSE);
+    }
+
+    /// The walk of a consistent table still finds the node it made before.
+    #[test]
+    fn a_consistent_table_hands_out_the_node_it_made_before() {
+        let mut b = Bools::new();
+        b.atom(Atom::Constant(0b10), 0);
+        let first = b.mk(0, Bool::FALSE, Bool::TRUE);
+        let again = b.mk(0, Bool::FALSE, Bool::TRUE);
+        assert_eq!(first, again);
+        assert!(!b.overflowed());
     }
 }
