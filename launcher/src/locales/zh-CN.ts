@@ -591,6 +591,8 @@ export default {
   "DualSense Adaptive Triggers": "DualSense 自适应扳机",
   "DualSense Controller": "DualSense 手柄",
   "DualSense Haptics (USB)": "DualSense 触觉反馈（USB）",
+  "Controller Speaker": "手柄扬声器",
+  "Phone sounds (ringtones, dialing, message alerts) and the police radio play on the controller instead of your default sound output (USB).": "手机音效（铃声、拨号音、消息提示音）和警用无线电改由手柄播放，不再从默认音频输出播放（USB）。",
   "Duplicate name": "文件名重复",
   "Dynamic (game)": "动态（跟随游戏）",
   "Rain Fix (Experimental)": "降雨修复（实验性）",

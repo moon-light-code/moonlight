@@ -7,7 +7,8 @@
 //!
 //! One thread owns SDL. It starts it, then every [`TICK`] updates the pads,
 //! opens those that came and closes those that went, writes each slot's
-//! state into a snapshot, and applies the motor speeds the title asked for.
+//! state into a snapshot, and applies the motor speeds the title asked for
+//! (to a DualSense in the PS5 build's reports, `dualsense`).
 //! [`Sdl::pad`] reads the snapshot and never calls SDL. Pads take the lowest
 //! free slot in the order SDL lists them (the order they connected); a slot
 //! is free again when its pad goes. A pad beyond the slots gets one when
@@ -22,7 +23,7 @@
 //! its joystick code makes message-only windows, which no enumeration of
 //! windows lists.
 
-use std::ffi::{CStr, c_char, c_int, c_void};
+use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::os::windows::ffi::OsStrExt;
 use std::path::PathBuf;
 use std::sync::mpsc::{RecvTimeoutError, SyncSender};
@@ -36,8 +37,9 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 use super::{
     A, B, DOWN, KeyState, LEFT, LEFT_SHOULDER, LEFT_STICK, MENU, Motors, PADS, Packets, PadState,
-    RIGHT, RIGHT_SHOULDER, RIGHT_STICK, Rumbler, Source, UP, VIEW, X, Y, host, lock,
+    RIGHT, RIGHT_SHOULDER, RIGHT_STICK, Rumbler, Source, UP, VIEW, X, Y, dualsense, host, lock,
 };
+use super::touchpad::{self, TouchFrame, TouchPackets, TouchPoint, TouchpadMode, TouchpadTracker};
 
 /// The thread's period. XInput is read at each poll (`super::POLL`, 8 ms);
 /// a snapshot is at most this much older than SDL's state when a poll
@@ -56,6 +58,8 @@ const RUMBLE_RESEND: Duration = Duration::from_secs(1);
 const TRIGGER_DOWN: i16 = 16384;
 
 const SDL_INIT_GAMEPAD: u32 = 0x2000;
+/// `SDL_JOYSTICK_CONNECTION_WIRELESS`.
+const SDL_JOYSTICK_CONNECTION_WIRELESS: c_int = 2;
 
 /// `SDL_GamepadButton` by position (south: Xbox A, PlayStation cross), and
 /// our bit for it. Touchpad click (20) maps to `VIEW` alongside Back (4),
@@ -78,6 +82,11 @@ const BUTTONS: [(c_int, u32); 15] = [
     (14, RIGHT),
     (20, VIEW), // touchpad click
 ];
+/// `SDL_GAMEPAD_BUTTON_BACK` (Xbox View, a DualSense's Create) and
+/// `SDL_GAMEPAD_BUTTON_TOUCHPAD` (the touchpad's click), as [`Touch`] reads
+/// them.
+const BACK: c_int = 4;
+const TOUCHPAD_CLICK: c_int = 20;
 /// `SDL_GamepadAxis`: left x and y, right x and y, left and right trigger.
 const AXES: usize = 6;
 
@@ -108,6 +117,30 @@ const PS_TO_HID_HINTS: [(&CStr, &CStr); 3] = [
         c"0x054C/0x05C4,0x054C/0x09CC,0x054C/0x0BA0,0x054C/0x0CE6,0x054C/0x0DF2",
     ),
 ];
+
+/// The same for the DualShock 4 alone, when DualSenses are SDL's for the PS5
+/// build's behaviour ([`super::dualsense_through_sdl`]): SDL's own DualSense
+/// driver carries those reports (`dualsense`), and the HID reader leaves
+/// DualSenses alone ([`owns_dualsense`]).
+const DS4_TO_HID_HINTS: [(&CStr, &CStr); 2] = [
+    (c"SDL_JOYSTICK_HIDAPI_PS4", c"0"),
+    (c"SDL_GAMECONTROLLER_IGNORE_DEVICES", c"0x054C/0x05C4,0x054C/0x09CC,0x054C/0x0BA0"),
+];
+
+/// Set once SDL's gamepads run.
+static STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether DualSenses are SDL's, with the PS5 build's behaviour: SDL runs
+/// and [`super::dualsense_through_sdl`]. The HID reader then opens none.
+pub(super) fn owns_dualsense() -> bool {
+    STARTED.load(std::sync::atomic::Ordering::Acquire) && super::dualsense_through_sdl()
+}
+
+/// Whether there is an `SDL3.dll` for [`Api::load`] to load: decided before
+/// the title runs, when SDL has not started yet.
+pub(super) fn dll_present() -> bool {
+    Api::folder().is_ok_and(|folder| folder.join("SDL3.dll").is_file())
+}
 
 /// An explicit Native preference takes precedence over an inherited
 /// LARP_DS_SDL=1. Otherwise keep SDL and disabled-reader overrides.
@@ -169,22 +202,36 @@ api! {
     get_gamepad_name: c"SDL_GetGamepadName" => unsafe extern "C" fn(Gamepad) -> *const c_char,
     get_gamepad_button: c"SDL_GetGamepadButton" => unsafe extern "C" fn(Gamepad, c_int) -> bool,
     get_gamepad_axis: c"SDL_GetGamepadAxis" => unsafe extern "C" fn(Gamepad, c_int) -> i16,
+    get_gamepad_touchpad_finger: c"SDL_GetGamepadTouchpadFinger"
+        => unsafe extern "C" fn(Gamepad, c_int, c_int, *mut bool, *mut f32, *mut f32, *mut f32) -> bool,
     rumble_gamepad: c"SDL_RumbleGamepad" => unsafe extern "C" fn(Gamepad, u16, u16, u32) -> bool,
+    get_real_gamepad_type: c"SDL_GetRealGamepadType" => unsafe extern "C" fn(Gamepad) -> c_int,
+    get_gamepad_path: c"SDL_GetGamepadPath" => unsafe extern "C" fn(Gamepad) -> *const c_char,
+    get_gamepad_connection_state: c"SDL_GetGamepadConnectionState" => unsafe extern "C" fn(Gamepad) -> c_int,
+    send_gamepad_effect: c"SDL_SendGamepadEffect" => unsafe extern "C" fn(Gamepad, *const c_void, c_int) -> bool,
+    hid_open_path: c"SDL_hid_open_path" => unsafe extern "C" fn(*const c_char) -> *mut c_void,
+    hid_write: c"SDL_hid_write" => unsafe extern "C" fn(*mut c_void, *const u8, usize) -> c_int,
+    hid_close: c"SDL_hid_close" => unsafe extern "C" fn(*mut c_void) -> c_int,
 }
 
 impl Api {
-    /// `SDL3.dll` from `LARP_SDL_PATH`'s folder or the executable's, and its
-    /// path.
-    fn load() -> Result<(Api, PathBuf), String> {
-        let folder = match std::env::var_os("LARP_SDL_PATH").filter(|p| !p.is_empty()) {
+    /// The folder `SDL3.dll` is loaded from: `LARP_SDL_PATH`, else the
+    /// executable's.
+    fn folder() -> Result<PathBuf, String> {
+        Ok(match std::env::var_os("LARP_SDL_PATH").filter(|p| !p.is_empty()) {
             Some(folder) => PathBuf::from(folder),
             None => std::env::current_exe()
                 .map_err(|e| format!("no SDL3.dll: the executable's folder is not known ({e})"))?
                 .parent()
                 .map(PathBuf::from)
                 .unwrap_or_default(),
-        };
-        let path = folder.join("SDL3.dll");
+        })
+    }
+
+    /// `SDL3.dll` from `LARP_SDL_PATH`'s folder or the executable's, and its
+    /// path.
+    fn load() -> Result<(Api, PathBuf), String> {
+        let path = Api::folder()?.join("SDL3.dll");
         let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
         // SAFETY: a terminated path.
         let module = unsafe { LoadLibraryW(wide.as_ptr()) };
@@ -345,16 +392,28 @@ fn sdl() -> Result<(Api, String), String> {
             (api.set_hint)(name.as_ptr(), value.as_ptr());
         }
         if ps_pads_to_hid() {
-            for (name, value) in PS_TO_HID_HINTS {
+            let (hints, what): (&[(&CStr, &CStr)], &str) = if super::dualsense_through_sdl() {
+                (
+                    &DS4_TO_HID_HINTS,
+                    "DualSense pads to SDL, with the PS5 build's triggers, light bar, rumble and haptics; DualShock 4 pads left to the HID reader",
+                )
+            } else {
+                (
+                    &PS_TO_HID_HINTS,
+                    "PlayStation pads left to the HID reader (adaptive triggers, light bar, rumble). LARP_DS_SDL=1 selects SDL in Auto or Both mode only",
+                )
+            };
+            for (name, value) in hints {
                 (api.set_hint)(name.as_ptr(), value.as_ptr());
             }
-            tracing::info!("host pads: PlayStation pads left to the HID reader (adaptive triggers, light bar, rumble). LARP_DS_SDL=1 selects SDL in Auto or Both mode only");
+            tracing::info!("host pads: {what}");
         }
         if !(api.init)(SDL_INIT_GAMEPAD) {
             let why = api.error();
             (api.quit)();
             return Err(format!("SDL's gamepads did not start: {why}"));
         }
+        STARTED.store(true, std::sync::atomic::Ordering::Release);
         // Nothing reads SDL's events here: the state is read from the pads.
         (api.set_joystick_events_enabled)(false);
         (api.set_gamepad_events_enabled)(false);
@@ -379,6 +438,123 @@ struct Pad {
     raw: Raw,
     /// The speeds being held, and when they were last sent.
     rumble: Option<(Motors, Instant)>,
+    /// A DualSense's reports, which carry its motors (`dualsense`).
+    dualsense: Option<DualSense>,
+}
+
+/// A DualSense's motor levels as the title asked last, its reports, and its
+/// HID path. The levels are read through [`Motors::speeds`], as for any
+/// other pad, so the in-game Vibration & Haptics Strength at 0 stops them.
+struct DualSense {
+    motors: Motors,
+    output: dualsense::Output,
+    path: Option<CString>,
+    touch: Touch,
+}
+
+/// VODKA's touchpad gestures (`super::touchpad`, `LARP_DS_TOUCHPAD`) for a
+/// DualSense on SDL, as the HID reader gives them: a swipe is a short D-pad
+/// press, and with `split` a click on the right half is Menu. SDL gives the
+/// pad's two touch points (0 to 1 across and down, from the top left); they
+/// go to the HID reader's own tracker in its 1920 x 1080.
+#[derive(Default)]
+struct Touch {
+    tracker: TouchpadTracker,
+    /// The contact number of each touch point now down, `None` when up. A
+    /// new touch gets a new number, as the pad numbers its contacts.
+    contacts: [Option<u8>; 2],
+    next: u8,
+    /// A swipe's D-pad bit and until when it is held.
+    pulse: Option<(u32, Instant)>,
+}
+
+/// A touch point as SDL gives it: down, and where (0 to 1).
+type Finger = Option<(f32, f32)>;
+
+impl Touch {
+    /// Reads the touch points and applies the gestures to `raw`'s buttons.
+    fn read(&mut self, api: &Api, gamepad: Gamepad, raw: &mut Raw) {
+        let mode = touchpad::mode();
+        if mode == TouchpadMode::Off {
+            return;
+        }
+        let fingers: [Finger; 2] = std::array::from_fn(|finger| {
+            let (mut down, mut x, mut y, mut pressure) = (false, 0.0, 0.0, 0.0);
+            // SAFETY: an open gamepad, its first touchpad, and our outputs.
+            let read = unsafe {
+                (api.get_gamepad_touchpad_finger)(gamepad, 0, finger as c_int, &mut down, &mut x, &mut y, &mut pressure)
+            };
+            (read && down).then_some((x, y))
+        });
+        // SAFETY: an open gamepad and SDL's button numbers.
+        let (clicked, create) = unsafe {
+            (
+                (api.get_gamepad_button)(gamepad, TOUCHPAD_CLICK),
+                (api.get_gamepad_button)(gamepad, BACK),
+            )
+        };
+        let map_open = crate::mouselook::map_active();
+        raw.buttons = self.step(mode, fingers, clicked, create, map_open, raw.buttons, Instant::now());
+    }
+
+    /// One read: the tracker's output applied to `buttons`, the swipe's
+    /// D-pad press held for [`touchpad::PULSE_DURATION`].
+    #[allow(clippy::too_many_arguments)]
+    fn step(
+        &mut self,
+        mode: TouchpadMode,
+        fingers: [Finger; 2],
+        clicked: bool,
+        create: bool,
+        map_open: bool,
+        mut buttons: u32,
+        now: Instant,
+    ) -> u32 {
+        let mut frame = TouchFrame {
+            width: touchpad::DS_WIDTH,
+            height: touchpad::DS_HEIGHT,
+            points: [None; 2],
+        };
+        let at = |v: f32, size: u16| (v.clamp(0.0, 1.0) * f32::from(size - 1)).round() as u16;
+        for (slot, finger) in fingers.into_iter().enumerate() {
+            let Some((x, y)) = finger else {
+                self.contacts[slot] = None;
+                continue;
+            };
+            let id = *self.contacts[slot].get_or_insert_with(|| {
+                self.next = self.next.wrapping_add(1) & 0x7f;
+                self.next
+            });
+            frame.points[slot] = Some(TouchPoint {
+                id,
+                x: at(x, frame.width),
+                y: at(y, frame.height),
+            });
+        }
+        let out = self.tracker.update(mode, &TouchPackets::one(frame), clicked, map_open, false, now);
+        if out.click_as_menu {
+            // As the HID reader's `apply_split_click`: Menu, and View only
+            // while Create is held too.
+            if !create {
+                buttons &= !VIEW;
+            }
+            buttons |= MENU;
+        }
+        if out.clear_pulse {
+            self.pulse = None;
+        }
+        if out.pulse_buttons != 0 {
+            self.pulse = Some((out.pulse_buttons, now + touchpad::PULSE_DURATION));
+        }
+        match self.pulse {
+            Some((bits, until)) if now < until => buttons | bits,
+            Some(_) => {
+                self.pulse = None;
+                buttons
+            }
+            None => buttons,
+        }
+    }
 }
 
 /// A pad's state as SDL gives it: our button bits, the axes.
@@ -451,6 +627,8 @@ struct Thread<'a> {
     refused: Vec<u32>,
     /// SDL refused a rumble (said once).
     rumble_refused: bool,
+    /// SDL refused a DualSense report (said once).
+    effect_refused: bool,
 }
 
 /// The thread that owns SDL: starts it, tells `ready` how it went, then
@@ -470,6 +648,7 @@ fn run(ready: SyncSender<Result<String, String>>, shared: &Shared) {
         changes: [0; PADS],
         refused: Vec::new(),
         rumble_refused: false,
+        effect_refused: false,
     };
     // The first poll sees the pads there are.
     thread.tick();
@@ -507,6 +686,9 @@ impl Thread<'_> {
                 continue;
             }
             tracing::info!(slot, "host pads: disconnected: {}", pad.name);
+            if let Some(ds) = &pad.dualsense {
+                dualsense::closed(ds.path.as_ref());
+            }
             // SAFETY: an open gamepad, closed once.
             unsafe { (self.api.close_gamepad)(pad.gamepad) };
             self.pads[slot] = None;
@@ -535,6 +717,7 @@ impl Thread<'_> {
             let name = unsafe { text((self.api.get_gamepad_name)(gamepad)) };
             let is_playstation = is_playstation_name(&name);
             tracing::info!(slot, is_playstation, "host pads: connected: {name}");
+            let dualsense = self.dualsense(gamepad);
             let raw = Raw::read(&self.api, gamepad);
             self.pads[slot] = Some(Pad {
                 id,
@@ -542,6 +725,7 @@ impl Thread<'_> {
                 name,
                 raw,
                 rumble: None,
+                dualsense,
             });
             self.changes[slot] = self.changes[slot].wrapping_add(1);
             lock(&self.shared.pads)[slot] = Some(Snapshot {
@@ -561,7 +745,10 @@ impl Thread<'_> {
             let Some(pad) = pad else {
                 continue;
             };
-            let raw = Raw::read(&self.api, pad.gamepad);
+            let mut raw = Raw::read(&self.api, pad.gamepad);
+            if let Some(ds) = &mut pad.dualsense {
+                ds.touch.read(&self.api, pad.gamepad, &mut raw);
+            }
             if raw != pad.raw {
                 pad.raw = raw;
                 self.changes[slot] = self.changes[slot].wrapping_add(1);
@@ -584,14 +771,61 @@ impl Thread<'_> {
         }
     }
 
+    /// A DualSense's reports, for a pad SDL just opened that is one.
+    fn dualsense(&self, gamepad: Gamepad) -> Option<DualSense> {
+        // SAFETY: an open gamepad.
+        if !super::dualsense_through_sdl() || unsafe { (self.api.get_real_gamepad_type)(gamepad) } != dualsense::SDL_PS5 {
+            return None;
+        }
+        // SAFETY: as above; SDL's string or null, copied at once.
+        let path = unsafe {
+            let path = (self.api.get_gamepad_path)(gamepad);
+            (!path.is_null()).then(|| CStr::from_ptr(path).to_owned())
+        };
+        // SAFETY: as above.
+        let bluetooth = unsafe { (self.api.get_gamepad_connection_state)(gamepad) } == SDL_JOYSTICK_CONNECTION_WIRELESS;
+        let hid = dualsense::Hid {
+            open: self.api.hid_open_path,
+            write: self.api.hid_write,
+            close: self.api.hid_close,
+        };
+        dualsense::opened(hid, path.clone(), bluetooth);
+        Some(DualSense {
+            motors: Motors::default(),
+            output: dualsense::Output::default(),
+            path,
+            touch: Touch::default(),
+        })
+    }
+
     /// Sends the speeds the title asked for, and again those held (a request
-    /// for an empty slot is dropped, as XInput's fails); 0, 0 stops.
+    /// for an empty slot is dropped, as XInput's fails); 0, 0 stops. A
+    /// DualSense gets a report when its motors, triggers or light bar change.
     fn rumble(&mut self) {
         let asked = std::mem::take(&mut *lock(&self.shared.rumble));
         for (slot, pad) in self.pads.iter_mut().enumerate() {
             let Some(pad) = pad else {
                 continue;
             };
+            if let Some(ds) = &mut pad.dualsense {
+                if let Some(motors) = asked[slot] {
+                    ds.motors = motors;
+                }
+                let Some(report) = ds.output.next(ds.motors.speeds()) else {
+                    continue;
+                };
+                // SAFETY: an open gamepad and our report.
+                if unsafe { (self.api.send_gamepad_effect)(pad.gamepad, report.as_ptr().cast(), report.len() as c_int) } {
+                    ds.output.delivered();
+                } else {
+                    ds.output.refused();
+                    if !self.effect_refused {
+                        self.effect_refused = true;
+                        tracing::warn!(slot, "DualSense: SDL refused a report: {}", self.api.error());
+                    }
+                }
+                continue;
+            }
             let held = pad
                 .rumble
                 .filter(|(request, sent)| {
@@ -627,6 +861,9 @@ impl Thread<'_> {
     /// Closes the pads and stops SDL.
     fn stop(&mut self) {
         for pad in self.pads.iter_mut().filter_map(Option::take) {
+            if let Some(ds) = &pad.dualsense {
+                dualsense::closed(ds.path.as_ref());
+            }
             // SAFETY: an open gamepad, closed once.
             unsafe { (self.api.close_gamepad)(pad.gamepad) };
         }
@@ -689,5 +926,58 @@ mod tests {
         // Guide (5), Misc1 (15), Paddles (16..=19), Misc2+ (21..=25).
         assert_eq!(buttons_from(|b| matches!(b, 5 | 15..=19 | 21..=25)), 0);
         assert_eq!(buttons_from(|b| b == 0 || b == 6 || b == 20), A | MENU | VIEW);
+    }
+
+    /// A DualSense on SDL gets the HID reader's swipes: a right swipe is a
+    /// D-pad Right press held for the pulse, then let go; lifting and
+    /// touching again starts a new swipe.
+    #[test]
+    fn a_touchpad_swipe_on_sdl_presses_the_d_pad_for_the_pulse() {
+        let mut touch = Touch::default();
+        let t0 = Instant::now();
+        let ms = |n| t0 + Duration::from_millis(n);
+        let step = |touch: &mut Touch, finger: Finger, at| {
+            touch.step(TouchpadMode::Full, [finger, None], false, false, false, A, at)
+        };
+        assert_eq!(step(&mut touch, Some((0.2, 0.5)), ms(0)), A);
+        assert_eq!(step(&mut touch, Some((0.4, 0.5)), ms(30)), A);
+        assert_eq!(step(&mut touch, Some((0.6, 0.5)), ms(60)), A | RIGHT);
+        // Held for the pulse, whatever the finger does.
+        assert_eq!(step(&mut touch, Some((0.7, 0.5)), ms(100)), A | RIGHT);
+        assert_eq!(step(&mut touch, None, ms(130)), A | RIGHT);
+        let end = 60 + touchpad::PULSE_DURATION.as_millis() as u64;
+        assert_eq!(step(&mut touch, None, ms(end)), A);
+        // A new touch, after the cooldown, swipes again: up this time.
+        assert_eq!(step(&mut touch, Some((0.5, 0.8)), ms(400)), A);
+        assert_eq!(step(&mut touch, Some((0.5, 0.3)), ms(450)), A | UP);
+        // No swipes with the map open.
+        let mut touch = Touch::default();
+        let map = |touch: &mut Touch, x, at| {
+            touch.step(TouchpadMode::Full, [Some((x, 0.5)), None], false, false, true, 0, at)
+        };
+        assert_eq!(map(&mut touch, 0.2, ms(0)), 0);
+        assert_eq!(map(&mut touch, 0.8, ms(60)), 0);
+    }
+
+    /// `LARP_DS_TOUCHPAD=split`: a click on the right half is Menu, on the
+    /// left half View, and Create held keeps View, as on the HID reader.
+    #[test]
+    fn a_split_touchpad_click_on_sdl_is_menu_on_the_right_half() {
+        let click = |x: f32, create: bool| {
+            let mut touch = Touch::default();
+            let now = Instant::now();
+            // What SDL reads: the click is View, Create too.
+            let buttons = VIEW;
+            let finger = Some((x, 0.5));
+            touch.step(TouchpadMode::Split, [finger, None], false, create, false, 0, now);
+            touch.step(TouchpadMode::Split, [finger, None], true, create, false, buttons, now)
+        };
+        assert_eq!(click(0.8, false), MENU);
+        assert_eq!(click(0.8, true), VIEW | MENU);
+        assert_eq!(click(0.2, false), VIEW);
+        // Without split the click stays View.
+        let mut touch = Touch::default();
+        let now = Instant::now();
+        assert_eq!(touch.step(TouchpadMode::Full, [Some((0.8, 0.5)), None], true, false, false, VIEW, now), VIEW);
     }
 }

@@ -94,6 +94,7 @@ pub(super) const MANAGED_LARP_ENV_KEYS: &[&str] = &[
     "LARP_RAIN_FIX",
     "LARP_DS_TRIGGERS",
     "LARP_DS_HAPTICS",
+    "LARP_DS_SPEAKER",
     "LARP_DS_TRIGGER_STRENGTH",
     "LARP_DS_LIGHTBAR",
     "LARP_MIP_BIAS",
@@ -449,6 +450,12 @@ pub(super) fn build(
     }
     if !launch.ds_haptics {
         child.env("LARP_DS_HAPTICS", "0");
+    }
+    // The pad's speaker (phone sounds, police radio), which then plays them
+    // alone, as the PS5 does: off leaves them on the TV, as on a PS5 whose
+    // pad has no speaker.
+    if !launch.ds_speaker {
+        child.env("LARP_DS_SPEAKER", "0");
     }
     if matches!(
         launch.ds_trigger_strength.as_str(),

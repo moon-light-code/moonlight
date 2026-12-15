@@ -629,6 +629,8 @@ export default {
   "DualSense Adaptive Triggers": "Gâchettes adaptatives DualSense",
   "DualSense Controller": "Manette DualSense",
   "DualSense Haptics (USB)": "Retour haptique DualSense (USB)",
+  "Controller Speaker": "Haut-parleur de la manette",
+  "Phone sounds (ringtones, dialing, message alerts) and the police radio play on the controller instead of your default sound output (USB).": "Les sons du téléphone (sonneries, numérotation, alertes de messages) et la radio de la police sont diffusés par la manette au lieu de la sortie audio par défaut (USB).",
   "Dynamic (game)": "Dynamique (jeu)",
   "Rain Fix (Experimental)": "Correction de la pluie (expérimental)",
   "Restores missing rain in free roam on build 1.0.2.1. Missions and cutscenes keep their own weather.": "Rétablit la pluie manquante en mode libre dans la version 1.0.2.1. Les missions et les cinématiques conservent leur propre météo.",

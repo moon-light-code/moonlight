@@ -521,6 +521,8 @@ export default {
   "SDL": "SDL",
   "DualSense Adaptive Triggers": "DualSense アダプティブトリガー",
   "DualSense Haptics (USB)": "DualSense ハプティクス (USB)",
+  "Controller Speaker": "コントローラーのスピーカー",
+  "Phone sounds (ringtones, dialing, message alerts) and the police radio play on the controller instead of your default sound output (USB).": "電話の音 (着信音、発信音、メッセージ通知) と警察無線を、既定のサウンド出力ではなくコントローラーで再生します (USB)。",
   "Duplicate name": "名前が重複しています",
   "Dynamic (game)": "ダイナミック (ゲーム)",
   "Rain Fix (Experimental)": "雨の修正 (試験的)",

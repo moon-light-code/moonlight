@@ -113,6 +113,7 @@ pub struct LaunchOptions {
     pub ds_trigger_strength: String,
     pub ds_lightbar: String,
     pub ds_haptics: bool,
+    pub ds_speaker: bool,
     pub dstorage_cache_gb: Option<u64>,
     pub use_mfg_unlocker: bool,
     pub mfg_unlocker: PathBuf,
@@ -153,6 +154,7 @@ impl Default for LaunchOptions {
             ds_trigger_strength: "strong".into(),
             ds_lightbar: "dynamic".into(),
             ds_haptics: true,
+            ds_speaker: true,
             dstorage_cache_gb: None,
             use_mfg_unlocker: true,
             mfg_unlocker: PathBuf::new(),
@@ -566,6 +568,7 @@ mod tests {
         let mut config = Config::default();
         config.launch.ds_triggers = false;
         config.launch.ds_haptics = false;
+        config.launch.ds_speaker = false;
         config.launch.ds_trigger_strength = "weak".into();
         config.launch.ds_lightbar = "amber".into();
         for (mode, value) in [(Native, "native"), (Sdl, "sdl"), (Auto, "auto")] {

@@ -588,6 +588,8 @@ export default {
   "DualSense Adaptive Triggers": "Gatillos adaptativos del DualSense",
   "DualSense Controller": "Mando DualSense",
   "DualSense Haptics (USB)": "Respuesta háptica del DualSense (USB)",
+  "Controller Speaker": "Altavoz del mando",
+  "Phone sounds (ringtones, dialing, message alerts) and the police radio play on the controller instead of your default sound output (USB).": "Los sonidos del teléfono (tonos de llamada, marcación, avisos de mensajes) y la radio de la policía suenan en el mando en lugar de la salida de audio predeterminada (USB).",
   "Dynamic (game)": "Dinámico (juego)",
   "Rain Fix (Experimental)": "Corrección de lluvia (experimental)",
   "Restores missing rain in free roam on build 1.0.2.1. Missions and cutscenes keep their own weather.": "Restablece la lluvia cuando falta en el modo libre de la versión 1.0.2.1. Las misiones y las cinemáticas conservan su propio clima.",
