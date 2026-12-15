@@ -92,6 +92,8 @@ pub(super) const MANAGED_LARP_ENV_KEYS: &[&str] = &[
     "LARP_ASYNC_COMPUTE",
     "LARP_WEATHER_FIX",
     "LARP_RAIN_FIX",
+    "LARP_DEFER_LISTS",
+    "LARP_COMPACT_TEXTURES",
     "LARP_DS_TRIGGERS",
     "LARP_DS_HAPTICS",
     "LARP_DS_TRIGGER_STRENGTH",
@@ -441,6 +443,13 @@ pub(super) fn build(
         child.env("LARP_RAIN_FIX", "1");
     } else {
         child.env_remove("LARP_RAIN_FIX");
+    }
+    // Left unset on the default so the game's automatic behaviour stays.
+    if launch.defer_lists != DEFAULT {
+        child.env("LARP_DEFER_LISTS", &launch.defer_lists);
+    }
+    if launch.compact_textures != DEFAULT {
+        child.env("LARP_COMPACT_TEXTURES", &launch.compact_textures);
     }
     // DualSense: left unset when on, so they turn on only while a PlayStation
     // pad is connected (`1` would force the PS5 rumble curve on Xbox pads too).

@@ -568,6 +568,8 @@ fn every_key_prepare_command_sets_is_managed() {
     launch.kept_mips_mb = Some(1024);
     launch.dstorage_cache_gb = Some(4);
     launch.gpu_crash_diagnostics = true;
+    launch.defer_lists = "auto".into();
+    launch.compact_textures = "sync".into();
     let child = prepare_command(&config, &root, Kind::Play).unwrap();
     let set: Vec<String> = child
         .get_envs()
@@ -584,6 +586,8 @@ fn every_key_prepare_command_sets_is_managed() {
         "LARP_D3D12_DRED",
         "LARP_DUALSENSE",
         "LARP_DS_SDL",
+        "LARP_DEFER_LISTS",
+        "LARP_COMPACT_TEXTURES",
     ] {
         assert!(
             set.iter().any(|k| k == key),

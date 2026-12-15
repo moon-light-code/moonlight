@@ -62,6 +62,8 @@ export interface LaunchOptions {
   asyncCompute: boolean
   weatherFix: boolean
   rainFix: boolean
+  deferLists: string
+  compactTextures: string
   gpuCrashDiagnostics: boolean
   dsInput: 'auto' | 'native' | 'sdl'
   dsTriggers: boolean
