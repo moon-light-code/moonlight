@@ -219,8 +219,8 @@ pub(crate) fn check_nvprofile(facts: &Facts, exe: &Path, root: &Path) -> Option<
 pub(crate) fn nvprofile_check(code: Option<i32>) -> Check {
     let title = "NVIDIA shader cache profile";
     match code {
-        Some(0) => Check::new("nvprofile", title, Status::Ok, "The driver's shader heap is raised for vodka.exe (fewer 0x887A0005 device resets)."),
-        Some(2) => Check::new("nvprofile", title, Status::Warn, "The driver's shader heap is at its default 512 MB: 8 GB cards can hit 0x887A0005 device resets.")
+        Some(0) => Check::new("nvprofile", title, Status::Ok, "The NVIDIA shader heap setting is enabled for vodka.exe."),
+        Some(2) => Check::new("nvprofile", title, Status::Warn, "The NVIDIA shader heap setting is disabled for vodka.exe.")
             .fix("Apply NVIDIA profile", true, false),
         _ => Check::new("nvprofile", title, Status::Info, "Could not be checked."),
     }
