@@ -13,7 +13,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use larp_core::pad::{
     PadControl, VK_BACK, VK_DOWN, VK_ESCAPE, VK_LEFT, VK_RETURN, VK_RIGHT, VK_TAB, VK_UP,
@@ -265,6 +265,10 @@ pub fn use_bound_keys(keys: Vec<(PadControl, Vec<u8>)>) -> bool {
 // mapping into the movie's prebuilt labels. Zero selects the usual key cap.
 static DRIVING_KEYS: OnceLock<Vec<(PadControl, Vec<u8>)>> = OnceLock::new();
 static KEY_CAPS: AtomicU64 = AtomicU64::new(0);
+/// The keys of `WheelA` / `WheelX`, drawn as the Weapon Wheel's own A and X
+/// caps, and whether the wheel shows now.
+static WHEEL_KEYS: OnceLock<Vec<(PadControl, Vec<u8>)>> = OnceLock::new();
+static WHEEL_CAPS: AtomicBool = AtomicBool::new(false);
 // Title icon numbers in 0x3000..0x300f source order.
 const PAD_ICONS: [u32; 16] = [4, 7, 5, 6, 33, 31, 30, 32, 34, 35, 16, 36, 37, 25, 39, 38];
 // The nine classic action sources in native_actions::FOOT. The runtime
@@ -278,13 +282,39 @@ const DRIVE_SOURCES: [u8; 6] = [4, 10, 6, 9, 11, 12];
 pub const LITERAL_A_SLOT: PadControl = PadControl::Y;
 const LITERAL_A_ICON: u32 = PAD_ICONS[4];
 const A_ICON: u32 = PAD_ICONS[6];
+const X_ICON: u32 = PAD_ICONS[7];
 const FOOT_LOOK: usize = 3;
 const DRIVE_LOOK: usize = FOOT_LOOK + FOOT_SOURCES.len() - 1;
 const LITERAL_LOOK: usize = DRIVE_LOOK + DRIVE_SOURCES.len();
 const _: () = assert!(FOOT_SOURCES[FOOT_SOURCES.len() - 1] == DRIVE_SOURCES[0] && LITERAL_LOOK - 2 <= 15);
+/// The Weapon Wheel's look: picked whole while the wheel shows, so it needs
+/// no nibble of [`KeyCapLayout`].
+const WHEEL_LOOK: usize = LITERAL_LOOK + 1;
 
 pub fn use_driving_keys(keys: Vec<(PadControl, Vec<u8>)>) {
     let _ = DRIVING_KEYS.set(keys);
+}
+
+/// The keys that press A and X while the Weapon Wheel is open (`WheelA`,
+/// `WheelX`), for the wheel's own key caps. Called before the hook is placed.
+pub fn use_wheel_keys(keys: Vec<(PadControl, Vec<u8>)>) {
+    let _ = WHEEL_KEYS.set(keys);
+}
+
+/// Shows the Weapon Wheel's A and X caps, where drawn, while `open`.
+pub fn show_wheel_caps(open: bool) {
+    if WHEEL_CAPS.load(Ordering::Relaxed) != open {
+        WHEEL_CAPS.store(open, Ordering::Relaxed);
+    }
+}
+
+/// The look a keyboard icon of `source` shows now.
+pub(crate) fn key_cap_marker(source: u8) -> usize {
+    cap_marker(WHEEL_CAPS.load(Ordering::Relaxed), KeyCapLayout(KEY_CAPS.load(Ordering::Relaxed)), source)
+}
+
+fn cap_marker(wheel: bool, layout: KeyCapLayout, source: u8) -> usize {
+    if wheel { WHEEL_LOOK } else { layout.marker(source) }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -749,16 +779,18 @@ pub(crate) const LIVE_PLATFORM: &[u8] = b"platform_live";
 /// with the marker of the look picked now ([`LOOK_MARKERS`]).
 pub(crate) const LOOK_PROBE: &[u8] = b"larp_look.Current";
 
-/// Three standard looks plus the current on-foot and driving key caps.
-pub(crate) const LOOK_MARKERS: [&[u8]; LITERAL_LOOK + 1] = [
+/// Three standard looks plus the current on-foot, driving and Weapon Wheel
+/// key caps.
+pub(crate) const LOOK_MARKERS: [&[u8]; WHEEL_LOOK + 1] = [
     b"larp_look.L0", b"larp_look.L1", b"larp_look.L2", b"larp_look.L3", b"larp_look.L4",
     b"larp_look.L5", b"larp_look.L6", b"larp_look.L7", b"larp_look.L8", b"larp_look.L9",
     b"larp_look.L10", b"larp_look.L11", b"larp_look.L12", b"larp_look.L13",
-    b"larp_look.L14", b"larp_look.L15", b"larp_look.L16", b"larp_look.L17",
+    b"larp_look.L14", b"larp_look.L15", b"larp_look.L16", b"larp_look.L17", b"larp_look.L18",
 ];
 
 const CAP_PROBE: &[u8] = b"larp_look.Cap";
 const DRIVE_PLATFORM: &[u8] = b"platform_drive";
+const WHEEL_PLATFORM: &[u8] = b"platform_wheel";
 
 // One ASCII suffix per input keeps the lookup on the UI thread constant time.
 fn cap_probe(number: u32) -> Option<Vec<u8>> {
@@ -947,7 +979,13 @@ fn live_base(
     Some(())
 }
 
-fn add_gameplay_caps(classes: &mut Vec<Vec<u8>>, number: u32, key_icons: u64, driving_icons: u64) {
+fn add_gameplay_caps(
+    classes: &mut Vec<Vec<u8>>,
+    number: u32,
+    key_icons: u64,
+    driving_icons: u64,
+    wheel_icons: u64,
+) {
     let keyboard = alternate_platform(Some(Style::KeyCaps));
     for source in FOOT_SOURCES {
         let icon = PAD_ICONS[usize::from(source)];
@@ -970,6 +1008,12 @@ fn add_gameplay_caps(classes: &mut Vec<Vec<u8>>, number: u32, key_icons: u64, dr
         LITERAL_A_ICON => icon_class(keyboard, number),
         _ => driving(number),
     });
+    // The wheel's own A and X caps; every other icon keeps its usual cap.
+    classes.push(if wheel_icons & (1u64 << number) != 0 {
+        icon_class(WHEEL_PLATFORM, number)
+    } else {
+        icon_class(keyboard, number)
+    });
 }
 
 /// `base` (an icon movie, as the title's or redrawn) with a copy of each
@@ -986,6 +1030,7 @@ pub(crate) fn with_alternates(
     base: &[u8],
     looks: &[(Option<Style>, &[u8])],
     driving: Option<&[u8]>,
+    wheel: Option<&[u8]>,
 ) -> Result<(Vec<u8>, Vec<Exported>), Refusal> {
     let movie = Movie::parse(base).ok_or(Refusal::NotIconMovie)?;
     let read: Vec<(Option<Style>, Icons)> = looks
@@ -1048,6 +1093,29 @@ pub(crate) fn with_alternates(
             driving_icons |= 1 << number;
         }
     }
+    // The Weapon Wheel's A and X caps. A row without a key leaves the pad
+    // picture there: that icon keeps its usual cap in the wheel.
+    let wheel = wheel.and_then(|bytes| read_icons(bytes).ok());
+    let mut wheel_icons = 0u64;
+    if let (Some(icons), Some((_, original))) = (&wheel, read.iter().find(|(style, _)| style.is_none())) {
+        for (sprite, name) in icons.movie.classes().ok_or(Refusal::Unreadable)? {
+            let Some(number) = name.strip_prefix(ICON_CLASS).and_then(|_| icon_number(name)) else {
+                continue;
+            };
+            if !matches!(number, A_ICON | X_ICON) || wheel_icons & (1 << number) != 0 {
+                continue;
+            }
+            let Some((_, shapes)) = icons.icons.iter().find(|&&(n, _)| n == number) else {
+                continue;
+            };
+            if shapes.iter().all(|&id| icons.movie.shape_look(id) == original.movie.shape_look(id)) {
+                continue;
+            }
+            let class = icon_class(WHEEL_PLATFORM, number);
+            copies.push(gfx::SpriteCopy { from: &icons.movie, sprite, class });
+            wheel_icons |= 1 << number;
+        }
+    }
     let mut abc = Abc::new();
     for copy in &copies {
         abc.sprite_asset(&copy.class).ok_or(Refusal::Unreadable)?;
@@ -1072,7 +1140,7 @@ pub(crate) fn with_alternates(
             };
             let mut classes = LOOKS.map(class).to_vec();
             if key_icons & (1 << number) != 0 && PAD_ICONS.contains(&number) {
-                add_gameplay_caps(&mut classes, number, key_icons, driving_icons);
+                add_gameplay_caps(&mut classes, number, key_icons, driving_icons, wheel_icons);
             }
             (number, classes)
         })
@@ -1257,7 +1325,7 @@ mod tests {
         assert_eq!(cap_number(b"larp_look.Capx0"), None);
         assert_eq!(cap_number(b"larp_look.Cap"), None);
         let car = KeyCapLayout::driving_with_literals(Some, &[7, 5]);
-        assert_eq!(car.marker(7), super::LOOK_MARKERS.len() - 1);
+        assert_eq!(car.marker(7), super::LITERAL_LOOK);
         assert_eq!(car.driving_label(7), Some(7));
         assert_eq!(car.driving_label(5), Some(5));
         for source in super::DRIVE_SOURCES {
@@ -1308,7 +1376,7 @@ mod tests {
             let labels = [30, 32, 31, 33].map(|number| {
                 let source = cap_number(&cap_probe(number).unwrap()).unwrap();
                 let mut names = super::LOOKS.map(|style| icon_class(alternate_platform(style), number)).to_vec();
-                add_gameplay_caps(&mut names, number, u64::MAX, 0);
+                add_gameplay_caps(&mut names, number, u64::MAX, 0, 0);
                 let class = &names[layout.marker(source)];
                 assert!(class.starts_with(alternate_platform(Some(super::Style::KeyCaps))));
                 let icon = icon_number(class).unwrap();
@@ -1803,7 +1871,7 @@ mod tests {
         ];
         let draw = |glyph: &dyn Fn(char) -> Option<Glyph>| {
             let driving = draw_key_caps(&own, glyph, &|c| labels_for(Some(&bindings), c)).unwrap();
-            super::with_alternates(&keys, &looks, Some(&driving)).unwrap().0
+            super::with_alternates(&keys, &looks, Some(&driving), None).unwrap().0
         };
         let combined = draw(&square);
         let movie = Movie::parse(&combined).unwrap();
@@ -1816,7 +1884,7 @@ mod tests {
             let mut names = super::LOOKS
                 .map(|style| super::icon_class(super::alternate_platform(style), number))
                 .to_vec();
-            super::add_gameplay_caps(&mut names, number, u64::MAX, driving_icons);
+            super::add_gameplay_caps(&mut names, number, u64::MAX, driving_icons, 0);
             let name = &names[layout.marker(source)];
             let &(id, _) = classes.iter().find(|(_, class)| *class == name.as_slice()).unwrap();
             let sprite = sprites.iter().find(|s| s.id == id).unwrap();
@@ -1867,7 +1935,7 @@ mod tests {
         let keys = Style::KeyCaps.redraw(&own, &square).unwrap();
         let looks: [(Option<Style>, &[u8]); 2] = [(None, &own), (Some(Style::KeyCaps), &keys)];
 
-        let (combined, exported) = with_alternates(&keys, &looks, Some(&keys)).unwrap();
+        let (combined, exported) = with_alternates(&keys, &looks, Some(&keys), None).unwrap();
 
         let movie = Movie::parse(&combined).expect("a whole movie, its length in its header");
         let classes = movie.classes().unwrap();
@@ -1900,6 +1968,67 @@ mod tests {
             assert!(classes.contains(&(id, class)));
         }
         assert_eq!(exported.iter().map(|look| look.style).collect::<Vec<_>>(), [None, Some(Style::KeyCaps)]);
+    }
+
+    #[test]
+    fn the_weapon_wheel_look_shows_its_own_a_and_x_caps() {
+        use larp_formats::gfx::Movie;
+
+        use super::{
+            KeyCapLayout, Style, WHEEL_LOOK, WHEEL_PLATFORM, alternate_platform, cap_marker,
+            draw_key_caps, icon_class, labels_for, with_alternates,
+        };
+
+        let own = super::playstation::tests::title_like();
+        let normal = [(PadControl::A, vec![0x20, VK_RETURN]), (PadControl::X, vec![0x20])];
+        let keys = draw_key_caps(&own, &square, &|c| labels_for(Some(&normal), c)).unwrap();
+        let looks: [(Option<Style>, &[u8]); 2] = [(None, &own), (Some(Style::KeyCaps), &keys)];
+        let combined = |a: Vec<u8>, x: Vec<u8>| {
+            let bound = [(PadControl::A, a), (PadControl::X, x)];
+            let wheel = draw_key_caps(&own, &square, &|c| labels_for(Some(&bound), c)).unwrap();
+            with_alternates(&keys, &looks, None, Some(&wheel)).unwrap().0
+        };
+        let wheel_icons = |movie: &[u8]| {
+            let movie = Movie::parse(movie).unwrap();
+            let classes = movie.classes().unwrap();
+            classes.iter().filter(|(_, name)| name.starts_with(WHEEL_PLATFORM))
+                .fold(0u64, |bits, (_, name)| bits | (1 << icon_number(name).unwrap()))
+        };
+        // WheelA = Space, 2 and WheelX = 1: both caps, under the wheel's classes.
+        let both = combined(vec![0x20, b'2'], vec![b'1']);
+        assert_eq!(wheel_icons(&both), (1 << 30) | (1 << 32));
+        // Without a WheelA key, A keeps its usual cap in the wheel.
+        assert_eq!(wheel_icons(&combined(Vec::new(), vec![b'1'])), 1 << 32);
+
+        // The wheel's X shows 1, not the usual Space.
+        let movie = Movie::parse(&both).unwrap();
+        let classes = movie.classes().unwrap();
+        let sprites = movie.sprites().unwrap();
+        let look = |class: &[u8]| {
+            let &(id, _) = classes.iter().find(|(_, name)| *name == class).unwrap();
+            let sprite = sprites.iter().find(|s| s.id == id).unwrap();
+            movie.shape_look(super::still_shapes(sprite).unwrap()[1]).unwrap()
+        };
+        let keyboard = alternate_platform(Some(Style::KeyCaps));
+        assert_ne!(look(&icon_class(WHEEL_PLATFORM, 32)), look(&icon_class(keyboard, 32)));
+
+        // A live icon's last look is the wheel's: its own cap, else the usual one.
+        let names = |number: u32| {
+            let mut names = super::LOOKS.map(|style| icon_class(alternate_platform(style), number)).to_vec();
+            super::add_gameplay_caps(&mut names, number, u64::MAX, 0, (1 << 30) | (1 << 32));
+            names
+        };
+        assert_eq!(names(32).len(), super::LOOK_MARKERS.len());
+        assert_eq!(names(32)[WHEEL_LOOK], icon_class(WHEEL_PLATFORM, 32));
+        assert_eq!(names(30)[WHEEL_LOOK], icon_class(WHEEL_PLATFORM, 30));
+        assert_eq!(names(33)[WHEEL_LOOK], icon_class(keyboard, 33));
+
+        // While the wheel shows, every key cap asks for the wheel's look.
+        let foot = KeyCapLayout::foot(|source| if source == 7 { 6 } else { source });
+        for source in 0..16 {
+            assert_eq!(cap_marker(true, foot, source), WHEEL_LOOK);
+            assert_eq!(cap_marker(false, foot, source), foot.marker(source));
+        }
     }
 
 }

@@ -475,6 +475,7 @@ fn combined(
     base_movie: &'static [u8],
     looks: &[(Option<Style>, &[u8])],
     driving: &OnceCell<Option<Vec<u8>>>,
+    wheel: &OnceCell<Option<Vec<u8>>>,
     fonts: &OnceCell<Fonts>,
 ) -> &'static [u8] {
     let made_before = |kept: &Kept| {
@@ -504,7 +505,18 @@ fn combined(
             super::labels_for(Some(bound), controls)
         }).ok()
     });
-    let (movie, exported) = match with_alternates(base_movie, looks, driving.as_deref()) {
+    // The Weapon Wheel's A and X caps (`WheelA`, `WheelX`), likewise once.
+    let wheel = wheel.get_or_init(|| {
+        let bound = super::WHEEL_KEYS.get().filter(|bound| bound.iter().any(|(_, keys)| !keys.is_empty()))?;
+        if !looks.iter().any(|(style, _)| *style == Some(Style::KeyCaps)) {
+            return None;
+        }
+        let glyph = |character| fonts.get_or_init(Fonts::open).glyph(character);
+        super::draw_key_caps(original, &glyph, &|controls| {
+            super::labels_for(Some(bound), controls)
+        }).ok()
+    });
+    let (movie, exported) = match with_alternates(base_movie, looks, driving.as_deref(), wheel.as_deref()) {
         Ok(made) => made,
         Err(_) => {
             warn_once(Warning::NoAlternates);
@@ -557,8 +569,9 @@ unsafe fn keep(memory: &InMemory) {
             let mut looks: Vec<(Option<Style>, &'static [u8])> = vec![(None, own)];
             looks.extend(redrawn.iter().map(|&(style, movie)| (Some(style), movie)));
             let driving = OnceCell::new();
+            let wheel = OnceCell::new();
             for &(base, base_movie) in &looks {
-                served.push((base, combined(original, base, base_movie, &looks, &driving, &fonts)));
+                served.push((base, combined(original, base, base_movie, &looks, &driving, &wheel, &fonts)));
             }
         }
     }
@@ -706,7 +719,7 @@ fn redirected(name: &[u8]) -> Option<&'static [u8]> {
     }
     if let Some(number) = super::cap_number(name) {
         let marker = match pick() {
-            Some(Style::KeyCaps) => super::KeyCapLayout(super::KEY_CAPS.load(Ordering::Relaxed)).marker(number),
+            Some(Style::KeyCaps) => super::key_cap_marker(number),
             controller => look_index(controller),
         };
         return Some(LOOK_MARKERS[marker]);

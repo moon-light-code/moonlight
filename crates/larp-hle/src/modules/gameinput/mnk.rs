@@ -273,6 +273,47 @@ impl Wheel {
     }
 }
 
+/// The vehicle radio or the phone takes the wheel's notches (`wheel_scroll`).
+static WHEEL_TAKEN: AtomicBool = AtomicBool::new(false);
+/// The phone showed on the last sample, for its log line.
+static PHONE_SHOWN: AtomicBool = AtomicBool::new(false);
+
+/// On the vehicle radio wheel a notch steps the carousel once: down a
+/// right-stick tap to the next card, up to the previous one.
+fn radio_wheel_x(key: Option<u8>) -> f32 {
+    match key {
+        Some(WHEEL_DOWN) => 1.0,
+        Some(WHEEL_UP) => -1.0,
+        _ => 0.0,
+    }
+}
+
+/// On the phone a notch is a D-pad press, as the arrow keys move it. On
+/// the home screen it walks the apps sideways (right past a row's last app
+/// goes on to the next row); in an app it scrolls up and down.
+fn phone_wheel_dpad(key: Option<u8>, home: bool) -> u32 {
+    match (key, home) {
+        (Some(WHEEL_UP), true) => LEFT,
+        (Some(WHEEL_DOWN), true) => RIGHT,
+        (Some(WHEEL_UP), false) => UP,
+        (Some(WHEEL_DOWN), false) => DOWN,
+        _ => 0,
+    }
+}
+
+/// How many screens deep the phone is, 0 its home screen: A opens one, B
+/// goes back. The phone opens on its home screen.
+fn phone_depth(depth: u8, before: u32, now: u32) -> u8 {
+    let pressed = now & !before;
+    if pressed & A != 0 {
+        depth.saturating_add(1).min(8)
+    } else if pressed & B != 0 {
+        depth.saturating_sub(1)
+    } else {
+        depth
+    }
+}
+
 fn wheel() -> MutexGuard<'static, Wheel> {
     static WHEEL: OnceLock<Mutex<Wheel>> = OnceLock::new();
     WHEEL.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
@@ -282,8 +323,16 @@ fn wheel() -> MutexGuard<'static, Wheel> {
 /// and keyboard is on, the window has the focus and F10 is closed.
 pub(crate) fn wheel_scroll(hwnd: HWND, delta: i32) {
     if enabled() && !MENU_OPEN.load(Relaxed) && unsafe { wm::GetForegroundWindow() } == hwnd {
-        wheel().scroll(delta);
-        crate::native_actions::note_wheel(delta);
+        scroll_wheel(delta, WHEEL_TAKEN.load(Relaxed), |d| wheel().scroll(d), crate::native_actions::note_wheel);
+    }
+}
+
+/// Every notch reaches the bindings' wheel keys. The native weapon change
+/// gets it only when the radio carousel and the phone leave the wheel free.
+fn scroll_wheel(delta: i32, taken: bool, keys: impl FnOnce(i32), weapons: impl FnOnce(i32)) {
+    keys(delta);
+    if !taken {
+        weapons(delta);
     }
 }
 
@@ -436,6 +485,8 @@ pub(crate) const CONTROLS: &[ControlMeta] = &[
     ControlMeta { key: "X", aliases: &[], label: "Jump / Melee (X)", about: "Xbox X button (jump, climb, boat jump, Auto Drive, Camera 1/2/3 on Hold Down, drive-by weapon switch).", default_text: "Space, X" },
     ControlMeta { key: "Y", aliases: &[], label: "Enter / Exit Vehicle (Y)", about: "Xbox Y button.", default_text: "F" },
     ControlMeta { key: "LB", aliases: &[], label: "Weapon Wheel / Loadout (LB)", about: "Xbox Left Bumper.", default_text: "Tab" },
+    ControlMeta { key: "WheelA", aliases: &["wheel_a"], label: "Weapon Wheel Equip (A)", about: "Keys that press only A while the Weapon Wheel is open: equip or use the highlighted item (hats, cigarettes). Their other rows wait until it closes.", default_text: "none" },
+    ControlMeta { key: "WheelX", aliases: &["wheel_x"], label: "Weapon Wheel Consumable (X)", about: "Keys that press only X while the Weapon Wheel is open: take a consumable such as Zombix. Their other rows wait until it closes.", default_text: "none" },
     ControlMeta { key: "RB", aliases: &[], label: "Cover / Car Fire (RB)", about: "Xbox Right Bumper.", default_text: "Q, Mouse5" },
     ControlMeta { key: "LS", aliases: &[], label: "Crouch / Gear (LS)", about: "Crouch on foot. Driving uses Shift/Ctrl to lean. In flight dedicated pitch keys take priority.", default_text: "Ctrl" },
     ControlMeta { key: "RS", aliases: &[], label: "Look Behind (RS)", about: "Xbox Right Stick click.", default_text: "C, Mouse3" },
@@ -583,6 +634,9 @@ struct Bindings {
     auto_pad_layout: bool,
     /// 1-button Focus / Special (`LS + RS` simultaneously; default CapsLock).
     focus: Vec<u8>,
+    /// `WheelA` / `WheelX`: keys that press only A / X while the Weapon Wheel
+    /// is open (equip the highlighted item / take a consumable). Empty by default.
+    wheel: [Vec<u8>; 2],
     /// Land-vehicle handbrake key (`Seat::Driver` -> `A`; default Space; yields to `X`
     /// on boats for boat-to-boat jump and in Cinematic Camera for Auto Drive).
     handbrake: u8,
@@ -974,6 +1028,7 @@ fn decode_bindings(file: &str) -> Result<(Bindings, bool, bool), String> {
         prompts: PromptMode::default(),
         auto_pad_layout: true,
         focus: vec![0x14],
+        wheel: Default::default(),
         handbrake: 0x20,
         land_literals: Vec::new(),
         boat_literals: Vec::new(),
@@ -1127,6 +1182,17 @@ fn decode_bindings(file: &str) -> Result<(Bindings, bool, bool), String> {
             b.right_stick_mouse = single()?;
             continue;
         }
+        // Weapon Wheel rows add to the other rows' keys; they do not count as
+        // the file's actions, so a file of only these still gets the defaults.
+        let wheel_row = ["WheelA", "WheelX"].iter().position(|name| name.eq_ignore_ascii_case(out))
+            .or_else(|| ["wheel_a", "wheel_x"].iter().position(|name| name.eq_ignore_ascii_case(out)));
+        if let Some(row) = wheel_row {
+            if !is_unbound(input) {
+                let keys = input.split(',').map(|k| key(k).ok_or_else(err)).collect::<Result<Vec<_>, _>>()?;
+                b.wheel[row].extend(keys);
+            }
+            continue;
+        }
         let target_is_sprint = out.eq_ignore_ascii_case("Sprint");
         let target_btn = BUTTONS.iter().find(|(name, _)| name.eq_ignore_ascii_case(out)).map(|(_, bit)| *bit);
         let target_axis = AXES.iter().position(|s| s.eq_ignore_ascii_case(out));
@@ -1164,6 +1230,7 @@ fn decode_bindings(file: &str) -> Result<(Bindings, bool, bool), String> {
             || b.axes.iter().any(|axis| axis.contains(&key))
             || b.sprint.contains(&key)
             || b.focus.contains(&key)
+            || b.wheel.iter().any(|row| row.contains(&key))
             || [
                 b.handbrake, b.aircraft_yaw_left, b.aircraft_yaw_right, b.aircraft_gear, b.right_stick_mouse,
                 b.native_actions.headlights, b.native_actions.quick_throw, b.native_actions.switch_shoulder,
@@ -1517,7 +1584,17 @@ pub fn bound_keys() -> Vec<(larp_core::pad::PadControl, Vec<u8>)> {
         return Vec::new();
     };
     larp_game::prompts::use_driving_keys(driving_keys_of(&b));
+    larp_game::prompts::use_wheel_keys(wheel_keys_of(&b));
     bound_keys_of(&b)
+}
+
+/// The Weapon Wheel's A and X keys (`WheelA`, `WheelX`) for its own key caps.
+fn wheel_keys_of(b: &Bindings) -> Vec<(larp_core::pad::PadControl, Vec<u8>)> {
+    use larp_core::pad::PadControl as C;
+    let keys = |row: &[u8]| -> Vec<u8> {
+        row.iter().copied().filter(|&vk| vk != 0 && !matches!(vk, WHEEL_UP | WHEEL_DOWN)).collect()
+    };
+    vec![(C::A, keys(&b.wheel[0])), (C::X, keys(&b.wheel[1]))]
 }
 
 fn on_foot_layout(b: &Bindings, layout: PadLayout) -> PadLayout {
@@ -1769,6 +1846,12 @@ pub(crate) fn format_binding(control_key: &str) -> String {
     if control_key.eq_ignore_ascii_case("Focus") {
         return fmt_list(&b.focus);
     }
+    if control_key.eq_ignore_ascii_case("WheelA") {
+        return fmt_list(&b.wheel[0]);
+    }
+    if control_key.eq_ignore_ascii_case("WheelX") {
+        return fmt_list(&b.wheel[1]);
+    }
     if control_key.eq_ignore_ascii_case("Horn") {
         return fmt_one(b.horn);
     }
@@ -2009,6 +2092,11 @@ struct Mouse {
     pos_stick: [f32; 2],
     /// 0 = inactive, 1 = radial wheel, 2 = Alt right-stick, 3 = locked-camera minigame.
     pos_mode: u8,
+    /// The vehicle radio's springing stick ([`vehicle_radio_stick`]) had the
+    /// mouse on the last sample.
+    radio: bool,
+    /// The phone's screen depth ([`phone_depth`]) and the buttons last sent.
+    phone: (u8, u32),
     last: Option<Instant>,
     last_motion: Option<Instant>,
     centered: bool,
@@ -2203,6 +2291,11 @@ fn eval_pad(
     let yaw_left_vk = if piloting { b.aircraft_yaw_left } else { 0 };
     let yaw_right_vk = if piloting { b.aircraft_yaw_right } else { 0 };
     let shoot_fallback_vk = if piloting { b.flight.fire_fallback } else { 0 };
+    // In the Weapon Wheel, A equips the highlighted item and X takes a
+    // consumable. A `WheelA` / `WheelX` key presses only that button there;
+    // its other rows wait until the wheel closes.
+    let wheel_open = in_world && radial_wheel && !quick_nav_held;
+    let wheel_key = |vk| wheel_open && b.wheel.iter().any(|row| row.contains(&vk));
     // While aiming on foot with `NativeActions = 1`, suppress the `SwitchShoulder` key
     // (default `X`) from pressing Xbox pad buttons (e.g. `X = Space, X`) so it only fires
     // native `INPUT_SWITCH_SHOULDER` without jumping/rolling/reloading.
@@ -2241,9 +2334,17 @@ fn eval_pad(
                 && !(yaw_right_vk != 0 && vk == yaw_right_vk)
                 && !(shoot_fallback_vk != 0 && vk == shoot_fallback_vk)
                 && !(suppress_shoulder_vk != 0 && vk == suppress_shoulder_vk)
+                && !wheel_key(vk)
                 && button_held(vk, bit)
         })
         .fold(0, |v, &(_, bit)| v | bit);
+    if wheel_open {
+        for (row, bit) in b.wheel.iter().zip([A, X]) {
+            if row.iter().any(|&vk| other_held(vk)) {
+                buttons |= bit;
+            }
+        }
+    }
 
     // Only purpose-specific vehicle actions follow the active layout. An
     // additional manual LS (e.g. nitro on Num2) remains a literal pad click.
@@ -2261,7 +2362,7 @@ fn eval_pad(
     if yaw_right_vk != 0 && other_held(yaw_right_vk) {
         buttons |= B;
     }
-    if shoot_fallback_vk != 0 && other_held(shoot_fallback_vk) {
+    if shoot_fallback_vk != 0 && !wheel_key(shoot_fallback_vk) && other_held(shoot_fallback_vk) {
         buttons |= RIGHT_SHOULDER;
     }
     let axis_any = |vks: &[u8], skip_vk: &[u8]| -> f32 {
@@ -2394,6 +2495,16 @@ fn positional_mode(wheel: bool, manual: bool, locked: bool, radio: bool) -> u8 {
     }
 }
 
+/// Whether the mouse tilts a springing right stick: in a vehicle, with the
+/// radio wheel open. The title turns camera look off there, so the 1:1 look
+/// has nothing to move; a positional angle held after the mouse stops would
+/// keep cycling stations. The stick tilts while the mouse moves and centres
+/// once it stops, as a pad's stick springs back. A positional route
+/// (`RightStickMouse` held) keeps its own angle.
+fn vehicle_radio_stick(seat: Seat, context: StickContext, pos_mode: u8) -> bool {
+    pos_mode == 0 && seat != Seat::None && context == StickContext::Radio
+}
+
 fn manual_stick_held(b: &Bindings, unlocked: bool, held: impl Fn(u8) -> bool) -> bool {
     !unlocked && b.right_stick_mouse != 0 && held(b.right_stick_mouse) && !held(0x0D) && !held(0x09)
 }
@@ -2430,7 +2541,9 @@ pub(super) fn sample(keys: &[KeyState], taps: &mut Taps) -> Option<Sample> {
         }
         *m = Mouse::default();
         *wheel() = Wheel::default();
+        WHEEL_TAKEN.store(false, Relaxed);
         crate::native_actions::clear_wheel();
+        larp_game::prompts::show_wheel_caps(false);
         forget_buttons();
         return Some(Sample { pad: PadState::default(), retain_taps: false });
     }
@@ -2511,8 +2624,21 @@ pub(super) fn sample(keys: &[KeyState], taps: &mut Taps) -> Option<Sample> {
         context == StickContext::Radio,
     );
     let positional_stick = pos_mode != 0;
-    crate::mouselook::set_stick_routed(native_eligible && positional_stick);
-    let native = native_eligible && !positional_stick;
+    // In a vehicle the radio wheel turns camera look off: the mouse tilts a
+    // springing right stick there instead (`vehicle_radio_stick`).
+    let radio_stick = native_eligible && vehicle_radio_stick(actual_seat, context, pos_mode);
+    let radio_entered = radio_stick && !m.radio;
+    m.radio = radio_stick;
+    let phone = native_eligible && !radial_wheel && crate::mouselook::phone_active();
+    if PHONE_SHOWN.swap(phone, Relaxed) != phone {
+        tracing::info!(phone, "mouse and keyboard: phone shown state changed, the wheel moves it");
+    }
+    let wheel_taken = radio_stick || phone;
+    if WHEEL_TAKEN.swap(wheel_taken, Relaxed) != wheel_taken && wheel_taken {
+        crate::native_actions::clear_wheel();
+    }
+    crate::mouselook::set_stick_routed(native_eligible && (positional_stick || radio_stick));
+    let native = native_eligible && !positional_stick && !radio_stick;
     let elapsed = m.last.map_or(Duration::from_millis(8), |last| now.duration_since(last));
     if native {
         m.velocity = [0.0; 2];
@@ -2542,6 +2668,24 @@ pub(super) fn sample(keys: &[KeyState], taps: &mut Taps) -> Option<Sample> {
             [0, 0]
         };
         m.update_positional_stick(delta, b.sensitivity);
+    } else if radio_entered {
+        // Start centred: no tilt, velocity or counts left from before.
+        let _ = crate::mouselook::take_stick_delta();
+        m.velocity = [0.0; 2];
+        m.stick = [0.0; 2];
+        m.pos_stick = [0.0; 2];
+        m.pos_mode = 0;
+        m.last_motion = None;
+        m.last = Some(now);
+    } else if radio_stick {
+        // The raw counts through the look's own velocity filter: the stick
+        // tilts while the mouse moves and centres 40 ms after it stops.
+        if elapsed >= Duration::from_millis(8) {
+            // Up and down pick the row; the wheel steps along it.
+            let [_, dy] = crate::mouselook::take_stick_delta();
+            m.update_look([0, dy], now, elapsed, b.sensitivity);
+            m.last = Some(now);
+        }
     } else if unlocked || (crate::mouselook::installed() && !crate::mouselook::captured()) {
         // A menu or F6 unlock: the cursor is the title's and the player's, not the look's.
         *m = Mouse { window: hwnd as usize, routing: std::mem::take(&mut m.routing), ..Default::default() };
@@ -2606,10 +2750,19 @@ pub(super) fn sample(keys: &[KeyState], taps: &mut Taps) -> Option<Sample> {
         larp_game::prompts::KeyCapLayout::default()
     };
     caps.show();
+    larp_game::prompts::show_wheel_caps(
+        in_world && radial_wheel && !quick_nav && b.wheel.iter().any(|row| !row.is_empty()),
+    );
     if gameplay && !mode.paired() {
         gameplay_controls.blocked_triggers = m.triggers.held_over;
     }
-    let pad = eval_pad(
+    // The notches the radio or phone take press no binding.
+    let held = |vk: u8| !(wheel_taken && matches!(vk, WHEEL_UP | WHEEL_DOWN)) && held(vk);
+    let mut stick = m.stick;
+    if radio_stick {
+        stick[0] = radio_wheel_x(wheel_key);
+    }
+    let mut pad = eval_pad(
         b,
         held,
         keys,
@@ -2619,9 +2772,15 @@ pub(super) fn sample(keys: &[KeyState], taps: &mut Taps) -> Option<Sample> {
         ui,
         ui_pad,
         sprint_buttons,
-        m.stick,
+        stick,
         gameplay_controls,
     );
+    if phone {
+        pad.buttons |= phone_wheel_dpad(wheel_key, m.phone.0 == 0);
+        m.phone = (phone_depth(m.phone.0, m.phone.1, pad.buttons), pad.buttons);
+    } else {
+        m.phone = (0, 0);
+    }
     Some(m.triggers.finish(pad, on_foot && !unlocked))
 }
 
@@ -3220,6 +3379,106 @@ mod tests {
         }
         assert_eq!(positional_mode(true, false, false, false), 1);
         assert_eq!(positional_mode(false, false, true, false), 3);
+    }
+
+    #[test]
+    fn vehicle_radio_gives_the_mouse_a_springing_stick() {
+        for seat in [Seat::Driver, Seat::BoatDriver, Seat::AircraftPilot, Seat::Passenger] {
+            assert!(vehicle_radio_stick(seat, StickContext::Radio, 0), "{seat:?}");
+            // Holding RightStickMouse keeps the positional route and its angle.
+            assert!(!vehicle_radio_stick(seat, StickContext::Radio, 2), "{seat:?}");
+            // Camera look, minigames and unnamed stick controls keep their routes.
+            for context in [StickContext::Idle, StickContext::Inferred, StickContext::Minigame] {
+                assert!(!vehicle_radio_stick(seat, context, 0), "{seat:?} {context:?}");
+            }
+        }
+        // On foot the radio's control is the single-stick fallback (positional).
+        assert!(!vehicle_radio_stick(Seat::None, StickContext::Radio, 0));
+    }
+
+    #[test]
+    fn springing_stick_tilts_while_the_mouse_moves_and_centres_when_it_stops() {
+        let mut m = Mouse::default();
+        let step = Duration::from_millis(8);
+        let mut at = Instant::now();
+        for _ in 0..4 {
+            at += step;
+            m.update_look([12, 0], at, step, 0.135);
+        }
+        assert!(m.stick[0] > 0.5 && m.stick[1] == 0.0, "{:?}", m.stick);
+        // Unlike a held positional angle, the stick is centred once the mouse stops.
+        at += Duration::from_millis(48);
+        m.update_look([0, 0], at, Duration::from_millis(48), 0.135);
+        assert_eq!(m.stick, [0.0; 2]);
+    }
+
+    #[test]
+    fn weapon_wheel_rows_keep_equip_and_consumable_on_their_own_keys() {
+        // Space jumps (X) and confirms (A). In the wheel A equips the
+        // highlighted item and X takes a consumable (Zombix).
+        let b = parse("A = Space, Enter\nX = Space\nB = R\nWheelA = Space, 2\nwheel_x = 1\n").unwrap();
+        assert_eq!(b.wheel, [vec![0x20, b'2'], vec![b'1']]);
+        let pad = |b: &Bindings, vk: u8, seat: Seat, wheel: bool| {
+            let keys = [ks(vk)];
+            let held = |k| key_held(&keys, k);
+            let controls = GameplayControls::default();
+            let pad = eval_pad(b, held, &keys, seat, false, wheel, UiMode::None, PadState::default(), 0, [0.0; 2], controls);
+            pad.buttons & (A | X)
+        };
+        for seat in [Seat::None, Seat::Driver] {
+            assert_eq!(pad(&b, 0x20, seat, true), A, "{seat:?}: Space only equips");
+            assert_eq!(pad(&b, b'2', seat, true), A, "{seat:?}");
+            assert_eq!(pad(&b, b'1', seat, true), X, "{seat:?}: 1 takes the consumable");
+            assert_eq!(pad(&b, 0x0D, seat, true), A, "{seat:?}: Enter keeps its own row");
+        }
+        // Outside the wheel nothing changes: Space keeps both rows, 1 and 2 are free.
+        assert_eq!(pad(&b, 0x20, Seat::None, false), A | X);
+        assert_eq!(pad(&b, b'1', Seat::None, false), 0);
+        assert_eq!(pad(&b, b'2', Seat::None, false), 0);
+        // Without wheel rows the wheel keeps every row, as before.
+        let plain = parse("A = Space, Enter\nX = Space\n").unwrap();
+        assert_eq!(pad(&plain, 0x20, Seat::None, true), A | X);
+        // Wheel rows add to a layout: alone they are not the file's actions.
+        assert!(!decode_bindings("WheelX = 1\n").unwrap().1);
+        assert_eq!(parse("A = Enter\nWheelA = none\n").unwrap().wheel, [Vec::<u8>::new(), Vec::new()]);
+    }
+
+    #[test]
+    fn the_wheel_steps_the_radio_carousel_and_moves_the_phone() {
+        assert_eq!(radio_wheel_x(Some(WHEEL_DOWN)), 1.0);
+        assert_eq!(radio_wheel_x(Some(WHEEL_UP)), -1.0);
+        assert_eq!(radio_wheel_x(None), 0.0);
+        // Home screen: sideways. In an app: up and down.
+        assert_eq!(phone_wheel_dpad(Some(WHEEL_DOWN), true), RIGHT);
+        assert_eq!(phone_wheel_dpad(Some(WHEEL_UP), true), LEFT);
+        assert_eq!(phone_wheel_dpad(Some(WHEEL_UP), false), UP);
+        assert_eq!(phone_wheel_dpad(Some(WHEEL_DOWN), false), DOWN);
+        assert_eq!(phone_wheel_dpad(None, true), 0);
+        // A opens an app once per press, B goes back, never below home.
+        let mut depth = 0;
+        for (before, now) in [(0, A), (A, A), (A, 0), (0, A), (0, B), (B, B), (0, B), (0, B)] {
+            depth = phone_depth(depth, before, now);
+        }
+        assert_eq!(depth, 0);
+        assert_eq!(phone_depth(0, 0, A), 1);
+        assert_eq!(phone_depth(2, 0, B), 1);
+        assert_eq!(phone_depth(1, 0, UP | RIGHT), 1);
+        // One notch: one tap, then a gap before the next.
+        let mut w = Wheel::default();
+        w.scroll(-2 * WHEEL_DELTA);
+        assert_eq!(w.poll(0), Some(WHEEL_DOWN));
+        assert_eq!(w.poll(WHEEL_PULSE_MS), None);
+        assert_eq!(w.poll(WHEEL_PULSE_MS + WHEEL_GAP_MS), Some(WHEEL_DOWN));
+    }
+
+    #[test]
+    fn the_radio_and_phone_keep_wheel_notches_from_weapon_changes() {
+        for taken in [false, true] {
+            let (mut keys, mut weapons) = (Vec::new(), Vec::new());
+            scroll_wheel(-WHEEL_DELTA, taken, |d| keys.push(d), |d| weapons.push(d));
+            assert_eq!(keys, [-WHEEL_DELTA], "{taken}");
+            assert_eq!(weapons, if taken { vec![] } else { vec![-WHEEL_DELTA] }, "{taken}");
+        }
     }
 
     #[test]

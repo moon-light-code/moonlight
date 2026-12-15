@@ -48,6 +48,8 @@ const HUD_STD_STATE_VFN: usize = 0x04df_8430;
 const HUD_QUICK_SELECT: u32 = 0x2c79_0e9c;
 const HUD_PAUSE_MENU: u32 = 0x01c4_6ad2;
 const HUD_SHOP_MENU: u32 = 0x4ce0_2008;
+/// `joaat("CELLPHONE")`, listed with the components above in the title's tables.
+const HUD_CELLPHONE: u32 = 0xc44a_10d7;
 
 /// Radians per mouse count at a zoom scale of 1 (Darner's default).
 const DEFAULT_SENS: f32 = 0.0015;
@@ -899,6 +901,31 @@ unsafe fn hud_table(base: usize) -> Option<(u64, usize)> {
         let entries = ((mgr + 0x20) as *const u64).read_unaligned();
         let count = ((mgr + 0x28) as *const u16).read_unaligned() as usize;
         ((1..=4096).contains(&count) && ptr_ok(entries)).then_some((entries, count))
+    }
+}
+
+/// The phone shows in the world (no pause or shop menu, no wheel).
+pub fn phone_active() -> bool {
+    let base = BASE.load(Ordering::Acquire);
+    if base == 0 || map_active() {
+        return false;
+    }
+    // SAFETY: `BASE` is set only for the image of [`BUILD`].
+    unsafe {
+        let byte = |rva: usize| *((base + rva) as *const u8);
+        if byte(UI_FRONTEND_ACTIVE) != 0
+            || byte(USER_PAUSE) != 0
+            || byte(MENU_PAUSE) != 0
+            || byte(SYS_PAUSE) != 0
+            || ((base + LOCAL_PLAYER) as *const u64).read_unaligned() == 0
+        {
+            return false;
+        }
+        let Some((entries, count)) = hud_table(base) else { return false };
+        !hud_comp_visible(base, entries, count, HUD_PAUSE_MENU)
+            && !hud_comp_visible(base, entries, count, HUD_SHOP_MENU)
+            && !hud_comp_visible(base, entries, count, HUD_QUICK_SELECT)
+            && hud_comp_visible(base, entries, count, HUD_CELLPHONE)
     }
 }
 
