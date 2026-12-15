@@ -2,7 +2,7 @@
 
 use super::int_image_load_tests::{image_load_2d, image_program, s_load_dwordx8};
 use crate::emit::lower::{
-    LANE_MASK, Lower, Parts, Shared, TEST_HOST_WAVE32, lower, take_needs, with_lane_pairs,
+    LANE_MASK, Lower, Parts, Shared, TEST_HOST_AMD, TEST_HOST_WAVE32, lower, take_needs, with_lane_pairs,
     with_local_waves, with_split_joins,
 };
 use crate::emit::{WIDENED, emit, shader::HEAP_HANDLES};
@@ -104,6 +104,19 @@ fn only_a_native_single_wave_retries_the_descriptor_phi() {
     check_phi(true, false, 64, true);
     check_phi(true, true, 64, false);
     check_phi(false, true, 64, false);
+}
+
+/// On an AMD host no join is widened (larp-amd PR #419): the programs that retry
+/// elsewhere keep the joined descriptor non-uniform per lane at once.
+#[test]
+fn an_amd_host_keeps_joined_descriptors_per_lane() {
+    let previous = TEST_HOST_AMD.replace(Some(true));
+    check_phi(false, true, 32, false);
+    check_phi(true, false, 64, false);
+    check_phi(true, true, 64, false);
+    TEST_HOST_AMD.set(Some(false));
+    check_phi(false, true, 32, true);
+    TEST_HOST_AMD.set(previous);
 }
 
 // A Select of two loads can carry a waterfall operand. Unlike a Phi it

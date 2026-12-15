@@ -3190,6 +3190,23 @@ thread_local! {
     /// For tests on this thread: [`host_uses_wave32`] as if the host's widest wave were 32
     /// lanes (`Some(true)`) or 64 (`Some(false)`), whatever [`set_host_max_wave`] said.
     pub(super) static TEST_HOST_WAVE32: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+    /// For tests on this thread: [`widen_joins_on_host`] as on an AMD host (`Some(true)`) or
+    /// another (`Some(false)`), whatever [`set_host_amd`] said.
+    pub(super) static TEST_HOST_AMD: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+/// Whether [`Lower::split_join`] may take the per-lane branches before a descriptor join
+/// wave-wide ([`super::widen`]): not on an AMD host. There a joined descriptor stays a
+/// non-uniform handle per lane, the form the retry falls back to anyway. AMD's D3D12 shader
+/// compiler (`amdxc64.dll`) crashed on the widened form, and RX 9000 / RX 7000 cards lost the
+/// device seconds after entering the world with it (larp-amd #348 / PR #419, ported in
+/// VGLALALA's vodka-rdna v1.3.3 e48536bc; VODKA #2799, #2775, #2686, #2702).
+fn widen_joins_on_host() -> bool {
+    #[cfg(test)]
+    if let Some(amd) = TEST_HOST_AMD.get() {
+        return !amd;
+    }
+    !host_is_amd()
 }
 
 /// The host GPU's `WaveLaneCountMax`: 32 lets console wave64 compute programs whose cross-lane
@@ -11006,6 +11023,7 @@ impl<'a> Lower<'a> {
             && !(self.x.native.wave64 && host_uses_wave32())
             && !LANE_PAIRS.get()
             && !LOCAL_WAVES.get()
+            && widen_joins_on_host()
             && self.whole_blocks().is_some();
         if !widenable || SPLIT_JOINS.get() {
             return Some(true);
