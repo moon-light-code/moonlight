@@ -70,6 +70,7 @@ import {
   runAction,
   selectTab,
   setPaletteOpen,
+  restoreWindowMaxState,
   syncWindowMaxState,
   updateChrome,
   updatePaletteTrigger,
@@ -479,6 +480,7 @@ async function main(): Promise<void> {
     applyThemeToDocument(state.config.theme)
     await resolvePendingImport(app)
   }
+  await restoreWindowMaxState()
   mountShell()
   state.definitions = new Map(state.boot.definitions.map(def => [def.key, def]))
 

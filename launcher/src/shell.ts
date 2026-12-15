@@ -643,11 +643,37 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
   }
 }
 
+const maxStateKey = 'vodka.window.maximized'
+let windowStateReady = false
+let windowStateRevision = 0
+
+async function restoreWindowMaxState(): Promise<void> {
+  try {
+    if (localStorage.getItem(maxStateKey) === '1') {
+      await getCurrentWindow().maximize()
+    }
+  } catch {
+    // Storage and native window APIs are optional in preview mode.
+  } finally {
+    windowStateReady = true
+  }
+}
+
 async function syncWindowMaxState(): Promise<void> {
+  const revision = ++windowStateRevision
   try {
     const maximized = await getCurrentWindow().isMaximized()
+    if (revision !== windowStateRevision) return
     const frame = el('app-frame')
     if (frame) frame.classList.toggle('is-maximized', maximized)
+    if (windowStateReady && !(await getCurrentWindow().isMinimized()) && revision === windowStateRevision) {
+      try {
+        localStorage.setItem(maxStateKey, maximized ? '1' : '0')
+      } catch {
+        // Keep the title bar functional with storage disabled.
+      }
+    }
+    if (revision !== windowStateRevision) return
     const btn = el<HTMLButtonElement>('win-max-btn')
     if (btn) {
       btn.innerHTML = maximized ? icons.winRestore : icons.winMax
@@ -804,6 +830,7 @@ export {
   runAction,
   selectTab,
   setPaletteOpen,
+  restoreWindowMaxState,
   syncWindowMaxState,
   updateChrome,
   updatePaletteTrigger,
