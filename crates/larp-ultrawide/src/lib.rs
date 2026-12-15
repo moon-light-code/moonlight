@@ -32,6 +32,8 @@ pub struct Started {
     pub ui: Option<(u32, u32)>,
     /// VODKA owns the heap, alias pool and back-buffer sizes.
     pub hosted: bool,
+    /// `centered_ui`: the UI is laid out at 3840x2160 and shown in the centered 16:9 part of `res`.
+    pub centered_ui: bool,
     /// True when any memory patch was asked for (and the patcher thread started).
     pub patching: bool,
     /// The options file.
@@ -89,7 +91,7 @@ pub fn start_at(dir: PathBuf, game_dir: Option<PathBuf>, custom: Option<(u32, u3
             .spawn(move || window::borderless_watcher(mode, res))
             .ok();
     }
-    Started { res: o.res, ui, hosted: o.hosted, patching, ini: dir.join("uw-options.ini") }
+    Started { res: o.res, ui, hosted: o.hosted, centered_ui: patches::centered_ui(&o), patching, ini: dir.join("uw-options.ini") }
 }
 
 /// VODKA: whether the patches [`start_at`] asked for are in the game, for
@@ -117,6 +119,18 @@ pub fn ui_size(res: (u32, u32)) -> (u32, u32) {
 #[cfg(test)]
 mod tests {
     use super::{options, patches, resolve_options};
+
+    #[test]
+    fn centered_ui_keeps_the_ui_at_4k_only_past_16_by_9() {
+        let o = |res, centered_ui| resolve_options(None, || options::Options { res: Some(res), centered_ui, hud_scale: Some(0.8), ..Default::default() });
+        let wide = o((5120, 1440), true);
+        assert!(wide.hosted && patches::centered_ui(&wide));
+        assert_eq!(patches::ui_size(&wide), Some((3840, 2160)));
+        assert_eq!(patches::ui_size(&o((3440, 1440), true)), Some((3840, 2160)));
+        assert!(!patches::centered_ui(&o((3840, 2160), true)) && !patches::centered_ui(&o((2560, 1600), true)));
+        assert!(!patches::centered_ui(&o((5120, 1440), false)));
+        assert_eq!(patches::ui_size(&o((5120, 1440), false)), Some((9600, 2700)));
+    }
 
     #[test]
     fn toggle_path_is_hosted_while_preserving_ini_options() {

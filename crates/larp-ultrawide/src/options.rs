@@ -8,7 +8,7 @@ const HEADER: &str = "// GTA VI ultrawide options for VIctory. Edit, save, then 
 ";
 
 /// (first key, text): one block per option, so an older file can be topped up with the ones it lacks.
-const BLOCKS: [(&str, &str); 10] = [
+const BLOCKS: [(&str, &str); 11] = [
     ("auto_res", "
 // Automatic resolution: true = while res_x and res_y below are empty, use the monitor's own resolution (the HUD
 // and menus scale to it). false or empty = off (the game keeps its own resolution).
@@ -42,6 +42,12 @@ fov_scale =
 // HUD and menu size. Empty or 1 = 4K proportions (the UI laid out as if the screen were 2160 tall, which is what
 // it is designed for), 0.8 = 20% smaller, 2 = twice as large (0.8 - 2). Needs a resolution (auto_res or res_x/res_y).
 hud_scale =
+"),
+    ("centered_ui", "
+// Screens wider than 16:9 (32:9 and the like): true = draw the HUD and menus in a centered 16:9 area the height of
+// the screen, at 4K proportions, with the game still filling the whole width (hud_scale is not used then).
+// false or empty = off (the UI spans the whole width).
+centered_ui =
 "),
     ("loading_art", "
 // Loading screen artwork on screens that are not 16:9. fit = the whole picture with black bars at the sides,
@@ -154,6 +160,8 @@ pub struct Options {
     pub borderless: Borderless,
     /// Loading screen art zoomed to fill the screen (the game's own way) instead of fitted with bars.
     pub loading_fill: bool,
+    /// The UI laid out at 3840x2160 and shown in the centered 16:9 part of a wider output (`centered_ui`).
+    pub centered_ui: bool,
     /// VODKA sizes the back-buffer block, render-target heaps and page pool at stock-byte-checked sites.
     /// Leave those sites alone for its Resolution option and for ini settings its pools cover.
     pub hosted: bool,
@@ -251,7 +259,7 @@ fn parse(text: &str) -> Options {
     let fov = number(text, "fov_scale", 0.5, 2.0).filter(|f| (f - 1.0).abs() > 1e-6);
     // below 0.8 menu panels shrink but their text doesn't (pause labels get cut off)
     let hud_scale = number(text, "hud_scale", 0.8, 2.0);
-    let (auto_res, ignore_gamever) = (on("auto_res"), on("ignore_gamever"));
+    let (auto_res, ignore_gamever, centered_ui) = (on("auto_res"), on("ignore_gamever"), on("centered_ui"));
     let disable_upscaling = match value(text, if has_key(text, "disable_upscaling") { "disable_upscaling" } else { "disable_fsr" })
         .map(|v| v.to_ascii_lowercase())
         .as_deref()
@@ -269,7 +277,7 @@ fn parse(text: &str) -> Options {
             false
         }
     };
-    Options { res, auto_res, fov, hud_scale, disable_upscaling, ignore_gamever, borderless, loading_fill, hosted: false }
+    Options { res, auto_res, fov, hud_scale, disable_upscaling, ignore_gamever, borderless, loading_fill, centered_ui, hosted: false }
 }
 
 #[cfg(test)]
@@ -296,6 +304,7 @@ mod tests {
         assert_eq!(parse("disable_fsr =\n").disable_upscaling, DisableUpscaling::Off);
         assert!(!parse("auto_res =\n").auto_res && !parse("auto_res = false\n").auto_res);
         assert!(!o.ignore_gamever && parse("ignore_gamever = true\n").ignore_gamever);
+        assert!(!o.centered_ui && parse("centered_ui = true\n").centered_ui);
     }
 
     #[test]

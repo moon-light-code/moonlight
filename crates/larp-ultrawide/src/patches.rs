@@ -213,7 +213,7 @@ pub fn host_covers(o: &Options) -> bool {
 
 /// Resolution and aspect: preset table, pool assert, UI composite projection, default viewport, in-game screen
 /// rectangle, camera aspect (3D and cutscenes), FOV aspect factor.
-fn resolution((rx, ry): (u32, u32), (uw, uh): (u32, u32), pool_px: Option<u64>, hosted: bool, read: Read) -> Option<Vec<Patch>> {
+fn resolution((rx, ry): (u32, u32), (uw, uh): (u32, u32), pool_px: Option<u64>, hosted: bool, centered: bool, read: Read) -> Option<Vec<Patch>> {
     let (w, h) = (rx as f64, ry as f64);
     let mut p: Vec<Patch> = Vec::new();
     for i in 0..5usize {
@@ -275,8 +275,10 @@ fn resolution((rx, ry): (u32, u32), (uw, uh): (u32, u32), pool_px: Option<u64>, 
         p.push((0x7e9426, hex("0f45c1"), hex("909090")));
     }
     // UI_SIZE is the output size, except on Series S (flag +0xa9438f4) where +0x1de411f takes a fixed 3840x2160 and the
-    // HUD came out 1.5x at 2560x1080. Always take the output size (Series X's branch).
-    p.push((0x1de411f, hex("490f44c7490f44f6"), hex("4c89f8904c89f690")));
+    // HUD came out 1.5x at 2560x1080. Always take the output size (Series X's branch). With centered_ui the UI draws
+    // into a 3840x2160 target shown in the middle 16:9 of the output: keep the 4K size instead.
+    let ui_dimensions = if centered { "9090909090909090" } else { "4c89f8904c89f690" };
+    p.push((0x1de411f, hex("490f44c7490f44f6"), hex(ui_dimensions)));
     // Series S (eax) also keeps its UI plane's two buffers there (UI size; 5120x2160 at 2560x1080 failed in 82 MB).
     // Targets are padded (a 3440x1440 one takes 3456x1536): 8 bytes/px ran out at 3440x1440, so 12.
     // VODKA (`hosted`) sizes this block itself (apps/larp hooks' backbuffer_budget).
@@ -315,25 +317,29 @@ fn resolution((rx, ry): (u32, u32), (uw, uh): (u32, u32), pool_px: Option<u64>, 
             p.push((0x247ad45, expected_pool, new_pool));
         }
     }
-    let cave = ui_cave(w, h);
-    p.push((CAVE, vec![0xcc; cave.len()], cave));
-    let mut j = vec![0xe9];
-    j.extend(rel(CAVE, HOOK + 5));
-    p.push((HOOK, hex("4584ff751d"), j));
-    p.push((FALLBACK, [3840f32.to_le_bytes(), 2160f32.to_le_bytes()].concat(), [(w as f32).to_le_bytes(), (h as f32).to_le_bytes()].concat()));
-    let cur_sr = read(SCREEN_RECT, 4)?;
-    let expected_sr = if cur_sr == rel(0x0615C100, SCREEN_RECT_END) { cur_sr } else { rel(0xA9438EC, SCREEN_RECT_END).to_vec() };
-    p.push((SCREEN_RECT, expected_sr, rel(0xA9438CC, SCREEN_RECT_END).to_vec()));
-    // The pixel size the UI scales by (1/w, 1/h at 0xA9E8890) is also taken from the 4K size when a flag is set.
-    p.push((0x1F77FC8, rel(0xA9438CC, 0x1F77FCC).to_vec(), rel(0xA9438EC, 0x1F77FCC).to_vec()));
-    // Past 16:9 this writes a narrowed centered window (0x7659A3C/44) for the UI; always skip it (jbe -> jmp).
-    p.push((0x32BE289, hex("762c"), hex("eb2c")));
-    p.push((0x1F77FD7, rel(0xA9438D0, 0x1F77FDB).to_vec(), rel(0xA9438F0, 0x1F77FDB).to_vec()));
-    // Series S only (flag +0xa9438f4): the UI plane's target, sized from the 4K slot. The UI draws into it 1:1 at the
-    // UI size (output * K), so it gets that size; the output size here drew the HUD K times larger, minimap cut off.
-    let mov = |op: &str, v: u32| [hex(op), v.to_le_bytes().to_vec(), vec![0x90]].concat();
-    p.push((0x5EB2614, [hex("448b0d"), rel(0xA9438F0, 0x5EB261B).to_vec()].concat(), mov("41b9", uh)));
-    p.push((0x5EB261B, [hex("448b05"), rel(0xA9438EC, 0x5EB2622).to_vec()].concat(), mov("41b8", uw)));
+    // centered_ui: the UI keeps the title's 4K layout (screen rectangle, scale, fallback, Series S target) and only
+    // the scene takes the output size; the present places the UI plane in the middle (larp-gpu planes).
+    if !centered {
+        let cave = ui_cave(w, h);
+        p.push((CAVE, vec![0xcc; cave.len()], cave));
+        let mut j = vec![0xe9];
+        j.extend(rel(CAVE, HOOK + 5));
+        p.push((HOOK, hex("4584ff751d"), j));
+        p.push((FALLBACK, [3840f32.to_le_bytes(), 2160f32.to_le_bytes()].concat(), [(w as f32).to_le_bytes(), (h as f32).to_le_bytes()].concat()));
+        let cur_sr = read(SCREEN_RECT, 4)?;
+        let expected_sr = if cur_sr == rel(0x0615C100, SCREEN_RECT_END) { cur_sr } else { rel(0xA9438EC, SCREEN_RECT_END).to_vec() };
+        p.push((SCREEN_RECT, expected_sr, rel(0xA9438CC, SCREEN_RECT_END).to_vec()));
+        // The pixel size the UI scales by (1/w, 1/h at 0xA9E8890) is also taken from the 4K size when a flag is set.
+        p.push((0x1F77FC8, rel(0xA9438CC, 0x1F77FCC).to_vec(), rel(0xA9438EC, 0x1F77FCC).to_vec()));
+        // Past 16:9 this writes a narrowed centered window (0x7659A3C/44) for the UI; always skip it (jbe -> jmp).
+        p.push((0x32BE289, hex("762c"), hex("eb2c")));
+        p.push((0x1F77FD7, rel(0xA9438D0, 0x1F77FDB).to_vec(), rel(0xA9438F0, 0x1F77FDB).to_vec()));
+        // Series S only (flag +0xa9438f4): the UI plane's target, sized from the 4K slot. The UI draws into it 1:1 at the
+        // UI size (output * K), so it gets that size; the output size here drew the HUD K times larger, minimap cut off.
+        let mov = |op: &str, v: u32| [hex(op), v.to_le_bytes().to_vec(), vec![0x90]].concat();
+        p.push((0x5EB2614, [hex("448b0d"), rel(0xA9438F0, 0x5EB261B).to_vec()].concat(), mov("41b9", uh)));
+        p.push((0x5EB261B, [hex("448b05"), rel(0xA9438EC, 0x5EB2622).to_vec()].concat(), mov("41b8", uw)));
+    }
     let tbl: Vec<f32> = read(ASPECT_TABLE, 32)?.chunks(4).map(|c| f32::from_le_bytes(c.try_into().unwrap())).collect();
     let aspect = (w / h) as f32;
     let mut tbl2 = tbl.clone();
@@ -511,9 +517,17 @@ fn ui_scale(w: u32, h: u32) -> f64 {
     (2160.0 / h as f64).max(3840.0 / w as f64).max(1.0)
 }
 
+/// `centered_ui` asked for an output wider than 16:9: the UI is laid out at 3840x2160 and shown centered.
+pub fn centered_ui(o: &Options) -> bool {
+    o.centered_ui && o.res.is_some_and(|(rx, ry)| u64::from(rx) * 9 > u64::from(ry) * 16)
+}
+
 /// K = UI size multiplier (UI drawn 1/K the size); None = leave the UI alone.
 fn hud_k(o: &Options) -> Option<f64> {
     let (rx, ry) = o.res?;
+    if centered_ui(o) {
+        return None;
+    }
     // 4K proportions (ui_scale), then hud_scale on top: 0.8 = 20% smaller. The UI target
     // can't be wider or taller than 16384 (the largest 2D texture), so very wide screens get a slightly larger UI.
     let k = (ui_scale(rx, ry) / o.hud_scale.unwrap_or(1.0)).min(16384.0 / rx.max(ry) as f64);
@@ -865,6 +879,9 @@ fn disable_fsr_4k(read: Read, restore_cmov: bool) -> Vec<Patch> {
 /// The UI size (the output times hud_k), or None without a resolution.
 pub fn ui_size(o: &Options) -> Option<(u32, u32)> {
     let res = o.res?;
+    if centered_ui(o) {
+        return Some((3840, 2160));
+    }
     Some(hud_k(o).map_or(res, |k| ((res.0 as f64 * k).round() as u32, (res.1 as f64 * k).round() as u32)))
 }
 
@@ -872,7 +889,7 @@ pub fn patch_list(o: &Options, read: Read) -> Result<Vec<Patch>, Vec<usize>> {
     let mut p = Vec::new();
     if let Some(res) = o.res {
         let ui = ui_size(o).unwrap_or(res);
-        p.extend(resolution(res, ui, pool_px(o), o.hosted, read).ok_or_else(Vec::new)?);
+        p.extend(resolution(res, ui, pool_px(o), o.hosted, centered_ui(o), read).ok_or_else(Vec::new)?);
     }
     if let Some(scale) = o.fov {
         p.extend(fov(scale, read).ok_or_else(Vec::new)?);
@@ -1406,7 +1423,7 @@ mod pool_tests {
     fn pool_after(cur: &str) -> Option<Vec<u8>> {
         let cur = super::hex(cur);
         let read = |at: usize, n: usize| Some(if at == 0x247ad45 { cur.clone() } else { vec![0; n] });
-        let p = super::resolution((2560, 1080), (5120, 2160), None, false, &read)?;
+        let p = super::resolution((2560, 1080), (5120, 2160), None, false, false, &read)?;
         p.into_iter().find(|x| x.0 == 0x247ad45).map(|x| x.2)
     }
 
@@ -1430,7 +1447,7 @@ mod pool_tests {
         let read = |at: usize, n: usize| {
             Some(if at == 0x247ad45 { super::hex("b800002005b900000004") } else { vec![0; n] })
         };
-        let patches = super::resolution(o.res.unwrap(), ui, super::pool_px(&o), false, &read).unwrap();
+        let patches = super::resolution(o.res.unwrap(), ui, super::pool_px(&o), false, false, &read).unwrap();
         let pool = &patches.iter().find(|p| p.0 == 0x247ad45).unwrap().2;
         let x = u32::from_le_bytes(pool[6..10].try_into().unwrap());
         // Two 5440x1440 surfaces occupy 43 by 12 tiles apiece (#940).
@@ -1453,9 +1470,9 @@ mod pool_tests {
         let capacity = |at: usize| at == 0x247ad45 || at == 0x1d488ac || at == 0x193e1e3 || at == 0x193e202 || heaps.contains(&at);
         // 3840x2400 at 2/3 is past 4K's pixels: pool_px is Some, as for the heaviest 16:10 choice.
         let px = Some(3840 * 2400);
-        let unhosted = super::resolution((3840, 2400), (3840, 2400), px, false, &read).unwrap();
+        let unhosted = super::resolution((3840, 2400), (3840, 2400), px, false, false, &read).unwrap();
         assert!(unhosted.iter().any(|p| capacity(p.0)));
-        let hosted = super::resolution((3840, 2400), (3840, 2400), px, true, &read).unwrap();
+        let hosted = super::resolution((3840, 2400), (3840, 2400), px, true, false, &read).unwrap();
         assert!(!hosted.iter().any(|p| capacity(p.0)), "{:x?}", hosted.iter().map(|p| p.0).collect::<Vec<_>>());
         // The resolution and aspect patches are still made.
         assert!(hosted.iter().any(|p| p.0 == 0x224352b) && hosted.iter().any(|p| p.0 == super::FALLBACK));

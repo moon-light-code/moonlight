@@ -1060,6 +1060,15 @@ fn any_size() -> bool {
     ANY_SIZE.get().is_some_and(|patched| patched())
 }
 
+/// `larp-ultrawide`'s `centered_ui` output: the UI keeps its 3840x2160 plane and [`ui_layout`] puts this size in
+/// place of the one the title saved, once the any-resolution patches are in.
+static CENTERED_UI_OUTPUT: std::sync::OnceLock<(u32, u32)> = std::sync::OnceLock::new();
+
+/// Asks for [`CENTERED_UI_OUTPUT`] (`apps/larp` mods, before the title starts).
+pub fn centered_ui_output(output: (u32, u32)) {
+    let _ = CENTERED_UI_OUTPUT.set(output);
+}
+
 /// The largest of the title's own sizes inside `w` x `h` (the smallest of
 /// them when none fits).
 fn listed_within(w: u32, h: u32) -> (u32, u32) {
@@ -1096,6 +1105,12 @@ unsafe fn ui_layout(block: *mut u8, first: bool) {
     let mut guard = RUN_OUTPUT.lock().unwrap_or_else(|e| e.into_inner());
     // SAFETY: inside the block (the table), by the caller.
     unsafe {
+        if let Some(&(w, h)) = CENTERED_UI_OUTPUT.get()
+            && any_size()
+        {
+            write(block, width_at, Kind::U32, f64::from(w));
+            write(block, height_at, Kind::U32, f64::from(h));
+        }
         settle_output(block, (width_at, height_at), first, &mut guard, any_size);
         let run = &guard.size;
         if first {

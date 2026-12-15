@@ -132,7 +132,7 @@ mod pickwatch;
 mod texlevels;
 mod texture;
 mod titleviews;
-mod planes;
+pub mod planes;
 mod stall;
 #[cfg(feature = "diagnostics")]
 pub use stall::ticks;

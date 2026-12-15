@@ -175,6 +175,11 @@ pub fn start_ultrawide(game_dir: Option<&Path>) {
             hosted: started.hosted,
         });
         larp_hle::settings::any_size_patches(larp_ultrawide::settle);
+        if started.centered_ui {
+            // centered_ui (#2647): keep the title at this output while its UI stays at 4K, shown in the middle 16:9.
+            larp_hle::settings::centered_ui_output(output);
+            larp_gpu::planes::center_ui_plane();
+        }
     }
     let res = started.res.map_or("the title's own".to_string(), |(w, h)| format!("{w}x{h}"));
     tracing::info!(res = %res, patching = started.patching, toggled, hosted = started.hosted, "ultrawide on");

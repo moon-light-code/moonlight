@@ -20,7 +20,7 @@
 //! same picture, and the order under an HDR output mode, where `frame_end`
 //! gives the interface first (the layer reports no such mode).
 
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use windows::Win32::Foundation::RECT;
@@ -33,6 +33,7 @@ SamplerState stretch : register(s0);
 cbuffer Params : register(b0) {
     float paper_white_nits;
     uint flags;
+    float ui_width; // flags & 4: the share of the output's width the centered UI plane covers
 };
 struct Corner {
     float4 at : SV_Position;
@@ -50,7 +51,33 @@ float3 linear_to_pq(float3 nits) {
     return pow((0.8359375 + 18.8515625 * p) / (1.0 + 18.6875 * p), 78.84375);
 }
 float4 texel(Corner c) : SV_Target {
-    float4 col = plane.Sample(stretch, c.uv);
+    // flags & 4 (centered_ui, #2647): the 16:9 UI plane covers the middle of a wider output. Beside it, a row
+    // carries on only where both edges of the plane are opaque black near the top or bottom (cinematic bars).
+    bool centered = (flags & 4u) != 0u;
+    float2 uv = float2(centered ? (c.uv.x - 0.5) / ui_width + 0.5 : c.uv.x, c.uv.y);
+    float4 col = plane.Sample(stretch, uv);
+    if (centered && (uv.x < 0.0 || uv.x > 1.0)) {
+        // A full-screen fade (the whole plane one colour at one alpha, judged from its edges) covers the bars too.
+        float4 fade = plane.SampleLevel(stretch, float2(0.0, 0.5), 0.0);
+        float2 edges[7] = { float2(0.0, 0.05), float2(0.0, 0.95), float2(1.0, 0.05), float2(1.0, 0.5),
+                            float2(1.0, 0.95), float2(0.5, 0.01), float2(0.5, 0.99) };
+        float spread = 0.0;
+        [unroll] for (uint i = 0; i < 7; i++) {
+            float4 d = abs(plane.SampleLevel(stretch, edges[i], 0.0) - fade);
+            spread = max(spread, max(max(d.r, d.g), max(d.b, d.a)));
+        }
+        if (spread < 0.02 && fade.a > 0.01) {
+            col = fade;
+        } else {
+        if (uv.y > 0.125 && uv.y < 0.875) discard;
+        float4 left = plane.SampleLevel(stretch, float2(0.0, uv.y), 0.0);
+        float4 right = plane.SampleLevel(stretch, float2(1.0, uv.y), 0.0);
+        float alpha = min(left.a, right.a);
+        float3 rgb = max(left.rgb, right.rgb);
+        if (alpha < 0.90 || max(rgb.r, max(rgb.g, rgb.b)) > 0.03) discard;
+        col = float4(0.0, 0.0, 0.0, alpha);
+        }
+    }
     // flags & 2: SDR UI plane over HDR10 PQ back buffer (un-premultiply before sRGB->PQ, then re-premultiply)
     if ((flags & 2u) != 0u) {
         float alpha = saturate(col.a);
@@ -67,6 +94,22 @@ float4 texel(Corner c) : SV_Target {
     return col;
 }
 "#;
+
+/// `larp-ultrawide`'s `centered_ui` (#2647): a blended 3840x2160 plane over a wider back buffer is drawn into the
+/// middle 16:9 of it, not stretched over all of it.
+static CENTER_UI: AtomicBool = AtomicBool::new(false);
+
+/// Turns on [`CENTER_UI`] (`apps/larp` mods, before the title starts).
+pub fn center_ui_plane() {
+    CENTER_UI.store(true, Ordering::Relaxed);
+}
+
+/// The share of `size`'s width a centered 16:9 UI plane of `source` covers, when [`CENTER_UI`] applies to it.
+fn centered_width(blend: bool, size: [u32; 2], source: (u64, u32)) -> Option<f32> {
+    let wider = u64::from(size[0]) * 9 > u64::from(size[1]) * 16;
+    (CENTER_UI.load(Ordering::Relaxed) && blend && wider && source == (3840, 2160))
+        .then(|| (size[1] as f32 * 16.0 / 9.0) / size[0] as f32)
+}
 
 /// Views of planes, in a heap of ours used as a ring: a view lasts until
 /// its list has run, and a present records one for each plane it draws.
@@ -126,7 +169,7 @@ impl Pass {
                     Constants: D3D12_ROOT_CONSTANTS {
                         ShaderRegister: 0,
                         RegisterSpace: 0,
-                        Num32BitValues: 2,
+                        Num32BitValues: 3,
                     },
                 },
                 ShaderVisibility: D3D12_SHADER_VISIBILITY_PIXEL,
@@ -281,8 +324,11 @@ pub(crate) fn record(
         list.SetPipelineState(&pipeline);
         list.SetGraphicsRootDescriptorTable(0, gpu);
         let hdr = crate::hdr::hdr_active();
-        let flags: u32 = if hdr && blend { 2 } else if hdr { 1 } else { 0 };
-        let constants = [crate::hdr::paper_white().to_bits(), flags];
+        let source = plane.GetDesc();
+        let centered = centered_width(blend, size, (source.Width, source.Height));
+        let color: u32 = if hdr && blend { 2 } else if hdr { 1 } else { 0 };
+        let flags = color | if centered.is_some() { 4 } else { 0 };
+        let constants = [crate::hdr::paper_white().to_bits(), flags, centered.unwrap_or(1.0).to_bits()];
         list.SetGraphicsRoot32BitConstants(1, constants.len() as u32, constants.as_ptr().cast(), 0);
         list.OMSetRenderTargets(1, Some(&target), false, None);
         list.RSSetViewports(&[D3D12_VIEWPORT {
