@@ -49,6 +49,10 @@ float3 linear_to_pq(float3 nits) {
     float3 p = pow(y, 0.1593017578125);
     return pow((0.8359375 + 18.8515625 * p) / (1.0 + 18.6875 * p), 78.84375);
 }
+// The same filtered opacity as texel(), unaffected by HDR paper white.
+float ui_alpha(Corner c) : SV_Target {
+    return saturate(plane.Sample(stretch, c.uv).a);
+}
 float4 texel(Corner c) : SV_Target {
     float4 col = plane.Sample(stretch, c.uv);
     // flags & 2: SDR UI plane over HDR10 PQ back buffer (un-premultiply before sRGB->PQ, then re-premultiply)
@@ -199,7 +203,9 @@ impl Pass {
     fn make(&self, device: &ID3D12Device, format: DXGI_FORMAT, blend: bool) -> windows::core::Result<ID3D12PipelineState> {
         use windows::core::s;
         let vs = crate::host::compile(SOURCE, s!("corner"), s!("vs_5_1"))?;
-        let ps = crate::host::compile(SOURCE, s!("texel"), s!("ps_5_1"))?;
+        // The only single-channel target here is the DLSS-G opacity mask.
+        let entry = if format == DXGI_FORMAT_R8_UNORM { s!("ui_alpha") } else { s!("texel") };
+        let ps = crate::host::compile(SOURCE, entry, s!("ps_5_1"))?;
         let code = |bytes: &[u8]| D3D12_SHADER_BYTECODE { pShaderBytecode: bytes.as_ptr().cast(), BytecodeLength: bytes.len() };
         let mut blending = D3D12_BLEND_DESC::default();
         blending.RenderTarget[0] = D3D12_RENDER_TARGET_BLEND_DESC {
@@ -239,6 +245,11 @@ impl Pass {
             device.CreateGraphicsPipelineState(&desc)
         }
     }
+}
+
+/// Avoid describing UI that the actual composite cannot draw.
+pub(crate) fn can_composite(host: &crate::host::Host, format: DXGI_FORMAT) -> bool {
+    pass(&host.device).is_some_and(|p| p.pipeline(&host.device, format, true).is_some())
 }
 
 /// Records into `list`, a list of the layer's own, the draw of `plane`
@@ -298,4 +309,16 @@ pub(crate) fn record(
         list.DrawInstanced(3, 1, 0, 0);
     }
     true
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn opacity_and_colour_share_a_compilable_plane_shader() {
+        use windows::core::s;
+        for entry in [s!("texel"), s!("ui_alpha")] {
+            let code = crate::host::compile(super::SOURCE, entry, s!("ps_5_1")).unwrap();
+            assert!(code.starts_with(b"DXBC"));
+        }
+    }
 }
