@@ -202,3 +202,9 @@ test('section reset requires confirmation, cannot run through filters and only r
   assert.deepEqual(changed(), ['bindings', 'bvh_quality', 'draw_scale', 'invertY'])
   assert.equal(state.config.launch.console, 'series-s')
 })
+
+test('Quality pairs texture detail with the live near-texture switch', () => {
+  const quality = settingsSections(definitions).find(s => s.id === 'quality')
+  assert.equal(quality.keys[quality.keys.indexOf('texture_detail') + 1], 'keep_near_textures')
+  assert.equal(regular.find(m => m[1] === 'keep_near_textures')[3], 'Now')
+})

@@ -860,6 +860,8 @@ export default {
   "Looking for LarpCity saves…": "Поиск сохранений LarpCity…",
   "Low": "Низкий",
   "Lower this if you run out of video memory.": "Уменьшите значение, если не хватает видеопамяти.",
+  "Keep nearby textures sharp": "Сохранять чёткость ближних текстур",
+  "When video memory is full, blur only distant textures. The game may stutter more.": "При нехватке видеопамяти снижается качество только дальних текстур. Подтормаживания могут усилиться.",
   "Lower this to show fewer distant objects and improve FPS.": "Уменьшите значение, чтобы показывать меньше дальних объектов и повысить FPS.",
   "At 25%, the model processes fewer pixels, but lighting and fine detail may look softer. Display resolution stays the same.": "При 25% модель обрабатывает меньше пикселей, но освещение и мелкие детали могут стать менее чёткими. Разрешение экрана не меняется.",
   "Lower values sharpen textures but may cause shimmer.": "При низких значениях текстуры чётче, но могут мерцать.",

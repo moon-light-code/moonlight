@@ -498,7 +498,7 @@ export const postfxFields: string[] = [
 ]
 
 /** World detail & population: lower to cut CPU load in the city (applied live). */
-export const worldFields: string[] = ['texture_detail', 'draw_scale', 'crowd_density', 'traffic_density']
+export const worldFields: string[] = ['texture_detail', 'keep_near_textures', 'draw_scale', 'crowd_density', 'traffic_density']
 
 /** Dedicated Upscaling & Frame Gen tab fields. */
 export const upscalingTabFields: string[] = [
@@ -564,6 +564,7 @@ export const friendlyDescriptions: Record<string, string> = {
   frame_warp: 'Experimental. Adjusts the camera just before display without moving the HUD. Requires an NVIDIA RTX GPU, nvngx_latewarp.dll (install via Get Runtimes under System) and an active upscaler. Works without Frame Generation or with DLSS Frame Generation. FSR and XeSS Frame Generation are unsupported. Off by default.',
   frame_warp_reach: 'Limits how far Frame Warp can rotate each frame. The default of 1.9° matches the NGX single-pass gather kernel. Higher values may cause artifacts at the edges of the screen.',
   texture_detail: 'Lower this if you run out of video memory.',
+  keep_near_textures: 'When video memory is full, blur only distant textures. The game may stutter more.',
   motion_blur: '',
   depth_of_field: 'Blurs objects outside the focus area.',
   vignette: 'Darkens the corners of the screen.',
@@ -595,6 +596,7 @@ export interface SegmentedOption {
 export const titleSwitchOff: Partial<Record<string, string>> = {
   hdr: 'default',
   first_person: 'off',
+  keep_near_textures: 'off',
   ray_reconstruction: 'off',
   neural_rendering: 'off',
   frame_warp: 'off',

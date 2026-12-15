@@ -855,6 +855,8 @@ export default {
   "Looking for LarpCity saves…": "正在查詢 LarpCity 存檔…",
   "Low": "低",
   "Lower this if you run out of video memory.": "顯示記憶體不足時，請調低此選項。",
+  "Keep nearby textures sharp": "保持近處紋理清晰",
+  "When video memory is full, blur only distant textures. The game may stutter more.": "顯示記憶體不足時，僅降低遠處紋理的清晰度。遊戲可能會更卡頓。",
   "Lower this to show fewer distant objects and improve FPS.": "調低此選項可減少遠處顯示的物體，提高影格率。",
   "At 25%, the model processes fewer pixels, but lighting and fine detail may look softer. Display resolution stays the same.": "設為 25% 時，模型處理的像素較少，但光照和細節可能會變得模糊。顯示解析度維持不變。",
   "Lower values sharpen textures but may cause shimmer.": "數值越低，材質越清晰，但可能出現閃爍。",

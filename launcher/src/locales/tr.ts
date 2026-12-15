@@ -768,6 +768,8 @@ export default {
   "Looking for LarpCity saves…": "LarpCity kayıtları aranıyor…",
   "Low": "Düşük",
   "Lower this if you run out of video memory.": "Ekran kartı belleğiniz yetmiyorsa bu değeri düşürün.",
+  "Keep nearby textures sharp": "Yakındaki dokuları net tut",
+  "When video memory is full, blur only distant textures. The game may stutter more.": "Ekran kartı belleği dolduğunda yalnızca uzaktaki dokuların ayrıntısı azalır. Oyun daha fazla takılabilir.",
   "Lower this to show fewer distant objects and improve FPS.": "Uzaktaki nesnelerin sayısını azaltıp FPS'yi artırmak için bu değeri düşürün.",
   "At 25%, the model processes fewer pixels, but lighting and fine detail may look softer. Display resolution stays the same.": "%25 ayarında model daha az piksel işler ancak aydınlatma ve ince ayrıntılar daha bulanık görünebilir. Ekran çözünürlüğü değişmez.",
   "Lower values sharpen textures but may cause shimmer.": "Düşük değerler dokuları keskinleştirir ancak parıldamaya yol açabilir.",

@@ -845,6 +845,8 @@ export default {
   "Looking for LarpCity saves…": "LarpCity 세이브 찾는 중…",
   "Low": "낮음",
   "Lower this if you run out of video memory.": "비디오 메모리가 부족하면 이 값을 낮추세요.",
+  "Keep nearby textures sharp": "가까운 텍스처 선명하게 유지",
+  "When video memory is full, blur only distant textures. The game may stutter more.": "비디오 메모리가 가득 차면 먼 텍스처의 품질만 낮춥니다. 게임이 더 끊길 수 있습니다.",
   "Lower this to show fewer distant objects and improve FPS.": "이 값을 낮추면 멀리 있는 물체가 적게 표시되어 FPS가 높아집니다.",
   "At 25%, the model processes fewer pixels, but lighting and fine detail may look softer. Display resolution stays the same.": "25%에서는 모델이 처리하는 픽셀 수가 줄어들지만 조명과 세부 묘사가 덜 선명해질 수 있습니다. 화면 해상도는 그대로 유지됩니다.",
   "Lower values sharpen textures but may cause shimmer.": "값을 낮추면 텍스처가 선명해지지만 반짝임이 생길 수 있습니다.",

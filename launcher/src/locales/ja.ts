@@ -700,6 +700,8 @@ export default {
   "Look behind on foot and in vehicles (C or Middle Click).": "徒歩でも車両でも後ろを見ます (C または中クリック)。",
   "Low": "低",
   "Lower this if you run out of video memory.": "ビデオメモリが不足する場合は下げてください。",
+  "Keep nearby textures sharp": "近くのテクスチャを鮮明に保つ",
+  "When video memory is full, blur only distant textures. The game may stutter more.": "ビデオメモリが不足したとき、遠くのテクスチャだけを粗くします。カクつきが増える場合があります。",
   "Lower this to show fewer distant objects and improve FPS.": "下げると遠くの物体の表示が減り、FPS が向上します。",
   "At 25%, the model processes fewer pixels, but lighting and fine detail may look softer. Display resolution stays the same.": "25% ではモデルが処理するピクセル数が減りますが、光の表現や細部がぼやけることがあります。表示解像度は変わりません。",
   "Lower values sharpen textures but may cause shimmer.": "値が低いほどテクスチャはシャープになりますが、ちらつくことがあります。",
