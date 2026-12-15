@@ -1,9 +1,9 @@
 //! Offline shader preparation. Scan large files in windows and send distinct
 //! containers to workers as they are decoded. Only the scanner owns the hash set.
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::Write as _;
 use std::path::PathBuf;
-use std::sync::{Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
@@ -40,22 +40,91 @@ impl PrepareMode {
         stage: HwStage,
         drawn: bool,
         mesh_support: Option<bool>,
-        check: impl FnOnce() -> bool,
+        check: impl FnOnce() -> PipelineCheck,
     ) -> PipelineCheck {
         if !self.wants_pipeline(stage, drawn) {
             PipelineCheck::NotRequested
         } else if stage == HwStage::Ms && mesh_support == Some(false) {
             PipelineCheck::UnsupportedMesh
         } else {
-            PipelineCheck::Attempted(check())
+            check()
         }
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PipelineCheck {
     NotRequested,
     UnsupportedMesh,
     Attempted(bool),
+    Reused,
+}
+
+// Different containers can translate to the same offline pipeline. The device
+// and pixel stub are fixed for this run, and the vertex stub is a function of
+// the pixel DXIL. Include the other inputs to Host::root_signature_for as well.
+fn pipeline_key(shader: &emit::HostShader) -> blake3::Hash {
+    let mut key = blake3::Hasher::new();
+    key.update(&[shader.stage as u8]);
+    key.update(&shader.user_data_dwords().max(1).to_le_bytes());
+    for data in [
+        &shader.dxil,
+        &shader.root_cbvs,
+        &shader.root_srvs,
+        &shader.root_uavs,
+    ] {
+        key.update(&data.len().to_le_bytes());
+        key.update(data);
+    }
+    // Table promotions affect the layout even for identical code and root views.
+    // Include the table boundaries as well as native register and shape.
+    key.update(&[shader.promoted_bundle]);
+    for table in [&shader.promoted_table_srvs, &shader.promoted_samplers, &shader.promoted_table_uavs] {
+        key.update(&table.len().to_le_bytes());
+        for &(register, slot, entry, shape) in table {
+            key.update(&[register, slot, shape]);
+            key.update(&entry.to_le_bytes());
+        }
+    }
+    // Fixed-width records, in register order. Preserve the float bits.
+    for sampler in &shader.static_samplers {
+        let [u, v, w] = sampler.address;
+        for word in [
+            sampler.filter,
+            u,
+            v,
+            w,
+            sampler.mip_lod_bias.to_bits(),
+            sampler.max_anisotropy,
+            sampler.comparison,
+            sampler.border,
+            sampler.min_lod.to_bits(),
+            sampler.max_lod.to_bits(),
+        ] {
+            key.update(&word.to_le_bytes());
+        }
+    }
+    key.finalize()
+}
+
+// Keep only a success flag per pipeline, scoped to this preparation. The map
+// lock is released before waiting on a peer or entering the driver.
+#[derive(Default)]
+struct PipelineChecks(Mutex<HashMap<blake3::Hash, Arc<Mutex<bool>>>>);
+
+impl PipelineChecks {
+    fn run(&self, key: blake3::Hash, make: impl FnOnce() -> bool) -> PipelineCheck {
+        let entry = lock(&self.0).entry(key).or_default().clone();
+        let mut ready = lock(&entry);
+        if *ready {
+            PipelineCheck::Reused
+        } else if make() {
+            *ready = true;
+            PipelineCheck::Attempted(true)
+        } else {
+            PipelineCheck::Attempted(false)
+        }
+    }
 }
 
 const MAX_BYTES: usize = 256 << 20;
@@ -268,6 +337,7 @@ struct Stats {
     skipped: usize,
     skipped_reasons: super::Skipped,
     pipelines: usize,
+    reused: usize,
     failed_pipelines: usize,
     unsupported_mesh: usize,
     shader_time: Duration,
@@ -288,6 +358,7 @@ impl Stats {
         match check {
             PipelineCheck::Attempted(true) => self.pipelines += 1,
             PipelineCheck::Attempted(false) => self.failed_pipelines += 1,
+            PipelineCheck::Reused => self.reused += 1,
             PipelineCheck::UnsupportedMesh => self.unsupported_mesh += 1,
             PipelineCheck::NotRequested => {}
         }
@@ -467,6 +538,7 @@ pub fn prepare_shaders(paths: Vec<PathBuf>, mode: PrepareMode, jobs: Option<usiz
     let slots = || larp_gpu::pipeline::compile_budget(threads);
     let queue = Queue::default();
     let stats = Mutex::new(Stats::default());
+    let checks = PipelineChecks::default();
     // A failed stub pair does not identify a failing gameplay pipeline.
     // Keep a small sample of actual check errors, even on software devices
     // that bypass the native compiler guard.
@@ -508,14 +580,16 @@ pub fn prepare_shaders(paths: Vec<PathBuf>, mode: PrepareMode, jobs: Option<usiz
                         shader = larp_gpu::pipeline::shader_for_preparation(&bytes, name, shader);
                         if let Ok(s) = &shader {
                             check = mode.check_resolved(s.stage, used, mesh_support, || {
-                                let result = check_pipeline(device, name, s, &mut stubs);
-                                #[cfg(feature = "diagnostics")]
-                                if let Err(error) = &result
-                                    && rejection_samples.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 4
-                                {
-                                    tracing::debug!(container = name, stage = ?s.stage, %error, "shader preparation: pipeline check failed");
-                                }
-                                result.is_ok()
+                                checks.run(pipeline_key(s), || {
+                                    let result = check_pipeline(device, name, s, &mut stubs);
+                                    #[cfg(feature = "diagnostics")]
+                                    if let Err(error) = &result
+                                        && rejection_samples.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 4
+                                    {
+                                        tracing::debug!(container = name, stage = ?s.stage, %error, "shader preparation: pipeline check failed");
+                                    }
+                                    result.is_ok()
+                                })
                             });
                         }
                     }
@@ -566,7 +640,7 @@ pub fn prepare_shaders(paths: Vec<PathBuf>, mode: PrepareMode, jobs: Option<usiz
     }
     let (hits, misses) = d3d12x::shader_cache_stats();
     println!(
-        "timing       wall_ms={} scan_ms={} dedup_ms={} enqueue_ms={} shader_worker_ms={} pipeline_worker_ms={} workers={threads} mode={mode:?} history_ms={}",
+        "timing       wall_ms={} scan_ms={} dedup_ms={} enqueue_ms={} shader_worker_ms={} pipeline_worker_ms={} workers={threads} mode={mode:?} history_ms={} pipeline_reused={}",
         start.elapsed().as_millis(),
         discovery.as_millis(),
         hashing.as_millis(),
@@ -574,11 +648,12 @@ pub fn prepare_shaders(paths: Vec<PathBuf>, mode: PrepareMode, jobs: Option<usiz
         s.shader_time.as_millis(),
         s.pipeline_time.as_millis(),
         history.as_millis(),
+        s.reused,
     );
     println!(
         "prepared     {}/{total} shaders ({hits} cached, {misses} newly translated, {} pipelines, {} skipped)",
         s.done - s.skipped,
-        s.pipelines,
+        s.pipelines + s.reused,
         s.skipped,
     );
     for line in s.skipped_reasons.lines() {
@@ -868,13 +943,34 @@ mod tests {
     }
 
     #[test]
+    fn promoted_descriptor_tables_are_distinct_offline_checks() {
+        let mut ps = host::stub_ps();
+        let mut keys = std::collections::HashSet::new();
+        let binding = (3, 0, 5, 1);
+        assert!(keys.insert(pipeline_key(&ps)));
+        ps.promoted_table_srvs.push(binding);
+        assert!(keys.insert(pipeline_key(&ps)));
+        ps.promoted_bundle = 1;
+        assert!(keys.insert(pipeline_key(&ps)));
+        ps.promoted_bundle = 0;
+        ps.promoted_table_srvs.clear();
+        ps.promoted_samplers.push(binding);
+        assert!(keys.insert(pipeline_key(&ps)));
+        ps.promoted_samplers.clear();
+        ps.promoted_table_uavs.push(binding);
+        assert!(keys.insert(pipeline_key(&ps)));
+        ps.promoted_table_uavs[0].3 = 2;
+        assert!(keys.insert(pipeline_key(&ps)));
+    }
+
+    #[test]
     fn pipeline_counts_separate_failures_from_skips() {
         use PipelineCheck::*;
         let mut s = Stats::default();
-        for check in [NotRequested, Attempted(false), Attempted(true), UnsupportedMesh, Attempted(true)] {
+        for check in [NotRequested, Attempted(false), Attempted(true), UnsupportedMesh, Reused] {
             s.record(None, check);
         }
-        assert_eq!((s.pipelines, s.failed_pipelines, s.skipped), (2, 1, 0));
+        assert_eq!((s.pipelines, s.reused, s.failed_pipelines, s.skipped), (1, 1, 1, 0));
         assert_eq!((s.done, s.unsupported_mesh), (5, 1));
     }
 
@@ -893,10 +989,10 @@ mod tests {
     fn supported_or_unknown_mesh_and_non_mesh_stages_still_reach_the_driver() {
         let mut s = Stats::default();
         for stage in [HwStage::Cs, HwStage::Ps, HwStage::Vs] {
-            s.record(None, PrepareMode::Full.check_resolved(stage, false, Some(false), || true));
+            s.record(None, PrepareMode::Full.check_resolved(stage, false, Some(false), || PipelineCheck::Attempted(true)));
         }
-        s.record(None, PrepareMode::Full.check_resolved(HwStage::Ms, false, Some(true), || true));
-        s.record(None, PrepareMode::Full.check_resolved(HwStage::Ms, false, None, || false));
+        s.record(None, PrepareMode::Full.check_resolved(HwStage::Ms, false, Some(true), || PipelineCheck::Attempted(true)));
+        s.record(None, PrepareMode::Full.check_resolved(HwStage::Ms, false, None, || PipelineCheck::Attempted(false)));
         assert_eq!((s.pipelines, s.failed_pipelines, s.unsupported_mesh, s.skipped), (4, 1, 0, 0));
     }
 
@@ -910,6 +1006,55 @@ mod tests {
         assert!(matches!(check(Balanced, false), PipelineCheck::NotRequested));
         assert!(matches!(check(Balanced, true), PipelineCheck::UnsupportedMesh));
         assert!(matches!(check(Full, false), PipelineCheck::UnsupportedMesh));
+    }
+
+    #[test]
+    fn pipeline_checks_distinguish_code_stage_and_root_inputs() {
+        let mut ps = host::stub_ps();
+        let mut keys = HashSet::new();
+        assert!(keys.insert(pipeline_key(&ps)));
+        assert!(!keys.insert(pipeline_key(&host::stub_ps())));
+        ps.dxil[4] ^= 1;
+        assert!(keys.insert(pipeline_key(&ps)));
+        ps.stage = HwStage::Vs;
+        assert!(keys.insert(pipeline_key(&ps)));
+        ps.user_data.push(emit::UserData {
+            index: 4,
+            slot: 0,
+            root: larp_shader::RootType::Constants,
+            dword: 0,
+        });
+        assert!(keys.insert(pipeline_key(&ps)));
+        ps.root_cbvs.push(1);
+        assert!(keys.insert(pipeline_key(&ps)));
+        ps.root_cbvs.clear();
+        ps.root_srvs.push(1);
+        assert!(keys.insert(pipeline_key(&ps)));
+        ps.root_srvs.clear();
+        ps.root_uavs.push(1);
+        assert!(keys.insert(pipeline_key(&ps)));
+        ps.static_samplers
+            .push(emit::StaticSampler::from_words([0; 4]));
+        assert!(keys.insert(pipeline_key(&ps)));
+        ps.static_samplers[0].min_lod = 1.0;
+        assert!(keys.insert(pipeline_key(&ps)));
+    }
+
+    #[test]
+    fn pipeline_checks_share_only_successes_within_one_run() {
+        let checks = PipelineChecks::default();
+        let key = blake3::hash(b"same");
+        assert_eq!(checks.run(key, || false), PipelineCheck::Attempted(false));
+        std::thread::scope(|scope| {
+            let peers: Vec<_> = (0..8)
+                .map(|_| scope.spawn(|| checks.run(key, || true)))
+                .collect();
+            let results: Vec<_> = peers.into_iter().map(|p| p.join().unwrap()).collect();
+            assert_eq!(results.iter().filter(|&&r| r == PipelineCheck::Attempted(true)).count(), 1);
+            assert_eq!(results.iter().filter(|&&r| r == PipelineCheck::Reused).count(), 7);
+        });
+        assert_eq!(checks.run(key, || panic!("duplicate check")), PipelineCheck::Reused);
+        assert_eq!(PipelineChecks::default().run(key, || true), PipelineCheck::Attempted(true));
     }
 
     #[test]
