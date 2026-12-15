@@ -119,6 +119,8 @@ Turn on **Ultrawide** in the launcher's Graphics page (or set `LARP_ULTRAWIDE=1`
 
 **Ultrawide and 16:10 monitors** — Choose **3440×1440** or a 16:10 size under **Resolution**, or set `LARP_RESOLUTION` to a preset such as `3440x1440`. These presets use VI-Ultrawide’s resolution, aspect ratio and UI fixes automatically, even with the Ultrawide toggle off. They ignore `uw-options.ini`. To return to a standard mode, turn off Ultrawide and choose Default or a 16:9 resolution.
 
+**Binoculars** — If you see coloured streaks on either side of the binocular view, set `LARP_BINOCULAR_MASK=1` before launching. On screens wider than 16:9 this experimental workaround draws black bars outside the centred 16:9 picture while it recognises the binocular reticle. A separate HUD still draws over the bars. Custom HUD scaling or very dark scenes can prevent detection. Unset the variable to disable it.
+
 ### Native PC Keyboard & Mouse Controls
 
 VODKA ships with native 1:1 raw mouse aiming, context-aware per-seat driving/boat/aircraft controls, surgical native RAGE actions (`H` headlights, `G` quick throw/detonate, `X` swap camera shoulder, `Ctrl` underwater dive, `RMB` drive-by aim without braking, scroll-wheel weapon switching, 0 ms minigame right-stick detection), PC keyboard key-cap / PlayStation button prompts, and a live in-game **`F10 → Controls`** editor (ported from `CNF-Mouse-Keyboard`, `Night6767/NativeKeyboardandMouse`, `Darner`, and `larpcity/larp`, GPL-3.0-or-later).

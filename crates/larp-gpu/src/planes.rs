@@ -33,6 +33,7 @@ SamplerState stretch : register(s0);
 cbuffer Params : register(b0) {
     float paper_white_nits;
     uint flags;
+    float output_aspect;
 };
 struct Corner {
     float4 at : SV_Position;
@@ -43,6 +44,40 @@ Corner corner(uint i : SV_VertexID) {
     c.uv = float2(float(i & 1), float(i >> 1)) * 2.0;
     c.at = float4(c.uv.x * 2.0 - 1.0, 1.0 - c.uv.y * 2.0, 0.0, 1.0);
     return c;
+}
+// Reticle proportions estimated from the 32:9 capture in larpcity/larp
+// #2980. Probe in units of source height, even on a supersampled HUD.
+bool ink(float2 offset, float2 size) {
+    int2 p = int2(size * 0.5 + offset * size.y);
+    float4 col = plane.Load(int3(p, 0));
+    float black = flags == 1u ? 0.10 : 0.05; // PQ scene or SDR
+    return (flags != 2u || col.a > 0.85) && all(col.rgb < black);
+}
+bool reticle_side(float side, float2 size) {
+    // A thin central plus, the two short horizontal ticks, and the
+    // horizontal strokes of the four brackets just inside the frame.
+    // Require gaps as well so solid dark panels cannot match.
+    const float arm = 1.0 / 120.0;
+    const float tick = 4.0 / 15.0;
+    const float2 bracket = float2(0.8 - 1.0 / 80.0, 0.5 - 1.0 / 600.0);
+    return ink(float2(side * arm, 0), size) && ink(float2(0, side * arm), size)
+        && ink(float2(side * tick, 0), size)
+        && ink(float2(side, 1) * bracket, size) && ink(float2(side, -1) * bracket, size)
+        && !(ink(float2(side * arm, arm), size) && ink(float2(side * arm, -arm), size))
+        && !(ink(float2(side * tick, arm), size) && ink(float2(side * tick, -arm), size));
+}
+// Only the three vertices inspect the reticle. A miss rasterizes nothing.
+Corner mask_corner(uint i : SV_VertexID) {
+    uint w, h;
+    plane.GetDimensions(w, h);
+    float2 size = float2(w, h);
+    bool hit = w * 9 > h * 16 && ink(0, size);
+    [branch] if (hit) hit = reticle_side(-1, size) && reticle_side(1, size);
+    return corner(hit ? i : 0);
+}
+float4 mask_texel(Corner c) : SV_Target {
+    clip(abs(c.uv.x - 0.5) * output_aspect - 8.0 / 9.0);
+    return float4(0, 0, 0, 1);
 }
 float3 linear_to_pq(float3 nits) {
     float3 y = saturate(nits / 10000.0);
@@ -72,8 +107,34 @@ float4 texel(Corner c) : SV_Target {
 /// its list has run, and a present records one for each plane it draws.
 const VIEWS: u32 = 64;
 
+/// The mask is an opt-in workaround for streaks outside the binocular
+/// view. Don't add a draw or compile a shader on ordinary presents.
+pub(crate) fn mask_enabled([w, h]: [u32; 2]) -> bool {
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    h != 0
+        && u64::from(w) * 9 > u64::from(h) * 16
+        && *ENABLED.get_or_init(|| std::env::var("LARP_BINOCULAR_MASK").as_deref() == Ok("1"))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Layer {
+    Scene,
+    Ui,
+    Mask { separate_ui: bool },
+}
+
+// Copy-compatible formats aren't always legal shader views. Only accept
+// a typed match or the corresponding typeless parent for a mask probe.
+pub(crate) fn can_probe(d: &D3D12_RESOURCE_DESC, viewed: DXGI_FORMAT) -> bool {
+    d.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D
+        && d.DepthOrArraySize == 1
+        && d.SampleDesc.Count == 1
+        && d.Flags.0 & D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE.0 == 0
+        && (d.Format == viewed || d.Format.0 as u32 == crate::resource::family(viewed.0 as u32))
+}
+
 /// What the planes are drawn with: the heap of their views, the root
-/// signature, and a pipeline for each back buffer format, blending or not
+/// signature, and a pipeline for each back buffer format and layer
 /// (`None`: the host refused).
 struct Pass {
     views: ID3D12DescriptorHeap,
@@ -82,7 +143,7 @@ struct Pass {
     step: u32,
     next: AtomicU32,
     root: ID3D12RootSignature,
-    made: Mutex<Vec<(i32, bool, Option<ID3D12PipelineState>)>>,
+    made: Mutex<Vec<(i32, Layer, Option<ID3D12PipelineState>)>>,
 }
 
 // SAFETY: D3D12 objects are free-threaded.
@@ -118,7 +179,7 @@ impl Pass {
                 Anonymous: D3D12_ROOT_PARAMETER_0 {
                     DescriptorTable: D3D12_ROOT_DESCRIPTOR_TABLE { NumDescriptorRanges: 1, pDescriptorRanges: &range },
                 },
-                ShaderVisibility: D3D12_SHADER_VISIBILITY_PIXEL,
+                ShaderVisibility: D3D12_SHADER_VISIBILITY_ALL,
             },
             D3D12_ROOT_PARAMETER {
                 ParameterType: D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS,
@@ -126,10 +187,10 @@ impl Pass {
                     Constants: D3D12_ROOT_CONSTANTS {
                         ShaderRegister: 0,
                         RegisterSpace: 0,
-                        Num32BitValues: 2,
+                        Num32BitValues: 3,
                     },
                 },
-                ShaderVisibility: D3D12_SHADER_VISIBILITY_PIXEL,
+                ShaderVisibility: D3D12_SHADER_VISIBILITY_ALL,
             },
         ];
         let sampler = D3D12_STATIC_SAMPLER_DESC {
@@ -178,32 +239,34 @@ impl Pass {
         }
     }
 
-    /// The pipeline that draws into a target of `format`, blending over it
-    /// (`blend`) or not.
-    fn pipeline(&self, device: &ID3D12Device, format: DXGI_FORMAT, blend: bool) -> Option<ID3D12PipelineState> {
+    fn pipeline(&self, device: &ID3D12Device, format: DXGI_FORMAT, layer: Layer) -> Option<ID3D12PipelineState> {
         let mut made = self.made.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((_, _, pipeline)) = made.iter().find(|m| (m.0, m.1) == (format.0, blend)) {
+        if let Some((_, _, pipeline)) = made.iter().find(|m| (m.0, m.1) == (format.0, layer)) {
             return pipeline.clone();
         }
-        let pipeline = match self.make(device, format, blend) {
+        let pipeline = match self.make(device, format, layer) {
             Ok(pipeline) => Some(pipeline),
             Err(e) => {
-                tracing::warn!(error = %e, format = format.0, blend, "present planes: no pipeline to draw one, it is not shown");
+                tracing::warn!(error = %e, format = format.0, ?layer, "present planes: no pipeline to draw one, it is not shown");
                 None
             }
         };
-        made.push((format.0, blend, pipeline.clone()));
+        made.push((format.0, layer, pipeline.clone()));
         pipeline
     }
 
-    fn make(&self, device: &ID3D12Device, format: DXGI_FORMAT, blend: bool) -> windows::core::Result<ID3D12PipelineState> {
+    fn make(&self, device: &ID3D12Device, format: DXGI_FORMAT, layer: Layer) -> windows::core::Result<ID3D12PipelineState> {
         use windows::core::s;
-        let vs = crate::host::compile(SOURCE, s!("corner"), s!("vs_5_1"))?;
-        let ps = crate::host::compile(SOURCE, s!("texel"), s!("ps_5_1"))?;
+        let (vertex, pixel) = match layer {
+            Layer::Mask { .. } => (s!("mask_corner"), s!("mask_texel")),
+            _ => (s!("corner"), s!("texel")),
+        };
+        let vs = crate::host::compile(SOURCE, vertex, s!("vs_5_1"))?;
+        let ps = crate::host::compile(SOURCE, pixel, s!("ps_5_1"))?;
         let code = |bytes: &[u8]| D3D12_SHADER_BYTECODE { pShaderBytecode: bytes.as_ptr().cast(), BytecodeLength: bytes.len() };
         let mut blending = D3D12_BLEND_DESC::default();
         blending.RenderTarget[0] = D3D12_RENDER_TARGET_BLEND_DESC {
-            BlendEnable: blend.into(),
+            BlendEnable: (layer == Layer::Ui).into(),
             SrcBlend: D3D12_BLEND_ONE,
             DestBlend: D3D12_BLEND_INV_SRC_ALPHA,
             BlendOp: D3D12_BLEND_OP_ADD,
@@ -243,8 +306,8 @@ impl Pass {
 
 /// Records into `list`, a list of the layer's own, the draw of `plane`
 /// over all of `back`: `back` a render target of `size` and `format`,
-/// `plane` readable by pixel shaders and viewed as `viewed`; blended over
-/// what `back` holds (`blend`) or in place of it. The draw sets the list's
+/// `plane` readable by pixel shaders (vertex shaders for the mask) and
+/// viewed as `viewed`. Only the UI blends. The draw sets the list's
 /// descriptor heap, root signature, pipeline, target, viewport, scissor
 /// and topology and puts none of them back. False if nothing was drawn.
 pub(crate) fn record(
@@ -255,10 +318,16 @@ pub(crate) fn record(
     format: DXGI_FORMAT,
     plane: &ID3D12Resource,
     viewed: DXGI_FORMAT,
-    blend: bool,
+    layer: Layer,
 ) -> bool {
+    // The host validates its scene before transitioning it for sampling.
+    // Frame generation owns sampleable copies. Check the separate UI too.
+    // SAFETY: the caller supplies a live plane.
+    if matches!(layer, Layer::Mask { separate_ui: true }) && !can_probe(&unsafe { plane.GetDesc() }, viewed) {
+        return false;
+    }
     let Some(pass) = pass(&host.device) else { return false };
-    let Some(pipeline) = pass.pipeline(&host.device, format, blend) else { return false };
+    let Some(pipeline) = pass.pipeline(&host.device, format, layer) else { return false };
     let slot = pass.next.fetch_add(1, Ordering::Relaxed) % VIEWS;
     let view = D3D12_SHADER_RESOURCE_VIEW_DESC {
         Format: viewed,
@@ -281,8 +350,13 @@ pub(crate) fn record(
         list.SetPipelineState(&pipeline);
         list.SetGraphicsRootDescriptorTable(0, gpu);
         let hdr = crate::hdr::hdr_active();
-        let flags: u32 = if hdr && blend { 2 } else if hdr { 1 } else { 0 };
-        let constants = [crate::hdr::paper_white().to_bits(), flags];
+        let flags = match layer {
+            Layer::Mask { separate_ui: true } => 2,
+            Layer::Ui if hdr => 2,
+            _ => u32::from(hdr),
+        };
+        let aspect = size[0] as f32 / size[1] as f32;
+        let constants = [crate::hdr::paper_white().to_bits(), flags, aspect.to_bits()];
         list.SetGraphicsRoot32BitConstants(1, constants.len() as u32, constants.as_ptr().cast(), 0);
         list.OMSetRenderTargets(1, Some(&target), false, None);
         list.RSSetViewports(&[D3D12_VIEWPORT {
@@ -298,4 +372,53 @@ pub(crate) fn record(
         list.DrawInstanced(3, 1, 0, 0);
     }
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn binocular_mask_skips_narrow_windows_and_unsafe_views() {
+        for size in [[0, 0], [1920, 0], [1920, 1200], [3840, 2160]] {
+            assert!(!mask_enabled(size));
+        }
+        let mut d = D3D12_RESOURCE_DESC {
+            Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+            Format: DXGI_FORMAT_R10G10B10A2_TYPELESS,
+            DepthOrArraySize: 1,
+            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            ..Default::default()
+        };
+        let view = DXGI_FORMAT_R10G10B10A2_UNORM;
+        assert!(can_probe(&d, view));
+        d.Format = DXGI_FORMAT_R10G10B10A2_UINT;
+        assert!(!can_probe(&d, view));
+        d.Format = view;
+        assert!(can_probe(&d, view));
+        d.Flags = D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE;
+        assert!(!can_probe(&d, view));
+    }
+
+    #[test]
+    fn plane_pipelines_accept_vertex_probes_and_pixel_composition() {
+        use windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_11_0;
+        use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIAdapter, IDXGIFactory4};
+        // SAFETY: the WARP adapter and device live through their calls.
+        let device = unsafe {
+            let Ok(adapter) = CreateDXGIFactory1::<IDXGIFactory4>().and_then(|f| f.EnumWarpAdapter::<IDXGIAdapter>()) else {
+                eprintln!("no WARP adapter: skipped");
+                return;
+            };
+            let mut device: Option<ID3D12Device> = None;
+            D3D12CreateDevice(&adapter, D3D_FEATURE_LEVEL_11_0, &mut device).unwrap();
+            device.unwrap()
+        };
+        let pass = Pass::new(&device).unwrap();
+        for format in [DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R10G10B10A2_UNORM] {
+            for layer in [Layer::Scene, Layer::Ui, Layer::Mask { separate_ui: false }] {
+                pass.make(&device, format, layer).unwrap();
+            }
+        }
+    }
 }

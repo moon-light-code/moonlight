@@ -93,6 +93,7 @@ use windows::core::Interface;
 
 use crate::host::{Host, HostList, transition};
 use crate::object::This;
+use crate::planes::{self, Layer};
 
 /// The most frames generated to one of the title's (a 4x rate).
 const MOST_GENERATED: u32 = 3;
@@ -1327,13 +1328,27 @@ impl Presenting {
                     to(&mut state, D3D12_RESOURCE_STATE_COPY_DEST);
                     list.CopyResource(&back, source);
                 }
-                if !whole || !pictures.over.is_empty() {
+                let mask = planes::mask_enabled(size);
+                if !whole || !pictures.over.is_empty() || mask {
                     to(&mut state, D3D12_RESOURCE_STATE_RENDER_TARGET);
                     if !whole {
-                        crate::planes::record(host, list, &back, size, format, source, DXGI_FORMAT(pictures.made_for.2), false);
+                        planes::record(host, list, &back, size, format, source, DXGI_FORMAT(pictures.made_for.2), Layer::Scene);
+                    }
+                    if mask {
+                        // Test the same real frame for the whole group.
+                        // Interpolated reticle lines can be incomplete.
+                        let (probe, viewed, rest) = match pictures.over.first() {
+                            Some((ui, viewed)) => (ui, *viewed, OVER_REST),
+                            None => (&pictures.kept, DXGI_FORMAT(pictures.made_for.2), PICTURE_REST),
+                        };
+                        let layer = Layer::Mask { separate_ui: !pictures.over.is_empty() };
+                        let vertex = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+                        list.ResourceBarrier(&[transition(probe, rest, vertex)]);
+                        planes::record(host, list, &back, size, format, probe, viewed, layer);
+                        list.ResourceBarrier(&[transition(probe, vertex, rest)]);
                     }
                     for (plane, viewed) in &pictures.over {
-                        crate::planes::record(host, list, &back, size, format, plane, *viewed, true);
+                        planes::record(host, list, &back, size, format, plane, *viewed, Layer::Ui);
                     }
                 }
                 if crate::overlay::shown() {
@@ -2090,7 +2105,7 @@ fn streamline_frame(
                     let (read, unread) = crate::barriers::bracket(shown, crate::barriers::ACCESS_SHADER_RESOURCE);
                     crate::barriers::record_textures(list, &read);
                     list.ResourceBarrier(&[transition(kept, PICTURE_REST, D3D12_RESOURCE_STATE_RENDER_TARGET)]);
-                    crate::planes::record(host, list, kept, window, format, &shown.texture, format, false);
+                    planes::record(host, list, kept, window, format, &shown.texture, format, Layer::Scene);
                     list.ResourceBarrier(&[transition(kept, D3D12_RESOURCE_STATE_RENDER_TARGET, PICTURE_REST)]);
                     crate::barriers::record_textures(list, &unread);
                 } else {

@@ -16327,15 +16327,36 @@ impl Host {
                     copy.hold(Box::new(inputs));
                 }
             }
-            if drawn {
+            use crate::planes::{self, Layer};
+            let mask = planes::mask_enabled(size) && (drawn || planes::can_probe(&desc, format));
+            if drawn || mask {
                 to(&mut state, D3D12_RESOURCE_STATE_RENDER_TARGET);
+                // Put black behind the HUD, so a prompt over the side
+                // regions keeps its colour, alpha and HDR conversion.
+                if mask {
+                    if let Some((ui, viewed, ..)) = over.first() {
+                        let layer = Layer::Mask { separate_ui: true };
+                        planes::record(self, list, &back, size, format, &ui.texture, *viewed, layer);
+                    } else {
+                        // The title composited its own HUD. Temporarily
+                        // replace the copy bracket with a shader read,
+                        // restoring it for scene captures below.
+                        crate::barriers::record_textures(list, &unread);
+                        let (sample, restore) = crate::barriers::bracket(shown, crate::barriers::ACCESS_SHADER_RESOURCE);
+                        crate::barriers::record_textures(list, &sample);
+                        let layer = Layer::Mask { separate_ui: false };
+                        planes::record(self, list, &back, size, format, texture, format, layer);
+                        crate::barriers::record_textures(list, &restore);
+                        crate::barriers::record_textures(list, &read);
+                    }
+                }
                 for plane in &over {
-                    crate::planes::record(self, list, &back, size, format, &plane.0.texture, plane.1, true);
+                    planes::record(self, list, &back, size, format, &plane.0.texture, plane.1, Layer::Ui);
                 }
             }
             let capture = crate::capture::wanted(frame)
                 .then(|| {
-                    if drawn && !crate::capture::scene_only() {
+                    if (drawn || mask) && !crate::capture::scene_only() {
                         to(&mut state, D3D12_RESOURCE_STATE_COPY_SOURCE);
                         crate::capture::read_back(&self.device, list, &back)
                     } else {
