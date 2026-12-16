@@ -47,11 +47,15 @@ jobs:
 
       - name: Build Windows release package
         run: |
-          $extra = @('-AllowDirty')
-          if (-not (Get-Command makensis.exe -ErrorAction SilentlyContinue) -and -not (Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe")) {
-            $extra += '-SkipInstaller'
+          if (-not (Get-Command makensis.exe -ErrorAction SilentlyContinue) -and -not (Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe") -and -not (Test-Path "$env:ProgramFiles\NSIS\makensis.exe")) {
+            choco install nsis -y --no-progress
           }
-          .\scripts\build-release.ps1 @extra
+          $hasNsis = [bool](Get-Command makensis.exe -ErrorAction SilentlyContinue) -or (Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe") -or (Test-Path "$env:ProgramFiles\NSIS\makensis.exe")
+          if ($hasNsis) {
+            .\scripts\build-release.ps1 -AllowDirty
+          } else {
+            .\scripts\build-release.ps1 -AllowDirty -SkipInstaller
+          }
 
       - name: Upload built Windows binaries
         uses: actions/upload-artifact@v4
