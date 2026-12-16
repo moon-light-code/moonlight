@@ -2,12 +2,19 @@ name: Moonlight Windows Build
 
 on:
   workflow_dispatch:
+    inputs:
+      artifact_run_id:
+        description: 'Optional: existing build run ID to publish to Releases without rebuilding'
+        required: false
+        default: ''
 
 permissions:
-  contents: read
+  contents: write
+  actions: read
 
 jobs:
   build:
+    if: ${{ inputs.artifact_run_id == '' }}
     runs-on: windows-2025
     timeout-minutes: 60
     defaults:
@@ -62,3 +69,37 @@ jobs:
         with:
           name: moonlight-win64-build
           path: dist/
+
+  release:
+    if: ${{ !cancelled() && (inputs.artifact_run_id != '' || needs.build.result == 'success') }}
+    needs: [build]
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download build artifact
+        run: |
+          RUN_ID="${{ inputs.artifact_run_id || github.run_id }}"
+          mkdir -p release-files
+          gh run download "$RUN_ID" --repo "${{ github.repository }}" -n moonlight-win64-build -D release-files
+          ls -la release-files
+
+      - name: Publish GitHub Release
+        run: |
+          TAG="v0.7.5-moonlight"
+          FILES=$(find release-files -maxdepth 1 -type f \( -name "*.zip" -o -name "*.exe" -o -name "SHA256SUMS.txt" \))
+          if [ -z "$FILES" ]; then
+            echo "No release files found in release-files/" >&2
+            exit 1
+          fi
+          if gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release upload "$TAG" $FILES --repo "${{ github.repository }}" --clobber
+          else
+            gh release create "$TAG" $FILES --repo "${{ github.repository }}" \
+              --target "${{ github.ref_name }}" \
+              --title "Moonlight v0.7.5" \
+              --notes "Moonlight Windows release (v0.7.5). Includes the glassy animated Moonlight launcher UI and upstream D3D12 runtime under GPL-3.0-or-later (based on skuza-oss/vodka)."
+          fi
