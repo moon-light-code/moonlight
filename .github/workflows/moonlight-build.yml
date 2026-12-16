@@ -47,7 +47,7 @@ jobs:
 
       - name: Build Windows release package
         run: |
-          $extra = @()
+          $extra = @('-AllowDirty')
           if (-not (Get-Command makensis.exe -ErrorAction SilentlyContinue) -and -not (Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe")) {
             $extra += '-SkipInstaller'
           }
