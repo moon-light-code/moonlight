@@ -119,12 +119,16 @@ function renderSettings(): string {
       <span class="sync-pill" id="settings-sync-pill" role="status"></span>
     </div>
     <div class="settings-layout">
-      <div class="settings-sections" role="tablist" aria-orientation="vertical" aria-label="${tx('Settings categories')}">
-        ${settingsTabs.map(({ id, label }) => `<button type="button" role="tab" id="category-${id}"
-          aria-controls="settings-content" data-settings-tab="${id}">
-          <span>${tx(label)}${id === 'experimental' ? ' <small id="experimental-count"></small>' : ''}</span>
-          <b id="changed-${id}"></b>
-        </button>`).join('')}
+      <div class="settings-sections-bar">
+        <button type="button" class="cat-arrow" id="cat-scroll-left" aria-label="Scroll categories left">&#8249;</button>
+        <div class="settings-sections" role="tablist" aria-orientation="horizontal" aria-label="${tx('Settings categories')}">
+          ${settingsTabs.map(({ id, label }) => `<button type="button" role="tab" id="category-${id}"
+            aria-controls="settings-content" data-settings-tab="${id}">
+            <span>${tx(label)}${id === 'experimental' ? ' <small id="experimental-count"></small>' : ''}</span>
+            <b id="changed-${id}"></b>
+          </button>`).join('')}
+        </div>
+        <button type="button" class="cat-arrow" id="cat-scroll-right" aria-label="Scroll categories right">&#8250;</button>
       </div>
       <div class="settings-content" id="settings-content"></div>
     </div>
@@ -239,6 +243,32 @@ function drawSettingsTabContent(): void {
   syncSettingsCounts()
   updateSyncPill()
   if (host.querySelector('[data-process], [data-runtime], [data-action="install-dlss-fg"]')) views.updateChrome()
+  
+  const strip = typeof document !== 'undefined' ? document.querySelector?.<HTMLElement>('.settings-sections') : null
+  const leftArrow = typeof document !== 'undefined' ? document.getElementById?.('cat-scroll-left') as HTMLButtonElement | null : null
+  const rightArrow = typeof document !== 'undefined' ? document.getElementById?.('cat-scroll-right') as HTMLButtonElement | null : null
+  if (strip && leftArrow && rightArrow) {
+    const syncArrows = () => {
+      const max = Math.max(0, strip.scrollWidth - strip.clientWidth)
+      leftArrow.disabled = strip.scrollLeft <= 2
+      rightArrow.disabled = strip.scrollLeft >= max - 2
+    }
+    if (!strip.dataset.arrowsWired) {
+      strip.dataset.arrowsWired = '1'
+      leftArrow.onclick = () => strip.scrollBy({ left: -220, behavior: 'smooth' })
+      rightArrow.onclick = () => strip.scrollBy({ left: 220, behavior: 'smooth' })
+      strip.addEventListener('scroll', syncArrows, { passive: true })
+      strip.addEventListener('wheel', (e) => {
+        if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+          e.preventDefault()
+          strip.scrollLeft += e.deltaY
+          syncArrows()
+        }
+      }, { passive: false })
+    }
+    syncArrows()
+  }
+
 }
 
 export function selectSettingsSection(section: SettingsTab, selectTab: (tab: 'Settings') => void, path?: string): void {
